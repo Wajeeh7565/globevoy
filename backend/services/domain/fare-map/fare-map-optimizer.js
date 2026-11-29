@@ -352,6 +352,7 @@ function bestUseOrder(states,spendable,originCC){
   ||a.key.localeCompare(b.key));
 }
 const MULTI_COUNTRY_FROM_USD=1470; // about C$2,000
+const SINGLE_FALLBACK_MAX_USD=1500; // C$2,000 entered, with room for exchange-rate rounding
 function requirementCheck(all,diagnostics,budget,spendable,originCC){
  const cc=s=>new Set(s.cities.map(c=>String(c.unifiedRegistry?.countryCode||'').toUpperCase()));
  const multiCity=all.filter(s=>s.cities.length>=2),multiCountry=multiCity.filter(s=>cc(s).size>=2&&![...cc(s)].includes(originCC));
@@ -1050,7 +1051,10 @@ async function search(query={},options={}){
        // model nightly, from prices/hotels) beats learned memory: plan with it plus 5%.
        const pi=options.priceIndex?.get?.(stop?.cityId),piLevel=Number(pi?.levelRatio);
        const piFam=!Number.isFinite(piLevel)?priceIndexRegion(options.priceIndex)?.get(stop?.regionFamily):null;
-       let level;if(Number.isFinite(piLevel)&&piLevel>0){level=Math.max(.6,Math.min(4,piLevel))*1.05;diagnostics.priceIndexLevelCities=(diagnostics.priceIndexLevelCities||0)+1;}
+       // GV-HOTEL-PLAN-005 (FARE_MAP_HOTEL_PLAN=adaptive): blend the index level with verified prices.
+       const adapted=adaptiveLevel(stop,piLevel);
+       let level;if(adapted!=null){level=adapted;}
+       else if(Number.isFinite(piLevel)&&piLevel>0){level=Math.max(.6,Math.min(4,piLevel))*1.05;diagnostics.priceIndexLevelCities=(diagnostics.priceIndexLevelCities||0)+1;}
        else if(piFam){level=piFam*1.1;diagnostics.priceIndexRegionCities=(diagnostics.priceIndexRegionCities||0)+1;}else if(mem){const k=mem.kind==='learned'?'learnedHotelCities':'legacyHotelCities';diagnostics[k]=(diagnostics[k]||0)+1;level=mem.level;}
        else{const reg=regionLevels.get(stop?.regionFamily);if(reg&&Number.isFinite(reg.ratio)){diagnostics.regionHotelCities=(diagnostics.regionHotelCities||0)+1;level=Math.max(1,reg.ratio);}else level=margin;}
        const shape=stayShape(options.priceIndex,stop);if(shape!=null)diagnostics.priceIndexStays=(diagnostics.priceIndexStays||0)+1;
@@ -1065,6 +1069,10 @@ async function search(query={},options={}){
        if(!(cheapestOverUsd<=safeCost))cheapestOverUsd=safeCost;
        // (null<=x is true in JavaScript, so the null case is checked explicitly.)
        if(state.cities.length>=2&&(cheapestOverMultiUsd==null||safeCost<cheapestOverMultiUsd))cheapestOverMultiUsd=safeCost;
+       // Trace only: what the cheapest rejected multi-city trip is made of (GV-RECS-COST-001).
+       if(trace&&state.cities.length>=2&&(!trace.cheapestMultiRejected||safeCost<trace.cheapestMultiRejected.safeUsd)){const legs=tour.legs||[];trace.cheapestMultiRejected={route:state.cities.map(c=>c.unifiedRegistry.cityId).join('>'),safeUsd:safeCost,spendableUsd:tour.usableTripBudgetUsd,overUsd:Math.round(safeCost-tour.usableTripBudgetUsd),
+        outboundUsd:Math.round(legs[0]?.estimatedTransportUsd||0),betweenUsd:Math.round(legs.slice(1,-1).reduce((n,l)=>n+(l.estimatedTransportUsd||0),0)),returnUsd:Math.round(legs.at(-1)?.estimatedTransportUsd||0),returnEstimated:!!fare.dateEstimated,mirroredReturn:!!fare.mirrored,
+        stays:(tour.stops||[]).map(st=>({city:st.cityId,nights:st.nights,modelUsd:Math.round(Number(st.hotel?.estimatedStayUsd)||0),plannedUsd:Math.round(hotelFor(st)),perNightUsd:Math.round(hotelFor(st)/Math.max(1,st.nights)),priceIndex:Number.isFinite(Number(options.priceIndex?.get?.(st.cityId)?.levelRatio))})),dates:legs.map(l=>l.departureDate)};}
        if(safeCost<=tour.usableTripBudgetUsd+stretchUsd&&!fare.dateEstimated){const ev=evaluateTour(tour,query);if(ev.accepted&&!recommendationEligibility(ev.tour,query).hardBlocked){stretchPool.push({estimatedDate:false,cities:state.cities,cost:safeCost,key:state.key,tour:{...ev.tour,fareMap:tour.fareMap}});if(stretchPool.length>64)stretchPool=stretchPool.sort((a,b)=>(b.tour.totalNights-a.tour.totalNights)||a.cost-b.cost).slice(0,32);}}
        return false;
       }
@@ -1145,6 +1153,23 @@ async function search(query={},options={}){
   const fit=themeScore(row,theme);
   const onwardBonus=readPlan&&depth===0?(()=>{const o=onward.get(record.cityId);return o?Math.round(budget*.012*Math.min(ONWARD_CAP,o.cities)*Math.min(1,o.countries/3)):0})():0;
   return {discoveryCost:flexible&&!bigBudget?discoveryCost(row,fare):0,preferencePenalty:([ ...state.cities,row ].some(c=>preferred.includes(c.unifiedRegistry.cityId.toLowerCase()))?-budget:0)-fit*20-onwardBonus,cities:[...state.cities,row],edges:[...state.edges,fare],lastCode:fare.destination,cost,key:state.key+'>'+record.cityId+'@'+fare.departureDate};
+ }
+ const hotelPlanMode=String(env.FARE_MAP_HOTEL_PLAN||'').trim().toLowerCase();
+ // GV-HOTEL-PLAN-005 (FARE_MAP_HOTEL_PLAN=adaptive, off by default). On the 83 cities with both, the
+ // plan (index x1.05) was a median 39% above the verified live price (the index is the median
+ // well-reviewed 3-4 star hotel; the live step books the cheapest well-rated room). Instead of one global discount, each city's
+ // plan moves from its Price Index level toward its own verified live level in proportion to the
+ // evidence: weight = checks / (checks + 3), at most 5 checks counted (so 1 check moves it 25%,
+ // 5 checks 62%). Cities without verified prices keep the index level (no blind discount); cities
+ // without an index level keep their memory level, as before. Costs per room, so the traveller
+ // count is already in the estimate.
+ const adaptiveOn=hotelPlanMode==='adaptive';
+ function adaptiveLevel(stop,piLevel){
+  if(!adaptiveOn||!(Number.isFinite(piLevel)&&piLevel>0))return null;
+  const h=options.hotelRatios?.get?.(hotelMemory._internal.attr(stop?.cityId));if(!h)return null;
+  const live=h.c>0&&Number.isFinite(h.q)?h.q:h.ratio,n=Math.min(5,Number(h.c>0?h.c:h.n)||1);if(!Number.isFinite(live))return null;
+  const w=n/(n+3),pi=Math.max(.6,Math.min(4,piLevel));diagnostics.adaptivePlanCities=(diagnostics.adaptivePlanCities||0)+1;
+  return (w*Math.max(.6,live)+(1-w)*pi)*1.05;
  }
  const pendingClosures=[],closedDates=new Set();
  let firstHops=[];
@@ -1429,13 +1454,21 @@ async function search(query={},options={}){
  // GV-RECS-STRICT-001 (FARE_MAP_STRICT_MULTI_CITY=on): from about C$2,000 every trip has 2+
  // cities; when the search built none, the result is "no trip" with the recorded reason
  // (diagnostics.requirementCheck) rather than a single city.
- const strictMulti=String(env.FARE_MAP_STRICT_MULTI_CITY||'').trim().toLowerCase()==='on'&&!exact&&K>=2&&budget>=MULTI_COUNTRY_FROM_USD;
- diagnostics.strictMultiCity=strictMulti;
- const ranked=strictMulti||multiFirst?allRanked.filter(s=>s.cities.length>=2):allRanked,cheapest=ranked[0];
+ const strictRule=String(env.FARE_MAP_STRICT_MULTI_CITY||'').trim().toLowerCase()==='on'&&!exact&&K>=2&&budget>=MULTI_COUNTRY_FROM_USD;
+ // GV-RECS-FALLBACK-001 (FARE_MAP_SINGLE_CITY_FALLBACK=on, off by default): up to about C$2,000
+ // (US$1,500), when the search built no multi-city trip at all, one attractive trip entirely
+ // abroad is better than an empty page; the 2-city budget hint is kept alongside. Above it the
+ // strict rule stands. Multi-city exploration is unchanged: this only applies after it found none.
+ const abroadOnly=s=>!s.cities.some(c=>String(c.unifiedRegistry?.countryCode||'').toUpperCase()===originCountry);
+ const singleFallback=strictRule&&String(env.FARE_MAP_SINGLE_CITY_FALLBACK||'').trim().toLowerCase()==='on'&&budget<=SINGLE_FALLBACK_MAX_USD&&!allRanked.some(s=>s.cities.length>=2)&&allRanked.some(abroadOnly);
+ const strictMulti=strictRule&&!singleFallback;
+ diagnostics.strictMultiCity=strictMulti;if(singleFallback)diagnostics.singleCityFallback=true;
+ const keepTrip=singleFallback?abroadOnly:()=>true;
+ const ranked=(strictMulti||multiFirst?allRanked.filter(s=>s.cities.length>=2):allRanked).filter(keepTrip),cheapest=ranked[0];
  const alternatives=cheapest?ranked.slice(1).map(s=>({...s,preferencePenalty:(s.preferencePenalty||0)+s.cities.reduce((sum,c)=>sum+(cheapest.cities.some(x=>code(x)===code(c))?75:0),0)})):[];
  const picked=(cheapest?[cheapest,...pickDiverse(alternatives,2)]:[]).map((s,i)=>({...s.tour,tourRole:['lowest-cost','best-balance','most-memorable'][i],tourRoleLabel:['Lowest cost','Diverse alternative','Another route idea'][i]}));
  const expanded=variants?retained.slice().sort((a,b)=>a.estimatedDate-b.estimatedDate||a.cost-b.cost||a.key.localeCompare(b.key)):allRanked;
- const expandedRanked=strictMulti||multiFirst?expanded.filter(s=>s.cities.length>=2):expanded;
+ const expandedRanked=(strictMulti||multiFirst?expanded.filter(s=>s.cities.length>=2):expanded).filter(keepTrip);
  result_roleCandidates=roleCandidates(expandedRanked,spendable,{variants,explore:intelligence||flexible,lowest:expanded,origin,originCountry:intelligence?originCountry:String(origin.countryCode||'').toUpperCase(),preferAbroad:experience||(!intelligence&&budget>=ABROAD_FROM_USD),discoveryFeatures:intelligence?discoveryFeatures:null,stretch:multiFirst?stretchPool.filter(s=>s.cities.length>=2):stretchPool,fallbackPool:expanded});
  // The pool: two-city trips first when they fit (same rule as the options), topped up
  // with other trips so a small search still offers choice.
@@ -1474,7 +1507,7 @@ async function search(query={},options={}){
  // GV-RECS-STRICT-002 (FARE_MAP_MULTI_CITY_HINT=on, off by default): strict multi-city found no
  // 2-city trip that fits: say what budget the cheapest 2-city trip seen needs (plus the 10%
  // reserve), so the page can offer it instead of an empty result.
- if(strictMulti&&!ranked.length&&cheapestOverMultiUsd&&String(env.FARE_MAP_MULTI_CITY_HINT||'').trim().toLowerCase()==='on'){requested.suggestedMultiCityBudgetUsd=Math.ceil(cheapestOverMultiUsd/.9/10)*10;diagnostics.multiCityHintUsd=requested.suggestedMultiCityBudgetUsd;}
+ if(strictRule&&!allRanked.some(s=>s.cities.length>=2)&&cheapestOverMultiUsd&&String(env.FARE_MAP_MULTI_CITY_HINT||'').trim().toLowerCase()==='on'){requested.suggestedMultiCityBudgetUsd=Math.ceil(cheapestOverMultiUsd/.9/10)*10;diagnostics.multiCityHintUsd=requested.suggestedMultiCityBudgetUsd;}
  // No trip fits: say what budget would (cheapest complete trip seen, plus the 10% reserve).
  if(!allRanked.length&&cheapestOverUsd)requested.suggestedMinimumBudgetUsd=Math.ceil(cheapestOverUsd/.9/10)*10;
  // Nothing came close: look once more with a much larger budget, only to say what would work.

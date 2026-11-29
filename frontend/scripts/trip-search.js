@@ -237,7 +237,8 @@
       });
       writeSeen(search, member, seen.concat(payload?.poolShownRoutes || []));
       const result = { at: Date.now(), trips: labelled, noTrip: labelled.length ? null : (payload?.noTrip || null), failed: !payload,
-        poolSize: Number(payload?.poolSize) || 0, poolRemaining: Number(payload?.poolRemaining) || 0 };
+        poolSize: Number(payload?.poolSize) || 0, poolRemaining: Number(payload?.poolRemaining) || 0,
+        multiCityHint: labelled.length && payload?.multiCityHint ? payload.multiCityHint : null };
       if (labelled.length || result.noTrip) {
         try { sessionStorage.setItem(key, JSON.stringify(result)); } catch (_) { /* storage full */ }
       }

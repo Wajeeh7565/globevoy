@@ -47,13 +47,20 @@ const used = { calls: 0, rcu: 0, throttled: 0, errors: 0, limitHit: null };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ALLOWED = new Set(['QueryCommand', 'GetItemCommand', 'BatchGetItemCommand']);
 let sdkClient = null;
+// --cli-credentials: temporary credentials from the AWS CLI's own login (aws login / SSO), renewed
+// by the SDK whenever they expire, so a long recording does not fail half way.
+async function cliCredentials() {
+  const { execFileSync } = require('node:child_process');
+  const j = JSON.parse(execFileSync('aws', ['configure', 'export-credentials', '--format', 'process'], { encoding: 'utf8', shell: process.platform === 'win32' }));
+  return { accessKeyId: j.AccessKeyId, secretAccessKey: j.SecretAccessKey, sessionToken: j.SessionToken, ...(j.Expiration ? { expiration: new Date(Date.parse(j.Expiration) - 120000) } : {}) };
+}
 const readOnly = { async send(command, o) {
   const name = command?.constructor?.name;
   if (!ALLOWED.has(name)) throw Error('record-snapshot is read-only: ' + name + ' refused');
   if (used.calls >= LIMIT.calls) { used.limitHit ??= 'max-calls'; throw Error('limit'); }
   if (used.rcu >= LIMIT.rcu) { used.limitHit ??= 'max-rcu'; throw Error('limit'); }
   if (dryRun) { used.calls++; return {}; }
-  if (!sdkClient) { const { DynamoDBClient } = require('@aws-sdk/client-dynamodb'); sdkClient = new DynamoDBClient({ region: process.env.AWS_REGION || 'us-east-2', maxAttempts: 4, requestHandler: { connectionTimeout: 3000, requestTimeout: 10000 } }); }
+  if (!sdkClient) { const { DynamoDBClient } = require('@aws-sdk/client-dynamodb'); sdkClient = new DynamoDBClient({ region: process.env.AWS_REGION || 'us-east-2', maxAttempts: 4, requestHandler: { connectionTimeout: 3000, requestTimeout: 10000 }, ...(argv.includes('--cli-credentials') ? { credentials: cliCredentials } : {}) }); }
   command.input.ReturnConsumedCapacity = 'TOTAL'; used.calls++;
   let res; try { res = await sdkClient.send(command, o); } catch (e) { if (/Throttl|ProvisionedThroughput/.test(e.name || '')) used.throttled++; used.errors++; throw e; }
   const cc = res.ConsumedCapacity, rcu = Array.isArray(cc) ? cc.reduce((n, c) => n + (Number(c.CapacityUnits) || 0), 0) : Number(cc?.CapacityUnits) || 0;
@@ -69,6 +76,8 @@ const monthsFor = after => { const a = String(after || '').slice(0, 10); if (!/^
 
 async function main() {
   if (prior) { for (const [k, v] of Object.entries(prior.partitions || {})) parts.set(k, v); for (const [k, v] of Object.entries(prior.dates || {})) dateRows.set(k, v); for (const k of prior.dateKeysEmpty || []) dateRows.set(k, []); console.log(`resumed ${parts.size} partitions, ${dateRows.size} date rows from ${resumeFile}`); }
+  // Warm the connection and credentials first: the memory and index loaders wait at most 1 s.
+  if (!prior && !dryRun) await readOnly.send(store._internal.cmd('GetItemCommand', { TableName: table, Key: { pk: { S: 'MEM#hotel' }, sk: { S: 'ratios' } }, ProjectionExpression: 'pk' }));
   const memory = prior ? new Map(prior.memory) : dryRun ? new Map() : await hotelMemory.load({ env: env0, dynamo: readOnly, fresh: true });
   const priceIndex = prior ? new Map(prior.priceIndex.map(x => [x.cityId, x])) : dryRun ? new Map() : await priceIndexStore.loadAll({ env: env0, dynamo: readOnly, fresh: true });
   console.log(`hotel memory ${memory.size} cities, price index ${priceIndex.size} cities`);

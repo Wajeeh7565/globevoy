@@ -3835,6 +3835,7 @@ async function getFareMapGeneratedTour(query,options) {
     // order changes: the guest page still stops at the first trip that passes (no extra checks).
     const guestOrder=want===1&&String(env.FARE_MAP_GUEST_ORDER||'').trim().toLowerCase()==='on';
     if(guestOrder){const i=queue.findIndex(t=>t.lowestCostSlot);if(i>=0&&i<queue.length-1){queue.push(...queue.splice(i,1));diagnostics.guestLowestSlotLast=true;}}
+    const abroadBackups=String(env.FARE_MAP_ABROAD_BACKUPS||'').trim().toLowerCase()==='on'&&Number(result?.requested?.budgetUsd)>=1100;
     const shown=[];let checks=0,rounds=0,spareOk=0,sparesStarted=0;
     const checkedReason=new Map();
     while(shown.length<want&&queue.length&&checks<8){
@@ -3854,6 +3855,14 @@ async function getFareMapGeneratedTour(query,options) {
         const viable=verificationBackups(queue,verificationSummaries);
         diagnostics.poolKnownUnavailable=(diagnostics.poolKnownUnavailable||0)+queue.length-viable.length;
         queue.splice(0,queue.length,...viable);
+      }
+      // GV-RECS-ABROAD-003 (FARE_MAP_ABROAD_BACKUPS=on, off by default): after a failed check the
+      // safest backup was moved forward, often a short trip at home (replay: Toronto C$1,500 guest
+      // got Halifax after Warsaw failed). From about C$1,500, a trip that touches the home country
+      // is never checked before a trip abroad still in the queue.
+      if(abroadBackups&&shown.length<want&&results.some(r=>r.reason)&&queue.length>1){
+        const home=String(query.originCountry||result?.requested?.origin?.countryCode||'').toUpperCase(),touchesHome=t=>(t.stops||[]).some(st=>String(st.countryCode||'').toUpperCase()===home);
+        if(home&&touchesHome(queue[0])){const i=queue.findIndex(t=>!touchesHome(t));if(i>0){queue.unshift(...queue.splice(i,1));diagnostics.abroadBackupMoved=(diagnostics.abroadBackupMoved||0)+1;}}
       }
       if(guestOrder&&shown.length<want&&results.some(r=>r.reason)&&queue.length>1){
         const risk=t=>Number(!!t.fareMap?.mirroredReturn)+Number(!!t.legs?.at(-1)?.providerDateEvidence?.dateEstimated)+Number(vulnerableFirstStay(t));
@@ -3916,7 +3925,10 @@ async function getFareMapGeneratedTour(query,options) {
     finishVerification(tours,rounds,spareOk,name,sparesStarted);
     const poolInfo={poolMode:true,poolSize:(result.pool||[]).length,poolRemaining:queue.length,poolShownRoutes:labelled.map(r=>tripKey(r.source))};
     if(!tours.length)return {...empty(liveAttempts.at(-1)||'fare-map-no-route'),...poolInfo,diagnostics:{...result.diagnostics,...diagnostics}};
-    return {...publicResult,...poolInfo,tour:tours[0],tours,diagnostics};
+    // GV-RECS-FALLBACK-001: a single-city fallback still says what a two-city trip needs.
+    const multiUsd=Number(result?.requested?.suggestedMultiCityBudgetUsd)||null;
+    const multiCityHint=multiUsd&&result?.diagnostics?.singleCityFallback?(()=>{const rate=Number(result?.requested?.displayBudget?.exchangeRateFromUsd)||null,cur=String(query.currency||'USD').toUpperCase(),shown=rate&&cur!=='USD'?Math.ceil(multiUsd*rate/50)*50:Math.ceil(multiUsd/50)*50;return {suggestedBudget:shown,currency:cur,message:'A two-city trip from '+(result?.requested?.origin?.city||'here')+' starts at about '+cur+' '+shown.toLocaleString('en-US')+'.'};})():null;
+    return {...publicResult,...poolInfo,tour:tours[0],tours,...(multiCityHint?{multiCityHint}:{}),diagnostics};
   }
   for(const candidateTour of candidates){
     if(liveAttempts.length&&Date.now()-started>deadlineMs){liveAttempts.push('stopped-live-check-time-limit');break;}
