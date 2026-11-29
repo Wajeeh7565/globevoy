@@ -48,3 +48,14 @@ A guest gets no spare checks (one at a time). When the first trip failed, the qu
 1. Package `main` (ops/release/package-backend.cjs) and deploy as a new Lambda version (switches off: identical behaviour), then add `FARE_MAP_BEST_USE_TOPUP=on`, `FARE_MAP_GUEST_ORDER=on`, `FARE_MAP_MULTI_CITY_HINT=on` with the current settings saved to ~/rollback first.
 2. Live checks (few): Toronto C$7,500 guest and signed in, Vancouver C$2,000, London C$10,000. Roll back if Best Use or trip quality is worse.
 3. Separately: the date-pass `--home-origins` change on the collector, then re-record and re-test `FARE_MAP_LEG_DATES`.
+
+## Deployed (Nov 29, 2026, approved by Wajeeh)
+- Rollback point: Lambda version 24 (`pre-56fe393`: code and settings of version 23 / main 5dd4b62); full configuration saved in ~/rollback.
+- Code: main 56fe393, package SHA256 (base64) FxQ21YC02lE4h0gCYNqPdhXabxzr2zBbkDmvpmYKZy4=, Lambda version 25 (switches off).
+- Settings added: FARE_MAP_BEST_USE_TOPUP=on, FARE_MAP_GUEST_ORDER=on, FARE_MAP_MULTI_CITY_HINT=on -> Lambda version 26 (32 settings).
+- Live checks (4 searches, no errors):
+  - Toronto C$7,500 signed in: Best Use Amsterdam 3n > Cologne 7n > Barcelona 8n, 85% (handoff: 64% before); Lowest Cost Yerevan > Copenhagen 36%; Something different New York > San Jose 60%.
+  - Toronto C$7,500 guest: Yerevan 4n > Copenhagen 9n, 39% (first trip failed its live flight check; the next trip is cheap and its hotels could not lift it). Still a gap.
+  - Vancouver C$2,000: no 2-city trip; the page now says "Two-city trips from Vancouver start a little higher" with a suggested budget.
+  - London C$10,000 signed in: Best Use Lanzarote > Eindhoven 50%. Still a gap.
+- Roll back: `aws lambda update-function-code` with version 24's code and restore the saved configuration, or remove the three settings (immediate, code unchanged).
