@@ -115,3 +115,19 @@ Signed-in pages add a Lowest Cost (e.g. Toronto C$5,000 Yerevan 4n > Warsaw 7n, 
 5. Frontend (Amplify, separate release): `frontend/scripts/results.js` and `trip-search.js` show the 2-city hint under a fallback trip. Without it the fallback trip is still shown, only without the hint line.
 6. Live checks (about 4 searches, paid): Toronto C$7,500 guest and signed in, Vancouver C$2,000, London C$10,000. Keep if Best Use and trip quality are at least as good as version 26.
 7. **Rollback**: remove the five settings (immediate, no code change), or restore the rollback version's code (`update-function-code` from that version) and the saved configuration.
+
+## Deployed (Nov 29, 2026, approved by Wajeeh)
+- Rollback point: Lambda **version 26** (main 56fe393 + top-up, guest order, 2-city hint; 32 settings). Full configuration saved in ~/rollback (globevoy-recommendations-config-20261129T123615Z.json).
+- Code: main 804de5b, package SHA256 (base64) 5kNIhdHgZIWmkVMtQ/vrQuX5q8x69qiBPSNyeuGCWHk=, **version 27** (new switches off; smoke test 200).
+- Settings added: FARE_MAP_FOUR_CITY_LIVE=on, FARE_MAP_SINGLE_CITY_FALLBACK=on, FARE_MAP_HOTEL_PLAN=adaptive, FARE_MAP_VISITOR_VARIETY=on, FARE_MAP_ABROAD_BACKUPS=on -> **version 28** (37 settings). Frontend hint line not yet released (Amplify).
+- Live checks (4 real searches, no errors in the logs):
+
+| Search | version 26 (Nov 29) | version 28 |
+|---|---|---|
+| Toronto C$7,500 guest | Yerevan 4n > Copenhagen 9n, 39% | Baku 6n > Almaty 8n, 75% |
+| Toronto C$7,500 signed in | Best Use 85%, 3 trips | Best Use Hurghada 4n > Cairo 5n > Izmir 4n > Paris 7n, 84%; Lowest Cost Venice > Baku 58%; 2 trips (3 date/business guard failures, 2 missing live hotel rates, then the 25 s live-check limit) |
+| Vancouver C$2,000 | no trip | Mexico City 7n, 67% (single-city fallback); Lowest Cost Nashville 4n 63% |
+| London C$10,000 | Lanzarote > Eindhoven, 50% | Tbilisi 3n > Samarkand 6n > Stockholm 7n, 42%; Lowest Cost Madinah > Amsterdam 30%; Something different Baku > Budapest 37% |
+
+- Watch: London C$10,000 (one sample, 8 points lower) and the signed-in page reaching 3 trips at C$7,500 (page 28-31 s).
+- Roll back: remove the five settings (`aws lambda update-function-configuration` with the saved configuration; immediate, code unchanged), or restore version 26's code with `update-function-code` and the saved configuration.
