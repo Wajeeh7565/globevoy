@@ -225,3 +225,22 @@ test('date pass home origins: flights home from every destination first, then th
   assert.equal(homes.requests, 5, '4 home legs + YTO>NYC (NYC>YTO not asked twice)');
   assert.equal(homes.homeRoutesPlanned, 4);
 });
+
+test('date pass record-empty: an empty route is stored as a marker and skipped by the next run', async () => {
+  const { runDatePass } = require('../../backend/services/domain/fare-map/fare-map-date-pass');
+  const dates = require('../../backend/services/domain/fare-map/fare-map-dates');
+  const items = new Map(); let calls = 0;
+  const fetch = async () => { calls++; return { ok: true, status: 200, text: async () => JSON.stringify({ success: true, data: [] }) }; };
+  const dynamo = { send: async c => { const i = c.input; if (i.RequestItems) { for (const w of Object.values(i.RequestItems)[0]) items.set(w.PutRequest.Item.pk.S + '|' + w.PutRequest.Item.sk.S, w.PutRequest.Item); return {}; } if (i.Key?.pk?.S?.startsWith('D#')) return { Item: items.get(i.Key.pk.S + '|' + i.Key.sk.S) }; return {}; } };
+  const readRoutes = async o => o === 'YTO' ? [{ destination: 'PRG', priceUsd: 450 }] : [];
+  let t = Date.parse('2026-11-27T00:00:00Z');
+  const opts = { token: 't', fetch, dynamo, readRoutes, origins: ['YTO'], months: ['2027-01'], routes: 5, env: { FARE_MAP_TABLE: 'tbl' }, clock: () => t, sleep: async ms => { t += ms; }, fresh: true };
+  const first = await runDatePass({ ...opts, recordEmpty: true });
+  assert.equal(first.emptyMarkers, 2); assert.equal(calls, 2);
+  assert.deepEqual(dates.fromRouteItem(items.get('D#PRG#2027-01|YTO')), [], 'a marker reads as no dates');
+  const second = await runDatePass({ ...opts, recordEmpty: true });
+  assert.equal(second.requests, 0); assert.equal(second.skippedFresh, 2); assert.equal(calls, 2);
+  // Without the option nothing is stored for empty routes (unchanged behaviour).
+  items.clear(); calls = 0;
+  await runDatePass(opts); assert.equal(items.size, 0);
+});

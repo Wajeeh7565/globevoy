@@ -702,6 +702,23 @@
     }
     await showTrips(result.trips);
     offerMore(result);
+    offerMultiCity(result);
+  }
+  // A single-city trip shown because no two-city trip fit (from about C$2,000 down): say what a
+  // two-city trip needs, with a one-click search at that budget.
+  function offerMultiCity(result) {
+    const h = result.multiCityHint, suggested = Number(h?.suggestedBudget);
+    if (savedView || !h || !suggested) return;
+    const note = $('#options-note');
+    if (!note) return;
+    const p = document.createElement('p');
+    p.className = 'multi-city-hint';
+    p.textContent = h.message + ' ';
+    const a = document.createElement('a');
+    a.href = retryUrl(suggested);
+    a.textContent = `Search with ${money(suggested, h.currency || 'CAD')}`;
+    p.appendChild(a);
+    note.appendChild(p);
   }
 
   // "Show other trips": the search found more trips than it showed; reloading with

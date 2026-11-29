@@ -139,7 +139,14 @@ async function runDatePass(options = {}) {
           if (r.reason === 'rate-limited') { await sleep(60000); next = clock(); }
           if (r.reason === 'provider-http-error' && (stats.errors[r.reason] || 0) > 200 && stats.routesWithDates === 0) { stats.stoppedBy = 'provider-errors'; await progress(oi, false); return false; }
           return true; }
-        if (!r.records.length) { stats.routesEmpty++; return true; }
+        if (!r.records.length) {
+          stats.routesEmpty++;
+          // GV-DATA-DATES-005 (options.recordEmpty / --record-empty, off by default): store an empty
+          // marker (same key, no dates, same 7-day expiry) so a resumed or overlapping run skips the
+          // route instead of asking again; searches read it as "no dates", as before.
+          if (options.recordEmpty) { buffer.push({ pk: { S: `D#${a}#${m}` }, sk: { S: b }, d: { S: '' }, n: { N: '0' }, observedAt: { S: new Date(clock()).toISOString() }, ttl: { N: String(Math.floor(clock() / 1000) + dates.TTL_DAYS * 86400) } }); stats.emptyMarkers = (stats.emptyMarkers || 0) + 1; if (buffer.length >= 100) await flush(); }
+          return true;
+        }
         stats.routesWithDates++; stats.items++; stats.rows += r.records.length;
         stats.withStops += r.records.filter(x => x.stops != null).length; stats.withDuration += r.records.filter(x => x.durationMinutes != null).length;
         originsHit.add(a); dests.add(b);

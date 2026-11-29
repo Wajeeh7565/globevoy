@@ -168,3 +168,49 @@ test('guest order: off unless switched on; with it a guest page still checks no 
   assert.ok(on.checks <= off.checks, on.checks + ' vs ' + off.checks);
   assert.ok(!on.r.tours[0].lowestCostSlot || off.r.tours[0].lowestCostSlot, 'never moves a guest onto the Lowest Cost slot');
 });
+
+test('single-city fallback and adaptive hotel planning are off unless switched on', () => {
+  assert.match(SRC, /FARE_MAP_SINGLE_CITY_FALLBACK\|\|''\)\.trim\(\)\.toLowerCase\(\)==='on'/);
+  assert.match(SRC, /hotelPlanMode=String\(env\.FARE_MAP_HOTEL_PLAN\|\|''\)\.trim\(\)\.toLowerCase\(\);/);
+  assert.match(SRC, /const adaptiveOn=hotelPlanMode==='adaptive';/);
+});
+
+test('single-city fallback: up to about C$2,000 an international single city instead of nothing, with the 2-city hint', async () => {
+  const f = fixture(), q = flexible(f);
+  const readRoutes = async (o, m) => (f.map.get(o + '#' + m) || []).map(r => (r.origin !== f.originCode && r.destination !== f.originCode) ? { ...r, priceUsd: 700 } : r);
+  const env = x => withEnv(f, { FARE_MAP_STRICT_MULTI_CITY: 'on', FARE_MAP_MULTI_CITY_HINT: 'on', FARE_MAP_MAX_CITIES: '2', ...x });
+  const strict = await search(f, { ...q, budget: 1480, currency: 'USD' }, { env: env({}), readRoutes });
+  assert.equal(strict.pool.length, 0, 'strict: no single-city trip');
+  const fb = await search(f, { ...q, budget: 1480, currency: 'USD' }, { env: env({ FARE_MAP_SINGLE_CITY_FALLBACK: 'on' }), readRoutes });
+  assert.ok(fb.pool.length > 0 && fb.pool.every(t => t.stops.length === 1 && t.stops.every(s => s.countryCode !== 'GB')), 'international single city');
+  assert.equal(fb.diagnostics.singleCityFallback, true);
+  assert.ok(fb.requested.suggestedMultiCityBudgetUsd > 1480, 'hint kept');
+  const above = await search(f, { ...q, budget: 1600, currency: 'USD' }, { env: env({ FARE_MAP_SINGLE_CITY_FALLBACK: 'on' }), readRoutes });
+  assert.equal(above.pool.length, 0, 'above C$2,000 the strict rule stands');
+  // With a multi-city trip available the fallback never applies.
+  const normal = await search(f, { ...q, budget: 1480, currency: 'USD' }, { env: env({ FARE_MAP_SINGLE_CITY_FALLBACK: 'on' }) });
+  assert.ok(normal.pool.every(t => t.stops.length >= 2) && !normal.diagnostics.singleCityFallback);
+});
+
+test('adaptive hotel calibration: moves toward verified prices by evidence, leaves unverified cities alone', async () => {
+  assert.match(SRC, /hotelPlanMode==='adaptive'/);
+  const f = fixture(), q = flexible(f), attr = id => String(id).toLowerCase().replace(/[^a-z0-9]+/g, '_');
+  const ids = f.dest.map(r => r.unifiedRegistry.cityId);
+  const priceIndex = new Map(ids.map(id => [id, { cityId: id, levelRatio: 1.6 }]));
+  const one = new Map(ids.slice(0, 6).map(id => [attr(id), { ratio: 1.0, n: 1, at: Date.now() }]));
+  const five = new Map(ids.slice(0, 6).map(id => [attr(id), { ratio: 1.0, n: 5, at: Date.now() }]));
+  const base = await search(f, q, { priceIndex, hotelRatios: one, env: withEnv(f, {}) });
+  const a1 = await search(f, q, { priceIndex, hotelRatios: one, env: withEnv(f, { FARE_MAP_HOTEL_PLAN: 'adaptive' }) });
+  const a5 = await search(f, q, { priceIndex, hotelRatios: five, env: withEnv(f, { FARE_MAP_HOTEL_PLAN: 'adaptive' }) });
+  assert.ok(a1.diagnostics.adaptivePlanCities > 0 && !base.diagnostics.adaptivePlanCities);
+  const minUse = r => Math.min(...r.pool.map(t => t.budgetUse));
+  assert.ok(minUse(a5) <= minUse(a1) + 1e-9 && minUse(a1) <= minUse(base) + 1e-9, [minUse(a5), minUse(a1), minUse(base)].join(' '));
+  // No verified prices: identical to the index plan (no global discount).
+  const none = await search(f, q, { priceIndex, hotelRatios: new Map(), env: withEnv(f, { FARE_MAP_HOTEL_PLAN: 'adaptive' }) });
+  const plain = await search(f, q, { priceIndex, hotelRatios: new Map(), env: withEnv(f, {}) });
+  assert.deepEqual(none.pool.map(t => t.budgetUse), plain.pool.map(t => t.budgetUse));
+});
+
+test('abroad backups: off unless switched on, only from about C$1,500', () => {
+  assert.match(TOUR_SRC, /FARE_MAP_ABROAD_BACKUPS\|\|''\)\.trim\(\)\.toLowerCase\(\)==='on'&&Number\(result\?\.requested\?\.budgetUsd\)>=1100/);
+});
