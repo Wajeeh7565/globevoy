@@ -378,17 +378,60 @@ test('expansion offer filtering rejects nearby substitutions and wrong room assi
   assert.equal(_internal.chooseOffer({ ...payload, hotels: [] }, 'CAD', { market }), null);
 });
 
-test('fee evidence (NUITEE_REQUIRE_FEE_EVIDENCE=on): unlisted fees and implausible nightly rates fail closed; off is unchanged', () => {
-  const R = _internal.feeEvidenceRejection;
-  const vegas = { amount: 27.16, effectiveAmount: 27.16, taxesAndFeesPresent: true };
-  const on = { env: { NUITEE_REQUIRE_FEE_EVIDENCE: 'on' }, nights: 3, roomCount: 1 };
-  assert.equal(R(vegas, 'CAD', { env: {}, nights: 3, roomCount: 1 }), null); // flag off: V28 behaviour
-  assert.equal(R(vegas, 'CAD', on), 'implausible-nightly-rate');
-  assert.equal(R({ ...vegas, amount: 720.15, effectiveAmount: 720.15, taxesAndFeesPresent: false }, 'CAD', { ...on, nights: 4 }), 'fees-unconfirmed');
-  assert.equal(R({ amount: 720.15, effectiveAmount: 720.15, taxesAndFeesPresent: true }, 'CAD', { ...on, nights: 4 }), null);
-  assert.equal(R({ amount: 338.38, taxesAndFeesPresent: true }, 'CAD', { ...on, nights: 5 }), null);
-  // Per room-night: two rooms halve the nightly rate.
-  assert.equal(R({ amount: 250, taxesAndFeesPresent: true }, 'CAD', { ...on, nights: 3, roomCount: 2 }), null); // US$30.6 per room-night
-  assert.equal(R({ amount: 200, taxesAndFeesPresent: true }, 'CAD', { ...on, nights: 3, roomCount: 3 }), 'implausible-nightly-rate');
-  assert.equal(R({ amount: 60, taxesAndFeesPresent: true }, 'CAD', { ...on, env: { ...on.env, NUITEE_MIN_NIGHTLY_USD: '10' } }), null);
+test('fee evidence preserves affordable private stays and treats documented null and empty fees as no separate charge', async () => {
+  const inexpensive = rateHotel('lpInexpensive', 'City Guest Hotel', 8.6, 48);
+  inexpensive.rate.roomTypes[0].rates[0].retailRate.taxesAndFees = null;
+  const alternative = rateHotel('lpAlternative', 'Market Hotel', 8.4, 52);
+  alternative.rate.roomTypes[0].rates[0].retailRate.taxesAndFees = [];
+  const fetch = mockFetch({ Lisbon: [inexpensive], Budapest: [alternative] });
+  const { summary, tour: priced } = await applyNuiteeLiveStays(tour(), QUERY, {
+    env: { ...ENV, NUITEE_REQUIRE_FEE_EVIDENCE: 'on' }, requirePrivateRoom: true, getSecretValue: prodSecret, fetch
+  });
+  assert.equal(summary.appliedCount, 2);
+  assert.deepEqual(priced.stops.map(stop => stop.hotel.nuiteeLiveRate.amount), [48, 52]);
+  assert.ok(priced.stops.every(stop => stop.hotel.nuiteeLiveRate.privateRoom));
+});
+
+test('fee evidence validates every room and adds disclosed charges exactly once', () => {
+  const hotel = rateHotel('lpFee', 'Private City Hotel', 8.6, 120);
+  const roomType = hotel.rate.roomTypes[0];
+  roomType.rates = [
+    { retailRate: { total: [{ amount: 60, currency: 'CAD' }], taxesAndFees: [{ included: true, amount: 6, currency: 'CAD' }] } },
+    { retailRate: { total: [{ amount: 60, currency: 'CAD' }], taxesAndFees: [{ included: false, amount: 8, currency: 'CAD' }] } }
+  ];
+  const payload = { data: [hotel.rate], hotels: [hotel.hotel] };
+  const env = { NUITEE_REQUIRE_FEE_EVIDENCE: 'on' };
+  const fees = roomType.rates[1].retailRate.taxesAndFees;
+  const quote = _internal.chooseOffer(payload, 'CAD', { env, roomCount: 2 });
+  assert.equal(quote.effectiveAmount, 128);
+  assert.equal(quote.payAtHotel.amount, 8);
+  const cases = [
+    [undefined, 'fees-unconfirmed'],
+    [[{ amount: 8, currency: 'CAD' }], 'fee-inclusion-unconfirmed'],
+    [[{ included: 'false', amount: 8, currency: 'CAD' }], 'fee-inclusion-unconfirmed'],
+    [[{ included: false, amount: 8 }], 'payable-fee-unconfirmed'],
+    [[{ included: false, amount: null, currency: 'CAD' }], 'payable-fee-unconfirmed'],
+    [[{ included: false, amount: 8, currency: 'MAD' }], 'payable-fee-unconfirmed'],
+    [[{ included: true, amount: 70, currency: 'CAD' }], 'room-price-unconfirmed']
+  ];
+  for (const [value, reason] of cases) {
+    roomType.rates[1].retailRate.taxesAndFees = value;
+    const feeRejections = {};
+    assert.equal(_internal.chooseOffer(payload, 'CAD', { env, roomCount: 2, feeRejections }), null);
+    assert.deepEqual(feeRejections, { [reason]: 1 });
+  }
+  roomType.rates[1].retailRate.taxesAndFees = fees;
+  roomType.offerRetailRate.amount = 121;
+  assert.equal(_internal.chooseOffer(payload, 'CAD', { env, roomCount: 2 }), null);
+});
+
+test('the unreconciled SAHARA quote fails closed without filtering other hotels by price', () => {
+  const disputed = rateHotel('lpVegas', 'SAHARA Las Vegas', 8.3, 27.16);
+  const other = rateHotel('lpOther', 'Independent Private Hotel', 8.3, 34);
+  const payload = { data: [disputed.rate, other.rate], hotels: [disputed.hotel, other.hotel] };
+  const feeRejections = {};
+  const on = { env: { NUITEE_REQUIRE_FEE_EVIDENCE: 'on' }, feeRejections, requirePrivateRoom: true };
+  assert.equal(_internal.chooseOffer(payload, 'CAD', on).hotelId, 'lpOther');
+  assert.deepEqual(feeRejections, { 'property-fees-unreconciled': 1 });
+  assert.equal(_internal.chooseOffer(payload, 'CAD', { env: {} }).hotelId, 'lpVegas');
 });

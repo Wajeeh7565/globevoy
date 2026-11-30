@@ -76,22 +76,38 @@ function payAtHotel(offer, currency) {
   }
   return { amount: Number(amount.toFixed(2)), parts };
 }
-// GV-HOTEL-FEES-002 (NUITEE_REQUIRE_FEE_EVIDENCE=on; off by default): a recommendation stay
-// is priced only when Nuitee states its taxes and fees (the booking path already requires
-// this: hotel-fees-unconfirmed), and never at an implausibly low rate per room-night
-// (default under US$25, NUITEE_MIN_NIGHTLY_USD), which signals fees paid at the property
-// that the reply does not list (e.g. resort fees). Fails closed: the offer is skipped.
 function feeEvidenceOn(env = process.env) { return clean(env.NUITEE_REQUIRE_FEE_EVIDENCE).toLowerCase() === 'on'; }
-function feeEvidenceRejection(offer, currency, options = {}) {
-  if (!feeEvidenceOn(options.env)) return null;
-  if (offer.taxesAndFeesPresent !== true) return 'fees-unconfirmed';
-  const nights = Number(options.nights), rooms = Math.max(1, Number(options.roomCount) || 1);
-  const floor = Number(clean(options.env?.NUITEE_MIN_NIGHTLY_USD)) || 25;
-  if (nights > 0) {
-    const usd = (offer.effectiveAmount ?? offer.amount) * currencyToUsdRate(currency);
-    if (Number.isFinite(usd) && usd / (nights * rooms) < floor) return 'implausible-nightly-rate';
+
+function feeEvidenceRejection(offer, rates, currency, roomCount) {
+  // The pilot's SAHARA price conflicts with the property's published fee policy.
+  // Keep this property out of verified results until exact supplier fee evidence is reconciled.
+  if (/\bsahara las vegas\b/i.test(roomLabel(offer.hotelName))) return 'property-fees-unreconciled';
+  if (!Array.isArray(rates) || rates.length !== roomCount) return 'room-price-unconfirmed';
+  let prepaidMinor = 0;
+  for (const rate of rates) {
+    const retail = rate?.retailRate;
+    const total = retail?.total;
+    if (!Array.isArray(total) || total.length !== 1 ||
+        clean(total[0]?.currency).toUpperCase() !== currency ||
+        !Number.isFinite(total[0]?.amount) || total[0].amount < 0) return 'room-price-unconfirmed';
+    prepaidMinor += Math.round(total[0].amount * 100);
+    const fees = retail.taxesAndFees;
+    // Nuitée documents null as no separately payable charges. A missing field
+    // is not that documented value. An explicit array can declare zero charges.
+    if (fees !== null && !Array.isArray(fees)) return 'fees-unconfirmed';
+    for (const fee of fees || []) {
+      if (typeof fee?.included !== 'boolean') return 'fee-inclusion-unconfirmed';
+      const feeCurrency = clean(fee.currency).toUpperCase();
+      if (fee.included) {
+        if (fee.amount != null && (!Number.isFinite(fee.amount) || fee.amount < 0 ||
+            (feeCurrency === currency && fee.amount > total[0].amount))) return 'room-price-unconfirmed';
+        continue;
+      }
+      if (!Number.isFinite(fee.amount) || fee.amount < 0 ||
+          (feeCurrency !== currency && !CONVERTIBLE.has(feeCurrency))) return 'payable-fee-unconfirmed';
+    }
   }
-  return null;
+  return prepaidMinor === Math.round(offer.amount * 100) ? null : 'room-price-unconfirmed';
 }
 function priced(offer, currency, env = process.env) {
   if (offer.excludedFeesPresent !== true) return { ...offer, payAtHotel: null, effectiveAmount: offer.amount };
@@ -160,6 +176,7 @@ function chooseOffer(payload = {}, currency, options = {}) {
   const content = new Map((Array.isArray(payload.hotels) ? payload.hotels : []).map(h => [clean(h.hotelId || h.id), h]));
   const offers = [];
   const market = options.market;
+  const requireFeeEvidence = feeEvidenceOn(options.env);
   for (const rh of rateHotels) {
     const id = clean(rh.hotelId || rh.id);
     const hotel = content.get(id);
@@ -171,13 +188,13 @@ function chooseOffer(payload = {}, currency, options = {}) {
       if (options.roomCount > 1 && rt?.rates?.length !== options.roomCount) continue;
       const offer = internal.offerFromRoomType(rh, rt, hotel || null, Boolean(market) || options.roomCount > 1);
       if (!offer.hotelId || !(offer.amount > 0) || offer.currency !== currency) continue;
-      const withFees = priced(offer, currency, options.env);
-      if (!withFees) continue;
-      const feeReason = feeEvidenceRejection(withFees, currency, options);
+      const feeReason = requireFeeEvidence ? feeEvidenceRejection(offer, rt?.rates, currency, options.roomCount || 1) : null;
       if (feeReason) {
         if (options.feeRejections) options.feeRejections[feeReason] = (options.feeRejections[feeReason] || 0) + 1;
         continue;
       }
+      const withFees = priced(offer, currency, options.env);
+      if (!withFees) continue;
       if (options.requirePrivateRoom) {
         const reason = privateRoomRejection(offer, rh, hotel, Array.isArray(rt?.rates) ? rt.rates : [], options.occupancies);
         if (reason) {
@@ -245,7 +262,7 @@ async function priceStop(stop, index, tour, query, env, options, apiKey, currenc
   const roomRejections = options.requirePrivateRoom ? {} : undefined;
   const feeRejections = feeEvidenceOn(env) ? {} : undefined;
   const offerOptions = { env, roomCount: body.occupancies.length, solo: travellers <= 1, requirePrivateRoom: options.requirePrivateRoom,
-    occupancies: body.occupancies, roomRejections, feeRejections, nights: stayWindow?.nights,
+    occupancies: body.occupancies, roomRejections, feeRejections,
     ...(verifyMarket ? { market: { stop, occupancies: body.occupancies } } : {}) };
   const pool = chooseOffer(result.payload || {}, currency, { ...offerOptions, all: true }) || [];
   if (!pool.length) {
@@ -410,4 +427,4 @@ async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
 }
 
 module.exports = {
-  _hotelClass: { hostelClass, HOSTEL }, VERSION, FLAG, enabled, status, applyNuiteeLiveStays, _internal: { feeEvidenceRejection, chooseOffer, whitelabelUrl, checkoutUrl, upgradeHotels, meaningful, payAtHotel, priced } };
+  _hotelClass: { hostelClass, HOSTEL }, VERSION, FLAG, enabled, status, applyNuiteeLiveStays, _internal: { chooseOffer, whitelabelUrl, checkoutUrl, upgradeHotels, meaningful, payAtHotel, priced } };
