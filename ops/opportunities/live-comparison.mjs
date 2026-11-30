@@ -20,7 +20,7 @@ const require = createRequire(import.meta.url);
 const { CASES, combinedEvidenceViolations } = require('./pilot/pilot.cjs');
 
 const argv = process.argv.slice(2), arg = (n, d) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : d; }, has = n => argv.includes(n);
-const FUNCTIONS = { v28: 'globevoy-verification-v28', s1: 'globevoy-verification-738a98d', s1oe: 'globevoy-verification-opportunity' };
+const FUNCTIONS = { v28: 'globevoy-verification-v28', s1: 'globevoy-verification-738a98d', s1oe: 'globevoy-verification-738a98d' };
 const ORDER = ['tor-2000-couple-guest', 'tor-2250-couple-member', 'tor-2750-solo-member', 'tor-4000-couple-guest', 'tor-3500-solo-member',
   'lon-3000-solo-member', 'syd-2000-solo-member', 'nyc-4000-couple-member', 'tor-3000-solo-shuffle'];
 const arms = arg('--arms', 'v28,s1,s1oe').split(',').map(s => s.trim()).filter(a => FUNCTIONS[a]);

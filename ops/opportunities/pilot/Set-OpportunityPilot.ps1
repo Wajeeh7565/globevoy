@@ -22,7 +22,7 @@ if ($ExpiresAt -le $now -or $ExpiresAt -gt $now.AddHours(2)) { throw 'Use the ap
 $env:AWS_PAGER = ''
 $region = 'us-east-2'
 $account = '216241083409'
-$function = switch ($Arm) { 'v28' { 'globevoy-verification-v28' } 'candidate' { 'globevoy-verification-738a98d' } 'opportunity' { 'globevoy-verification-opportunity' } }
+$function = switch ($Arm) { 'v28' { 'globevoy-verification-v28' } 'candidate' { 'globevoy-verification-738a98d' } 'opportunity' { 'globevoy-verification-738a98d' } }
 $zip = Join-Path (Join-Path $PSScriptRoot '../../../.cache') ($Arm + '-pilot.zip')
 $role = "arn:aws:iam::${account}:role/globevoy-verification-pilot-execution"
 $actualAccount = aws sts get-caller-identity --profile $Profile --query Account --output text
