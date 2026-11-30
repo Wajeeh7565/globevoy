@@ -334,14 +334,24 @@ async function handleRoute(path, event, { corsHeaders = {}, verify, env } = {}) 
 function wrap(handler, { env } = {}) {
   return async function analyticsHandler(event = {}, context = {}) {
     const started = Date.now();
-    const result = await handler(event, context);
+    const effectiveEnv = env || process.env;
+    const cfg = config(effectiveEnv);
+    const path = event.rawPath || event.path || '';
+    const query = event.queryStringParameters || {};
+    const verificationAnalytics = require('./verification-analytics');
+    let telemetry;
+    const innerContext = cfg && path === '/api/generated-tour'
+      ? Object.assign(Object.create(context), { [verificationAnalytics.CAPTURE_VERIFICATION]: value => { telemetry = value; } })
+      : context;
+    const result = await handler(event, innerContext);
     try {
-      const cfg = config(env);
-      const path = event.rawPath || event.path || '';
+      if (telemetry) console.info(JSON.stringify(verificationAnalytics.invocation({ event, context, query, env: effectiveEnv,
+        algorithmVersion: cfg.algorithmVersion, searchId: searchIdFor(query.sid), status: result?.statusCode,
+        latencyMs: Date.now()-started, tripBudgetBand: budgetBand(query.budget, query.currency), telemetry })));
       if (!cfg || path !== '/api/generated-tour' || result?.statusCode !== 200) return result;
       if (context.getRemainingTimeInMillis && context.getRemainingTimeInMillis() < 600) return result;
       let body = {}; try { body = JSON.parse(result.body); } catch (_) { return result; }
-      const status = await recordSearch(cfg, { query: event.queryStringParameters || {}, body, latencyMs: Date.now() - started, settings: settingsSnapshot(env || process.env) });
+      const status = await recordSearch(cfg, { query, body, latencyMs: Date.now() - started, settings: settingsSnapshot(effectiveEnv) });
       log({ route: path, status });
     } catch (e) { log({ route: 'search', status: 'failed', error: String(e?.name || 'error').slice(0, 60) }); }
     return result;

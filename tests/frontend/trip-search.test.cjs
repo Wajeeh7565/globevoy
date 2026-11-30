@@ -78,6 +78,7 @@ test('no-trip answers keep the suggested budget; total failure is reported as an
   const f = await down.S.findTrips(SEARCH, { member: false });
   assert.equal(f.trips.length, 0);
   assert.equal(f.failed, true);
+  assert.equal(down.calls.length, 1, 'a Toronto transport error does not fan out into new verifications');
 });
 
 test('dates stay open unless the traveller picks a month; old pinned links are unpinned', () => {

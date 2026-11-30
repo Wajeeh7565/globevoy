@@ -332,7 +332,10 @@ async function getApiKey(env = process.env, options = {}) {
 async function postJson(url, body, apiKey, options = {}) {
   const fetchImpl = options.fetch || globalThis.fetch;
   if (typeof fetchImpl !== 'function') throw new Error('fetch-unavailable');
+  const send = options.verification?.beginSend('nuitee');
+  if (send?.blocked) throw Object.assign(new Error(send.blocked), { code: send.blocked });
   const controller = new AbortController();
+  const signal = options.verification ? AbortSignal.any([controller.signal, options.verification.signal]) : controller.signal;
   const timer = setTimeout(() => controller.abort(), finite(options.timeoutMs, TIMEOUT_MS) || TIMEOUT_MS);
   const started = Date.now();
   try {
@@ -343,8 +346,9 @@ async function postJson(url, body, apiKey, options = {}) {
       method: 'POST',
       headers: { accept: 'application/json', 'content-type': 'application/json', 'X-API-Key': apiKey },
       body: JSON.stringify(body),
-      signal: controller.signal
+      signal
     });
+    send?.headers(response.status);
     const text = await response.text();
     let payload = null;
     if (text) {

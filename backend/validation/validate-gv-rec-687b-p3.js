@@ -14,7 +14,7 @@ check('No Origin does not enable 687B', diversity.enabled({})===false);
 const lambda=fs.readFileSync(path.join(BACKEND_ROOT,'lambda.js'),'utf8');
 check('Lambda injects request Origin into private 687B marker', lambda.includes("next.__gvRequestOrigin687B = headerValue683K(headers, 'origin')"));
 check('Lambda deletes public spoof before trusted injection', lambda.includes('delete next.__gvRequestOrigin687B'));
-check('Generated-tour endpoint passes trusted 687B query', lambda.includes('getGeneratedTour(generatedTourQuery687BP1(canary683K.query, event.headers || {}))'));
+check('Generated-tour endpoint passes trusted 687B query before server-owned options', lambda.includes('getGeneratedTour(generatedTourQuery687BP1(canary683K.query, event.headers || {}), {'));
 const gt=fs.readFileSync(path.join(BACKEND_ROOT,'services/domain/tours/generated-tour.js'),'utf8');
 check('Generated-tour gates 687B with request query', gt.includes('aiRouteDiversity687BEnabled(query)'));
 const svc=fs.readFileSync(path.join(BACKEND_ROOT,'services/domain/routing/route-diversity-687b.js'),'utf8');

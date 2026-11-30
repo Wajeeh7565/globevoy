@@ -77,13 +77,13 @@ async function mockPage(query, options, want, { cold = true, seen = [], shared =
   const result = await getGeneratedTour({ ...query, pool: '1', poolShow: want, poolSpare: spare, seenRoutes: seen }, {
     env, dynamo, fareMap: { ...options, env, dynamo, fresh: true, traceSearch: false, clock: () => options.now },
     onFareMapRejection: r => guardRejections.push({ reason: r.reason, guards: r.guardReasons, dateConsistent: r.dateConsistent }),
-    async applyIgnavLiveFares(t, q) {
+    async applyIgnavLiveFares(t, q, flightOptions) {
       sources.set(B.routeKey(t), t);
       const index = candidates++;
       if (stress) await new Promise(resolve => setTimeout(resolve, index === 0 ? 24 : 8 + index % 3 * 5));
       const simulatedFlights = B.simulatedPrices(t).flights;
-      const factor = simulatedFlights / t.totalFlightEstimateUsd;
-      const priced = await applyIgnavLiveFares(t, q, { env, dynamo, fareCache: true, requestGuard,
+      const factor = simulatedFlights / t.totalFlightEstimateUsd * (Number(process.env.BENCH_FLIGHT_UPLIFT) || 1);
+      const priced = await applyIgnavLiveFares(t, q, { env, dynamo, fareCache: true, requestGuard, verification: flightOptions?.verification,
         async fetchFn(_url, request) {
           const body = JSON.parse(request.body);
           const key = ignavCache._internal.keyFor({ ...body, departureDate: body.departure_date, currency: q.currency });
@@ -109,7 +109,14 @@ async function mockPage(query, options, want, { cold = true, seen = [], shared =
       // Rates are cached per stay (rateCache): a second pass for the same stay is no new request.
       const base = t.stops.map(s => {
         const key = [s.cityId, s.arrivalDate, s.departureDate, q.adults, q.rooms, q.currency].join('|');
-        if (!hotelKeys.has(key)) { hotelKeys.add(key); hotelRequests++; }
+        if (hotelKeys.has(key)) hotelOptions.verification?.cache('nuitee', 'request');
+        else {
+          const send = hotelOptions.verification?.beginSend('nuitee');
+          if (send?.blocked) return null;
+          send?.headers(200);
+          hotelKeys.add(key);
+          hotelRequests++;
+        }
         // The live check re-prices each stay at its base (cheap-but-good) level before this step.
         return Math.round(s.hotel.estimatedStayUsd * (PRICE_RATIOS ? priceRatio(s) : B.hotelTruth(s)) * (hotelOptions.hotelChoice === 'cheapest' ? 0.8 : 1));
       });
@@ -131,17 +138,22 @@ async function mockPage(query, options, want, { cold = true, seen = [], shared =
         }
       }
       const stops = t.stops.map((s, i) => {
+        if (base[i] === null) return s;
         const usd = base[i] + extra[i];
+        const amount = Math.round(usd / currencyToUsdRate(q.currency) * 100) / 100;
         return { ...s, hotel: { ...s.hotel, estimatedStayUsd: usd, pricingIntegrity: { ...s.hotel.pricingIntegrity, nightlyPerRoomUsd: usd / s.nights },
-          nuiteeLiveRate: { amount: usd, totalUsd: usd, currency: 'USD', marketVerified: true }, ...(extra[i] ? { budgetUpgrade: { extraUsd: extra[i] } } : {}) } };
+          livePriceVerified: true, nuiteeLiveRate: { amount, totalUsd: usd, currency: q.currency, sourceType: 'LIVE', marketVerified: true,
+            privateRoom: true, checkin: s.arrivalDate, checkout: s.departureDate, payAtHotelAmount: 0 },
+          ...(extra[i] ? { budgetUpgrade: { extraUsd: extra[i] } } : {}) } };
       });
+      const appliedCount = base.filter(amount => amount !== null).length;
       return { tour: applyTravellerPricingToTour({ ...t, stops }, q),
-        summary: { applied: true, appliedCount: stops.length, stopCount: stops.length } };
+        summary: { applied: appliedCount > 0, appliedCount, stopCount: stops.length } };
     }
   });
   const shown = result.tours.map(t => describe(t, { flights: t.totalFlightEstimateUsd, hotels: t.totalHotelEstimateUsd },
     t.totalBudgetUsd, sources.get(B.routeKey(t)) || t, query.origin));
-  return { shown, checks: result.diagnostics?.poolChecks ?? 0, rounds: result.diagnostics?.poolRounds ?? 0,
+  return { shown, mockVerifiedAvailable: shown.length > 0, checks: result.diagnostics?.poolChecks ?? 0, rounds: result.diagnostics?.poolRounds ?? 0,
     ignavRequests: keys.length, ignavCacheHits: result.diagnostics?.ignavCacheHits ?? 0, hotelRequests,
     duplicateIgnavRequests: keys.length - new Set(keys).size, attempts, outcomes: result.diagnostics?.fareMapLiveAttempts || [],
     shownKeys: result.poolShownRoutes || [], spareUnused: result.diagnostics?.poolSpareUnused ?? 0,
@@ -154,7 +166,7 @@ async function runOne(origin, budgetCad, env, costStudy, stress = false) {
   const missing = new Set(), truncated = new Set();
   const query = { origin, budget: budgetCad, currency: 'CAD', adults: ADULTS, ...(process.env.BENCH_SEED ? { varietySeed: process.env.BENCH_SEED + '|' + origin } : {}) };
   const options = { env: { ENABLE_FARE_MAP_OPTIMIZER: 'true', FARE_MAP_TABLE: 'benchmark', ...env },
-    now: SNAP?.takenAt ?? B.NOW, readRoutes: READER ? READER(missing, truncated) : B.fareReader(), hotelRatios: SIMMEM, allowCityExpansion: true, ...(PRICE_INDEX ? { priceIndex: PRICE_INDEX } : {}), ...(ROUTE_DATES ? { routeDates: (a, h) => ROUTE_DATES.get(a + '>' + h) || [] } : SYNTH_DATES ? { routeDates: SYNTH_DATES, legDates: SYNTH_DATES } : {}) };
+    now: SNAP?.takenAt ?? B.NOW, readRoutes: READER ? READER(missing, truncated) : B.fareReader(), hotelRatios: SIMMEM, allowCityExpansion: true, verificationPool: true, ...(PRICE_INDEX ? { priceIndex: PRICE_INDEX } : {}), ...(ROUTE_DATES ? { routeDates: (a, h) => ROUTE_DATES.get(a + '>' + h) || [] } : SYNTH_DATES ? { routeDates: SYNTH_DATES, legDates: SYNTH_DATES } : {}) };
   // BENCH_READ_LATENCY_MS: simulate DynamoDB latency per Query (production reads take ~50-150 ms),
   // so the 5 s search limit binds as it does live.
   const lat = Number(process.env.BENCH_READ_LATENCY_MS) || 0;
@@ -218,7 +230,8 @@ async function runOne(origin, budgetCad, env, costStudy, stress = false) {
   { const left = member.slice(); if (left.length) { const b = left.slice().sort((x, y) => y.use - x.use)[0]; roles.bestUse = b; left.splice(left.indexOf(b), 1); }
     if (left.length) { const c = left.slice().sort((x, y) => x.use - y.use)[0]; roles.lowestCost = c; left.splice(left.indexOf(c), 1); }
     if (left.length) roles.different = left[0]; }
-  return { origin, budgetCad, poolSize: pool.length, passed: checked.length, liveChecks, ms: r.diagnostics?.ms, guest, member, roles, optimizerRoles, distinctShown: member.length, cost,
+  return { origin, budgetCad, poolSize: pool.length, estimatedOpportunityAvailable: pool.length > 0,
+    passed: checked.length, liveChecks, ms: r.diagnostics?.ms, guest, member, roles, optimizerRoles, distinctShown: member.length, cost,
     coverage: { complete: !missing.size && !truncated.size, missing: [...missing], truncated: [...truncated] },
     verified: { signedOut, signedIn }, d: r.diagnostics || {} };
 }
@@ -284,6 +297,9 @@ function summarise(cases) {
     const months = {}; for (const c of g) for (const t of c.guest) months[t.month] = (months[t.month] || 0) + 1;
     rows[b] = {
       searches: g.length, withTrip: firsts.length,
+      estimatedOpportunitySearches: g.filter(c => c.estimatedOpportunityAvailable).length,
+      mockVerifiedGuestSearches: g.filter(c => c.verified.signedOut.mockVerifiedAvailable).length,
+      mockVerifiedMemberSearches: g.filter(c => c.verified.signedIn.mockVerifiedAvailable).length,
       incomplete: g.filter(c => !c.coverage.complete).length,
       verifiedGuestUse: pct(mean(g.flatMap(c => c.verified.signedOut.shown.map(t => t.enteredBudgetUse)))),
       verifiedMemberBestUse: pct(mean(g.flatMap(c => c.verified.signedIn.shown.filter(t => t.role === 'best-balance').map(t => t.enteredBudgetUse)))),
@@ -425,10 +441,10 @@ async function main() {
   const s = summarise(cases);
   if (o.json) { console.log(JSON.stringify({ input: SNAP ? 'cached-fare-snapshot' : 'synthetic-fares', env: o.env, adults: ADULTS, truth: TRUTH_BOOKED ? 'booked' : 'price-index', inputs: { syntheticPrices: !!o.syntheticPrices, syntheticDates: !!o.syntheticDates, snapshot: SNAP_BODY ? { version: SNAP_BODY.version, takenAt: SNAP_BODY.takenAt, missingPartitions: SNAP.keys.size, missingDates: SNAP.missingDates || 0 } : null }, memory: o.memoryFile ? 'real export' : 'simulated', summary: s, cases }, null, 1)); return; }
   console.log(`Investigation: ${origins.length} origins x ${BUDGETS_USED.length} budgets, memory ${o.memoryFile ? 'REAL export' : 'simulated clean'}, settings ${JSON.stringify(o.env)}`);
-  console.log('budget  found  legacy-first  nights  cities  3-city  maxNightsHit  multiCountry(2+ city trips)  sameCountry(shown)  refresh: months/repeatCity  topMonth');
-  for (const [b, r] of Object.entries(s.byBudget)) console.log(`C$${String(b).padEnd(6)} ${String(r.withTrip + '/' + r.searches).padEnd(6)} ${String(r.bestUse + '%').padEnd(8)} ${String(r.bestNights).padEnd(7)} ${String(r.bestCities).padEnd(7)} ${String(r.threeCityBest + '%').padEnd(7)} ${String(r.maxNightsHitBest + '%').padEnd(13)} ${String(r.multiCountry + '%').padEnd(28)} ${String(r.sameCountryShown + '%').padEnd(19)} ${r.refreshDistinctMonths}/${r.refreshRepeatCity}%   ${r.topMonth}`);
-  console.log('budget  mock guest/member best-use  mock Ignav guest/member  incomplete');
-  for (const [b, r] of Object.entries(s.byBudget)) console.log(`C$${b}  ${r.verifiedGuestUse}%/${r.verifiedMemberBestUse}%  ${r.guestIgnav}/${r.memberIgnav}  ${r.incomplete}`);
+  console.log('budget  estimated opportunity searches  modeled best use  nights  cities  3-city  maxNightsHit  multiCountry  sameCountry  refresh: months/repeatCity  topMonth');
+  for (const [b, r] of Object.entries(s.byBudget)) console.log(`C$${String(b).padEnd(6)} ${String(r.estimatedOpportunitySearches + '/' + r.searches).padEnd(6)} ${String(r.bestUse + '%').padEnd(8)} ${String(r.bestNights).padEnd(7)} ${String(r.bestCities).padEnd(7)} ${String(r.threeCityBest + '%').padEnd(7)} ${String(r.maxNightsHitBest + '%').padEnd(13)} ${String(r.multiCountry + '%').padEnd(28)} ${String(r.sameCountryShown + '%').padEnd(19)} ${r.refreshDistinctMonths}/${r.refreshRepeatCity}%   ${r.topMonth}`);
+  console.log('budget  mock-verified guest/member search counts  best-use %  mock Ignav guest/member  incomplete');
+  for (const [b, r] of Object.entries(s.byBudget)) console.log(`C$${b}  ${r.mockVerifiedGuestSearches}/${r.mockVerifiedMemberSearches} of ${r.searches}  ${r.verifiedGuestUse}%/${r.verifiedMemberBestUse}%  ${r.guestIgnav}/${r.memberIgnav}  ${r.incomplete}`);
   console.log('Most repeated cities (share of guest trips):', s.topCitiesInGuestTrips.join(', '));
   console.log('Effort:', JSON.stringify(s.effort));
   if (SNAP) { console.log(`Fare snapshot from ${new Date(SNAP.takenAt).toISOString()}; partitions missing during replay: ${SNAP.keys.size} distinct (${SNAP.missing} reads)`); if (SNAP.keys.size) console.log('WARNING: this setting asked for partitions the snapshot lacks (read as empty); compare it with the baseline only after re-collecting:', [...SNAP.keys].slice(0, 10).join(', ')); if (SNAP.memorySha && o.memoryFile) { const h = require('crypto').createHash('sha256').update(fs.readFileSync(o.memoryFile, 'utf8')).digest('hex'); if (h !== SNAP.memorySha) console.log('WARNING: --memory-file differs from the memory used to collect the snapshot.'); } }

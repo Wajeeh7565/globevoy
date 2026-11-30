@@ -107,7 +107,7 @@ function generatedTourQuery687BP1(query = {}, headers = {}) {
   return next;
 }
 
-exports.handler = async function handler(event) {
+exports.handler = async function handler(event, context = {}) {
   // GV-FAREMAP-001: scheduled fare-map refresh (EventBridge), never an HTTP route.
   const fareMapJob = require('./services/domain/fare-map/fare-map-job');
   if (fareMapJob.isFareMapEvent(event) && !event.rawPath && !event.requestContext) return fareMapJob.runFareMapJob();
@@ -540,7 +540,10 @@ exports.handler = async function handler(event) {
       if (canary683K.denied) {
         return { statusCode: 403, headers: corsHeaders(), body: JSON.stringify({ ok: false, error: '683k-production-canary-admin-authorization-required' }) };
       }
-      const result = await getGeneratedTour(generatedTourQuery687BP1(canary683K.query, event.headers || {}));
+      const { CAPTURE_VERIFICATION } = require('./services/analytics/verification-analytics');
+      const result = await getGeneratedTour(generatedTourQuery687BP1(canary683K.query, event.headers || {}), {
+        onVerification: context[CAPTURE_VERIFICATION], getRemainingTimeInMillis: context.getRemainingTimeInMillis?.bind(context)
+      });
       if (result.poolMode) for (const tour of new Set([result.tour, ...(result.tours || [])])) {
         const token = bookingEvidence.issue(tour);
         if (token) tour.bookingEvidence = token;

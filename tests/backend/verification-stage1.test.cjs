@@ -1,0 +1,185 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { fixture } = require('./fare-map-fixtures.cjs');
+const optimizer = require('../../backend/services/domain/fare-map/fare-map-optimizer');
+const { getGeneratedTour } = require('../../backend/services/domain/tours/generated-tour');
+const { applyTravellerPricingToTour, priceTransportLeg } = require('../../backend/services/domain/pricing/traveller-pricing');
+const { _internal: hotel } = require('../../backend/services/domain/live-fares/nuitee-live-stays');
+const { createVerificationSession, stableVisitorSeed, torontoPolicy } = require('../../backend/services/domain/live-fares/verification-session');
+const { invocation } = require('../../backend/services/analytics/verification-analytics');
+const ignav = require('../../backend/services/providers/flights/ignav/ignav');
+const nuitee = require('../../backend/services/providers/stays/nuitee/nuitee-hotel-708c');
+
+const env = { ENABLE_FARE_MAP_OPTIMIZER: 'true', ENABLE_IGNAV_FLIGHTS: 'true', IGNAV_API_KEY: 'offline',
+  ENABLE_NUITEE_LIVE_STAYS: 'true', NUITEE_SECRET_ID: 'offline', FARE_MAP_VISITOR_VARIETY: 'on' };
+
+function torontoFixture() {
+  const f = fixture(14);
+  const origin = f.all.find(row => row.unifiedRegistry.cityId === 'toronto-ca');
+  const home = optimizer._internal.code(origin);
+  const rename = code => code === f.originCode ? home : code;
+  const map = new Map();
+  for (const fares of f.map.values()) {
+    const values = fares.map(fare => ({ ...fare, origin: rename(fare.origin), destination: rename(fare.destination) }));
+    map.set(`${values[0].origin}#2027-03`, values);
+    // Supply an independent one-city return four nights after the first departure.
+    for (const fare of [...values]) if (fare.destination === home) values.push({ ...fare, departureDate: '2027-03-05' });
+  }
+  return { ...f.options, env, rows: [origin, ...f.dest], readRoutes: async (code, month) => map.get(`${code}#${month}`) || [] };
+}
+
+async function quoteFlights(tour, query, amount, partial = false) {
+  const legs = tour.legs.map((leg, index) => {
+    if (partial && index > 0) return leg;
+    const evidence = { ...leg.providerDateEvidence, sourceType: 'LIVE', productionEligible: true,
+      exactDateMatch: true, departureDate: leg.departureDate, providerCurrency: 'CAD', providerPartyTotalAmount: amount,
+      segments: [{ arriveLocal: `${leg.departureDate}T15:00:00` }] };
+    return priceTransportLeg({ ...leg, liveFareVerified: true, providerDateEvidence: evidence,
+      cheapestOneWay: evidence }, query, { amountBasis: 'party-total', partyTotalAmountUsd: amount * 0.735 });
+  });
+  return { tour: applyTravellerPricingToTour({ ...tour, legs }, query), summary: { applied: true, partial } };
+}
+
+async function quoteHotels(tour, query, amount, fees = 0, privateRoom = true) {
+  const stops = tour.stops.map(stop => ({ ...stop, hotel: { ...stop.hotel, name: 'Private hotel', provider: 'nuitee',
+    livePriceVerified: true, estimatedStayUsd: (amount + fees) * 0.735, totalStayUsd: (amount + fees) * 0.735,
+    nuiteeLiveRate: { sourceType: 'LIVE', privateRoom, amount, currency: 'CAD', totalUsd: (amount + fees) * 0.735,
+      checkin: stop.arrivalDate, checkout: stop.departureDate, payAtHotelAmount: fees } } }));
+  return { tour: applyTravellerPricingToTour({ ...tour, stops }, query), summary: { applied: true } };
+}
+
+async function page(overrides = {}, hooks = {}) {
+  const old = process.env.ENABLE_GENERATED_TOUR_651A;
+  process.env.ENABLE_GENERATED_TOUR_651A = 'true';
+  try {
+    let telemetry;
+    const result = await getGeneratedTour({ origin: 'Toronto (YYZ)', currency: 'CAD', budget: 2000, adults: 1,
+      month: '2027-03', gid: 'stable-fixture-visitor', pool: '1', poolShow: '1', ...overrides }, {
+      env, fareMap: torontoFixture(), liveCheckDeadlineMs: hooks.deadlineMs, liveCheckMaxSends: hooks.maxSends,
+      applyIgnavLiveFares: hooks.flights || ((tour, query) => quoteFlights(tour, query, 430)),
+      applyNuiteeLiveStays: hooks.hotels || ((tour, query) => quoteHotels(tour, query, 180)),
+      onVerification(data) { telemetry = data; }
+    });
+    return { result, telemetry };
+  } finally {
+    if (old === undefined) delete process.env.ENABLE_GENERATED_TOUR_651A;
+    else process.env.ENABLE_GENERATED_TOUR_651A = old;
+  }
+}
+
+test('a real private-room quote rescues a projected over-budget multi-city plan', async () => {
+  const { result, telemetry } = await page({}, { flights: (tour, query) => quoteFlights(tour, query, 470) });
+  assert.equal(result.poolMode, true);
+  assert.equal(result.tour.stops.length, 2);
+  assert.equal(result.tour.displayBudget.lineItems.exactTotal, 1770);
+  assert.ok(telemetry.attempts.some(row => row.projectedOver && row.shown && row.attempt > 0));
+});
+
+test('a confirmed mandatory flight floor skips hotels even with partial flight evidence', async () => {
+  let stays = 0;
+  const { result, telemetry } = await page({}, { flights: (tour, query) => quoteFlights(tour, query, 1800.01, true), hotels: () => { stays++; } });
+  assert.equal(stays, 0);
+  assert.equal(result.tour, null);
+  assert.ok(telemetry.attempts.length > 0);
+  assert.ok(telemetry.attempts.every(row => row.stage === 'flight-budget' && row.live.confirmedFlightMinor === 180001));
+});
+
+test('exact cap accepts equality, rejects one cent over including mandatory stay fees', async () => {
+  const offer = (amount,fee) => ({ flights: (tour, query) => quoteFlights(tour, query, 400), hotels: (tour, query) => quoteHotels(tour, query, amount, fee) });
+  const atCap = await page({ budget: 2000.01 }, offer(290,10));
+  assert.equal(atCap.result.tour.displayBudget.lineItems.exactTotal, 1800);
+  const over = await page({ budget: 2000.01 }, offer(290,10.01));
+  assert.equal(over.result.tour, null);
+  assert.ok(over.telemetry.attempts.some(row => row.stage === 'final-budget' && row.live.totalMinor === 180002));
+});
+
+test('at C$2,000 a verified international single can follow failed multis, above it singles are excluded', async () => {
+  const flights = (tour, query) => tour.stops.length === 1 ? quoteFlights(tour, query, 250) :
+    { tour, summary: { applied: false, reason: 'provider-unavailable' } };
+  const exact = await page({}, { flights });
+  assert.equal(exact.result.tour.stops.length, 1);
+  assert.notEqual(exact.result.tour.stops[0].countryCode, 'CA');
+  assert.ok(exact.telemetry.attempts.findIndex(row => row.shown) > 0);
+  const above = await page({ budget: 2000.01 }, { flights });
+  assert.equal(above.result.tour, null);
+  assert.ok(above.telemetry.attempts.every(row => row.cities.length >= 2));
+  assert.equal(torontoPolicy({ origin: 'YYZ', currency: 'CAD', budget: 2000.01 }).requireMulti, true);
+});
+
+test('Toronto guest and member share the lead and verify only private rooms', async () => {
+  const guest = await page({ budget: 2300 });
+  const member = await page({ budget: 2300, poolShow: '3' });
+  assert.equal(guest.result.tour.tourId, member.result.tour.tourId);
+  assert.equal(guest.result.tour.tourRole, 'best-balance');
+  const shared = await page({ budget: 2300 }, { hotels: (tour, query) => quoteHotels(tour, query, 180, 0, false) });
+  assert.equal(shared.result.tour, null);
+  assert.ok(shared.telemetry.attempts.every(row => row.reason === 'fare-map-hotels-not-all-live'));
+  assert.equal(stableVisitorSeed({ gid: 'same-visitor', sid: 'first' }), stableVisitorSeed({ gid: 'same-visitor', sid: 'shuffle' }));
+  assert.notEqual(stableVisitorSeed({ gid: 'other-visitor' }), stableVisitorSeed({ gid: 'same-visitor' }));
+});
+
+test('the private-room filter rejects shared and unknown room labels for every party', () => {
+  const room = (name, amount) => ({ offerId: 'offer', offerRetailRate: { amount, currency: 'CAD' },
+    rates: [{ name, retailRate: { total: [{ amount, currency: 'CAD' }] } }] });
+  const property = { hotelId: 'lp1', roomTypes: [room('Bed in a shared room', 35), room('Unknown', 50), room('Double Room', 120)] };
+  const data = { data: [property], hotels: [{ id: 'lp1', name: 'Hotel' }] };
+  for (const solo of [true, false]) {
+    assert.equal(hotel.chooseOffer(data, 'CAD', { solo, requirePrivateRoom: true }).roomName, 'Double Room');
+    assert.equal(hotel.chooseOffer({ ...data, data: [{ ...property, roomTypes: property.roomTypes.slice(0, 2) }] },
+      'CAD', { solo, requirePrivateRoom: true }), null);
+  }
+});
+
+test('one deadline returns promptly and aborts outstanding verification', async () => {
+  let signal;
+  const { result, telemetry } = await page({}, { deadlineMs: 35, flights: (_tour, _query, options) => {
+    signal = options.verification.signal;
+    return new Promise(() => {});
+  } });
+  assert.equal(result.tour, null);
+  assert.equal(signal.aborted, true);
+  assert.equal(telemetry.stopReason, 'verification-deadline');
+  assert.equal(telemetry.attempts[0].reason, 'stopped-live-check-time-limit');
+});
+
+test('transport accounting includes a 200 before body failure and blocks the next provider at the shared cap', async () => {
+  const session = createVerificationSession({ maxSends: 1 });
+  const source = { stops: [], legs: [] };
+  try {
+    await session.verify(source, { verifyFlights: async (_tour, verification) => {
+      const fare = await ignav.searchOneWay({ origin: 'YYZ', destination: 'LHR', departureDate: '2027-03-01', currency: 'CAD' }, {
+        verification, env, requestGuard: { reserve: () => true }, fetchFn: async () => ({ status: 200, ok: true,
+          text: async () => { throw new Error('body interrupted'); } }) });
+      assert.equal(fare.ok, false);
+      return {};
+    }, verifyStays: async (_tour, _flights, verification) => {
+      await assert.rejects(nuitee.postJson('https://unused.invalid/', {}, 'offline', { verification,
+        fetch: async () => assert.fail('provider fetch exceeded cap') }), { code: 'verification-provider-budget' });
+      return { reason: 'blocked' };
+    } });
+    const { usage } = session.snapshot(1, 0);
+    assert.equal(usage.ignav.sends, 1);
+    assert.equal(usage.ignav.http200, 1);
+    assert.equal(usage.ignav.estimatedCostMicroUsd, 2000);
+    assert.equal(usage.nuitee.sends, 0);
+    assert.equal(usage.nuitee.estimatedCostMicroUsd, null);
+  } finally { session.close(); }
+});
+
+test('invocation telemetry suppresses exact inputs and stay costs unless independently enabled', async () => {
+  const { telemetry } = await page();
+  const base = { event: {}, context: { awsRequestId: 'test-request-id' }, query: { budget: 2000, gid: 'private-visitor',
+    departureDate: '2027-03-01', nationality: 'private-nationality' }, algorithmVersion: 'test', party: { adults: 1 }, telemetry };
+  const safe = invocation({ ...base, env: { IGNAV_API_KEY: 'private-secret' } });
+  assert.equal(safe.inputs.budgetMinor, undefined);
+  assert.equal(safe.verification.attempts[0].live.hotelsUsd, undefined);
+  assert.doesNotMatch(JSON.stringify(safe), /private-|test-request-id|2027-03-01/);
+  const exact = invocation({ ...base, env: { GV_ANALYTICS_EXACT_VERIFICATION_INPUTS: 'on' } });
+  assert.equal(exact.inputs.budgetMinor, 200000);
+  assert.equal(exact.inputs.departureDate, '2027-03-01');
+  assert.equal(exact.verification.attempts[0].live.hotelsUsd, undefined);
+  const changed = invocation({ ...base, env: { FARE_MAP_FLIGHT_CALIBRATION: 'learn' } });
+  assert.notEqual(safe.configurationFingerprint, changed.configurationFingerprint);
+});

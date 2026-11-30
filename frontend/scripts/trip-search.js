@@ -220,13 +220,19 @@
     const ask = list => api.getGeneratedTour({ ...apiParams(search, 'best-balance', 1), pool: '1', poolShow: member ? '3' : '1', seenRoutes: JSON.stringify(list) });
     let payload = null;
     try { payload = await ask(seen); } catch (_) { payload = null; }
+    const torontoCad = search.currency === 'CAD' && search.budget >= 1000 && search.budget <= 4000 &&
+      /^(?:YYZ|YTO|YTZ|Toronto(?:\s*\((?:YYZ|YTO|YTZ)\))?)$/i.test(String(search.origin || '').trim());
+    // A transport error may arrive after the first request already started paid work.
+    if (!payload && torontoCad) return { at: Date.now(), trips: [], noTrip: null, failed: true, poolSize: 0, poolRemaining: 0 };
     if (payload && payload.poolMode) {
       let tours = [payload.tour].concat(Array.isArray(payload.tours) ? payload.tours : []).filter(Boolean);
       if (!tours.some(isFullyLive) && seen.length && !payload.poolRemaining) {
         // Every pool trip has been shown: start the rotation again.
         seen = [];
-        try { payload = await ask(seen); } catch (_) { payload = null; }
-        tours = payload ? [payload.tour].concat(Array.isArray(payload.tours) ? payload.tours : []).filter(Boolean) : [];
+        if (!payload.diagnostics?.verification) {
+          try { payload = await ask(seen); } catch (_) { payload = null; }
+          tours = payload ? [payload.tour].concat(Array.isArray(payload.tours) ? payload.tours : []).filter(Boolean) : [];
+        }
       }
       const unique = [];
       const keys = new Set();

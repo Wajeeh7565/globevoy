@@ -1,0 +1,150 @@
+'use strict';
+
+const { createHash } = require('node:crypto');
+
+const POLICY_VERSION = 'toronto-verification-v1';
+const DEFAULT_DEADLINE_MS = 15000;
+const DEFAULT_MAX_SENDS = 20;
+const IGNAV_200_MICRO_USD = 2000;
+
+function budgetMinor(query = {}) {
+  const amount = Number(query.budget);
+  return Number.isFinite(amount) && amount > 0 ? Math.round(amount * 100) : null;
+}
+
+function torontoPolicy(query = {}, origin) {
+  const originLabel = String(origin?.airportCode || origin?.originCode || origin?.code || query.originCode || query.origin || '').trim();
+  const amount = budgetMinor(query);
+  if (!/^(?:YYZ|YTO|YTZ|Toronto(?:\s*\((?:YYZ|YTO|YTZ)\))?)$/i.test(originLabel) ||
+      String(query.currency || '').toUpperCase() !== 'CAD' || amount < 100000 || amount > 400000) return null;
+  return {
+    requireMulti: amount > 200000,
+    allowInternationalSingle: amount <= 200000,
+    protectedMinor: Math.floor(amount * 9 / 10)
+  };
+}
+
+function confirmedFlightFloorMinor(candidate, repriced, currency) {
+  const legs = repriced?.legs || [];
+  const endpoint = node => node?.airportCode || node?.code;
+  if (legs.length !== candidate.legs?.length) return 0;
+  return legs.reduce((sum, leg, index) => {
+    const plan = candidate.legs[index];
+    const evidence = leg.providerDateEvidence;
+    const amount = evidence?.providerPartyTotalAmount;
+    const exact = leg.liveFareVerified === true && evidence?.sourceType === 'LIVE' &&
+      evidence.productionEligible === true && evidence.exactDateMatch === true &&
+      evidence.departureDate === plan.departureDate && leg.departureDate === plan.departureDate &&
+      endpoint(leg.from) === endpoint(plan.from) && endpoint(leg.to) === endpoint(plan.to) &&
+      evidence.providerCurrency === currency && Number.isFinite(amount) && amount > 0;
+    return sum + (exact ? Math.round(amount * 100) : 0);
+  }, 0);
+}
+
+const dollars = value => Number.isFinite(value) ? Math.round(value * 100) / 100 : null;
+
+function plannedCosts(tour) {
+  return {
+    flightsUsd: dollars(tour.totalFlightEstimateUsd), hotelsUsd: dollars(tour.totalHotelEstimateUsd),
+    totalUsd: dollars(tour.estimatedTotalUsd), protectedUsd: dollars(tour.usableTripBudgetUsd)
+  };
+}
+
+function liveStayCosts(tour) {
+  const stops = tour?.stops || [];
+  const amounts = stops.map(stop => stop.hotel?.nuiteeLiveRate?.totalUsd).filter(Number.isFinite);
+  return { hotelsUsd: amounts.length ? dollars(amounts.reduce((sum, amount) => sum + amount, 0)) : null,
+    allStaysQuoted: stops.length > 0 && amounts.length === stops.length };
+}
+
+function createVerificationSession({ deadlineMs = DEFAULT_DEADLINE_MS, maxSends = DEFAULT_MAX_SENDS } = {}) {
+  const started = Date.now();
+  const deadline = started + Math.max(0, deadlineMs);
+  const controller = new AbortController();
+  const attempts = [];
+  const requests = [];
+  const cacheEvents = [];
+  const remainingMs = () => Math.max(0, deadline - Date.now());
+  const remainingSends = () => maxSends - requests.length;
+  const stopReason = () => !remainingMs() || controller.signal.aborted ? 'verification-deadline' :
+    remainingSends() <= 0 ? 'verification-provider-budget' : null;
+  let timer;
+  const expired = new Promise(resolve => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve({ stage: 'verification', reason: 'stopped-live-check-time-limit' });
+    }, remainingMs());
+  });
+
+  function startCandidate(tour, reservedSends) {
+    const attempt = { attempt: attempts.length + 1, poolRank: tour.poolRank ?? null,
+      cities: (tour.stops || []).map(stop => stop.cityId), legs: (tour.legs || []).map(leg => ({
+        from: leg.from?.airportCode || leg.from?.code, to: leg.to?.airportCode || leg.to?.code, date: leg.departureDate })),
+      planned: plannedCosts(tour), live: {}, stage: 'flights', reason: null, shown: false };
+    attempts.push(attempt);
+    return {
+      attempt,
+      signal: controller.signal,
+      remainingMs,
+      stopReason,
+      cache(provider, layer) { cacheEvents.push({ attempt: attempt.attempt, provider, layer }); },
+      beginSend(provider) {
+        const blocked = stopReason() || (remainingSends() <= reservedSends ? 'verification-provider-budget' : null);
+        if (blocked) return { blocked };
+        const request = { attempt: attempt.attempt, provider, status: null };
+        requests.push(request);
+        return { headers(status) { if (Number.isInteger(status)) request.status = status; } };
+      }
+    };
+  }
+
+  async function run(work) {
+    if (!remainingMs()) return { stage: 'verification', reason: 'stopped-live-check-time-limit' };
+    return Promise.race([Promise.resolve().then(work), expired]);
+  }
+
+  async function verify(tour, { verifyFlights, verifyStays, reservedSends = 0 }) {
+    const verification = startCandidate(tour, reservedSends);
+    const outcome = await run(async () => {
+      const flights = await verifyFlights(tour, verification);
+      if (flights.reason) return flights;
+      if (!remainingMs()) return { stage: 'verification', reason: 'stopped-live-check-time-limit' };
+      return verifyStays(tour, flights, verification);
+    });
+    verification.attempt.stage = outcome.stage || (outcome.reason ? verification.attempt.stage : 'verified');
+    verification.attempt.reason = outcome.reason || 'ok';
+    return { ...outcome, verification };
+  }
+
+  function snapshot(estimatedPoolSize, shownCount) {
+    const usage = {};
+    for (const provider of ['ignav', 'nuitee']) {
+      const sends = requests.filter(row => row.provider === provider);
+      const http200 = sends.filter(row => row.status === 200).length;
+      usage[provider] = {
+        sends: sends.length, http200, unknownStatus: sends.filter(row => row.status == null).length,
+        cache: Object.fromEntries(['memory', 'shared', 'joined', 'request'].map(layer => [layer,
+          cacheEvents.filter(row => row.provider === provider && row.layer === layer).length])),
+        estimatedCostMicroUsd: provider === 'ignav' ? http200 * IGNAV_200_MICRO_USD : null
+      };
+    }
+    return { policy: POLICY_VERSION, deadlineMs, maxSends, elapsedMs: Date.now() - started,
+      estimatedPoolSize, verifiedShownCount: shownCount, stopReason: stopReason() || undefined,
+      usage, attempts: attempts.map(attempt => ({ ...structuredClone(attempt),
+        sends: Object.fromEntries(['ignav', 'nuitee'].map(provider => [provider,
+          requests.filter(row => row.provider === provider && row.attempt === attempt.attempt).length])) })) };
+  }
+
+  return { verify, run, remainingSends, stopReason, snapshot, close() { clearTimeout(timer); controller.abort(); } };
+}
+
+function stableVisitorSeed(query = {}) {
+  const visitor = [query.varietySeed, query.visitorId, query.gid].find(value =>
+    typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value));
+  const identity = visitor || JSON.stringify([query.origin, query.currency, query.budget, query.departureDate,
+    query.returnDate, query.month, query.adults, query.children, query.rooms]);
+  return createHash('sha256').update(`gv-variety-v1:${identity}`).digest('hex').slice(0, 24);
+}
+
+module.exports = { POLICY_VERSION, DEFAULT_DEADLINE_MS, DEFAULT_MAX_SENDS, budgetMinor, torontoPolicy,
+  confirmedFlightFloorMinor, liveStayCosts, createVerificationSession, stableVisitorSeed };

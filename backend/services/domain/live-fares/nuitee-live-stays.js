@@ -92,6 +92,8 @@ function priced(offer, currency, env = process.env) {
 // and for one traveller only when no hotel-class offer exists. Read from the property name,
 // the room name and the star rating when Nuitee sends one.
 const HOSTEL = /\b(hostel|backpacker|dorm|dormitory|capsule|pod hotel|bed in|shared (room|bathroom|dorm)|mixed (dorm|room)|bunk)\b/i;
+const PRIVATE_ROOM_LABEL = /\b(room|suite|studio|villa|cabin|apartment|bungalow|chalet|cottage|king|queen|twin|double|single)\b/i;
+const SHARED_OFFER_LABEL = /\b(shared|per bed|bed only|dormitory|dorm|bunk|capsule)\b/i;
 function hostelClass(offer = {}, content = null) {
   const stars = Number(content?.starRating ?? content?.stars);
   return HOSTEL.test(String(offer.hotelName || '')) || HOSTEL.test(String(offer.roomName || '')) || (Number.isFinite(stars) && stars > 0 && stars < 1.5);
@@ -116,7 +118,9 @@ function chooseOffer(payload = {}, currency, options = {}) {
     }
   }
   let valid = offers.filter(o => o.hotelId && o.amount > 0 && o.currency === currency).map(o => priced(o, currency, options.env)).filter(Boolean);
-  if (classOn(options.env)) {
+  if (options.requirePrivateRoom) {
+    valid = valid.filter(o => !o.hostelClass && PRIVATE_ROOM_LABEL.test(o.roomName || '') && !SHARED_OFFER_LABEL.test(o.roomName || ''));
+  } else if (classOn(options.env)) {
     const hotels = valid.filter(o => !o.hostelClass);
     valid = hotels.length || !options.solo ? hotels : valid;
   }
@@ -157,6 +161,7 @@ async function priceStop(stop, index, tour, query, env, options, apiKey, currenc
   // without upgrades, then with its role's upgrade limit); the second pass reuses the reply.
   const cacheKey = options.rateCache ? JSON.stringify(body) : null;
   const hit = Boolean(cacheKey && options.rateCache.has(cacheKey));
+  if (hit) options.verification?.cache('nuitee', 'request');
   if (cacheKey && !hit) options.rateCache.set(cacheKey, nuitee.postJson(RATE_URL, body, apiKey, options).catch(e => { options.rateCache.delete(cacheKey); throw e; }));
   const result = cacheKey ? await options.rateCache.get(cacheKey) : await nuitee.postJson(RATE_URL, body, apiKey, options);
   if (cacheKey && result.status !== 200) options.rateCache.delete(cacheKey);
@@ -164,7 +169,8 @@ async function priceStop(stop, index, tour, query, env, options, apiKey, currenc
   if (result.status !== 200 || result.payload?.error) return { index, applied: false, reason: `rates-http-${result.status}`, providerRequests: requests };
   if (result.payload?.sandbox === true) return { index, applied: false, reason: 'sandbox-response', providerRequests: requests };
   const travellers = (body.occupancies || []).reduce((n, o) => n + (Number(o.adults) || 0) + ((o.children || []).length || 0), 0);
-  const offerOptions = { env, roomCount: body.occupancies.length, solo: travellers <= 1, ...(verifyMarket ? { market: { stop, occupancies: body.occupancies } } : {}) };
+  const offerOptions = { env, roomCount: body.occupancies.length, solo: travellers <= 1, requirePrivateRoom: options.requirePrivateRoom,
+    ...(verifyMarket ? { market: { stop, occupancies: body.occupancies } } : {}) };
   const offer = chooseOffer(result.payload || {}, currency, { ...offerOptions, cheapest: options.hotelChoice === 'cheapest' });
   if (!offer) return { index, applied: false, reason: verifyMarket ? 'no-matching-market-and-occupancy-offer' : 'no-usable-offer', providerRequests: requests };
   const pool = chooseOffer(result.payload || {}, currency, { ...offerOptions, all: true }) || [];
@@ -234,7 +240,9 @@ async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
     (async () => {
       const started = Date.now();
       const row = await priceStop(stop, index, tour, query, env, { ...options, timeoutMs: options.timeoutMs || RATE_TIMEOUT_MS }, apiKey, currency)
-        .catch(error => ({ index, applied: false, reason: error?.name === 'AbortError' ? 'rates-timeout' : 'rates-error', providerRequests: 1 }));
+        .catch(error => ({ index, applied: false,
+          reason: error?.code === 'verification-provider-budget' || error?.code === 'verification-deadline' ? error.code : error?.name === 'AbortError' ? 'rates-timeout' : 'rates-error',
+          providerRequests: String(error?.code || '').startsWith('verification-') ? 0 : 1 }));
       return { ...row, ms: Date.now() - started };
     })()));
 
@@ -288,6 +296,7 @@ async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
         dateBasis: row.stayWindow.dateBasis,
         observedAt,
         sourceType: 'LIVE',
+        ...(options.requirePrivateRoom ? { privateRoom: true } : {}),
         ...(row.marketVerified ? { marketVerified: true } : {}),
         reserved: false,
         finalPriceRequiresPartnerConfirmation: true

@@ -101,6 +101,7 @@ function cacheHit(key, entry, options, event) {
   remember(key, entry);
   if (options.counter) options.counter.cacheHits = (options.counter.cacheHits || 0) + 1;
   record(options, event, { endpoint: 'fare' });
+  options.verification?.cache('ignav', event === 'local-hit' ? 'memory' : 'shared');
   return resign(entry.result, options.env || process.env);
 }
 
@@ -156,6 +157,7 @@ async function searchOneWayCached(input = {}, options = {}) {
   if (env.IGNAV_FARE_COALESCE === 'off') return loadFare(key, input, options, table, now);
   if (pending.has(key)) {
     record(options, 'joined', { endpoint: 'fare' });
+    options.verification?.cache('ignav', 'joined');
     const matching = await pending.get(key);
     return matching?.ok ? { ...matching, fromCoalesced: true } : matching;
   }

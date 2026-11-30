@@ -1454,13 +1454,17 @@ async function search(query={},options={}){
  // GV-RECS-STRICT-001 (FARE_MAP_STRICT_MULTI_CITY=on): from about C$2,000 every trip has 2+
  // cities; when the search built none, the result is "no trip" with the recorded reason
  // (diagnostics.requirementCheck) rather than a single city.
- const strictRule=String(env.FARE_MAP_STRICT_MULTI_CITY||'').trim().toLowerCase()==='on'&&!exact&&K>=2&&budget>=MULTI_COUNTRY_FROM_USD;
+ const {torontoPolicy,stableVisitorSeed}=require('../live-fares/verification-session');
+ const pilot=options.verificationPool?torontoPolicy(query,origin):null;
+ const strictRule=pilot?pilot.requireMulti:String(env.FARE_MAP_STRICT_MULTI_CITY||'').trim().toLowerCase()==='on'&&!exact&&K>=2&&budget>=MULTI_COUNTRY_FROM_USD;
  // GV-RECS-FALLBACK-001 (FARE_MAP_SINGLE_CITY_FALLBACK=on, off by default): up to about C$2,000
  // (US$1,500), when the search built no multi-city trip at all, one attractive trip entirely
  // abroad is better than an empty page; the 2-city budget hint is kept alongside. Above it the
  // strict rule stands. Multi-city exploration is unchanged: this only applies after it found none.
  const abroadOnly=s=>!s.cities.some(c=>String(c.unifiedRegistry?.countryCode||'').toUpperCase()===originCountry);
- const singleFallback=strictRule&&String(env.FARE_MAP_SINGLE_CITY_FALLBACK||'').trim().toLowerCase()==='on'&&budget<=SINGLE_FALLBACK_MAX_USD&&!allRanked.some(s=>s.cities.length>=2)&&allRanked.some(abroadOnly);
+ const singleFallback=(pilot?pilot.allowInternationalSingle&&!exact&&K>=2:
+   strictRule&&String(env.FARE_MAP_SINGLE_CITY_FALLBACK||'').trim().toLowerCase()==='on'&&budget<=SINGLE_FALLBACK_MAX_USD)&&
+   !allRanked.some(s=>s.cities.length>=2)&&allRanked.some(abroadOnly);
  const strictMulti=strictRule&&!singleFallback;
  diagnostics.strictMultiCity=strictMulti;if(singleFallback)diagnostics.singleCityFallback=true;
  const keepTrip=singleFallback?abroadOnly:()=>true;
@@ -1476,7 +1480,7 @@ async function search(query={},options={}){
  const balanced=huge&&query.totalNights==null&&!query.departureDate&&!query.returnDate&&String(env.FARE_MAP_BALANCED_POOL||'').trim().toLowerCase()==='on';
  const poolSettings={env,multiCountry:budget>=MULTI_COUNTRY_FROM_USD,abroadFirst:budget>=MULTI_CITY_FROM_USD,discoveryFeatures:intelligence?discoveryFeatures:null,variants,explore:intelligence||flexible,balanced,origin,originCC:String(origin.countryCode||'').toUpperCase(),bigBudget,multiCity:multiFirst,size:Number(options.poolSize)||(experience?(Number(env.FARE_MAP_EXPERIENCE_POOL_SIZE)>=8&&Number(env.FARE_MAP_EXPERIENCE_POOL_SIZE)<=40?Number(env.FARE_MAP_EXPERIENCE_POOL_SIZE):20):POOL_SIZE)};
  if(String(env.FARE_MAP_VISITOR_VARIETY||'').trim().toLowerCase()==='on'){
-  const seed=String(query.varietySeed??query.visitorId??Math.random());let h=2166136261;for(const ch of seed){h^=ch.charCodeAt(0);h=Math.imul(h,16777619)>>>0;}
+  const seed=stableVisitorSeed(query);let h=2166136261;for(const ch of seed){h^=ch.charCodeAt(0);h=Math.imul(h,16777619)>>>0;}
   let x=h||1;poolSettings.rng=()=>(x=Math.imul(x^(x>>>15),2246822519)>>>0,x=(x^(x>>>13))>>>0,(x%1000003)/1000003);diagnostics.visitorVariety=true;
  }
  result_pool=buildPool(experience?[...poolBase,...comfortVariants(poolBase,spendable)]:poolBase,spendable,poolSettings);
@@ -1516,6 +1520,10 @@ async function search(query={},options={}){
  }
  if(options.listRanked)diagnostics.ranked=ranked.slice(0,Math.min(100,Number(options.listLimit)||50)).map(x=>({route:(x.tour?.stops||[]).map(s=>s.city||s.name||s.cityId).join(' > '),totalUsd:Math.round(x.cost),nights:x.tour?.totalNights??null,dates:(x.tour?.legs||[]).map(l=>l.departureDate),estimatedReturnDate:Boolean(x.estimatedDate)}));
  diagnostics.returnedTours=picked.length;diagnostics.destinationDiversity=new Set(picked.flatMap(t=>t.stops.map(s=>s.cityId))).size;diagnostics.ms=clock()-started;
- return response(picked,picked.length?null:diagnostics.readErrors?'fare-map-read-unavailable':'no-complete-date-compatible-fare-map-route');
+ const output=response(picked,picked.length?null:diagnostics.readErrors?'fare-map-read-unavailable':'no-complete-date-compatible-fare-map-route');
+ if(pilot?.allowInternationalSingle&&!exact&&K>=2&&options.allowCityExpansion){
+   output.singleCityBackups=buildPool(expanded.filter(s=>s.cities.length===1&&abroadOnly(s)),spendable,{...poolSettings,size:3,multiCity:false}).slice(0,3);
+ }
+ return output;
 }
 module.exports={rotateQueue,MAX_SPREAD_KM,MULTI_CITY_FROM_USD,ABROAD_FROM_USD,BIG_BUDGET_FROM_USD,POOL_SIZE,POOL_WEIGHTS,_anyRegion:anyRegion,_originRegistryRow:originRegistryRow,VERSION,FLAG,enabled,search,maxCities,_internal:{targetBand,bandFit,requirementCheck,regionRatios,memoryLevel,legacyRule,posterior,onwardPotential,regionQuantile,stayShape,oddRoute,routeShape,buildPool,balancedPoolScore,poolSimilarity,tripFeatures,stayValid,cityVibes,tripStory,regionFamily,dynamicRows,isDynamic,cityAccommodation,experienceScore,experienceParts,comfortVariants,hotelQuality,cityTierCap,bestUseOrder,retainRouteVariants,roleCandidates,USE_BAND,date,plus,days,months,sixMonthsAfter,durationChoices,rows,eligible,code,fareValid,pickDiverse,makeTour}};

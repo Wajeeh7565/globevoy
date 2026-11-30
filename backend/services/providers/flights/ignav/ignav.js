@@ -112,7 +112,10 @@ async function postJson(path, body, options = {}) {
   if (!requestGuard.reserve()) deny('ignav-local-quota-exhausted');
   const reservation = await quota.reserve(endpoint, options);
   if (!reservation.ok) deny(reservation.reason);
+  const send = options.verification?.beginSend('ignav');
+  if (send?.blocked) deny(send.blocked);
   const controller = new AbortController();
+  const signal = options.verification ? AbortSignal.any([controller.signal, options.verification.signal]) : controller.signal;
   const timeout = boundedInt(timeoutMs ?? env.IGNAV_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, 1000, 30000);
   let timer;
   const started = Date.now();
@@ -124,8 +127,9 @@ async function postJson(path, body, options = {}) {
         const response = await fetchFn(`${BASE_URL}${path}`, {
           method: 'POST', redirect: 'error',
           headers: { 'Content-Type': 'application/json', 'X-Api-Key': clean(env.IGNAV_API_KEY) },
-          body: JSON.stringify(body), signal: controller.signal
+          body: JSON.stringify(body), signal
         });
+        send?.headers(response.status);
         if (response.status === 429) requestGuard.block();
         return { response, text: await response.text() };
       })(),
@@ -241,6 +245,7 @@ const pendingFares = new Map(), pendingLinks = new Map();
 async function coalesce(pending, key, endpoint, options, run) {
   if (pending.has(key)) {
     record(options, 'joined', { endpoint });
+    options.verification?.cache('ignav', 'joined');
     return pending.get(key);
   }
   const task = run();
