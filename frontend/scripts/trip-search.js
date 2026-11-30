@@ -176,6 +176,7 @@
   function routeKey(tour) {
     return (tour.cities || []).map(c => c.id || c.cityId || c.city).join('>');
   }
+  function unorderedRoute(key) { return String(key).toLowerCase().split('>').sort().join('>'); }
   function cityKey(tour) {
     return (tour.cities || []).map(c => c.id || c.cityId || c.city).sort().join('|');
   }
@@ -203,7 +204,7 @@
   // through the API's pool instead of repeating them (GV-POOL-001).
   function seenKey(search, member) { return 'globevoy.results.seen.v1:' + JSON.stringify([search, member]); }
   function readSeen(search, member) { try { const v = JSON.parse(sessionStorage.getItem(seenKey(search, member)) || '[]'); return Array.isArray(v) ? v.slice(-60) : []; } catch (_) { return []; } }
-  function writeSeen(search, member, list) { try { sessionStorage.setItem(seenKey(search, member), JSON.stringify(list.slice(-60))); } catch (_) { /* storage full */ } }
+  function writeSeen(search, member, list) { try { sessionStorage.setItem(seenKey(search, member), JSON.stringify([...new Set(list)].slice(-60))); } catch (_) { /* storage full */ } }
   // Routes whose live check failed for THIS search (any audience), each until its own expiry
   // set by the server (poolFailedRoutes: price/availability 30 min, schedule 6 h). Failures
   // caused by time or provider limits are never listed, and nothing is excluded permanently.
@@ -224,8 +225,8 @@
   }
 
   // One request returns up to three live trips from the search's pool. options.refresh
-  // skips the saved result and the trips already shown; when the pool is used up the
-  // rotation starts again. An older API without pool mode falls back to one request
+  // skips the saved result and the trips already shown, retaining the prior card
+  // if the pool is used up. An older API without pool mode falls back to one request
   // per option.
   async function findTrips(search, options) {
     const member = !!(options && options.member);
@@ -266,7 +267,7 @@
       throw new Error('not-configured');
     }
 
-    let seen = refresh ? readSeen(search, member) : [];
+    const seen = refresh ? readSeen(search, member) : [];
     const failed = readFailed(search).map(x => x.route);
     const ask = list => api.getGeneratedTour({ ...apiParams(search, 'best-balance', 1), ...lineage, pool: '1', poolShow: member ? '3' : '1', seenRoutes: JSON.stringify(list),
       ...(failed.length ? { failedRoutes: JSON.stringify(failed) } : {}) });
@@ -284,32 +285,26 @@
       return complete({ at: Date.now(), trips: [], noTrip: payload.noTrip, poolRemaining: 0 }, 'empty');
     }
     if (payload && payload.poolMode) {
-      let tours = [payload.tour].concat(Array.isArray(payload.tours) ? payload.tours : []).filter(Boolean);
-      if (!tours.some(isFullyLive) && seen.length && !payload.poolRemaining) {
-        // Preserve the previous Toronto result when the live queue is exhausted.
-        // Older endpoints outside this pilot can still restart their rotation.
-        if (!torontoCad && !payload.diagnostics?.verification) {
-          seen = [];
-          try { payload = await ask(seen); } catch (_) { payload = null; }
-          tours = payload ? [payload.tour].concat(Array.isArray(payload.tours) ? payload.tours : []).filter(Boolean) : [];
-        }
-      }
+      const tours = [payload.tour].concat(Array.isArray(payload.tours) ? payload.tours : []).filter(Boolean);
       const unique = [];
-      const keys = new Set();
-      tours.filter(isFullyLive).forEach(t => { const k = routeKey(t); if (!keys.has(k)) { keys.add(k); unique.push(t); } });
+      const keys = new Set(seen.map(unorderedRoute));
+      tours.filter(isFullyLive).forEach(t => {
+        const k = refresh ? unorderedRoute(routeKey(t)) : routeKey(t);
+        if (!keys.has(k)) { keys.add(k); unique.push(t); }
+      });
       const labelled = unique.slice(0, member ? 3 : 1).map(tour => {
         const role = ROLES.find(r => r.id === (tour.tourRole || tour.fareMapRole)) || ROLES[0];
         return { tour, role: role.id, meta: role };
       });
       writeSeen(search, member, seen.concat(payload?.poolShownRoutes || []));
       writeFailed(search, payload?.poolFailedRoutes);
-      const result = { at: Date.now(), trips: labelled, noTrip: labelled.length ? null : (payload?.noTrip || null), failed: !payload,
-        poolSize: Number(payload?.poolSize) || 0, poolRemaining: Number(payload?.poolRemaining) || 0,
-        multiCityHint: labelled.length && payload?.multiCityHint ? payload.multiCityHint : null };
+      const result = { at: Date.now(), trips: labelled, noTrip: labelled.length ? null : (payload.noTrip || null),
+        poolSize: Number(payload.poolSize) || 0, poolRemaining: Number(payload.poolRemaining) || 0,
+        multiCityHint: labelled.length && payload.multiCityHint ? payload.multiCityHint : null };
       if (labelled.length) {
         try { sessionStorage.setItem(key, JSON.stringify(result)); } catch (_) { /* storage full */ }
       }
-      return complete(result, labelled.length ? 'results' : !payload ? 'api_error' : 'empty');
+      return complete(result, labelled.length ? 'results' : 'empty');
     }
     // Older API: its answer to this request is the main option's answer; reuse it.
     const result = await findTripsByRole(search, member, key, payload || undefined, lineage, failed);

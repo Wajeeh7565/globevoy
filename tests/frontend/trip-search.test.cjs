@@ -249,6 +249,19 @@ test('empty results are retried and a Shuffle timeout records its outcome withou
   assert.equal(aborted.outcomes[0].outcome, 'timeout');
 });
 
+test('Shuffle ignores a repeated destination group even when the server reverses its order', async () => {
+  const search = { ...SEARCH, origin: 'Vancouver (YVR)' };
+  const first = loadPool(false);
+  const original = await first.S.findTrips(search);
+  const repeated = clone(original.trips[0].tour);
+  repeated.cities.reverse();
+  const next = load({ responses: { 'best-balance': { poolMode: true, poolRemaining: 0, tours: [repeated] } }, shared: first.context });
+  const result = await next.S.findTrips(search, { refresh: true });
+  assert.equal(result.keptPrevious, true);
+  assert.equal(next.calls.length, 1);
+  assert.deepEqual(clone(result.trips[0].tour.cities), clone(original.trips[0].tour.cities));
+});
+
 test('an unacknowledged browser timeout outcome retries independently of the planner', async () => {
   const items = new Map();
   const sessionStorage = { getItem: key => items.get(key), setItem: (key, value) => items.set(key, value) };
