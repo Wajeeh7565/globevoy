@@ -97,12 +97,14 @@ async function mockPage(query, options, want, { cold = true, seen = [], failed =
   let verification;
   const hotelKeys = new Set();
   const result = await getGeneratedTour({ ...query, pool: '1', poolShow: want, poolSpare: spare, seenRoutes: seen, ...(failed.length ? { failedRoutes: failed } : {}) }, {
-    env, dynamo, fareMap: { ...options, env, dynamo, fresh: true, traceSearch: false, clock: () => options.now },
+    env: PROFILE ? { ...env, FARE_MAP_MIN_CHECK_MS: String(Math.round(6000 * TIME_SCALE)) } : env, dynamo, fareMap: { ...options, env, dynamo, fresh: true, traceSearch: false, clock: () => options.now },
+    ...(PROFILE ? { liveCheckDeadlineMs: Math.round(15000 * TIME_SCALE) } : {}),
     onVerification: value => { verification = value; },
     onFareMapRejection: r => guardRejections.push({ reason: r.reason, guards: r.guardReasons, dateConsistent: r.dateConsistent }),
     async applyIgnavLiveFares(t, q, flightOptions) {
       sources.set(B.routeKey(t), t);
       const index = candidates++;
+      if (PROFILE && profileGuardFails(t)) { attempts.push({ route: B.routeKey(t), reason: 'profile-guard', flights: 0 }); return { tour: t, summary: { applied: false, reason: 'fare-map-final-business-or-date-guard' } }; }
       if (stress) await new Promise(resolve => setTimeout(resolve, index === 0 ? 24 : 8 + index % 3 * 5));
       const simulatedFlights = B.simulatedPrices(t).flights;
       const factor = simulatedFlights / t.totalFlightEstimateUsd * (Number(process.env.BENCH_FLIGHT_UPLIFT) || 1);
@@ -117,8 +119,10 @@ async function mockPage(query, options, want, { cold = true, seen = [], failed =
           }
           const leg = t.legs.find(l => l.departureDate === body.departure_date);
           if (!leg) throw Error('Unexpected offline flight date');
+          if (PROFILE) await sleepMs(2600 + 800 * seededRng('lat|' + body.origin + body.destination + body.departure_date)());
           const arrival = opt._internal.plus(body.departure_date, leg.distanceKm >= 5500 ? 1 : 0);
-          const amount = (FLIGHT_TRUTH ? legTruthUsd(leg, t.legs.indexOf(leg), t.legs.length) : leg.estimatedTransportUsd * factor) / currencyToUsdRate(q.currency);
+          const amount = (PROFILE ? leg.estimatedTransportUsd * profileFactor('f|' + body.origin + '>' + body.destination + '|' + body.departure_date, 1.5, 0.22)
+            : FLIGHT_TRUTH ? legTruthUsd(leg, t.legs.indexOf(leg), t.legs.length) : leg.estimatedTransportUsd * factor) / currencyToUsdRate(q.currency);
           const fare = { ignav_id: 'offline-' + keys.length, price: { amount, currency: q.currency, status: 'verified' },
             outbound: { segments: [{ departure: { airport: body.origin, local_time: body.departure_date + 'T09:00:00' },
               arrival: { airport: body.destination, local_time: arrival + 'T15:00:00' } }] } };
@@ -129,6 +133,7 @@ async function mockPage(query, options, want, { cold = true, seen = [], failed =
     },
     async applyNuiteeLiveStays(t, q, hotelOptions) {
       if (stress) await new Promise(resolve => setTimeout(resolve, 9));
+      if (PROFILE) await sleepMs(Math.max(...t.stops.map(s => NUITEE_MS[Math.floor(seededRng('nlat|' + s.cityId + s.arrivalDate)() * NUITEE_MS.length)])));
       // Rates are cached per stay (rateCache): a second pass for the same stay is no new request.
       const base = t.stops.map(s => {
         const key = [s.cityId, s.arrivalDate, s.departureDate, q.adults, q.rooms, q.currency].join('|');
@@ -141,7 +146,8 @@ async function mockPage(query, options, want, { cold = true, seen = [], failed =
           hotelRequests++;
         }
         // The live check re-prices each stay at its base (cheap-but-good) level before this step.
-        return Math.round(s.hotel.estimatedStayUsd * (PRICE_RATIOS ? priceRatio(s) : B.hotelTruth(s)) * (hotelOptions.hotelChoice === 'cheapest' ? 0.8 : 1));
+        return Math.round(s.hotel.estimatedStayUsd * (PRICE_RATIOS ? priceRatio(s) : B.hotelTruth(s)) * (hotelOptions.hotelChoice === 'cheapest' ? 0.8 : 1)
+          * (PROFILE ? profileFactor('h|' + key, 1, 0.15) : 1));
       });
       // hotelBudgetUsd (upgradeHotels in nuitee-live-stays): better-rated offers exist at price
       // steps whose depth follows the city's well-reviewed 3-4 star supply (Agoda feed), each
@@ -179,7 +185,8 @@ async function mockPage(query, options, want, { cold = true, seen = [], failed =
   return { shown, mockVerifiedAvailable: shown.length > 0, checks: result.diagnostics?.poolChecks ?? 0, rounds: result.diagnostics?.poolRounds ?? 0,
     ignavRequests: keys.length, ignavCacheHits: result.diagnostics?.ignavCacheHits ?? 0, hotelRequests,
     duplicateIgnavRequests: keys.length - new Set(keys).size, attempts, outcomes: result.diagnostics?.fareMapLiveAttempts || [],
-    shownKeys: result.poolShownRoutes || [], poolFailedRoutes: (result.poolFailedRoutes || []).map(x => x.route), spareUnused: result.diagnostics?.poolSpareUnused ?? 0,
+    fallbackTiers: result.diagnostics?.fallbackTiers || null, availability: result.diagnostics?.availability || null, firstRoundWidth: result.diagnostics?.firstRoundWidth ?? null,
+    reason: result.reason || null, shownKeys: result.poolShownRoutes || [], poolFailedRoutes: (result.poolFailedRoutes || []).map(x => x.route), spareUnused: result.diagnostics?.poolSpareUnused ?? 0,
     arrivalRiskReordered: result.diagnostics?.guestArrivalRiskReordered === true,
     sparesStarted: result.diagnostics?.poolSparesStarted ?? 0, usage: result.diagnostics?.ignavUsage || {}, guardRejections,
     estimatedPoolSize: result.poolSize ?? 0, poolRemaining: result.poolRemaining ?? 0,
@@ -405,6 +412,21 @@ let BUDGETS_USED = BUDGETS;
 //           month, both directions): the cached date at the cached price plus 8-20 more
 //           days at 1.0-1.5x.
 //           Served for any pair (a, b), so return and intermediate legs can both use them.
+// BENCH_LIVE_PROFILE=prod (GV-AVAILABILITY-002): live outcomes calibrated on 130 production live
+// checks (Nov 29-30 gv-verification-invocation logs): flight live/planned per leg log-normal,
+// median 1.5, sigma 0.22 (measured p25/p50/p75 1.32/1.55/1.77); hotels booked truth x log-normal
+// sigma 0.15; 24% of trips fail the final business/date guard at once with no request; provider
+// latency in real time scaled by BENCH_TIME_SCALE (default 0.4): flights ~3 s, hotels drawn from
+// the measured distribution; deadline 15 s and the late-start guard scaled alike. Seeded by route
+// and dates, so every variant sees identical draws.
+const PROFILE = String(process.env.BENCH_LIVE_PROFILE || '').toLowerCase() === 'prod';
+const TIME_SCALE = Math.max(0.1, Math.min(1, Number(process.env.BENCH_TIME_SCALE) || 0.4));
+const NUITEE_MS = [80, 140, 900, 3200, 5600, 6900, 8200, 9000, 9760, 11000];
+function normalDraw(u1, u2) { return Math.sqrt(-2 * Math.log(Math.max(1e-9, u1))) * Math.cos(2 * Math.PI * u2); }
+const PROFILE_SEED = String(process.env.BENCH_PROFILE_SEED || '');
+function profileFactor(tag, median, sigma) { const r = seededRng(PROFILE_SEED + 'profile|' + tag); r(); return median * Math.exp(sigma * normalDraw(r(), r())); }
+function profileGuardFails(t) { const r = seededRng(PROFILE_SEED + 'guard|' + (t.stops || []).map(s => s.cityId).join('>') + '|' + (t.legs || []).map(l => l.departureDate).join('|')); r(); return r() < 0.24; }
+const sleepMs = ms => new Promise(resolve => setTimeout(resolve, Math.round(ms * TIME_SCALE)));
 function seededRng(str) { let x = [...str].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) || 1; return () => (x = (x * 16807) % 2147483647) / 2147483647; }
 // Snapshot v3 (ops/fare-map/record-snapshot.mjs): real D# rows per route and month, read for the
 // two months after a reference date, as fare-map-dates.readRouteDates does live.

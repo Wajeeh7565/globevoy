@@ -1545,6 +1545,28 @@ async function search(query={},options={}){
      ...pick(s=>s.cities.length===1&&!abroadOnly(s),2,false).map(t=>({...t,fallbackTier:4}))];
    diagnostics.fallbackBackups=output.fallbackBackups.length;
  }
+ // GV-AVAILABILITY-002 (FARE_MAP_AVAILABILITY_FIRST=on): rescue trips, from every complete trip this
+ // search found (any tier, shape and length, including the cheapest date/length variant of each
+ // route), whose planned price at live-like levels (projectedLive) fits the protected limit. The
+ // pool aims at 80-95% of the budget, so it rarely holds one; the verification step reserves a
+ // first-round slot for the most confident. Ranked by confidence (headroom, fewer flights, a real
+ // return date), never by budget use; one per destination set.
+ const avail=require('../live-fares/verification-session');
+ if(avail.availabilityFirstOn(env)&&!exact&&options.allowCityExpansion&&spendable>0){
+   const home=s=>s.cities.some(c=>String(c.unifiedRegistry?.countryCode||'').toUpperCase()===originCountry);
+   const tierOf=s=>(home(s)?3:1)+(s.cities.length===1?1:0);
+   const rows=expanded.filter(s=>!oddRoute(s)).map(s=>({s,use:avail.projectedUse(s.tour,env)})).filter(x=>x.use!=null);
+   const safe=rows.filter(x=>x.use<=1);
+   const confidence=x=>avail.rescueConfidence(x.s.tour,env)-(x.s.estimatedDate?.15:0);
+   const seenSets=new Set(),picked=[];
+   for(const x of safe.slice().sort((a,b)=>confidence(b)-confidence(a)||a.s.key.localeCompare(b.s.key))){
+     const key=portfolioRouteKey(x.s);if(seenSets.has(key))continue;seenSets.add(key);picked.push(x);if(picked.length>=6)break;
+   }
+   output.rescueBackups=picked.map((x,i)=>({...x.s.tour,poolRank:i+1,budgetUse:Number((x.s.cost/spendable).toFixed(3)),projectedUse:Number(x.use.toFixed(3)),rescue:true,fallbackTier:tierOf(x.s)}));
+   const count=(list,f)=>list.filter(x=>f(x.s)).length,byTier=list=>[1,2,3,4].map(t=>count(list,s=>tierOf(s)===t));
+   diagnostics.availability={found:rows.length,safe:safe.length,foundByTier:byTier(rows),safeByTier:byTier(safe),rescue:picked.length,
+     shortestNights:rows.length?Math.min(...rows.map(x=>x.s.tour.totalNights||0)):null,bestProjectedUse:rows.length?Number(Math.min(...rows.map(x=>x.use)).toFixed(3)):null};
+ }
  return output;
 }
 module.exports={rotateQueue,MAX_SPREAD_KM,MULTI_CITY_FROM_USD,ABROAD_FROM_USD,BIG_BUDGET_FROM_USD,POOL_SIZE,POOL_WEIGHTS,_anyRegion:anyRegion,_originRegistryRow:originRegistryRow,VERSION,FLAG,enabled,search,maxCities,_internal:{targetBand,bandFit,requirementCheck,regionRatios,memoryLevel,legacyRule,posterior,onwardPotential,regionQuantile,stayShape,oddRoute,routeShape,buildPool,balancedPoolScore,poolSimilarity,tripFeatures,stayValid,cityVibes,tripStory,regionFamily,dynamicRows,isDynamic,cityAccommodation,experienceScore,experienceParts,comfortVariants,hotelQuality,cityTierCap,bestUseOrder,retainRouteVariants,roleCandidates,USE_BAND,date,plus,days,months,sixMonthsAfter,durationChoices,rows,eligible,code,fareValid,pickDiverse,makeTour}};

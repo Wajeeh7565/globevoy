@@ -16,7 +16,7 @@ const { GUARD_VERSION, guardEnabled, maxStopsForTrip, normalizeAirportIntegrity,
 const { GLOBAL_ROUTE_GRAPH_VERSION, globalRouteGraphEnabled, generateProviderDrivenGlobalRouteCandidates } = require('../routing/global-route-graph');
 const { PRICING_INTEGRITY_VERSION, normalizeParty, providerFarePartyTotalUsd, priceTransportLeg, applyTravellerPricingToTour } = require('../pricing/traveller-pricing');
 const { LIVE_PROVIDER_VERIFICATION_VERSION, enabled: liveProviderVerificationEnabled, verifyTourWithLiveProviders } = require('../live-fares/live-provider-verification');
-const { verificationStage1Enabled, verificationBudget, torontoPolicy, fallbackTiersOn, confirmedFlightFloorMinor, liveStayCosts, createVerificationSession,
+const { verificationStage1Enabled, verificationBudget, torontoPolicy, fallbackTiersOn, availabilityFirstOn, projectedUse, rescueConfidence, confirmedFlightFloorMinor, liveStayCosts, createVerificationSession,
   DEFAULT_DEADLINE_MS } = require('../live-fares/verification-session');
 const { VERSION_684A, applyPublicLiveFarePilot684A, status684A } = require('../live-fares/public-live-fare-pilot-684a');
 const { preferSelectedExactFlights } = require('../live-fares/selected-flight-policy-005');
@@ -3636,9 +3636,12 @@ async function getFareMapGeneratedTourCore(query,options) {
   // GV-AVAILABILITY-001 (FARE_MAP_FALLBACK_TIERS=on): the optimizer's lower-tier backups
   // (international single, domestic multi, domestic single) join the verification queue.
   const tiersOn=fallbackTiersOn(options.env||process.env);
-  let {singleCityBackups=[],fallbackBackups=[],...exposedResult}=result;
+  // GV-AVAILABILITY-002 (FARE_MAP_AVAILABILITY_FIRST=on): the optimizer's rescue trips (any tier,
+  // projected to fit at live-like prices) join the queue too.
+  const availOn=availabilityFirstOn(options.env||process.env);
+  let {singleCityBackups=[],fallbackBackups=[],rescueBackups=[],...exposedResult}=result;
   if(tiersOn){const key=t=>(t?.stops||[]).map(st=>String(st.cityId||st.city||'').toLowerCase()).join('>');const seen=new Set((result.pool||[]).map(key));
-    singleCityBackups=[...singleCityBackups,...fallbackBackups].filter(t=>{const k=key(t);if(seen.has(k))return false;seen.add(k);return true;});}
+    singleCityBackups=[...singleCityBackups,...fallbackBackups,...(availOn?rescueBackups:[])].filter(t=>{const k=key(t);if(seen.has(k))return false;seen.add(k);return true;});}
   // GV-FLIGHT-MEM-002: one recorder per search. After each live flight check the legs' live prices
   // are recorded against their original cached fares (FARE_MAP_FLIGHT_CALIBRATION=learn|on),
   // including checks that then fail the budget; writes run in parallel with the rest of the live
@@ -3928,8 +3931,11 @@ async function getFareMapGeneratedTourCore(query,options) {
   // planned hotels within the protected budget. Only orders checks within a tier; never a verdict.
   // Default 1 (pool order kept): offline, 1.25 traded one solo multi-city card for a couple card.
   const fitMargin=Math.max(1,Math.min(2,Number(env.FARE_MAP_FIT_FLIGHT_MARGIN)||1));
-  const realisticFit=t=>{const f=Number(t?.totalFlightEstimateUsd),h=Number(t?.totalHotelEstimateUsd),p=Number(t?.usableTripBudgetUsd);
+  // Availability first: realistic means the projected live price (projectedUse) fits.
+  const realisticFit=t=>{if(availOn){const u=projectedUse(t,env);return u==null||u<=1;}
+    const f=Number(t?.totalFlightEstimateUsd),h=Number(t?.totalHotelEstimateUsd),p=Number(t?.usableTripBudgetUsd);
     return !(Number.isFinite(f)&&Number.isFinite(h)&&p>0)||f*fitMargin+h<=p;};
+  const confidenceOf=t=>rescueConfidence(t,env)??-1;
   const eligibleShape=t=>tiersOn||!pilot||(pilot.requireMulti?t.stops?.length>=2:
     !single(t)||Number(query.budget)<1500||internationalSingle(t));
   const shareVerification=async(t,reservedSends=0)=>{
@@ -4013,7 +4019,10 @@ async function getFareMapGeneratedTourCore(query,options) {
       const sendsOf=t=>(t?.legs||[]).length+(t?.stops||[]).length;
       if(tiersOn){
         // Tier order, then trips that realistically fit before those likely over budget live.
-        queue.sort((a,b)=>tierOf(a)-tierOf(b)||Number(!realisticFit(a))-Number(!realisticFit(b)));
+        // Availability first: every trip that realistically fits comes before any that does not,
+        // whatever its tier; tier order applies within each group.
+        if(availOn)queue.sort((a,b)=>Number(!realisticFit(a))-Number(!realisticFit(b))||tierOf(a)-tierOf(b));
+        else queue.sort((a,b)=>tierOf(a)-tierOf(b)||Number(!realisticFit(a))-Number(!realisticFit(b)));
         // Reserve capacity for a fallback: before the first card, if the sends left after the head
         // would not cover the best lower-tier trip, or half the deadline is gone after a failed
         // round, check the lower tier now instead of spending the rest on the head's tier.
@@ -4058,14 +4067,21 @@ async function getFareMapGeneratedTourCore(query,options) {
         const width=Math.max(2,Math.min(3,Math.round(Number(env.FARE_MAP_GUEST_FIRST_ROUND))||3));
         const head=queue[0],ht=tierOf(head),picks=[head];
         const pickFirst=(pred,prefer=realisticFit)=>queue.find(t=>!picks.includes(t)&&pred(t)&&prefer(t))||queue.find(t=>!picks.includes(t)&&pred(t));
-        const fallback=pickFirst(t=>tierOf(t)>ht);
+        // Availability first: the second slot is reserved for the most confident affordable trip
+        // (any tier or shape); the third follows the rules below.
+        const surest=availOn?queue.filter(t=>t!==head&&confidenceOf(t)>=0).sort((a,b)=>confidenceOf(b)-confidenceOf(a))[0]:null;
+        const fallback=surest||pickFirst(t=>tierOf(t)>ht);
+        if(surest)diagnostics.availabilitySlot={tier:tierOf(surest),projectedUse:Number(projectedUse(surest,env).toFixed(3)),cities:(surest.stops||[]).length};
         let left=session?session.remainingSends():Infinity;const fits=t=>t&&sendsOf(t)<=left;
         left-=sendsOf(head);
         if(fits(fallback)){picks.push(fallback);left-=sendsOf(fallback);
           if(width>=3){
             const sameTier=queue.filter(t=>tierOf(t)===ht&&realisticFit(t));
             const weak=!realisticFit(head)||sameTier.length<2;
-            const third=weak?queue.find(t=>!picks.includes(t)&&tierOf(t)>ht&&tierOf(t)!==tierOf(fallback)&&realisticFit(t))||queue.find(t=>!picks.includes(t)&&tierOf(t)>ht&&realisticFit(t))
+            const third=availOn?(tierOf(fallback)>ht?queue.filter(t=>!picks.includes(t)&&tierOf(t)===ht&&realisticFit(t)).sort((a,b)=>confidenceOf(b)-confidenceOf(a))[0]:null)
+                ||queue.filter(t=>!picks.includes(t)&&tierOf(t)>ht&&realisticFit(t)).sort((a,b)=>confidenceOf(b)-confidenceOf(a))[0]
+                ||queue.find(t=>!picks.includes(t)&&realisticFit(t))
+              :weak?queue.find(t=>!picks.includes(t)&&tierOf(t)>ht&&tierOf(t)!==tierOf(fallback)&&realisticFit(t))||queue.find(t=>!picks.includes(t)&&tierOf(t)>ht&&realisticFit(t))
               :queue.filter(t=>!picks.includes(t)&&tierOf(t)===ht&&realisticFit(t)).slice(0,3).sort((a,b)=>Number(b.budgetUse)-Number(a.budgetUse)||a.poolRank-b.poolRank)[0];
             if(fits(third)){picks.push(third);left-=sendsOf(third);diagnostics.firstRoundWeakMulti=weak;}
           }
@@ -4099,7 +4115,31 @@ async function getFareMapGeneratedTourCore(query,options) {
       sparesStarted+=Math.max(0,batch.length-need);
       const reserve=tiersOn?0:lead&&batch.some(t=>!single(t))&&queue.some(internationalSingle)?3:0;
       if(parallelFallback){diagnostics.parallelFallbackRounds=(diagnostics.parallelFallbackRounds||0)+1;diagnostics.firstRoundWidth=batch.length;}
-      const results=await Promise.all(batch.map(t=>shareVerification(t,reserve)));
+      // GV-AVAILABILITY-002 refill (availability first, shared budget): a check that fails while
+      // others in the round are still running frees its slot at once; the most confident trip
+      // that realistically fits, whose flights and stays the sends left still cover, starts if
+      // the late-start guard allows and no trip of the round has passed yet. Still 8 checks at most.
+      const results=[];
+      if(availOn&&session){
+        const minMs=Math.max(2000,Number(env.FARE_MAP_MIN_CHECK_MS)||6000);
+        let passed=false;
+        const inFlight=new Set();
+        await new Promise(resolve=>{let active=0;
+          const launch=(t,i)=>{active++;inFlight.add(t);shareVerification(t,reserve).then(r=>r,e=>({reason:'verification-error',error:e})).then(r=>{results[i]=r;active--;inFlight.delete(t);
+            if(!r.reason&&r.tour)passed=true;
+            else if(!passed&&active>0&&checks<8&&session.remainingMs()>=minMs){
+              const left=session.remainingSends()-[...inFlight].reduce((n,x)=>n+sendsFor(x),0);
+              const fit=queue.filter(x=>realisticFit(x)&&sendsFor(x)<=left).sort((x,y)=>confidenceOf(y)-confidenceOf(x)||tierOf(x)-tierOf(y));
+              // As in the main loop, the last two of the 8 checks go to tiers not tried yet.
+              const next=(8-checks<=2&&!shown.length&&fit.find(x=>!triedTiers.has(tierOf(x))))||fit[0];
+              if(next){queue.splice(queue.indexOf(next),1);checks++;triedTiers.add(tierOf(next));batch.push(next);
+                diagnostics.verificationRefills=(diagnostics.verificationRefills||0)+1;launch(next,batch.length-1);}
+            }
+            if(!active)resolve();});};
+          batch.forEach((t,i)=>launch(t,i));
+        });
+        for(const r of results)if(r?.reason==='verification-error')throw r.error;
+      }else results.push(...await Promise.all(batch.map(t=>shareVerification(t,reserve))));
       // A spare that passes but is not needed is not marked as shown, so the next
       // "Show other trips" can still show it.
       batch.forEach((t,i)=>{checkedReason.set(tripKey(t),require('../opportunities/verification-failure-scope').routeReason(results[i]));});

@@ -491,3 +491,37 @@ test('fallback tiers: the guest first round checks up to three trips together, w
   const two = await page({ budget: 2500 }, { env: { ...TIERS.env, FARE_MAP_GUEST_FIRST_ROUND: '2' }, fixture: torontoDomesticFixture, flights: intlFails });
   assert.ok(two.result.diagnostics.firstRoundWidth <= 2);
 });
+
+test('availability first: a confident affordable trip is in the first round and failed slots are refilled', async () => {
+  const AVAIL = { env: { FARE_MAP_FALLBACK_TIERS: 'on', FARE_MAP_AVAILABILITY_FIRST: 'on' } };
+  const fx = torontoDomesticFixture();
+  // Every international check fails at once (no request, like the final business/date guard).
+  const intlFails = (tour, query) => tour.stops.every(st => st.countryCode !== 'CA')
+    ? { tour, summary: { applied: false, reason: 'provider-unavailable' } } : quoteFlights(tour, query, 250);
+  for (const adults of [1, 2]) {
+    const r = await page({ budget: 2500, adults }, { ...AVAIL, fixture: torontoDomesticFixture, flights: intlFails });
+    const d = r.result.diagnostics;
+    assert.ok(d.availability && d.availability.found > 0, 'rescue diagnostics present');
+    assert.ok(r.result.tour, 'a trip is verified for ' + adults + ' adult(s)');
+    assert.ok(r.result.tour.stops.some(st => fx.domestic.includes(st.cityId)), 'the affordable domestic trip is shown');
+    assert.ok(r.telemetry.usage.ignav.sends + r.telemetry.usage.nuitee.sends <= 20, 'the 20-request cap still holds');
+    assert.ok(r.telemetry.attempts.length <= 8, 'at most 8 checks');
+  }
+  // International passes: it is still preferred over the confident domestic trip.
+  const ok = await page({ budget: 2500 }, { ...AVAIL, fixture: torontoDomesticFixture });
+  assert.ok(ok.result.tour.stops.every(st => st.countryCode !== 'CA'));
+  // Switch off: unchanged (V32 tiers behaviour, no rescue diagnostics).
+  const off = await page({ budget: 2500 }, { ...TIERS, fixture: torontoDomesticFixture, flights: intlFails });
+  assert.equal(off.result.diagnostics.availability, undefined);
+});
+
+test('availability first: a check that fails fast frees its slot while slower checks run', async () => {
+  const AVAIL = { env: { FARE_MAP_FALLBACK_TIERS: 'on', FARE_MAP_AVAILABILITY_FIRST: 'on' } };
+  let n = 0;
+  const firstTwoFail = (tour, query) => (n++ < 2 ? { tour, summary: { applied: false, reason: 'provider-unavailable' } } : quoteFlights(tour, query, 250));
+  const slowHotels = async (tour, query) => { await new Promise(r => setTimeout(r, 60)); return quoteHotels(tour, query, 120); };
+  const r = await page({ budget: 2500 }, { ...AVAIL, fixture: torontoDomesticFixture, flights: firstTwoFail, hotels: slowHotels });
+  assert.ok(r.result.diagnostics.verificationRefills >= 1, 'refills: ' + r.result.diagnostics.verificationRefills);
+  assert.ok(r.result.tour, 'a trip is verified');
+  assert.ok(r.telemetry.usage.ignav.sends + r.telemetry.usage.nuitee.sends <= 20);
+});

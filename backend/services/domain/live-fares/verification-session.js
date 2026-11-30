@@ -33,6 +33,35 @@ function budgetMinor(query = {}) {
 // single-city, at every budget, by the departure country. Off: the earlier rule (C$2,000+ needs
 // two cities; up to C$2,000 one international single may follow).
 function fallbackTiersOn(env = process.env) { return String(env?.FARE_MAP_FALLBACK_TIERS || '').trim().toLowerCase() === 'on'; }
+// GV-AVAILABILITY-002 (FARE_MAP_AVAILABILITY_FIRST=on, needs FARE_MAP_FALLBACK_TIERS=on): a
+// verified recommendation is the first objective; international multi-city and budget use come
+// after. projectedLive is the planned trip priced the way live checks have come back: flights x
+// FARE_MAP_RESCUE_FLIGHT_FACTOR (default 1.5; 130 production checks Nov 29-30, live/planned
+// median 1.55, p25 1.32) and hotels x FARE_MAP_RESCUE_HOTEL_FACTOR (default 1.1). It only orders
+// checks; the exact 90% gate on live prices still decides.
+function availabilityFirstOn(env = process.env) { return fallbackTiersOn(env) && String(env?.FARE_MAP_AVAILABILITY_FIRST || '').trim().toLowerCase() === 'on'; }
+function rescueFactors(env = process.env) {
+  const f = Number(env?.FARE_MAP_RESCUE_FLIGHT_FACTOR), h = Number(env?.FARE_MAP_RESCUE_HOTEL_FACTOR);
+  return { flight: f >= 1 && f <= 3 ? f : 1.5, hotel: h >= 1 && h <= 2 ? h : 1.1 };
+}
+function projectedLive(tour, env = process.env) {
+  const k = rescueFactors(env), f = Number(tour?.totalFlightEstimateUsd), h = Number(tour?.totalHotelEstimateUsd);
+  return Number.isFinite(f) && Number.isFinite(h) ? f * k.flight + h * k.hotel : null;
+}
+// Confidence that a trip passes its live check: headroom under the protected limit at live-like
+// prices, less a little per flight leg (each can fail its date/business guard), an estimated
+// return date and a mirrored return. Never budget use. null when the trip does not project to fit.
+function rescueConfidence(tour, env = process.env) {
+  const use = projectedUse(tour, env);
+  if (use == null || use > 1) return null;
+  const legs = tour.legs || [];
+  return (1 - use) - 0.05 * legs.length - (legs.some(l => l?.providerDateEvidence?.dateEstimated) ? 0.15 : 0) - (tour.fareMap?.mirroredReturn ? 0.05 : 0);
+}
+// Share of the protected limit (usableTripBudgetUsd) the projected live price uses; null if unknown.
+function projectedUse(tour, env = process.env) {
+  const p = projectedLive(tour, env), limit = Number(tour?.usableTripBudgetUsd);
+  return p != null && limit > 0 ? p / limit : null;
+}
 function torontoPolicy(query = {}, origin, env = process.env) {
   const originLabel = String(origin?.airportCode || origin?.originCode || origin?.code || query.originCode || query.origin || '').trim();
   const amount = budgetMinor(query);
@@ -197,5 +226,5 @@ function stableVisitorSeed(query = {}) {
   return createHash('sha256').update(`gv-variety-v1:${identity}`).digest('hex').slice(0, 24);
 }
 
-module.exports = { POLICY_VERSION, DEFAULT_DEADLINE_MS, DEFAULT_MAX_SENDS, budgetMinor, verificationStage1Enabled, verificationBudget, torontoPolicy, fallbackTiersOn,
+module.exports = { POLICY_VERSION, DEFAULT_DEADLINE_MS, DEFAULT_MAX_SENDS, budgetMinor, verificationStage1Enabled, verificationBudget, torontoPolicy, fallbackTiersOn, availabilityFirstOn, rescueFactors, projectedLive, projectedUse, rescueConfidence,
   confirmedFlightFloorMinor, liveStayCosts, createVerificationSession, stableVisitorSeed };
