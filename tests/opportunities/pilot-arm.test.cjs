@@ -28,7 +28,7 @@ test('opportunity arm validates its settings and fails closed', async () => {
 });
 
 test('thirteen fixed cases, unknown or extra input blocked, each case once per container', async () => {
-  assert.equal(Object.keys(CASES).length, 13);
+  assert.equal(Object.keys(CASES).length, 18);
   const pilot = createPilot({ env: opp, fetchImpl: async () => ({ status: 200 }), app: async () => ({ statusCode: 200, body: '{"tours":[]}' }) });
   await assert.rejects(pilot.handler({ caseId: 'nope' }), /blocked/);
   await assert.rejects(pilot.handler({ caseId: 'lon-3000-solo-member', budget: 9000 }), /blocked/);

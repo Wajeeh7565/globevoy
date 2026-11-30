@@ -23,6 +23,12 @@ const CASES = {
   // GV-AVAILABILITY-001 validation (owner-approved, Nov 30): fixed inputs, one page each.
   'tor-1600-solo-member': { origin: 'Toronto (YYZ)', budget: 1600, adults: 1, cards: 3, catalogueOptional: true, ...B },
   'tor-2500-couple-member': { origin: 'Toronto (YYZ)', budget: 2500, adults: 2, cards: 3, catalogueOptional: true, ...B },
+  // GV-AVAILABILITY-002 validation (proposed; needs owner approval before any live call): guest pages.
+  'tor-2200-solo-guest': { origin: 'Toronto (YYZ)', budget: 2200, adults: 1, cards: 1, catalogueOptional: true, ...B },
+  'tor-2500-solo-guest': { origin: 'Toronto (YYZ)', budget: 2500, adults: 1, cards: 1, catalogueOptional: true, ...B },
+  'tor-2500-couple-guest': { origin: 'Toronto (YYZ)', budget: 2500, adults: 2, cards: 1, catalogueOptional: true, ...B },
+  'tor-1600-couple-guest': { origin: 'Toronto (YYZ)', budget: 1600, adults: 2, cards: 1, catalogueOptional: true, ...B },
+  'tor-3000-solo-member': { origin: 'Toronto (YYZ)', budget: 3000, adults: 1, cards: 3, catalogueOptional: true, ...B },
   // Shuffle of the existing successful production search (C$2,000 solo, 12:01:59 Toronto time,
   // Mexico City + Guatemala City shown): one Shuffle page with that route as seen, no new first page.
   'tor-2000-solo-shuffle-existing': { origin: 'Toronto (YYZ)', budget: 2000, adults: 1, cards: 1, shuffle: true,
