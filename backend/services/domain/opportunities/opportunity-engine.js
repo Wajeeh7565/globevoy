@@ -27,6 +27,10 @@ const DEFAULTS = Object.freeze({
   maxNightsPerCity: 10,
   maxIntercityKm: 4500,
   maxDetour: 1.25,
+  // Usable days after arrival before the next departure; long-haul arrives a day later.
+  minUsableDays: 2,
+  longHaulKm: 5500,
+  longHaulMinutes: 15 * 60,
   // Flight-quality rules (applied only when the fare row reports them).
   outer: { maxStops: 2, maxMinutes: 30 * 60 },
   between: { maxStops: 1, maxMinutes: 12 * 60 },
@@ -123,16 +127,29 @@ function enumerate({ origin, cities, legIndex, capUsd, now, options = {} }) {
     let g = groups.get(key);
     if (!g) groups.set(key, g = { key, id: hash(key), size: path.length, variants: new Map(), itineraries: 0 });
     g.itineraries++; itineraries++;
-    const prev = g.variants.get(total);
-    if (!prev || flightUsd + hotelUsd < prev.flightUsd + prev.hotelUsd) g.variants.set(total, { order: path.map(c => c.code), legs: legs.slice(), nights, flightUsd, hotelUsd, totalNights: total });
+    // Variants that can each be the best choice for some request: the cheapest for every
+    // trip length (budget use), the one with the cheapest flights for every length (couples
+    // and larger parties pay flights per person but share rooms, and flight-price uncertainty
+    // scales flights only), and the cheapest per departure month (date choice; a live check
+    // that rejects one date can fall back to another month).
+    const v = { order: path.map(c => c.code), legs: legs.slice(), nights, flightUsd, hotelUsd, totalNights: total };
+    const keep = (k, better) => { const prev = g.variants.get(k); if (!prev || better(v, prev)) g.variants.set(k, v); };
+    keep('n' + total, (a, b) => a.flightUsd + a.hotelUsd < b.flightUsd + b.hotelUsd);
+    keep('f' + total, (a, b) => a.flightUsd < b.flightUsd || (a.flightUsd === b.flightUsd && a.hotelUsd < b.hotelUsd));
+    keep('m' + isoDay(legs[0].day).slice(0, 7), (a, b) => a.flightUsd + a.hotelUsd < b.flightUsd + b.hotelUsd);
   }
 
   // path: cities visited so far; legs: legs taken (legs[0] = outbound); cost: partial cost.
   function extend(path, legs, cost, dist) {
     if (stopped) return;
     const cur = path[path.length - 1], arrive = legs[legs.length - 1].day, stay = stayOf(cur);
+    // The live check needs >= 2 days between ARRIVAL and the next departure; long-haul legs
+    // land the next day (same convention as the live verification and the replay).
+    const prev = path.length > 1 ? path[path.length - 2] : ocity, inbound = legs[legs.length - 1];
+    const lag = (km(prev, cur) || 0) >= o.longHaulKm || (inbound.minutes != null && inbound.minutes >= o.longHaulMinutes) ? 1 : 0;
+    const minGap = Math.max(stay.min, o.minUsableDays + lag);
     const out = byFrom.get(cur.code); if (!out) return;
-    for (let i = lowerBound(out, arrive + stay.min); i < out.length; i++) {
+    for (let i = lowerBound(out, arrive + minGap); i < out.length; i++) {
       const leg = out[i], nights = leg.day - arrive; if (nights > stay.max || leg.day > last) break;
       if (++states > o.maxStatesVisited) { stopped = true; return; }
       const stayCost = nights * cur.nightlyUsd, c = cost + stayCost + leg.priceUsd;
@@ -207,9 +224,10 @@ function scoreGroup(g, req, cities, model) {
     const p50 = model ? variantCost(v, req.party, model, 'p50') : null, p75 = model ? variantCost(v, req.party, model, 'p75') : null;
     const tier = !model ? 'cached-uncalibrated' : p75 <= req.spendUsd ? 'robust' : p50 <= req.spendUsd ? 'likely' : 'cached-only';
     const affordability = { robust: 1, likely: 0.7, 'cached-only': 0.25, 'cached-uncalibrated': 0.6 }[tier];
-    const planned = p50 ?? cached, use = planned / req.spendUsd;
-    // Peak when the expected price uses 75-100% of spendable; over 100% is already in the tier.
-    const utilization = use >= 0.75 ? Math.max(0, 1 - Math.max(0, use - 1) * 2) : Math.max(0, 1 - (0.75 - use) / 0.6);
+    // Best Use: aim the expected price at the target share of the ENTERED budget (85-90%
+    // by default = 94.4-100% of spendable); falls to 0 at 40 points below, nothing above.
+    const planned = p50 ?? cached, use = planned / req.spendUsd, [lo, hi] = req.band || bestUseBand();
+    const utilization = use >= lo && use <= hi ? 1 : use < lo ? Math.max(0, 1 - (lo - use) / 0.4) : Math.max(0, 1 - (use - hi) / 0.05);
     const conv = v.legs.map(l => (l.stops == null ? 0.5 : l.stops === 0 ? 1 : l.stops === 1 ? 0.6 : 0.3) - (l.minutes != null && l.minutes > 20 * 60 ? 0.2 : 0));
     const convenience = Math.max(0, conv.reduce((a, b) => a + b, 0) / conv.length);
     const cs = v.order.map(c => cities.get(c));
@@ -220,6 +238,13 @@ function scoreGroup(g, req, cities, model) {
     if (!best || score > best.score) best = { group: g, variant: v, score, tier, cost: { cached, p50, p75 }, use, parts: { affordability, utilization, convenience, quality, wow, countries } };
   }
   return best;
+}
+
+// "85-90" (share of the entered budget) -> share of spendable (entered minus 10% reserve),
+// the same convention as the optimizer's FARE_MAP_TARGET_BAND.
+function bestUseBand(text = '85-90') {
+  const m = String(text || '85-90').match(/^(\d{2})-(\d{2,3})$/), lo = m ? Number(m[1]) / 100 : 0.85, hi = m ? Number(m[2]) / 100 : 0.9;
+  return lo >= 0.5 && hi <= 1 && lo < hi ? [Math.min(1, lo / 0.9), Math.min(1, hi / 0.9)] : [0.85 / 0.9, 1];
 }
 
 // Similarity for diversity (MMR): same city 1, same country 0.6, same region 0.3, per pair.
@@ -235,7 +260,7 @@ function similarity(a, b, cities) {
 // cycle restarts (reported in `cycleRestarted`).
 function retrieve(catalogue, request) {
   const { cities, groups, model } = catalogue;
-  const req = { spendUsd: request.budgetUsd * 0.9, party: party(request), pageSize: request.pageSize || 3, lambda: request.lambda ?? 0.7, // With a calibration model, opportunities whose expected (p50) price exceeds the
+  const req = { spendUsd: request.budgetUsd * 0.9, band: bestUseBand(request.targetBand), party: request.party || party(request), pageSize: request.pageSize || 3, lambda: request.lambda ?? 0.7, // With a calibration model, opportunities whose expected (p50) price exceeds the
     // spendable amount are kept in the catalogue but not shown unless asked for.
     tiers: request.tiers || (model && !request.includeCachedOnly ? ['robust', 'likely'] : null) };
   const scored = [];
@@ -246,7 +271,8 @@ function retrieve(catalogue, request) {
   scored.sort((a, b) => b.score - a.score || a.group.key.localeCompare(b.group.key));
   const seen = new Set(request.seen || []);
   let pool = scored.filter(s => !seen.has(s.group.id)), cycleRestarted = false;
-  if (pool.length < req.pageSize && scored.length) { pool = scored.slice(); cycleRestarted = true; }
+  // minUnseen: how many unseen groups must remain before the cycle restarts (default: a page).
+  if (pool.length < Math.min(request.minUnseen ?? req.pageSize, req.pageSize) && scored.length) { pool = scored.slice(); cycleRestarted = true; }
   // MMR over the pool for the page only: O(page x pool).
   const page = [];
   while (page.length < req.pageSize && pool.length) {
@@ -261,4 +287,4 @@ function retrieve(catalogue, request) {
   return { page, eligible: scored.length, unseen: scored.filter(s => !seen.has(s.group.id)).length, cycleRestarted, spendUsd: req.spendUsd };
 }
 
-module.exports = { VERSION, DEFAULTS, WEIGHTS, buildLegIndex, enumerate, uncertaintyModel, variantCost, party, evidence, scoreGroup, retrieve, similarity, _internal: { km, quantile, hash, dayNum, isoDay, lowerBound, legQualityOk } };
+module.exports = { VERSION, DEFAULTS, WEIGHTS, bestUseBand, buildLegIndex, enumerate, uncertaintyModel, variantCost, party, evidence, scoreGroup, retrieve, similarity, _internal: { km, quantile, hash, dayNum, isoDay, lowerBound, legQualityOk } };

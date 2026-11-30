@@ -3597,7 +3597,14 @@ async function getFareMapGeneratedTour(query,options) {
   const [hotelRatios,priceIndex]=await Promise.all([
     hotelMemory.load({...searchOptions,env:memEnv}).catch(()=>new Map()),
     priceIndexStore.loadAll({...searchOptions,env:memEnv||process.env}).catch(()=>new Map())]);
-  const result=await optimizer.search(query,{...searchOptions,hotelRatios,priceIndex,allowCityExpansion:true});
+  // Opportunity Engine V1 (FARE_MAP_OPPORTUNITY_CATALOGUE=on, off by default): the precomputed
+  // catalogue chooses which destination groups are planned; tours are still built by the
+  // optimizer and verified live below exactly as before. Off: the original call, unchanged.
+  const optimizerOptions={...searchOptions,hotelRatios,priceIndex,allowCityExpansion:true};
+  const opportunitySource=require('../opportunities/opportunity-candidate-source');
+  const result=opportunitySource.enabled(searchOptions.env||options.env||process.env)
+    ?await opportunitySource.search(query,optimizerOptions,{optimizer,env:searchOptions.env||options.env||process.env,loadCatalogue:options.opportunityCatalogueLoader||searchOptions.opportunityCatalogueLoader||opportunitySource.defaultLoader(searchOptions.env||options.env||process.env)})
+    :await optimizer.search(query,optimizerOptions);
   const needsExpansionVerification=tour=>tour?.fareMap?.expansionCandidate===true;
   const overWithProtectedDisplayBudget=tour=>!!tour?.displayBudget?.lineItems&&tour.displayBudget.affordabilityStatus==='over-protected-budget';
   const verifiedStays=(tour, source)=>{
@@ -3928,6 +3935,9 @@ async function getFareMapGeneratedTour(query,options) {
     // GV-RECS-FALLBACK-001: a single-city fallback still says what a two-city trip needs.
     const multiUsd=Number(result?.requested?.suggestedMultiCityBudgetUsd)||null;
     const multiCityHint=multiUsd&&result?.diagnostics?.singleCityFallback?(()=>{const rate=Number(result?.requested?.displayBudget?.exchangeRateFromUsd)||null,cur=String(query.currency||'USD').toUpperCase(),shown=rate&&cur!=='USD'?Math.ceil(multiUsd*rate/50)*50:Math.ceil(multiUsd/50)*50;return {suggestedBudget:shown,currency:cur,message:'A two-city trip from '+(result?.requested?.origin?.city||'here')+' starts at about '+cur+' '+shown.toLocaleString('en-US')+'.'};})():null;
+    // Opportunity catalogue only: routes whose live check failed, for the page to send back as
+    // failedRoutes so Shuffle skips them (diagnostics are absent when the flag is off).
+    if(diagnostics.opportunityCatalogue?.used)diagnostics.opportunityCatalogue={...diagnostics.opportunityCatalogue,failedRoutes:[...checkedReason].filter(([,r])=>r!=='ok').map(([k])=>k),checkedRoutes:checkedReason.size};
     return {...publicResult,...poolInfo,tour:tours[0],tours,...(multiCityHint?{multiCityHint}:{}),diagnostics};
   }
   for(const candidateTour of candidates){

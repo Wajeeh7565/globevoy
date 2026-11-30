@@ -66,7 +66,7 @@ function optimizerGroups(res) {
     const en = E.enumerate({ origin, cities, legIndex: idx, capUsd, now });
     const heapMb = (process.memoryUsage().heapUsed - heap0) / 1e6;
     const ser = S.serialize({ origin, cities, groups: en.groups, model, stats: en.stats, inputs: { snapshot: b.takenAt, capUsd: Math.round(capUsd) }, now });
-    if (storeRoot) await S.fileStore(path.resolve(storeRoot)).write(ser.manifest, ser.chunks);
+    if (storeRoot) await S.catalogueStore(S.fileBackend(path.resolve(storeRoot))).publish(ser, { now });
     const t1 = Date.now(); const round = S.deserialize(ser.manifest, ser.chunks, { now }); const loadMs = Date.now() - t1;
     const cat = { cities, groups: round.groups, model };
     out.origins.push({ origin: text, code: origin.homeCode, firstLegs, enumerate: en.stats, heapMbApprox: r1(heapMb), catalogue: ser.manifest.counts, bytes: ser.manifest.bytes, chunks: ser.manifest.chunks, loadMs, droppedStaleOnLoad: round.droppedStale });
@@ -87,6 +87,9 @@ function optimizerGroups(res) {
         const e = E.evidence(s.variant, cities); for (const k of Object.keys(ev)) ev[k] += Number(e[k]);
       }
       for (const k of Object.keys(ev)) ev[k] = pct(ev[k], plausible.length);
+      // Americas / Caribbean (abroad): groups entirely in the Americas, and groups with a Caribbean stop.
+      const americasOf = list => { const am = list.filter(s => s.variant.order.every(c => ['latin-america', 'north-america'].includes(cities.get(c).region))); return { groups: am.length, pairs: am.filter(s => s.group.size === 2).length, triples: am.filter(s => s.group.size === 3).length, caribbean: list.filter(s => s.variant.order.some(c => cities.get(c).cluster.includes('caribbean'))).length, mexicoCentral: list.filter(s => s.variant.order.some(c => /mexico|central-america/.test(cities.get(c).cluster))).length, southAmerica: list.filter(s => s.variant.order.some(c => cities.get(c).cluster.includes('south-america'))).length, cities: new Set(am.flatMap(s => s.variant.order)).size }; };
+      const americas = { cached: americasOf(all), plausible: americasOf(plausible) };
       // Shuffle simulation: `pages` pages of 3 with history.
       const seen = []; let shown = 0, restarts = 0; const distinct = new Set(); let overSpendP50 = 0, overSpendCached = 0;
       for (let p = 0; p < pages; p++) {
@@ -98,6 +101,7 @@ function optimizerGroups(res) {
       const res = await opt.search({ origin: text, budget: cad, currency: 'CAD', adults }, { env, now, readRoutes: async (o, m) => b.partitions[o + '|' + m] || [], routeDates: dates, legDates: dates, hotelRatios: new Map(b.memory), priceIndex, allowCityExpansion: true, traceSearch: true });
       const optMs = Date.now() - t3;
       const og = optimizerGroups(res);
+      const amKeys = new Set([...og.built].filter(k => k.split('+').every(id => ['latin-america', 'north-america'].includes(byCity.get(id)?.region))));
       const engineKeys = new Set(all.map(s => s.group.key)), plausibleKeys = new Set(plausible.map(s => s.group.key));
       const robustKeys = new Set(all.filter(s => s.tier === 'robust').map(s => s.group.key));
       const missed = [...plausibleKeys].filter(k => !og.built.has(k));
@@ -109,7 +113,7 @@ function optimizerGroups(res) {
           groupsCached: all.length, pairs: all.filter(s => s.group.size === 2).length, triples: all.filter(s => s.group.size === 3).length,
           tiers, plausible: plausible.length, plausiblePairs: plausible.filter(s => s.group.size === 2).length, plausibleTriples: plausible.filter(s => s.group.size === 3).length,
           robust: robustKeys.size, cities: cs.size, countries: countries.size, countryCombos: cpairs.size, regionCombos: Object.keys(regions).length, regions,
-          evidencePct: ev, retrieveMs,
+          evidencePct: ev, retrieveMs, americas,
           shuffle: { pages, shown, distinct: distinct.size, repeatPct: pct(shown - distinct.size, shown), cycleRestarts: restarts },
           budget: { pageOverSpendCached: overSpendCached, pageOverSpendP50: overSpendP50 },
           topPage: first.page.map(s => ({ route: s.variant.order.join('-'), tier: s.tier, cachedUsd: Math.round(s.cost.cached), p50Usd: s.cost.p50 && Math.round(s.cost.p50), p75Usd: s.cost.p75 && Math.round(s.cost.p75), nights: s.variant.nights, score: Math.round(s.score * 1000) / 1000 }))
@@ -118,7 +122,7 @@ function optimizerGroups(res) {
           ms: optMs, builtMultiGroups: og.built.size, pool: og.pool.length, poolMulti: poolMulti.length, poolDistinct: new Set(og.pool.map(p => p.key)).size,
           poolOverUsable: og.pool.filter(p => p.usd > p.usable + 1e-6).length, poolMirrored: og.pool.filter(p => p.mirrored).length,
           plausibleRecallPct: pct(plausible.length - missed.length, plausible.length), robustBuilt: [...robustKeys].filter(k => og.built.has(k)).length,
-          builtSynthesizedDates: og.synthesized.size, builtNotInEngine: optOnly.length, builtNotInEngineSynthesized: optOnly.filter(k => og.synthesized.has(k)).length, builtNotInEngineSample: optOnly.slice(0, 5)
+          builtSynthesizedDates: og.synthesized.size, builtAmericas: amKeys.size, builtAmericasRealDates: [...amKeys].filter(k => !og.synthesized.has(k)).length, builtNotInEngine: optOnly.length, builtNotInEngineSynthesized: optOnly.filter(k => og.synthesized.has(k)).length, builtNotInEngineSample: optOnly.slice(0, 5)
         },
         missedByOptimizer: { plausible: missed.length, robust: [...robustKeys].filter(k => !og.built.has(k)).length, sample: missed.slice(0, 8) }
       });

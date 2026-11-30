@@ -49,7 +49,7 @@ Branch `opportunity-engine-v1` (from `main` at b5e8ca2). Offline only: nothing i
 
   Each page is diversified by MMR (λ 0.7). The similarity measure is: same city 1, same country 0.6, same region 0.3.
 - **Shuffle.** The client sends the ids of groups it has already shown (short FNV hashes of the unordered city set). They are skipped until fewer than one page of unseen groups remain. The cycle then restarts, and the response reports `cycleRestarted`.
-- **Storage.**
+- **Storage** (superseded by [OPPORTUNITY_ENGINE_V1_INTEGRATION.md](OPPORTUNITY_ENGINE_V1_INTEGRATION.md): S3, conditional publication, 3-day collector-aligned expiry). Original V1 design:
   - The manifest holds the version (`engine.format.builtAt.inputsHash`), `builtAt`, `expiresAt` (24 h TTL), the per-leg maximum age (7 d), counts, sizes and the calibration flag.
   - The body is gzip JSON split into ≤350 KB chunks.
   - On read, an expired manifest is rejected, and variants that have departed or have a stale leg are dropped.

@@ -34,7 +34,7 @@ function buildCities(priceIndex = new Map()) {
     const d = u.destination || {};
     const wowTheme = themeWow(u.cityId), sel = Number(u.selectionScore);
     cities.set(code, {
-      code, cityId: u.cityId, name: u.displayName, countryCode: String(u.countryCode || '').toUpperCase(), region: I.regionFamily(row),
+      code, cityId: u.cityId, name: u.displayName, countryCode: String(u.countryCode || '').toUpperCase(), region: I.regionFamily(row), cluster: String(d.regionCluster || u.worldRegion || '').toLowerCase(),
       lat: u.latitude, lon: u.longitude, nightlyUsd: Math.round(nightlyUsd * 100) / 100, hotelSource,
       stayMin: Number(d.minimumRecommendedNights) || 2, stayMax: Number(d.maximumRecommendedNights) || 35,
       quality: I.hotelQuality(row),

@@ -100,22 +100,24 @@ test('shuffle avoids shown groups until exhausted, then restarts the cycle', () 
   assert.equal(r3.page.length, 3);
 });
 
-test('catalogue store round-trips, versions, expires and drops stale opportunities', async () => {
+test('variants keep the cheapest per length, flight-light per length and per month', () => {
+  const f = world().concat([fare('HOM', 'AAA', 50, 300), fare('AAA', 'BBB', 54, 30), fare('BBB', 'HOM', 58, 100)]);
+  const r = E.enumerate({ origin, cities, legIndex: E.buildLegIndex(f, { now }), capUsd: 10000, now, options: { horizonDays: 90 } });
+  const g = r.groups.get('aaa+bbb');
+  assert.deepEqual([...g.variants.keys()].sort(), ['f8', 'm2027-01', 'm2027-02', 'n8']);
+  assert.equal(g.variants.get('m2027-02').flightUsd, 430);
+  assert.equal(g.variants.get('n8').flightUsd, 230);
+});
+
+test('Best Use aims at 85-90% of the entered budget', () => {
+  assert.deepEqual(E.bestUseBand('85-90').map(x => Math.round(x * 1000) / 1000), [0.944, 1]);
+  assert.deepEqual(E.bestUseBand('bad').map(x => Math.round(x * 1000) / 1000), [0.944, 1]);
   const { r } = build(10000);
-  const ser = S.serialize({ origin, cities, groups: r.groups, model: null, stats: r.stats, inputs: { a: 1 }, now });
-  assert.equal(ser.manifest.counts.pairs, 1); assert.equal(ser.manifest.counts.triples, 1);
-  assert.equal(ser.manifest.tier, 'cached-estimate-not-bookable');
-  assert.match(ser.manifest.version, /^opportunity-engine-v1\.1\.\d{14}\.[0-9a-z]+$/);
-  const back = S.deserialize(ser.manifest, ser.chunks, { now: now + 1000 });
-  assert.equal(back.groups.size, 2);
-  assert.equal(back.groups.get('aaa+bbb+ccc').variants.values().next().value.flightUsd, 260);
-  assert.equal(S.deserialize(ser.manifest, ser.chunks, { now: now + 2 * DAY }).expired, true);
-  const late = S.deserialize({ ...ser.manifest, expiresAt: new Date(now + 30 * DAY).toISOString() }, ser.chunks, { now: now + 8 * DAY });
-  assert.equal(late.groups.size, 0); assert.ok(late.droppedStale > 0);
-  const fs = require('fs'), os = require('os'), path = require('path');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opp-')), store = S.fileStore(dir);
-  await store.write(ser.manifest, ser.chunks);
-  assert.equal((await store.read('HOM', { now: now + 1000 })).groups.size, 2);
-  assert.equal(await store.read('NONE'), null);
-  fs.rmSync(dir, { recursive: true, force: true });
+  const g = r.groups.get('aaa+bbb'), cat = { cities, groups: new Map([['aaa+bbb', g]]), model: null };
+  // cached 630: at budget 740 use = 630/666 = 0.946 (in band); at 2000 use = 0.35.
+  const inBand = E.scoreGroup(g, { spendUsd: 740 * 0.9, party: E.party({ adults: 1 }) }, cities, null);
+  const low = E.scoreGroup(g, { spendUsd: 2000 * 0.9, party: E.party({ adults: 1 }) }, cities, null);
+  assert.equal(inBand.parts.utilization, 1);
+  assert.ok(low.parts.utilization < 0.1);
+  assert.equal(E.retrieve(cat, { budgetUsd: 740 }).page.length, 1);
 });

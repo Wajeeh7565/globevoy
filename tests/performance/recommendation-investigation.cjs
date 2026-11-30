@@ -22,7 +22,7 @@ const { applyTravellerPricingToTour } = require('../../backend/services/domain/p
 const ORIGINS = ['Toronto (YYZ)', 'Vancouver (YVR)', 'New York (JFK)', 'Los Angeles (LAX)', 'Mexico City (MEX)', 'London (LHR)', 'Paris (PAR)', 'Dubai (DXB)', 'Singapore (SIN)', 'Sydney (SYD)'];
 const BUDGETS = [1500, 2000, 3000, 4000, 5000, 7500, 10000, 15000];
 
-function args() { const a = process.argv.slice(2), o = { env: {} }; for (let i = 0; i < a.length; i++) { if (a[i] === '--memory-file') o.memoryFile = a[++i]; else if (a[i] === '--fare-snapshot') o.fareSnapshot = a[++i]; else if (a[i] === '--env') { const [k, ...v] = a[++i].split('='); o.env[k] = v.join('='); } else if (a[i] === '--matrix') o.matrix = true; else if (a[i] === '--cost-study') o.costStudy = true; else if (a[i] === '--cost-release') o.costRelease = true; else if (a[i] === '--json') o.json = true; else if (a[i] === '--route-dates') o.routeDates = a[++i]; else if (a[i] === '--hotel-prices') o.hotelPrices = a[++i]; else if (a[i] === '--plan-with-prices') o.planWithPrices = true; else if (a[i] === '--price-index') o.priceIndex = true; else if (a[i] === '--synthetic-prices') o.syntheticPrices = true; else if (a[i] === '--synthetic-dates') o.syntheticDates = true; else if (a[i] === '--adults') o.adults = Number(a[++i]); else if (a[i] === '--truth') o.truth = a[++i]; else if (a[i] === '--origins') o.origins = a[++i].split(','); else if (a[i] === '--budgets') o.budgets = a[++i].split(',').map(Number); } return o; }
+function args() { const a = process.argv.slice(2), o = { env: {} }; for (let i = 0; i < a.length; i++) { if (a[i] === '--memory-file') o.memoryFile = a[++i]; else if (a[i] === '--fare-snapshot') o.fareSnapshot = a[++i]; else if (a[i] === '--env') { const [k, ...v] = a[++i].split('='); o.env[k] = v.join('='); } else if (a[i] === '--matrix') o.matrix = true; else if (a[i] === '--cost-study') o.costStudy = true; else if (a[i] === '--cost-release') o.costRelease = true; else if (a[i] === '--json') o.json = true; else if (a[i] === '--route-dates') o.routeDates = a[++i]; else if (a[i] === '--hotel-prices') o.hotelPrices = a[++i]; else if (a[i] === '--plan-with-prices') o.planWithPrices = true; else if (a[i] === '--price-index') o.priceIndex = true; else if (a[i] === '--synthetic-prices') o.syntheticPrices = true; else if (a[i] === '--synthetic-dates') o.syntheticDates = true; else if (a[i] === '--adults') o.adults = Number(a[++i]); else if (a[i] === '--truth') o.truth = a[++i]; else if (a[i] === '--origins') o.origins = a[++i].split(','); else if (a[i] === '--budgets') o.budgets = a[++i].split(',').map(Number); else if (a[i] === '--opportunity-catalogue') o.opportunityCatalogue = a[++i]; } return o; }
 function loadMemory(file) {
   const R = require('./hotel-memory-report.cjs');
   const { entries } = R.parse(fs.readFileSync(file, 'utf8'));
@@ -47,7 +47,7 @@ function describe(t, prices, totalBudgetUsd, source, origin) {
 
 // The production builder runs against mocked flight responses, hotel rates and storage.
 // The real Ignav adapter still applies its task cap, cache key, pricing and evidence rules.
-async function mockPage(query, options, want, { cold = true, seen = [], shared = new Map(), spare, stress = false } = {}) {
+async function mockPage(query, options, want, { cold = true, seen = [], failed = [], shared = new Map(), spare, stress = false } = {}) {
   const env = { ...options.env, ENABLE_IGNAV_FLIGHTS: 'true', IGNAV_API_KEY: 'offline',
     ENABLE_NUITEE_LIVE_STAYS: 'true', NUITEE_SECRET_ID: 'offline', FARE_MAP_REQUIRE_LIVE: 'true',
     FARE_MAP_SHOW_ESTIMATES: 'false', FARE_MAP_OLD_ENGINE_FALLBACK: 'false', HOTEL_UPGRADE_POLICY: '' };
@@ -74,7 +74,7 @@ async function mockPage(query, options, want, { cold = true, seen = [], shared =
   const requestGuard = ignav._internal.createGuard(Date.now, { perMinute: 500, perHour: 500 });
   let hotelRequests = 0;
   const hotelKeys = new Set();
-  const result = await getGeneratedTour({ ...query, pool: '1', poolShow: want, poolSpare: spare, seenRoutes: seen }, {
+  const result = await getGeneratedTour({ ...query, pool: '1', poolShow: want, poolSpare: spare, seenRoutes: seen, ...(failed.length ? { failedRoutes: failed } : {}) }, {
     env, dynamo, fareMap: { ...options, env, dynamo, fresh: true, traceSearch: false, clock: () => options.now },
     onFareMapRejection: r => guardRejections.push({ reason: r.reason, guards: r.guardReasons, dateConsistent: r.dateConsistent }),
     async applyIgnavLiveFares(t, q) {
@@ -147,13 +147,24 @@ async function mockPage(query, options, want, { cold = true, seen = [], shared =
     shownKeys: result.poolShownRoutes || [], spareUnused: result.diagnostics?.poolSpareUnused ?? 0,
     arrivalRiskReordered: result.diagnostics?.guestArrivalRiskReordered === true,
     sparesStarted: result.diagnostics?.poolSparesStarted ?? 0, usage: result.diagnostics?.ignavUsage || {}, guardRejections,
+    ...(result.diagnostics?.opportunityCatalogue ? { opportunity: (({ used, reason, plannedGroups, eligibleGroups, unseenGroups, cycleRestarted, failedRoutes, checkedRoutes }) => ({ used, reason, plannedGroups, eligibleGroups, unseenGroups, cycleRestarted, failedRoutes, checkedRoutes }))(result.diagnostics.opportunityCatalogue) } : {}),
     verificationLatencyMs: result.diagnostics?.verificationLatencyMs ?? 0, pageLatencyMs: Math.round(performance.now() - started) };
+}
+
+// --opportunity-catalogue <dir>: catalogues built by ops/opportunities/build-catalogues.cjs; used
+// only when the run also sets --env FARE_MAP_OPPORTUNITY_CATALOGUE=on.
+let OPP_LOADER = null;
+function opportunityLoader(dir, nowIso) {
+  const S = require('../../backend/services/domain/opportunities/opportunity-catalogue-store');
+  const W = require('../../backend/services/domain/opportunities/opportunity-world');
+  const C = require('../../backend/services/domain/opportunities/opportunity-candidate-source');
+  return C.cachedLoader(S.catalogueStore(S.fileBackend(path.resolve(dir))), { resolveOrigin: W.resolveOrigin, now: () => Date.parse(nowIso) });
 }
 
 async function runOne(origin, budgetCad, env, costStudy, stress = false) {
   const missing = new Set(), truncated = new Set();
   const query = { origin, budget: budgetCad, currency: 'CAD', adults: ADULTS, ...(process.env.BENCH_SEED ? { varietySeed: process.env.BENCH_SEED + '|' + origin } : {}) };
-  const options = { env: { ENABLE_FARE_MAP_OPTIMIZER: 'true', FARE_MAP_TABLE: 'benchmark', ...env },
+  const options = { ...(OPP_LOADER ? { opportunityCatalogueLoader: OPP_LOADER } : {}), env: { ENABLE_FARE_MAP_OPTIMIZER: 'true', FARE_MAP_TABLE: 'benchmark', ...env },
     now: SNAP?.takenAt ?? B.NOW, readRoutes: READER ? READER(missing, truncated) : B.fareReader(), hotelRatios: SIMMEM, allowCityExpansion: true, ...(PRICE_INDEX ? { priceIndex: PRICE_INDEX } : {}), ...(ROUTE_DATES ? { routeDates: (a, h) => ROUTE_DATES.get(a + '>' + h) || [] } : SYNTH_DATES ? { routeDates: SYNTH_DATES, legDates: SYNTH_DATES } : {}) };
   // BENCH_READ_LATENCY_MS: simulate DynamoDB latency per Query (production reads take ~50-150 ms),
   // so the 5 s search limit binds as it does live.
@@ -196,6 +207,18 @@ async function runOne(origin, budgetCad, env, costStudy, stress = false) {
   const member = checked.slice(0, 3).map(trip);          // signed in: 3 trips
   const signedOut = await mockPage(query, options, 1, { stress });
   const signedIn = await mockPage(query, options, 3, { stress });
+  // BENCH_SHUFFLE_PAGES=N: N consecutive "Show other trips" pages for a signed-in visitor;
+  // each sends every route shown so far, and (opportunity catalogue) the routes that failed.
+  let shuffle;
+  if (Number(process.env.BENCH_SHUFFLE_PAGES) > 0) {
+    const shared = new Map(), seen = [...signedIn.shownKeys], failed = [...(signedIn.opportunity?.failedRoutes || [])];
+    shuffle = [];
+    for (let p = 0; p < Number(process.env.BENCH_SHUFFLE_PAGES); p++) {
+      const page = await mockPage(query, options, 3, { shared, seen: seen.slice(), failed: failed.slice() });
+      shuffle.push({ shownKeys: page.shownKeys, ignavRequests: page.ignavRequests, hotelRequests: page.hotelRequests, checks: page.checks, outcomes: page.outcomes, opportunity: page.opportunity || null, use: page.shown.map(x => x.enteredBudgetUse), countries: page.shown.map(x => x.countries) });
+      seen.push(...page.shownKeys); failed.push(...(page.opportunity?.failedRoutes || []));
+    }
+  }
   let cost;
   if (costStudy) {
     const shared = new Map();
@@ -218,7 +241,7 @@ async function runOne(origin, budgetCad, env, costStudy, stress = false) {
   { const left = member.slice(); if (left.length) { const b = left.slice().sort((x, y) => y.use - x.use)[0]; roles.bestUse = b; left.splice(left.indexOf(b), 1); }
     if (left.length) { const c = left.slice().sort((x, y) => x.use - y.use)[0]; roles.lowestCost = c; left.splice(left.indexOf(c), 1); }
     if (left.length) roles.different = left[0]; }
-  return { origin, budgetCad, poolSize: pool.length, passed: checked.length, liveChecks, ms: r.diagnostics?.ms, guest, member, roles, optimizerRoles, distinctShown: member.length, cost,
+  return { origin, budgetCad, poolSize: pool.length, passed: checked.length, liveChecks, ms: r.diagnostics?.ms, guest, member, roles, optimizerRoles, distinctShown: member.length, cost, ...(shuffle ? { shuffle } : {}),
     coverage: { complete: !missing.size && !truncated.size, missing: [...missing], truncated: [...truncated] },
     verified: { signedOut, signedIn }, d: r.diagnostics || {} };
 }
@@ -380,6 +403,7 @@ async function main() {
     if (SNAP_BODY.memory) SNAP_MEMORY = new Map(SNAP_BODY.memory);
   }
   if (o.adults) ADULTS = o.adults;
+  if (o.opportunityCatalogue) OPP_LOADER = opportunityLoader(o.opportunityCatalogue, SNAP_BODY?.takenAt || new Date(B.NOW).toISOString());
   if (o.truth === 'booked' && PRICE_RATIOS) TRUTH_BOOKED = bookedTruth();
   if (o.syntheticDates) SYNTH_DATES = syntheticDates();
   const origins = o.origins || SNAP?.origins || ORIGINS; BUDGETS_USED = o.budgets || BUDGETS;
