@@ -173,6 +173,12 @@ Engine without any budget: 2,410 / 2,252 sends outside Toronto (+24% / +28%), an
 
 ### Step B: supervised first catalogue build (ready; needs approval)
 
+> **Update (Nov 30, after the dry run).** See [OPPORTUNITY_DRY_RUN_NOV30.md](OPPORTUNITY_DRY_RUN_NOV30.md).
+> - The provider-free dry run is complete: 13,723 calls, about US$0.0018, nothing persisted.
+> - The collector has only about 913 MB RAM, so the supervised build runs from the operator workstation, not on the collector. The collector-side runbook below applies only to a larger host.
+> - S3 persistence waits for the Travelpayouts retention terms. A 24 h cap is supported (`FARE_MAP_OPPORTUNITY_FARE_RETENTION_HOURS`) but cuts Toronto C$4,000 solo from 905 to 23 opportunities with the current 2-day collection cycle.
+> - Third-arm coordination: [CODEX_COORDINATION_OPPORTUNITY_ARM.md](CODEX_COORDINATION_OPPORTUNITY_ARM.md).
+
 **Runbook.** `ops/opportunities/step-b-supervised-build.sh <commit> [--plan-only]`, run as user `globevoy` through Session Manager. It:
 1. Checks the caller is the collector role.
 2. Puts the code in a **separate worktree**, `/opt/globevoy-opportunities`, pinned to the approved commit. The collector's `/opt/globevoy` checkout and its running pass are untouched.
