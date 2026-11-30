@@ -4022,7 +4022,8 @@ async function getFareMapGeneratedTourCore(query,options) {
         // Tier order, then trips that realistically fit before those likely over budget live.
         // Tier order, then trips that realistically fit. Availability first keeps this head (the
         // preferred trip still leads) and adds a confident affordable trip beside it (below).
-        queue.sort((a,b)=>tierOf(a)-tierOf(b)||Number(!realisticFit(a))-Number(!realisticFit(b)));
+        // Availability first: within a tier, trips projected to fit at live-like prices come first.
+        queue.sort((a,b)=>tierOf(a)-tierOf(b)||(availOn?Number(!projectedFit(a))-Number(!projectedFit(b)):0)||Number(!realisticFit(a))-Number(!realisticFit(b)));
         // Member pages (several cards per round): with availability first, the first batch holds at
         // least one trip projected to fit at live-like prices, the most confident one.
         if(availOn&&want>1&&!shown.length&&rounds===0){const surest=queue.filter(t=>confidenceOf(t)>=0).sort((a,b)=>confidenceOf(b)-confidenceOf(a))[0];
@@ -4157,7 +4158,9 @@ async function getFareMapGeneratedTourCore(query,options) {
         }});
       // Tiers on: a batch's passing trips fill the page in tier order (a fallback checked alongside
       // never takes a slot from an international multi-city trip that passed in the same batch).
-      const ordered=tiersOn?results.slice().sort((x,y)=>(x.source?tierOf(x.source):9)-(y.source?tierOf(y.source):9)):results;
+      // Availability first: within a tier, the passing trip that uses more of the budget comes first.
+      const liveUse=r=>Number(r?.tour?.estimatedTotalUsd)/Math.max(1,Number(r?.tour?.usableTripBudgetUsd))||0;
+      const ordered=tiersOn?results.slice().sort((x,y)=>(x.source?tierOf(x.source):9)-(y.source?tierOf(y.source):9)||(availOn?liveUse(y)-liveUse(x):0)):results;
       for(const r of ordered){
         if(r.guardReasons)options.onFareMapRejection?.(r);
         liveAttempts.push(r.reason||'ok');
