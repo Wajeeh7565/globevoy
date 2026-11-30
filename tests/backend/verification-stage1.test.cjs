@@ -57,7 +57,8 @@ async function page(overrides = {}, hooks = {}) {
     let telemetry;
     const result = await getGeneratedTour({ origin: 'Toronto (YYZ)', currency: 'CAD', budget: 2000, adults: 1,
       month: '2027-03', gid: 'stable-fixture-visitor', pool: '1', poolShow: '1', ...overrides }, {
-      env, fareMap: torontoFixture(), liveCheckDeadlineMs: hooks.deadlineMs, liveCheckMaxSends: hooks.maxSends,
+      env: { ...env, ...hooks.env }, fareMap: { ...torontoFixture(), env: { ...env, ...hooks.env }, dynamo: hooks.dynamo },
+      dynamo: hooks.dynamo, liveCheckDeadlineMs: hooks.deadlineMs, liveCheckMaxSends: hooks.maxSends,
       applyIgnavLiveFares: hooks.flights || ((tour, query) => quoteFlights(tour, query, 430)),
       applyNuiteeLiveStays: hooks.hotels || ((tour, query) => quoteHotels(tour, query, 180)),
       onVerification(data) { telemetry = data; }
@@ -84,6 +85,29 @@ test('a confirmed mandatory flight floor skips hotels even with partial flight e
   assert.equal(result.tour, null);
   assert.ok(telemetry.attempts.length > 0);
   assert.ok(telemetry.attempts.every(row => row.stage === 'flight-budget' && row.live.confirmedFlightMinor === 180001));
+});
+
+test('learn mode records rejected exact flight quotes without reading observations or changing verification', async () => {
+  const items = [];
+  let observationQueries = 0;
+  const dynamo = { async send(command) {
+    const input = command.input;
+    if (input.ExpressionAttributeValues?.[':pk']?.S?.startsWith('FLOBS#')) observationQueries++;
+    if (input.RequestItems) items.push(...Object.values(input.RequestItems).flat().map(request => request.PutRequest.Item));
+    return {};
+  } };
+  const flights = (tour, query) => quoteFlights(tour, query, 1800.01, true);
+  const off = await page({}, { flights });
+  const learn = await page({}, { flights, dynamo, env: { FARE_MAP_FLIGHT_CALIBRATION: 'learn', FARE_MAP_TABLE: 'offline' } });
+  assert.equal(learn.result.tour, null);
+  assert.deepEqual(learn.result.diagnostics.fareMapLiveAttempts, off.result.diagnostics.fareMapLiveAttempts);
+  assert.ok(items.length > 0);
+  assert.equal(observationQueries, 0);
+  assert.ok(items.every(item => item.pk.S.startsWith('FLOBS#') && Number(item.ttl.N) > Date.now() / 1000));
+  assert.deepEqual(learn.telemetry.flightMemory, { observed: items.length, written: items.length, failed: 0, timedOut: 0 });
+  assert.deepEqual(learn.result.diagnostics.flightMemory, learn.telemetry.flightMemory);
+  const event = invocation({ event: {}, context: {}, query: { budget: 2000 }, env: {}, algorithmVersion: 'test', telemetry: learn.telemetry });
+  assert.deepEqual(event.verification.flightMemory, learn.telemetry.flightMemory);
 });
 
 test('exact cap accepts equality, rejects one cent over including mandatory stay fees', async () => {

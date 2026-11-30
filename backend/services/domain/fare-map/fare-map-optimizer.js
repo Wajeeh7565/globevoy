@@ -14,6 +14,7 @@ const accommodation=require('./accommodation-cost-map');
 const {destinationProfile,mixStrength}=require('./destination-discovery');
 const VERSION='GV-FAREMAP-BEAM-004',FLAG='ENABLE_FARE_MAP_OPTIMIZER';
 const hotelMemory=require('../live-fares/hotel-price-memory');
+const flightMemory=require('../live-fares/flight-price-memory');
 const priceIndexSummary=require('../pricing/hotel-price-index/summary');
 // Trips have 1 to MAX_CITIES cities (GV-TRIP-SHAPE-001): a small budget gets one city done
 // well, a larger one two. FARE_MAP_MAX_CITIES may raise this to 3 once read budgets allow.
@@ -917,6 +918,7 @@ async function search(query={},options={}){
  // closest to the middle of the stay window), missing (only pairs whose monthly date does not
  // fit the stay; cheapest + middle).
  const legDateMode=['mid','missing'].includes(String(env.FARE_MAP_LEG_DATES_MODE||'').trim().toLowerCase())?String(env.FARE_MAP_LEG_DATES_MODE).trim().toLowerCase():'both';
+ const flightCalibration=flightMemory.mode(env);
  const legDateCache=new Map();
  async function legDatesFor(a,b,after){
   const k=a+'>'+b;if(legDateCache.has(k))return legDateCache.get(k);
@@ -1061,7 +1063,13 @@ async function search(query={},options={}){
        const dynLevel=String(stop?.cityId||'').startsWith('discovered-')?dynMargin:1;
        return est*level*(shape??1)*dynLevel;};
       const stopHotels=(tour.stops||[]).reduce((n,stop)=>n+hotelFor(stop),0);
-      const safeCost=Math.round(tour.totalFlightEstimateUsd+(stopHotels>0?stopHotels:tour.totalHotelEstimateUsd*margin));
+      // GV-FLIGHT-MEM-002 (FARE_MAP_FLIGHT_CALIBRATION=on): a leg with enough live evidence (route or
+      // bucket, >= 5 observations) is planned at its original cached fare x the learned live ratio;
+      // a leg without evidence exactly as before. learn and off never change the plan.
+      let calibratedLegs=0;
+      const flightSafe=flightCalibration==='on'?(tour.legs||[]).reduce((n,l,i,a)=>{const c=flightMemory.plannedUsd(options.flightRatios,l,i,a.length);if(c!=null)calibratedLegs++;return n+(c??(Number(l.estimatedTransportUsd)||0));},0):tour.totalFlightEstimateUsd;
+      if(calibratedLegs)diagnostics.calibratedFlightLegs=(diagnostics.calibratedFlightLegs||0)+calibratedLegs;
+      const safeCost=Math.round(flightSafe+(stopHotels>0?stopHotels:tour.totalHotelEstimateUsd*margin));
       if(safeCost>tour.usableTripBudgetUsd){
        // Over budget: remember the cheapest (to say what budget would work) and keep
        // trips a little over as the optional "+ a bit more" idea; never a main pick.

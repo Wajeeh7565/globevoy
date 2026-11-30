@@ -22,7 +22,7 @@ const { applyTravellerPricingToTour } = require('../../backend/services/domain/p
 const ORIGINS = ['Toronto (YYZ)', 'Vancouver (YVR)', 'New York (JFK)', 'Los Angeles (LAX)', 'Mexico City (MEX)', 'London (LHR)', 'Paris (PAR)', 'Dubai (DXB)', 'Singapore (SIN)', 'Sydney (SYD)'];
 const BUDGETS = [1500, 2000, 3000, 4000, 5000, 7500, 10000, 15000];
 
-function args() { const a = process.argv.slice(2), o = { env: {} }; for (let i = 0; i < a.length; i++) { if (a[i] === '--memory-file') o.memoryFile = a[++i]; else if (a[i] === '--fare-snapshot') o.fareSnapshot = a[++i]; else if (a[i] === '--env') { const [k, ...v] = a[++i].split('='); o.env[k] = v.join('='); } else if (a[i] === '--matrix') o.matrix = true; else if (a[i] === '--cost-study') o.costStudy = true; else if (a[i] === '--cost-release') o.costRelease = true; else if (a[i] === '--json') o.json = true; else if (a[i] === '--route-dates') o.routeDates = a[++i]; else if (a[i] === '--hotel-prices') o.hotelPrices = a[++i]; else if (a[i] === '--plan-with-prices') o.planWithPrices = true; else if (a[i] === '--price-index') o.priceIndex = true; else if (a[i] === '--synthetic-prices') o.syntheticPrices = true; else if (a[i] === '--synthetic-dates') o.syntheticDates = true; else if (a[i] === '--adults') o.adults = Number(a[++i]); else if (a[i] === '--truth') o.truth = a[++i]; else if (a[i] === '--origins') o.origins = a[++i].split(','); else if (a[i] === '--budgets') o.budgets = a[++i].split(',').map(Number); } return o; }
+function args() { const a = process.argv.slice(2), o = { env: {} }; for (let i = 0; i < a.length; i++) { if (a[i] === '--memory-file') o.memoryFile = a[++i]; else if (a[i] === '--fare-snapshot') o.fareSnapshot = a[++i]; else if (a[i] === '--env') { const [k, ...v] = a[++i].split('='); o.env[k] = v.join('='); } else if (a[i] === '--matrix') o.matrix = true; else if (a[i] === '--cost-study') o.costStudy = true; else if (a[i] === '--cost-release') o.costRelease = true; else if (a[i] === '--json') o.json = true; else if (a[i] === '--route-dates') o.routeDates = a[++i]; else if (a[i] === '--hotel-prices') o.hotelPrices = a[++i]; else if (a[i] === '--plan-with-prices') o.planWithPrices = true; else if (a[i] === '--price-index') o.priceIndex = true; else if (a[i] === '--synthetic-prices') o.syntheticPrices = true; else if (a[i] === '--synthetic-dates') o.syntheticDates = true; else if (a[i] === '--adults') o.adults = Number(a[++i]); else if (a[i] === '--truth') o.truth = a[++i]; else if (a[i] === '--flight-truth') o.flightTruth = a[++i]; else if (a[i] === '--origins') o.origins = a[++i].split(','); else if (a[i] === '--budgets') o.budgets = a[++i].split(',').map(Number); } return o; }
 function loadMemory(file) {
   const R = require('./hotel-memory-report.cjs');
   const { entries } = R.parse(fs.readFileSync(file, 'utf8'));
@@ -31,18 +31,24 @@ function loadMemory(file) {
 const mean = a => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0);
 const pct = x => Math.round(100 * x);
 
-function describe(t, prices, totalBudgetUsd, source, origin) {
+function describe(t, prices, source, query) {
   const sourceLegs = source.legs || [];
   const returnEvidence = sourceLegs.at(-1)?.providerDateEvidence;
+  const exactTotal = t.displayBudget?.lineItems?.exactTotal;
+  const budget = Number(query.budget);
+  const totalMinor = Number.isFinite(exactTotal) ? Math.round(exactTotal * 100) : null;
+  const protectedMinor = Math.floor(Math.round(budget * 100) * 9 / 10);
   return { role: t.tourRole, route: t.stops.map(s => s.city).join(' > '),
     cities: t.stops.map(s => s.cityId), countries: [...new Set(t.stops.map(s => s.countryCode))],
     legs: sourceLegs.map(l => ({ from: l.from.airportCode || l.from.code, to: l.to.airportCode || l.to.code, date: l.departureDate })),
     returnDate: returnEvidence?.dateEstimated ? 'estimated' : 'cached',
     mirroredReturn: !!source.fareMap?.mirroredReturn, nights: t.totalNights,
-    stays: t.stops.map(s => ({ city: s.city, country: s.countryCode, nights: s.nights, arrival: s.arrivalDate, departure: s.departureDate })),
+    stays: t.stops.map(s => ({ city: s.city, country: s.countryCode, nights: s.nights, arrival: s.arrivalDate, departure: s.departureDate,
+      privateRoom: s.hotel?.nuiteeLiveRate?.privateRoom === true, upgraded: Number(s.hotel?.budgetUpgrade?.extraUsd) > 0 })),
     planning: { flights: source.totalFlightEstimateUsd, hotels: source.totalHotelEstimateUsd },
-    simulated: prices, enteredBudgetUse: (prices.flights + prices.hotels) / totalBudgetUsd,
-    quality: B.quality(t, B.originInfo(origin)) };
+    simulated: prices, enteredBudgetUse: totalMinor === null ? null : totalMinor / Math.round(budget * 100),
+    totalMinor, protectedMinor, budgetCompliant: totalMinor === null ? null : totalMinor <= protectedMinor,
+    quality: B.quality(t, B.originInfo(query.origin)) };
 }
 
 // The production builder runs against mocked flight responses, hotel rates and storage.
@@ -59,6 +65,21 @@ async function mockPage(query, options, want, { cold = true, seen = [], shared =
   const dynamo = { async send(command) {
     const { Key, Item } = command.input;
     if (Key?.pk?.S === 'MEM#hotel') return { Item: memory };
+    // Flight price memory (GV-FLIGHT-MEM-002): observation items, kept across the whole replay as live.
+    if (command.input?.RequestItems) {
+      for (const writes of Object.values(command.input.RequestItems)) for (const w of writes) {
+        const it = w.PutRequest?.Item;
+        if (!it?.pk?.S?.startsWith('FLOBS#')) continue;
+        FLIGHT_MEM.puts++;
+        FLIGHT_MEM.items.set(it.pk.S + '|' + it.sk.S, it);
+      }
+      return {};
+    }
+    if (command.input?.ExpressionAttributeValues?.[':pk']?.S?.startsWith('FLOBS#')) {
+      FLIGHT_MEM.queries++;
+      const pk = command.input.ExpressionAttributeValues[':pk'].S;
+      return { Items: [...FLIGHT_MEM.items.values()].filter(it => it.pk.S === pk) };
+    }
     // The page loads Price Index summaries with one Query (pk PI#city); serve the replay's index
     // so the live page plans hotels as production does (before: always empty offline).
     if (command.input?.KeyConditionExpression && command.input.ExpressionAttributeValues?.[':pk']?.S === 'PI#city')
@@ -73,9 +94,11 @@ async function mockPage(query, options, want, { cold = true, seen = [], shared =
   let candidates = 0;
   const requestGuard = ignav._internal.createGuard(Date.now, { perMinute: 500, perHour: 500 });
   let hotelRequests = 0;
+  let verification;
   const hotelKeys = new Set();
   const result = await getGeneratedTour({ ...query, pool: '1', poolShow: want, poolSpare: spare, seenRoutes: seen }, {
     env, dynamo, fareMap: { ...options, env, dynamo, fresh: true, traceSearch: false, clock: () => options.now },
+    onVerification: value => { verification = value; },
     onFareMapRejection: r => guardRejections.push({ reason: r.reason, guards: r.guardReasons, dateConsistent: r.dateConsistent }),
     async applyIgnavLiveFares(t, q, flightOptions) {
       sources.set(B.routeKey(t), t);
@@ -95,7 +118,7 @@ async function mockPage(query, options, want, { cold = true, seen = [], shared =
           const leg = t.legs.find(l => l.departureDate === body.departure_date);
           if (!leg) throw Error('Unexpected offline flight date');
           const arrival = opt._internal.plus(body.departure_date, leg.distanceKm >= 5500 ? 1 : 0);
-          const amount = leg.estimatedTransportUsd * factor / currencyToUsdRate(q.currency);
+          const amount = (FLIGHT_TRUTH ? legTruthUsd(leg, t.legs.indexOf(leg), t.legs.length) : leg.estimatedTransportUsd * factor) / currencyToUsdRate(q.currency);
           const fare = { ignav_id: 'offline-' + keys.length, price: { amount, currency: q.currency, status: 'verified' },
             outbound: { segments: [{ departure: { airport: body.origin, local_time: body.departure_date + 'T09:00:00' },
               arrival: { airport: body.destination, local_time: arrival + 'T15:00:00' } }] } };
@@ -152,13 +175,16 @@ async function mockPage(query, options, want, { cold = true, seen = [], shared =
     }
   });
   const shown = result.tours.map(t => describe(t, { flights: t.totalFlightEstimateUsd, hotels: t.totalHotelEstimateUsd },
-    t.totalBudgetUsd, sources.get(B.routeKey(t)) || t, query.origin));
+    sources.get(B.routeKey(t)) || t, query));
   return { shown, mockVerifiedAvailable: shown.length > 0, checks: result.diagnostics?.poolChecks ?? 0, rounds: result.diagnostics?.poolRounds ?? 0,
     ignavRequests: keys.length, ignavCacheHits: result.diagnostics?.ignavCacheHits ?? 0, hotelRequests,
     duplicateIgnavRequests: keys.length - new Set(keys).size, attempts, outcomes: result.diagnostics?.fareMapLiveAttempts || [],
     shownKeys: result.poolShownRoutes || [], spareUnused: result.diagnostics?.poolSpareUnused ?? 0,
     arrivalRiskReordered: result.diagnostics?.guestArrivalRiskReordered === true,
     sparesStarted: result.diagnostics?.poolSparesStarted ?? 0, usage: result.diagnostics?.ignavUsage || {}, guardRejections,
+    estimatedPoolSize: result.poolSize ?? 0, poolRemaining: result.poolRemaining ?? 0,
+    stopReason: verification?.stopReason ?? null, verificationAttempts: verification?.attempts ?? [],
+    flightMemory: result.diagnostics?.flightMemory ?? { observed: 0, written: 0, failed: 0, timedOut: 0 },
     verificationLatencyMs: result.diagnostics?.verificationLatencyMs ?? 0, pageLatencyMs: Math.round(performance.now() - started) };
 }
 
@@ -275,7 +301,30 @@ function bookedTruth() {
   return stop => { const h = SNAP_MEMORY?.get(attr(stop.cityId)); if (h) return h.c > 0 && Number.isFinite(h.q) ? h.q : h.ratio;
     return (PRICE_RATIOS.get(stop.cityId) ?? PRICE_FALLBACK[stop.regionFamily] ?? PRICE_FALLBACK.all) * k; };
 }
+// --flight-truth <file> (ops/fare-map exports; e.g. ~/Downloads/globevoy-flight-truth.json): the
+// live check's flight price is the leg's own cached fare (before the planner's buffer for an
+// estimated date) times a ratio drawn, fixed per route and date, from the live/cached ratios
+// measured for that leg type (analytics x snapshot). Without it: cached x 0.9-1.2 as before.
+let FLIGHT_TRUTH = null;
+const FLIGHT_MEM = { items: new Map(), puts: 0, queries: 0 };
+
+function flightMemoryTotals() {
+  // UTF-8 names plus values and 100 bytes of item overhead. Stringifying numbers
+  // deliberately overestimates their internal DynamoDB value encoding.
+  const bytes = [...FLIGHT_MEM.items.values()].map(item => 100 + Object.entries(item).reduce((sum, [key, attr]) =>
+    sum + Buffer.byteLength(key) + Buffer.byteLength(attr.S ?? attr.N), 0));
+  return { uniqueItems: bytes.length, puts: FLIGHT_MEM.puts, queries: FLIGHT_MEM.queries,
+    conservativeMeanItemBytes: Math.ceil(mean(bytes)), conservativeMaxItemBytes: Math.max(0, ...bytes) };
+}
+function legTruthUsd(leg, index, count) {
+  const ev = leg.providerDateEvidence || {}, planned = Number(leg.estimatedTransportUsd) || 0;
+  const raw = ev.dateEstimated && Number(ev.monthCheapestUsd) > 0 && Number(ev.amountUsd) > 0 ? planned * Number(ev.monthCheapestUsd) / Number(ev.amountUsd) : planned;
+  const type = index === 0 ? 'first' : index === count - 1 ? 'home' : 'between', list = FLIGHT_TRUTH[type]?.length ? FLIGHT_TRUTH[type] : [...FLIGHT_TRUTH.first, ...FLIGHT_TRUTH.between, ...FLIGHT_TRUTH.home];
+  const u = seededRng('flight-truth|' + (ev.origin || '') + '>' + (ev.destination || '') + '|' + leg.departureDate)();
+  return raw * list[Math.min(list.length - 1, Math.floor(u * list.length))];
+}
 function LIVE(t) {
+  if (FLIGHT_TRUTH) { const legs = t.legs || [], stops = t.stops || []; return legs.reduce((n, l, i) => n + legTruthUsd(l, i, legs.length), 0) + stops.reduce((n, s) => n + (Number(s.hotel?.estimatedStayUsd) || 0) * (PRICE_RATIOS ? priceRatio(s) : B.hotelTruth(s)), 0); }
   if (!PRICE_RATIOS) return B.liveTotalUsd(t);
   const stops = t.stops || [], flights = B.liveTotalUsd(t) - stops.reduce((n, s) => n + (Number(s.hotel?.estimatedStayUsd) || 0) * B.hotelTruth(s), 0);
   return flights + (t.stops || []).reduce((n, s) => n + (Number(s.hotel?.estimatedStayUsd) || 0) * priceRatio(s), 0);
@@ -397,6 +446,7 @@ async function main() {
   }
   if (o.adults) ADULTS = o.adults;
   if (o.truth === 'booked' && PRICE_RATIOS) TRUTH_BOOKED = bookedTruth();
+  if (o.flightTruth) FLIGHT_TRUTH = JSON.parse(fs.readFileSync(o.flightTruth, 'utf8')).ratios;
   if (o.syntheticDates) SYNTH_DATES = syntheticDates();
   const origins = o.origins || SNAP?.origins || ORIGINS; BUDGETS_USED = o.budgets || BUDGETS;
   B.setOriginCodes(origins.map(x => B.originInfo(x).code));
@@ -439,7 +489,7 @@ async function main() {
   const cases = [];
   for (const x of origins) for (const b of BUDGETS_USED) cases.push(await runOne(x, b, o.env, o.costStudy));
   const s = summarise(cases);
-  if (o.json) { console.log(JSON.stringify({ input: SNAP ? 'cached-fare-snapshot' : 'synthetic-fares', env: o.env, adults: ADULTS, truth: TRUTH_BOOKED ? 'booked' : 'price-index', inputs: { syntheticPrices: !!o.syntheticPrices, syntheticDates: !!o.syntheticDates, snapshot: SNAP_BODY ? { version: SNAP_BODY.version, takenAt: SNAP_BODY.takenAt, missingPartitions: SNAP.keys.size, missingDates: SNAP.missingDates || 0 } : null }, memory: o.memoryFile ? 'real export' : 'simulated', summary: s, cases }, null, 1)); return; }
+  if (o.json) { console.log(JSON.stringify({ input: SNAP ? 'cached-fare-snapshot' : 'synthetic-fares', env: o.env, adults: ADULTS, flightObservations: FLIGHT_MEM.items.size, flightMemory: flightMemoryTotals(), truth: TRUTH_BOOKED ? 'booked' : 'price-index', flightTruth: FLIGHT_TRUTH ? 'historical-ratio-replay' : 'simulated', inputs: { syntheticPrices: !!o.syntheticPrices, syntheticDates: !!o.syntheticDates, snapshot: SNAP_BODY ? { version: SNAP_BODY.version, takenAt: SNAP_BODY.takenAt, missingPartitions: SNAP.keys.size, missingDates: SNAP.missingDates || 0 } : null }, memory: o.memoryFile ? 'real export' : 'simulated', summary: s, cases }, null, 1)); return; }
   console.log(`Investigation: ${origins.length} origins x ${BUDGETS_USED.length} budgets, memory ${o.memoryFile ? 'REAL export' : 'simulated clean'}, settings ${JSON.stringify(o.env)}`);
   console.log('budget  estimated opportunity searches  modeled best use  nights  cities  3-city  maxNightsHit  multiCountry  sameCountry  refresh: months/repeatCity  topMonth');
   for (const [b, r] of Object.entries(s.byBudget)) console.log(`C$${String(b).padEnd(6)} ${String(r.estimatedOpportunitySearches + '/' + r.searches).padEnd(6)} ${String(r.bestUse + '%').padEnd(8)} ${String(r.bestNights).padEnd(7)} ${String(r.bestCities).padEnd(7)} ${String(r.threeCityBest + '%').padEnd(7)} ${String(r.maxNightsHitBest + '%').padEnd(13)} ${String(r.multiCountry + '%').padEnd(28)} ${String(r.sameCountryShown + '%').padEnd(19)} ${r.refreshDistinctMonths}/${r.refreshRepeatCity}%   ${r.topMonth}`);

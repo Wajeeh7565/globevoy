@@ -47,6 +47,7 @@ function invocation({ event, context, query, env, algorithmVersion, searchId, st
       policy: telemetry.policy, deadlineMs: telemetry.deadlineMs, maxSends: telemetry.maxSends, elapsedMs: telemetry.elapsedMs,
       estimatedPoolSize: telemetry.estimatedPoolSize, verifiedShownCount: telemetry.verifiedShownCount, stopReason: telemetry.stopReason,
       usage: telemetry.usage,
+      flightMemory: telemetry.flightMemory,
       attempts: telemetry.attempts.slice(0, 10).map(row => ({
         attempt: row.attempt, poolRank: row.poolRank, cities: row.cities.map(code).filter(Boolean),
         legs: row.legs.map(leg => ({ from: code(leg.from), to: code(leg.to), ...(exact ? { date: date(leg.date) } : {}) })),

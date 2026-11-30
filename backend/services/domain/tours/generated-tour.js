@@ -3585,7 +3585,20 @@ function verificationBackups(queue, summaries) {
   return [safest, ...viable.filter(t => t !== safest)];
 }
 
+// GV-FLIGHT-MEM-002: the search runs as before; flight observations recorded during its live
+// checks are flushed (at most 300 ms, writes already in flight) and counted in diagnostics.
 async function getFareMapGeneratedTour(query,options) {
+  const flightRecorder=require('../live-fares/flight-price-memory').createRecorder({...(options||{}),env:(options&&options.env)||process.env});
+  let verificationTelemetry;
+  const capture=options?.onVerification;
+  const result=await getFareMapGeneratedTourCore(query,{...options,flightRecorder,
+    ...(capture?{onVerification:telemetry=>{verificationTelemetry=telemetry;}}:{})});
+  const stats=await flightRecorder.flush();
+  if(stats.observed&&result&&typeof result==='object')result.diagnostics={...(result.diagnostics||{}),flightMemory:stats};
+  if(verificationTelemetry)capture({...verificationTelemetry,flightMemory:stats});
+  return result;
+}
+async function getFareMapGeneratedTourCore(query,options) {
   const optimizer=require('../fare-map/fare-map-optimizer');
   const {torontoPolicy,confirmedFlightFloorMinor,liveStayCosts,createVerificationSession,DEFAULT_DEADLINE_MS}=require('../live-fares/verification-session');
   if(!generatedTourEnabled())return {ok:true,supported:false,reason:'feature-disabled',tour:null,tours:[]};
@@ -3595,13 +3608,21 @@ async function getFareMapGeneratedTour(query,options) {
   const memEnv=searchOptions.env||options.env;
   // Price Index summaries (GV-HOTEL-PLAN-002) load in parallel with hotel memory; both
   // are off or empty unless configured, and neither can delay the search past ~1 s.
-  const [hotelRatios,priceIndex]=await Promise.all([
+  const flightMemory=require('../live-fares/flight-price-memory');
+  const [hotelRatios,priceIndex,flightRatios]=await Promise.all([
     hotelMemory.load({...searchOptions,env:memEnv}).catch(()=>new Map()),
-    priceIndexStore.loadAll({...searchOptions,env:memEnv||process.env}).catch(()=>new Map())]);
-  const result=await optimizer.search(query,{...searchOptions,hotelRatios,priceIndex,allowCityExpansion:true,verificationPool:true});
+    priceIndexStore.loadAll({...searchOptions,env:memEnv||process.env}).catch(()=>new Map()),
+    flightMemory.mode(memEnv||process.env)==='on'?flightMemory.load({...searchOptions,env:memEnv||process.env}).catch(()=>new Map()):new Map()]);
+  const result=await optimizer.search(query,{...searchOptions,hotelRatios,priceIndex,flightRatios,allowCityExpansion:true,verificationPool:true});
   const pilot=torontoPolicy(query,result.requested?.origin);
   const poolRequested=/^(1|true|yes)$/i.test(String(query.pool||''));
   const {singleCityBackups=[],...exposedResult}=result;
+  // GV-FLIGHT-MEM-002: one recorder per search. After each live flight check the legs' live prices
+  // are recorded against their original cached fares (FARE_MAP_FLIGHT_CALIBRATION=learn|on),
+  // including checks that then fail the budget; writes run in parallel with the rest of the live
+  // step and are flushed (at most 300 ms) before the page is returned. No extra provider request.
+  const flightRecorder=options.flightRecorder;
+  const flightParty=normalizeParty(query);
   const needsExpansionVerification=tour=>tour?.fareMap?.expansionCandidate===true;
   const overWithProtectedDisplayBudget=tour=>!!tour?.displayBudget?.lineItems&&tour.displayBudget.affordabilityStatus==='over-protected-budget';
   const withinPilotBudget=tour=>{
@@ -3681,6 +3702,7 @@ async function getFareMapGeneratedTour(query,options) {
     catch{checked={summary:{applied:false,reason:'provider-unavailable'}}}
     ignavSummary=checked?.summary||{applied:false,reason:'provider-invalid-response'};
     verificationSummaries[attemptIndex]=ignavSummary;
+    if(checked?.summary?.applied&&!verification?.signal.aborted)flightRecorder.observe(candidateTour,checked.tour,flightParty);
     if(verification){
       const currency=String(query.currency).toUpperCase();
       const floor=confirmedFlightFloorMinor(candidateTour,checked?.tour,currency);
