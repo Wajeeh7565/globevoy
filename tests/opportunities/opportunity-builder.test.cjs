@@ -23,6 +23,16 @@ test('failed checks are excluded temporarily by reason, never for our own limits
   assert.deepEqual(out, [{ route: 'e>f', scope: 'price', retryAfterMs: 30 * 60000 }, { route: 'g>h', scope: 'schedule', retryAfterMs: 6 * 3600000 }]);
 });
 
+test('hotel supplier errors are transient; only inventory outcomes keep the availability scope', () => {
+  const r = (cats) => ({ reason: 'fare-map-hotels-not-all-live', verification: { attempt: { stayRateFailures: cats.map((category, stop) => ({ stop, category })) } } });
+  assert.equal(F.scopeOf(F.routeReason(r(['rate-limited']))), 'transient');
+  assert.equal(F.scopeOf(F.routeReason(r(['inventory-unavailable', 'authentication-failed']))), 'transient');
+  assert.equal(F.scopeOf(F.routeReason(r(['inventory-unavailable']))), 'availability');
+  assert.equal(F.scopeOf(F.routeReason(r([]))), 'availability');
+  assert.equal(F.routeReason({ reason: 'fare-map-live-total-exceeds-protected-budget', verification: { attempt: { stayRateFailures: [{ category: 'rate-limited' }] } } }), 'fare-map-live-total-exceeds-protected-budget');
+  assert.equal(F.routeReason(undefined), 'ok');
+});
+
 // Fake DynamoDB: F# partitions, D# rows and META#job; records every command.
 function fakeDynamo({ pass = { completedAt: new Date(now - 3600000).toISOString() } } = {}) {
   const sent = [], ttl = String(Math.floor(now / 1000) + 30 * 86400), obs = new Date(now - 3600000).toISOString();
@@ -53,6 +63,21 @@ test('expansion is read-only, follows reachable destinations and respects its li
   assert.equal(small.usage.limitHit, 'max-calls');
   const plan = N.planExpansion({ codes: 1000 });
   assert.ok(plan.calls > 0 && plan.estimatedUsd < 1);
+});
+
+test('supervised during-pass build: temporary prefix and retention cap only, never marks a pass built', async () => {
+  const running = { startedAt: new Date(now - 3600000).toISOString(), completedAt: null, index: 2123, tasksTotal: 27053 };
+  const mem = S.memoryBackend();
+  const deps = (env, prefix) => ({ dynamo: fakeDynamo({ pass: running }), backend: mem, catalogues: S.catalogueStore(mem, { prefix }), prefix, env: { FARE_MAP_TABLE: 'globevoy-fare-map', ...env },
+    now, duringPass: true, force: true, priceIndexLoader: async () => new Map(), limits: { expansion: { months: 1 }, generation: { minFirstLegs: 1, maxOrigins: 2 } } });
+  assert.equal((await B.runBuild(deps({}, 'opportunities-firstrun'))).reason, 'during-pass-needs-temporary-prefix-and-retention-cap');
+  assert.equal((await B.runBuild(deps({ FARE_MAP_OPPORTUNITY_FARE_RETENTION_HOURS: '24' }, 'opportunities'))).reason, 'during-pass-needs-temporary-prefix-and-retention-cap');
+  const r = await B.runBuild(deps({ FARE_MAP_OPPORTUNITY_FARE_RETENTION_HOURS: '24' }, 'opportunities-firstrun'));
+  assert.equal(r.built, true);
+  assert.equal(r.collectorCompletedAt, null);
+  assert.equal(r.duringPass.progress, '2123/27053');
+  assert.ok(![...mem.objects.keys()].some(k => k.endsWith('_builder/LAST.json')));
+  assert.ok(![...mem.objects.keys()].some(k => k.startsWith('opportunities/')));
 });
 
 test('builder runs only after a newer successful collector pass', async () => {

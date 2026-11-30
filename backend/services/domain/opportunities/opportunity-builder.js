@@ -27,8 +27,13 @@ async function runBuild(deps) {
   // dryRun (provider-free, nothing persisted): may read while a pass is still running; the
   // report says so. A real build always waits for a completed pass.
   const running = pass && !pass.completedAt && !pass.lastError && pass.startedAt;
-  if (running && !deps.dryRun) return { built: false, reason: 'collector-pass-running', pass: passInfo };
-  if (!deps.dryRun && (!pass?.completedAt || pass.lastError)) return { built: false, reason: 'collector-pass-not-complete', pass: passInfo };
+  // duringPass (supervised operator builds only): read while the pass runs, from the paced
+  // read-only client, without touching the collector. Only to a non-live prefix and only
+  // under a fare retention cap, so every indexed fare is recent; never marks a pass as built.
+  const duringPass = !!deps.duringPass && running && prefix !== 'opportunities' && !!require('./opportunity-catalogue-store').retentionFreshness(env).retentionCapMs;
+  if (deps.duringPass && running && !duringPass) return { built: false, reason: 'during-pass-needs-temporary-prefix-and-retention-cap', pass: passInfo };
+  if (running && !deps.dryRun && !duringPass) return { built: false, reason: 'collector-pass-running', pass: passInfo };
+  if (!deps.dryRun && !duringPass && (!pass?.completedAt || pass.lastError)) return { built: false, reason: 'collector-pass-not-complete', pass: passInfo };
   const last = await readJson(backend, stateKey);
   if (!deps.dryRun && !force && last?.collectorCompletedAt && Date.parse(last.collectorCompletedAt) >= Date.parse(pass.completedAt)) return { built: false, reason: 'catalogues-current', collectorCompletedAt: pass.completedAt, lastBuiltAt: last.builtAt };
   const I = require('../fare-map/fare-map-optimizer.js')._internal;
@@ -62,12 +67,12 @@ async function runBuild(deps) {
       expansion: { coverage: snapshot.coverage, usage: snapshot.usage }, memoryMb: Math.round(process.memoryUsage().rss / 1e6), variants: out };
   }
   const report = await generator.generate({ fares, priceIndex, catalogues, now, model: null, popularity, limits: limits.generation, log, freshness });
-  const run = { builtAt: new Date(now).toISOString(), collectorCompletedAt: pass.completedAt, expansion: { coverage: snapshot.coverage, usage: snapshot.usage },
+  const run = { builtAt: new Date(now).toISOString(), collectorCompletedAt: pass?.completedAt || null, ...(duringPass ? { duringPass: passInfo } : {}), expansion: { coverage: snapshot.coverage, usage: snapshot.usage },
     generation: { supported: report.supported, built: report.built.length, published: report.built.filter(b => b.published).length, skipped: report.skipped.length, stoppedBy: report.stoppedBy, ms: report.ms } };
   await backend.put(`${prefix}/_builder/runs/${run.builtAt.replace(/[:.]/g, '-')}.json`, Buffer.from(JSON.stringify({ ...run, origins: report.built })));
   // A partial expansion still publishes what it built, but does not mark the pass as done,
   // so the next boot tries again.
-  if (snapshot.coverage.complete) await backend.put(stateKey, Buffer.from(JSON.stringify(run)));
+  if (snapshot.coverage.complete && !duringPass) await backend.put(stateKey, Buffer.from(JSON.stringify(run)));
   return { built: true, ...run };
 }
 

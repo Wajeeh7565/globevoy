@@ -4010,7 +4010,7 @@ async function getFareMapGeneratedTourCore(query,options) {
       const results=await Promise.all(batch.map(t=>shareVerification(t,reserve)));
       // A spare that passes but is not needed is not marked as shown, so the next
       // "Show other trips" can still show it.
-      batch.forEach((t,i)=>{checkedReason.set(tripKey(t),results[i]?.reason||'ok');});
+      batch.forEach((t,i)=>{checkedReason.set(tripKey(t),require('../opportunities/verification-failure-scope').routeReason(results[i]));});
       for(const r of results){
         if(r.guardReasons)options.onFareMapRejection?.(r);
         liveAttempts.push(r.reason||'ok');

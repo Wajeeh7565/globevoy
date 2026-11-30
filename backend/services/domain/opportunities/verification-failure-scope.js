@@ -23,4 +23,16 @@ function failedRoutes(checked) {
   for (const [route, reason] of checked) { const scope = scopeOf(reason); if (scope && SCOPES[scope] > 0) out.push({ route, scope, retryAfterMs: SCOPES[scope] }); }
   return out;
 }
-module.exports = { SCOPES, scopeOf, failedRoutes };
+// A hotel check that failed only because the supplier errored (authentication, rate limit,
+// request or supplier failure, malformed reply) says nothing about the route, so it is
+// transient. Only a documented inventory outcome (code 2001 / empty offers) keeps the
+// availability scope. Uses the safe rate classifications from nuitee-rate-outcome.
+const INVENTORY = new Set(['inventory-unavailable', 'empty-offers']);
+function routeReason(result) {
+  const reason = result?.reason || 'ok';
+  const failures = result?.verification?.attempt?.stayRateFailures || [];
+  if (failures.length && scopeOf(reason) === 'availability' && failures.some(f => !INVENTORY.has(f?.category)))
+    return 'provider-stay-rate-' + (failures.find(f => !INVENTORY.has(f?.category)).category || 'error');
+  return reason;
+}
+module.exports = { SCOPES, scopeOf, failedRoutes, routeReason };
