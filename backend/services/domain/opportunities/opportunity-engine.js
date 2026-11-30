@@ -264,8 +264,9 @@ function retrieve(catalogue, request) {
     // spendable amount are kept in the catalogue but not shown unless asked for.
     tiers: request.tiers || (model && !request.includeCachedOnly ? ['robust', 'likely'] : null) };
   const scored = [];
+  const failed = new Set(request.failed || []);
   for (const g of groups.values()) {
-    if (request.sizes && !request.sizes.includes(g.size)) continue;
+    if (failed.has(g.id) || (request.sizes && !request.sizes.includes(g.size))) continue;
     const s = scoreGroup(g, req, cities, model); if (s && (!req.tiers || req.tiers.includes(s.tier))) scored.push(s);
   }
   scored.sort((a, b) => b.score - a.score || a.group.key.localeCompare(b.group.key));

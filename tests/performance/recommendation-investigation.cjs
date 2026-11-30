@@ -179,7 +179,7 @@ async function mockPage(query, options, want, { cold = true, seen = [], failed =
   return { shown, mockVerifiedAvailable: shown.length > 0, checks: result.diagnostics?.poolChecks ?? 0, rounds: result.diagnostics?.poolRounds ?? 0,
     ignavRequests: keys.length, ignavCacheHits: result.diagnostics?.ignavCacheHits ?? 0, hotelRequests,
     duplicateIgnavRequests: keys.length - new Set(keys).size, attempts, outcomes: result.diagnostics?.fareMapLiveAttempts || [],
-    shownKeys: result.poolShownRoutes || [], spareUnused: result.diagnostics?.poolSpareUnused ?? 0,
+    shownKeys: result.poolShownRoutes || [], poolFailedRoutes: (result.poolFailedRoutes || []).map(x => x.route), spareUnused: result.diagnostics?.poolSpareUnused ?? 0,
     arrivalRiskReordered: result.diagnostics?.guestArrivalRiskReordered === true,
     sparesStarted: result.diagnostics?.poolSparesStarted ?? 0, usage: result.diagnostics?.ignavUsage || {}, guardRejections,
     estimatedPoolSize: result.poolSize ?? 0, poolRemaining: result.poolRemaining ?? 0,
@@ -249,12 +249,13 @@ async function runOne(origin, budgetCad, env, costStudy, stress = false) {
   // each sends every route shown so far, and (opportunity catalogue) the routes that failed.
   let shuffle;
   if (Number(process.env.BENCH_SHUFFLE_PAGES) > 0) {
-    const shared = new Map(), seen = [...signedIn.shownKeys], failed = [...(signedIn.opportunity?.failedRoutes || [])];
+    // The page sends back the envelope's scoped failed routes (poolFailedRoutes), as the website does.
+    const shared = new Map(), seen = [...signedIn.shownKeys], failed = [...(signedIn.poolFailedRoutes || signedIn.opportunity?.failedRoutes || [])];
     shuffle = [];
     for (let p = 0; p < Number(process.env.BENCH_SHUFFLE_PAGES); p++) {
       const page = await mockPage(query, options, 3, { shared, seen: seen.slice(), failed: failed.slice() });
       shuffle.push({ shownKeys: page.shownKeys, ignavRequests: page.ignavRequests, hotelRequests: page.hotelRequests, checks: page.checks, outcomes: page.outcomes, opportunity: page.opportunity || null, use: page.shown.map(x => x.enteredBudgetUse), countries: page.shown.map(x => x.countries) });
-      seen.push(...page.shownKeys); failed.push(...(page.opportunity?.failedRoutes || []));
+      seen.push(...page.shownKeys); failed.push(...(page.poolFailedRoutes || page.opportunity?.failedRoutes || []));
     }
   }
   let cost;

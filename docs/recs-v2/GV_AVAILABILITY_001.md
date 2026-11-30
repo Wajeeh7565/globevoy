@@ -1,6 +1,6 @@
 # GV-AVAILABILITY-001: intelligent fallback and empty-search recovery (Nov 30, 2026)
 
-Branch `gv-availability-001`, built on production V30 (`main` at `6b8279c`) plus the integration-branch operator tools. This is one focused change.
+Branch `gv-availability-001` (with Codex PR #220 merged), built on production V30 (`main` at `6b8279c`) plus the integration-branch operator tools. This is one focused change.
 - **Backend:** behind the new switch `FARE_MAP_FALLBACK_TIERS`, **off by default**. Off, it behaves exactly as V30; the full test suite runs with it off.
 - **Frontend:** the Shuffle fix needs an Amplify upload to the existing app.
 - **Analytics:** the outcome tracing is always on when analytics is on. It records codes and counts only.
@@ -34,20 +34,35 @@ Nothing in this document has been deployed. No paid provider calls were made and
 - **No late starts:** no new check starts with less than 6 s of the deadline left (`FARE_MAP_MIN_CHECK_MS`).
 - **Caching:** the existing Ignav shared and memory caches and the Nuitée request cache still apply. No new cache was added.
 
-### 3. Search Again and Shuffle
-- **Backend:** with the switch on, failed-route history (`poolFailedRoutes`, with temporary scopes) is returned and honoured on **every** path, not only the catalogue path. Supplier errors and our own limits are never listed. An empty Shuffle returns `noNewAlternative`.
-- **Frontend (`trip-search.js`, `results.js`):**
-  - The last verified trips are kept apart from the latest attempt.
-  - An empty Shuffle shows them again with "No new verified alternative found right now", while their quote is valid or within 10 minutes.
-  - Empty answers are never cached, so "Search again" always asks again.
-  - Shuffle sends `parentSid`.
+### 3. Search Again, Shuffle and analytics: Codex PR #220 (`eb15f2e`), integrated
 
-### 4. Analytics
-- **Every search request is recorded:** an explicit `searchOutcome` (`verified`, `empty`, `empty-no-new-alternative`, `http-<status>`, `backend-error`, `timeout`) and `parentSearchId`.
-- **Safe diagnostics:** catalogue used, reason and version; fallback tiers (candidates, checked, shown); candidate and check counts; Ignav and Nuitée dispatches; stop reason; verification time; failed routes skipped; late starts skipped.
-- **Browser-side outcomes:** the page reports `cache-hit`, `transport-error`, `timeout` and `previous-kept` as `search_outcome` events.
-- **Privacy:** no routes, prices, credentials or identities are stored in these fields; a test checks this.
-- **Complete export:** `node ops/analytics/export-searches.cjs [--since ISO]` is a read-only, paginated, time-sorted scan written to `.cache/analytics/searches.csv`. It found both "missing" searches.
+One implementation of each part, Codex's. My earlier duplicates were removed: the frontend Shuffle cache, the Node exporter, and the analytics outcome fields.
+- **Failed-route history** (shared backend handoff `a31396c`): applied at queue construction for both candidate sources, by unordered destination group. `poolFailedRoutes` is always in the pool envelope. Supplier errors and our own limits are never listed.
+- **Frontend:**
+  - The last successful card is kept for the same search and party; empty or failed Shuffle shows "No new verified alternative found…".
+  - Live labels appear only with valid, unexpired signed evidence.
+  - Only successful results are cached; `retry=1` (Search again) bypasses the cache.
+  - Shuffle sends `shuffle=1` and `parentSid`.
+  - "Show other trips" appears only while trips remain.
+  - Versioned assets: `?v=gv-shuffle-1` on `api-client.js`, `trip-search.js` and `results.js`, released with `results.html`.
+- **Analytics:** server outcomes for every response, browser outcomes through a bounded outbox, and parent links.
+- **Exporter:** `python -B ops/analytics/export-searches.py`, which reads every page, newest first, with a stable cursor.
+- **Tracing check:** a read-only full scan earlier found both "missing" searches (`s_8afff61a…`, `s_605e0ace…`). The console CSV had shown 50 of 165 rows.
+
+### 4. Tests added for V31
+- **Deterministic domestic fallback:** `tests/backend/verification-stage1.test.cjs` adds real Canadian registry destinations to the Toronto fixture.
+  - Every international check fails: a Canadian trip is verified (tier 3 or 4) within 20 requests.
+  - International passes: no domestic trip is preferred.
+  - Switch off: nothing above C$2,000, as in V30.
+
+  Writing this test exposed a gap: the 8-check limit could be used up by tier 1 and 2 failures. The fix: the last two check slots, before any card, go to tiers not yet tried.
+- **Browser:** `tests/frontend/shuffle-recovery-browser.test.cjs`, in the real results page in Chromium:
+  - an empty Shuffle keeps the previous trip and sends `failedRoutes`, `seenRoutes` and `parentSid`;
+  - an empty answer isn't cached, Search again asks again, and a verified answer is reused;
+  - a member sees 3 recommendations from one request.
+
+  The whole browser group passes: 5 commands.
+- **V30 parity (switch off):** the integrated tree with the switch off against the pinned V30 tree. **87 of 88 cases are identical** in every card, total, check outcome and Shuffle page. The exception, Toronto C$2,000 solo, shows the same Shuffle trips split differently across pages. That comes from Codex's approved change: catalogue Shuffle separates failed from seen routes.
 
 ## Offline comparison: production V30 vs this branch
 

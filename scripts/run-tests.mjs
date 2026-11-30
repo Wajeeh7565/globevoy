@@ -10,7 +10,7 @@ const groups = {
     ['node', 'scripts/validate-organization.mjs']
   ],
 
-  browser: [['node', '--test', 'tests/frontend/classic-save-browser.test.cjs'], ['node', '--test', 'tests/frontend/account-lifecycle-browser.test.cjs'], ['node', '--test', 'tests/frontend/booking-cost-browser.test.cjs'], ['node', '--test', 'tests/frontend/journey-price-consistency-browser.test.cjs']],
+  browser: [['node', '--test', 'tests/frontend/classic-save-browser.test.cjs'], ['node', '--test', 'tests/frontend/account-lifecycle-browser.test.cjs'], ['node', '--test', 'tests/frontend/booking-cost-browser.test.cjs'], ['node', '--test', 'tests/frontend/journey-price-consistency-browser.test.cjs'], ['node', '--test', 'tests/frontend/shuffle-recovery-browser.test.cjs']],
 
   backend: [
     ['node', '--test', 'tests/opportunities/opportunity-engine.test.cjs'],
@@ -19,6 +19,7 @@ const groups = {
     ['node', '--test', 'tests/opportunities/pilot-arm.test.cjs'],
     ['node', '--test', 'tests/backend/search-activity.test.cjs'],
     ['python', '-B', 'tests/backend/search_activity_reporting_test.py'],
+    ['python', '-B', 'tests/backend/searches_export_test.py'],
     ['node', '--test', 'tests/backend/trip-accuracy-005.test.cjs'],
     ['node', '--test', 'tests/backend/providers-ignav-agoda-id.test.cjs'],
     ['node', '--test', 'tests/backend/ignav-live-fares.test.cjs'],

@@ -78,6 +78,40 @@ test('feedback: validated, appended to the search row; partner clicks also go to
   assert.match(sh.UpdateExpression, /ADD refreshes :one/);
 });
 
+test('empty Shuffle and API errors persist terminal outcomes and hash the parent ID', () => {
+  const parentSid = 'parent-page-random-identifier';
+  const query = { ...QUERY, shuffle: '1', parentSid };
+  const update = (body, responseStatus) => {
+    const result = I.searchUpdate(a.config(ON), { query, body, responseStatus });
+    assert.ok(!JSON.stringify(result).includes(parentSid));
+    return Object.fromEntries(Object.entries(result.input.ExpressionAttributeValues).map(([key, value]) => [key, I.fromAttr(value)]));
+  };
+  const empty = update({ tours: [], diagnostics: { verification: { stopReason: 'verification-deadline' } } }, 200);
+  assert.equal(empty[':parent'], I.searchIdFor(parentSid));
+  assert.equal(empty[':n'], 0);
+  assert.equal(empty[':outcomes'][0].type, 'empty');
+  assert.equal(empty[':outcomes'][0].stopReason, 'verification-deadline');
+  assert.equal(update({ error: 'internal detail' }, 500)[':outcomes'][0].type, 'api_error');
+  assert.equal(update({}, 504)[':outcomes'][0].type, 'timeout');
+  assert.equal(update({ ok: false }, 200)[':outcomes'][0].type, 'api_error');
+});
+
+test('browser-only cache and timeout outcomes can create a row without adding verified-card counts', () => {
+  const parentSid = 'parent-page-random-identifier';
+  const now = Date.parse('2026-11-30T17:00:00Z');
+  for (const outcome of ['cache_hit', 'timeout', 'empty', 'api_error']) {
+    const feedback = I.parseFeedback(JSON.stringify({ ...QUERY, action: 'search_outcome', outcome,
+      keptPrevious: true, parentSid, shuffle: '1', observedAt: now - 60000 }));
+    const update = I.feedbackUpdate(a.config(ON), feedback, now);
+    assert.match(update.UpdateExpression, /browserOutcome = :ev/);
+    assert.doesNotMatch(update.UpdateExpression, /ADD tripsShown/);
+    assert.equal(I.fromAttr(update.ExpressionAttributeValues[':ev']).outcome, outcome);
+    assert.equal(I.fromAttr(update.ExpressionAttributeValues[':ev']).at, '2026-11-30T16:59:00.000Z');
+    assert.equal(I.fromAttr(update.ExpressionAttributeValues[':parent']), I.searchIdFor(parentSid));
+    assert.ok(!JSON.stringify(update).includes(parentSid));
+  }
+});
+
 test('users: login counted once per new token; ranges and sets merge', () => {
   const now = Date.parse('2026-11-27T20:00:00Z');
   let u = I.mergeUser({}, { userId: 'u_1', guestId: 'g_1', tokenIat: 100, origin: 'YYZ', band: '4000_5000', currency: 'CAD', adults: 2, hasSearch: true }, now);
@@ -110,7 +144,7 @@ test('identify: verified token -> hashed Users row + search row marked registere
   I.resetForTests();
 });
 
-test('wrap: never changes the response; records only generated-tour 200s when on', async () => {
+test('wrap records generated-tour success, HTTP errors and thrown errors without changing the handler outcome', async () => {
   const db = fakeDb(); I.resetForTests(); I.setClientForTests(db.x);
   const res = { statusCode: 200, headers: {}, body: JSON.stringify(BODY) };
   const h = a.wrap(async () => res, { env: ON });
@@ -122,6 +156,12 @@ test('wrap: never changes the response; records only generated-tour 200s when on
   const off = a.wrap(async () => res, { env: {} });
   await off({ rawPath: '/api/generated-tour', queryStringParameters: QUERY }, {});
   assert.equal(db.calls.length, 1);
+  const endpoint = { rawPath: '/api/generated-tour', queryStringParameters: QUERY };
+  const unavailable = { statusCode: 503, body: '{"ok":false}' };
+  assert.equal(await a.wrap(async () => unavailable, { env: ON })(endpoint), unavailable);
+  const error = new Error('search rejected');
+  await assert.rejects(a.wrap(async () => { throw error; }, { env: ON })(endpoint), actual => actual === error);
+  assert.deepEqual(db.calls.slice(1).map(call => I.fromAttr(call.input.ExpressionAttributeValues[':outcomes'])[0].status), [503, 500]);
   db.x.c.send = async () => { throw Error('ddb down'); };
   assert.equal(await h({ rawPath: '/api/generated-tour', queryStringParameters: QUERY }, {}), res);
   I.resetForTests();
@@ -130,6 +170,7 @@ test('wrap: never changes the response; records only generated-tour 200s when on
 test('routes answer 204 and are off without the setting', async () => {
   const r = await a.handleRoute('/api/trip-feedback', { requestContext: { http: { method: 'POST' } }, body: '{}' }, { env: {} });
   assert.deepEqual([r.statusCode, r.headers['X-GV-Analytics']], [204, 'off']);
+  assert.equal(r.headers['Access-Control-Expose-Headers'], 'X-GV-Analytics');
 });
 
 test('v1.1: candidate pool logged compactly; impressions carry the live check; version from the package', () => {
@@ -145,38 +186,3 @@ test('v1.1: candidate pool logged compactly; impressions carry the live check; v
   assert.match(I.algorithmVersion({}), /^(main-[0-9a-f]{7}|unknown|\$LATEST)$/);
 });
 
-test('GV-AVAILABILITY-001: every search outcome is traced, with a Shuffle parent link and safe diagnostics', async () => {
-  const I = a._internal, PARENT = '11112222-3333-4444-5555-666677778888';
-  // Empty Shuffle response: outcome, parent link and counts; no prices or identities.
-  const empty = { ok: true, poolMode: true, tour: null, tours: [], noNewAlternative: true, reason: 'fare-map-live-total-exceeds-protected-budget', poolSize: 9,
-    diagnostics: { poolChecks: 3, ignavCalls: 7, verificationLatencyMs: 15004, failedRoutesSkipped: 1, verification: { estimatedPoolSize: 9, stopReason: 'verification-deadline' },
-      fallbackTiers: { candidates: { t1: 1, t2: 6, t4: 2 }, checked: { t2: 3 }, shown: [] }, opportunityCatalogue: { used: false, reason: 'no-catalogue-for-origin' } } };
-  const q = { ...QUERY, parentSid: PARENT, seenRoutes: JSON.stringify(['mexico-city-mx>guatemala-city-gt']) };
-  const u = I.searchUpdate(a.config(ON), { query: q, body: empty, latencyMs: 16670 });
-  const so = I.fromAttr(u.input.ExpressionAttributeValues[':so']);
-  assert.equal(so.outcome, 'empty-no-new-alternative');
-  assert.equal(so.shuffle, true);
-  assert.equal(so.seenRoutes, 1);
-  assert.deepEqual(so.fallbackTiers.candidates, { t1: 1, t2: 6, t4: 2 });
-  assert.equal(so.dispatches.ignav, 7);
-  assert.equal(so.stopReason, 'verification-deadline');
-  assert.deepEqual(so.catalogue, { used: false, reason: 'no-catalogue-for-origin', version: null });
-  assert.equal(I.fromAttr(u.input.ExpressionAttributeValues[':parent']), I.searchIdFor(PARENT));
-  assert.match(u.input.UpdateExpression, /parentSearchId = :parent, searchOutcome = :so/);
-  assert.doesNotMatch(JSON.stringify(so), /mexico|guatemala|Toronto|YYZ/);
-  assert.equal(I.searchOutcome({}, BODY, [TOUR]).outcome, 'verified');
-  // Non-200 and thrown handler errors are recorded (outcome only); the response is unchanged.
-  const db = fakeDb(); I.resetForTests(); I.setClientForTests(db.x);
-  const bad = { statusCode: 502, headers: {}, body: 'upstream' };
-  assert.equal(await a.wrap(async () => bad, { env: ON })({ rawPath: '/api/generated-tour', queryStringParameters: q }, {}), bad);
-  assert.equal(db.calls.length, 1);
-  assert.equal(I.fromAttr(db.calls[0].input.ExpressionAttributeValues[':so']).outcome, 'http-502');
-  await assert.rejects(a.wrap(async () => { throw Error('boom'); }, { env: ON })({ rawPath: '/api/generated-tour', queryStringParameters: q }, {}), /boom/);
-  assert.equal(db.calls.length, 2);
-  assert.equal(I.fromAttr(db.calls[1].input.ExpressionAttributeValues[':so']).outcome, 'backend-error');
-  // Browser-side outcomes (cache hit, transport error) arrive as a feedback event.
-  const ev = I.parseFeedback(JSON.stringify({ sid: SID, action: 'search_outcome', outcome: 'cache-hit', parentSid: PARENT }));
-  assert.equal(ev.ev.outcome, 'cache-hit');
-  assert.equal(I.parseFeedback(JSON.stringify({ sid: SID, action: 'search_outcome', outcome: 'drop table' })).ev.outcome, 'frontend-error');
-  I.resetForTests();
-});

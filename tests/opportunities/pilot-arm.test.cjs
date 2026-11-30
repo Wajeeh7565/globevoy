@@ -27,8 +27,8 @@ test('opportunity arm validates its settings and fails closed', async () => {
   assert.ok((await createPilot({ env: { ...opp, GV_PILOT_LIVE: 'off', FARE_MAP_OPPORTUNITY_PREFIX: 'opportunities-firstrun' }, probe }).handler({ preflight: true })).ok);
 });
 
-test('ten fixed cases, unknown or extra input blocked, each case once per container', async () => {
-  assert.equal(Object.keys(CASES).length, 10);
+test('thirteen fixed cases, unknown or extra input blocked, each case once per container', async () => {
+  assert.equal(Object.keys(CASES).length, 13);
   const pilot = createPilot({ env: opp, fetchImpl: async () => ({ status: 200 }), app: async () => ({ statusCode: 200, body: '{"tours":[]}' }) });
   await assert.rejects(pilot.handler({ caseId: 'nope' }), /blocked/);
   await assert.rejects(pilot.handler({ caseId: 'lon-3000-solo-member', budget: 9000 }), /blocked/);
@@ -83,4 +83,15 @@ test('combined pilot requires actual catalogue use, complete exact pricing evide
   invalid((_, __, card) => { card.stays[0].checkOut = '2027-04-16'; }, 'missing-private-stay-evidence');
   invalid((next) => { next.totalSends++; }, 'provider-meter-invalid');
   assert.deepEqual(combinedEvidenceViolations(null, input), ['missing-combined-pilot-evidence']);
+});
+
+test('the existing-search Shuffle case sends that route as seen, shuffle=1, one page', async () => {
+  const q = [];
+  const pilot = createPilot({ env: opp, fetchImpl: async () => ({ status: 200 }), app: async e => { q.push(e.queryStringParameters); return { statusCode: 200, body: '{"tours":[]}' }; } });
+  const r = await pilot.handler({ caseId: 'tor-2000-solo-shuffle-existing' });
+  assert.equal(q.length, 1);
+  assert.equal(q[0].shuffle, '1');
+  assert.deepEqual(JSON.parse(q[0].seenRoutes), ['mexico-city-mx>guatemala-city-gt']);
+  assert.equal(q[0].budget, '2000'); assert.equal(q[0].adults, '1'); assert.equal(q[0].poolShow, '1');
+  assert.equal(r.pages, undefined);
 });

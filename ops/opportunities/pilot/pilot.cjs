@@ -19,7 +19,14 @@ const CASES = {
   'syd-2000-solo-member': { origin: 'Sydney (SYD)', budget: 2000, adults: 1, cards: 3, ...B },
   'nyc-4000-couple-member': { origin: 'New York (JFK)', budget: 4000, adults: 2, cards: 3, ...B },
   // Shuffle: two pages; page 2 echoes page 1's shown and failed routes as the website does.
-  'tor-3000-solo-shuffle': { origin: 'Toronto (YYZ)', budget: 3000, adults: 1, cards: 3, pages: 2, ...B }
+  'tor-3000-solo-shuffle': { origin: 'Toronto (YYZ)', budget: 3000, adults: 1, cards: 3, pages: 2, ...B },
+  // GV-AVAILABILITY-001 validation (owner-approved, Nov 30): fixed inputs, one page each.
+  'tor-1600-solo-member': { origin: 'Toronto (YYZ)', budget: 1600, adults: 1, cards: 3, ...B },
+  'tor-2500-couple-member': { origin: 'Toronto (YYZ)', budget: 2500, adults: 2, cards: 3, ...B },
+  // Shuffle of the existing successful production search (C$2,000 solo, 12:01:59 Toronto time,
+  // Mexico City + Guatemala City shown): one Shuffle page with that route as seen, no new first page.
+  'tor-2000-solo-shuffle-existing': { origin: 'Toronto (YYZ)', budget: 2000, adults: 1, cards: 1, shuffle: true,
+    seenRoutes: ['mexico-city-mx>guatemala-city-gt'], ...B }
 };
 const BUCKET = 'globevoy-opportunity-catalogues-216241083409';
 const PREFIXES = ['opportunities', 'opportunities-firstrun'];
@@ -195,7 +202,8 @@ function createPilot({ app, fetchImpl, probe, env }) {
           // The generated-tour API uses poolShow for card count. Omit sid to skip analytics storage.
           queryStringParameters: { origin: input.origin, currency: 'CAD', adults: String(input.adults), rooms: '1',
             budget: String(input.budget), gid: SEED, pool: '1', poolShow: String(input.cards),
-            ...(seen.length ? { seenRoutes: JSON.stringify(seen) } : {}),
+            ...(seen.length || input.seenRoutes ? { seenRoutes: JSON.stringify([...(input.seenRoutes || []), ...seen]) } : {}),
+            ...(input.shuffle ? { shuffle: '1' } : {}),
             ...(failed.length ? { failedRoutes: JSON.stringify(failed) } : {}) }
         };
         state.pageTotal = 0; state.pageFlights = 0;

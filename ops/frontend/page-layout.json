@@ -377,6 +377,13 @@
   ],
   "approvedContentEdits": [
     {
+      "page": "frontend/pages/results.html",
+      "sha256": "ccfd127e377e22873e901bc4dce398b7938addb87875488e9203302fa35d5018",
+      "date": "2026-11-30",
+      "reason": "Version the Shuffle, results, and API scripts together to invalidate the previous browser assets",
+      "approvedBy": "V30 Shuffle implementation request"
+    },
+    {
       "page": "frontend/pages/privacy.html",
       "sha256": "63d9e3da9fef10cdc094c3f924bc16a93903a36d383593562d4520a7adc0cd98",
       "date": "2026-11-27",

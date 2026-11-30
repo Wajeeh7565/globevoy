@@ -671,31 +671,19 @@
     }
     startLoading();
     let result;
+    const params = new URLSearchParams(location.search);
     try {
-      result = await S.findTrips(search, { member, refresh: new URLSearchParams(location.search).has('more') });
+      result = await S.findTrips(search, { member, refresh: params.has('more'), force: params.has('retry') });
     } catch (error) {
       showState('error', {
         kicker: 'Connection problem', title: 'We couldn’t reach our trip planner',
         copy: error?.message === 'not-configured' ? 'This copy of the site isn’t connected to the GlobeVoy trip planner.' : 'Live prices didn’t come back in time. Your search is saved, so trying again is quick.',
-        primaryText: 'Try again', primaryHref: location.href
+        primaryText: 'Try again', primaryHref: freshSearchUrl()
       });
-      return;
-    }
-    if (result.previousKept) {
-      // GV-AVAILABILITY-001: Shuffle found nothing new; the previous verified trips stay.
-      await showTrips(result.trips, 'No new verified alternative found right now. Here is your previous trip; its price stays verified only while its quote is valid.');
       return;
     }
     if (!result.trips.length) {
       const nt = result.noTrip;
-      if (result.noNewAlternative && !nt) {
-        showState('no-trip', {
-          kicker: 'No new alternative', title: 'We couldn’t verify another trip right now',
-          copy: 'Every other trip we found failed a live price or availability check. Prices move quickly; try again shortly or change your budget.',
-          primaryText: 'Change search', primaryHref: homeUrl()
-        });
-        return;
-      }
       if (nt) {
         const suggested = Number(nt.suggestedBudget);
         showState('no-trip', {
@@ -708,14 +696,24 @@
           kicker: result.failed ? 'Connection problem' : 'No live trip yet',
           title: result.failed ? 'We couldn’t reach our trip planner' : 'No trip passed every live price check',
           copy: result.failed ? 'Live prices didn’t come back in time. Please try again.' : 'We only show trips where every flight and hotel price was confirmed live, and none did this time. Prices move quickly; a new search often finds one.',
-          primaryText: 'Search again', primaryHref: location.href
+          primaryText: 'Search again', primaryHref: freshSearchUrl()
         });
       }
       return;
     }
-    await showTrips(result.trips);
+    await showTrips(result.trips, null, result.keptPrevious);
     offerMore(result);
+    if (result.keptPrevious) {
+      const note = document.createElement('p');
+      note.textContent = 'No new verified alternative found. Your previous trip is still available below.';
+      $('#options-note').prepend(note);
+    }
     offerMultiCity(result);
+  }
+  function freshSearchUrl() {
+    const url = new URL(location.href);
+    url.searchParams.set('retry', '1');
+    return url.toString();
   }
   // A single-city trip shown because no two-city trip fit (from about C$2,000 down): say what a
   // two-city trip needs, with a one-click search at that budget.
@@ -737,7 +735,7 @@
   // "Show other trips": the search found more trips than it showed; reloading with
   // ?more= asks for the next ones from the same pool (GV-POOL-001).
   function offerMore(result) {
-    if (savedView || !(result.poolSize > result.trips.length)) return;
+    if (savedView || !(result.poolRemaining > 0)) return;
     const note = $('#options-note');
     const url = new URL(location.href);
     url.searchParams.set('more', String((Number(url.searchParams.get('more')) || 0) + 1));
@@ -745,12 +743,15 @@
     a.className = 'btn show-more-trips';
     a.href = url.toString();
     a.textContent = 'Show other trips';
-    a.addEventListener('click', () => { feedback('show_other', active); S.markParent?.(); });
+    a.addEventListener('click', () => {
+      S.rememberShuffleParent(search, member);
+      feedback('show_other', active);
+    });
     note.textContent = '';
     note.appendChild(a);
   }
 
-  async function showTrips(list, note) {
+  async function showTrips(list, note, keptPrevious = false) {
     trips = await Promise.all(list.map(async t => {
       const evidence = await window.GlobevoyJourneyQuote?.readVerifiedQuote(t.tour);
       const tour = evidence ? { ...t.tour, displayBudget: evidence.quote.displayBudget } : t.tour;
@@ -770,9 +771,10 @@
     renderTabs();
     renderTrip(trips[0]);
     // GV-ANALYTICS-V1: one impression per trip shown, with the result of the live price check.
-    trips.forEach((t, i) => {
-      const b = t.verifiedUntil ? t.tour?.displayBudget : null;
-      feedback('impression', i, { live: t.verifiedUntil ? 'live' : 'estimate', value: b && Number(b.tripEstimate) > 0 ? Number(b.tripEstimate) : undefined, currency: b ? b.currency : undefined });
+    if (!keptPrevious) trips.forEach((t, i) => {
+      const verified = t.verifiedUntil > Date.now();
+      const b = verified ? t.tour?.displayBudget : null;
+      feedback('impression', i, { live: verified ? 'live' : 'estimate', value: b && Number(b.tripEstimate) > 0 ? Number(b.tripEstimate) : undefined, currency: b ? b.currency : undefined });
     });
     await initMap();
     drawRoute();
@@ -783,7 +785,7 @@
     map.invalidateSize();
     fitFull(false);
     countriesLoaded?.then(() => map.invalidateSize());
-    if (note && !trips[0].verifiedUntil) $('#live-note').textContent = note;
+    if (note && !(trips[0].verifiedUntil > Date.now())) $('#live-note').textContent = note;
     const initialView = view;
     if (!constrained()) setTimeout(() => {
       if (view === initialView && !playing && elapsed === 0 && !manualPreview && !document.hidden) start();

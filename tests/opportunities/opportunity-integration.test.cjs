@@ -146,6 +146,8 @@ test('candidate source plans catalogue groups within the protected budget and ex
   const groups = r.pool.map(t => C.tourRouteKey(t));
   const r2 = await C.search({ ...q, seenRoutes: JSON.stringify([groups[0].split('>').reverse().join('>')]), failedRoutes: groups.slice(1) }, { now }, { optimizer: opt, env: noTopUp, guard: null, loadCatalogue: async () => cat });
   const after = (r2.pool || []).map(t => C.tourRouteKey(t).split('>').sort().join('>'));
+  assert.ok(groups.slice(1).every(route => !after.includes(route.split('>').sort().join('>'))),
+    'resetting the seen rotation never resets failed-route history');
   assert.ok(!after.includes(groups[0].split('>').sort().join('>')) || r2.diagnostics.opportunityCatalogue.cycleRestarted);
   assert.equal(r2.diagnostics.opportunityCatalogue.excludedShown, 1);
   assert.equal(r2.diagnostics.opportunityCatalogue.excludedFailed, groups.length - 1);

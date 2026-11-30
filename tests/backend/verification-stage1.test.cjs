@@ -58,7 +58,7 @@ async function page(overrides = {}, hooks = {}) {
     let telemetry;
     const result = await getGeneratedTour({ origin: 'Toronto (YYZ)', currency: 'CAD', budget: 2000, adults: 1,
       month: '2027-03', gid: 'stable-fixture-visitor', pool: '1', poolShow: '1', ...overrides }, {
-      env: { ...env, ...hooks.env }, fareMap: { ...torontoFixture(), env: { ...env, ...hooks.env }, dynamo: hooks.dynamo },
+      env: { ...env, ...hooks.env }, fareMap: { ...(hooks.fixture || torontoFixture)(), env: { ...env, ...hooks.env }, dynamo: hooks.dynamo },
       dynamo: hooks.dynamo, liveCheckDeadlineMs: hooks.deadlineMs, liveCheckMaxSends: hooks.maxSends,
       applyIgnavLiveFares: hooks.flights || ((tour, query) => quoteFlights(tour, query, 430)),
       applyNuiteeLiveStays: hooks.hotels || ((tour, query) => quoteHotels(tour, query, 180)),
@@ -77,6 +77,20 @@ test('a real private-room quote rescues a projected over-budget multi-city plan'
   assert.equal(result.tour.stops.length, 2);
   assert.equal(result.tour.displayBudget.lineItems.exactTotal, 1770);
   assert.ok(telemetry.attempts.some(row => row.projectedOver && row.shown && row.attempt > 0));
+});
+
+test('the existing optimizer returns scoped failures and excludes a reversed failed route', async () => {
+  let checks = 0;
+  const first = await page({}, { env: { FARE_MAP_OPPORTUNITY_CATALOGUE: 'off' },
+    flights: (tour, query) => quoteFlights(tour, query, checks++ === 0 ? 2500 : 430) });
+  const [failure] = first.result.poolFailedRoutes;
+  assert.equal(failure.scope, 'price');
+  assert.equal(failure.retryAfterMs, 30 * 60 * 1000);
+  const reverse = failure.route.split('>').reverse().join('>');
+  const second = await page({ failedRoutes: JSON.stringify([reverse]) }, { env: { FARE_MAP_OPPORTUNITY_CATALOGUE: 'off' } });
+  const tried = second.telemetry.attempts.map(row => row.cities.slice().sort().join('>'));
+  assert.ok(tried.length);
+  assert.ok(!tried.includes(failure.route.split('>').sort().join('>')));
 });
 
 test('Stage 1 defaults off and restores the v28 verification path when switched off', async () => {
@@ -421,15 +435,41 @@ test('fallback tiers: a guest keeps international multi-city when one passes aft
   if (r.result.diagnostics.fallbackProvisional) assert.ok(r.telemetry.attempts.some(a => a.cities.length === 1 && a.reason === 'ok' && !a.shown));
 });
 
-test('fallback tiers: when every international trip fails, a domestic trip is shown (departure country, not a fixed one)', async () => {
-  const flights = (tour, query) => tour.stops.every(st => st.countryCode !== 'CA')
+// Deterministic domestic fixture: the Toronto fixture plus real Canadian registry destinations
+// (eligible, not Toronto) with fares out of Toronto, between them and home.
+function torontoDomesticFixture() {
+  const base = torontoFixture(), all = optimizer._internal.rows(), I = optimizer._internal;
+  const home = I.code(base.rows[0]);
+  const seen = new Set([home]);
+  const ca = all.filter(r => I.eligible(r) && String(r.unifiedRegistry?.countryCode || r.countryCode).toUpperCase() === 'CA' &&
+    r.unifiedRegistry.cityId !== 'toronto-ca' && !r.unifiedRegistry.origin?.requiresGatewayTransfer).filter(r => { const c = I.code(r); if (!c || seen.has(c)) return false; seen.add(c); return true; }).slice(0, 4);
+  const extra = [];
+  const add = (from, to, priceUsd, departureDate) => extra.push({ origin: from, destination: to, month: '2027-03', departureDate, priceUsd,
+    source: 'travelpayouts-cached', observedAt: new Date(Date.parse('2027-02-01T12:00:00Z')).toISOString(), stops: 0, durationMinutes: 90 });
+  ca.forEach((r, i) => { const c = I.code(r); add(home, c, 110 + i, '2027-03-01'); ca.forEach((s2, k) => { if (i !== k) add(c, I.code(s2), 60 + k, '2027-03-05'); });
+    add(c, home, 115 + i, '2027-03-05'); add(c, home, 118 + i, '2027-03-09'); });
+  const readRoutes = async (code, month) => [...(await base.readRoutes(code, month)), ...extra.filter(f => f.origin === code && f.month === month)];
+  return { ...base, rows: [...base.rows, ...ca], readRoutes, domestic: ca.map(r => r.unifiedRegistry.cityId) };
+}
+
+test('fallback tiers (deterministic domestic fixture): every international check fails, a Canadian trip is verified', async () => {
+  const fx = torontoDomesticFixture();
+  assert.ok(fx.domestic.length >= 2, 'fixture has real Canadian destinations: ' + fx.domestic.join(','));
+  const intlFails = (tour, query) => tour.stops.every(st => st.countryCode !== 'CA')
     ? { tour, summary: { applied: false, reason: 'provider-unavailable' } } : quoteFlights(tour, query, 250);
-  const r = await page({ budget: 2500 }, { ...TIERS, flights });
-  const domestic = r.result.diagnostics.fallbackTiers?.candidates;
-  if (!(domestic?.t3 || domestic?.t4)) return; // fixture without a domestic trip: nothing to fall back to
-  assert.ok(r.result.tour, 'domestic fallback verified');
+  const r = await page({ budget: 2500 }, { ...TIERS, fixture: torontoDomesticFixture, flights: intlFails });
+  const t = r.result.diagnostics.fallbackTiers;
+  assert.ok((t.candidates.t3 || 0) + (t.candidates.t4 || 0) > 0, 'domestic candidates reached the queue');
+  assert.ok(r.result.tour, 'a domestic trip is verified');
   assert.ok(r.result.tour.stops.some(st => st.countryCode === 'CA'));
   assert.ok([3, 4].includes(r.result.tour.fallbackTier));
-  assert.ok(r.telemetry.attempts.length <= 8);
   assert.ok(r.telemetry.usage.ignav.sends + r.telemetry.usage.nuitee.sends <= 20, 'the 20-request cap still holds');
+  assert.ok(r.telemetry.attempts.filter(a => a.cities.every(c => !fx.domestic.includes(c))).length >= 1, 'international tried first');
+  // International passes: the domestic backups are never preferred.
+  const ok = await page({ budget: 2500 }, { ...TIERS, fixture: torontoDomesticFixture });
+  assert.ok(ok.result.tour.stops.every(st => st.countryCode !== 'CA'));
+  assert.ok(ok.result.tour.fallbackTier <= 2);
+  // Switch off (V30): above C$2,000 no domestic or single-city fallback.
+  const off = await page({ budget: 2500 }, { fixture: torontoDomesticFixture, flights: intlFails });
+  assert.equal(off.result.tour, null);
 });
