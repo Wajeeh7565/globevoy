@@ -21,12 +21,12 @@ const CASES = {
   // Shuffle: two pages; page 2 echoes page 1's shown and failed routes as the website does.
   'tor-3000-solo-shuffle': { origin: 'Toronto (YYZ)', budget: 3000, adults: 1, cards: 3, pages: 2, ...B },
   // GV-AVAILABILITY-001 validation (owner-approved, Nov 30): fixed inputs, one page each.
-  'tor-1600-solo-member': { origin: 'Toronto (YYZ)', budget: 1600, adults: 1, cards: 3, ...B },
-  'tor-2500-couple-member': { origin: 'Toronto (YYZ)', budget: 2500, adults: 2, cards: 3, ...B },
+  'tor-1600-solo-member': { origin: 'Toronto (YYZ)', budget: 1600, adults: 1, cards: 3, catalogueOptional: true, ...B },
+  'tor-2500-couple-member': { origin: 'Toronto (YYZ)', budget: 2500, adults: 2, cards: 3, catalogueOptional: true, ...B },
   // Shuffle of the existing successful production search (C$2,000 solo, 12:01:59 Toronto time,
   // Mexico City + Guatemala City shown): one Shuffle page with that route as seen, no new first page.
   'tor-2000-solo-shuffle-existing': { origin: 'Toronto (YYZ)', budget: 2000, adults: 1, cards: 1, shuffle: true,
-    seenRoutes: ['mexico-city-mx>guatemala-city-gt'], ...B }
+    seenRoutes: ['mexico-city-mx>guatemala-city-gt'], catalogueOptional: true, ...B }
 };
 const BUCKET = 'globevoy-opportunity-catalogues-216241083409';
 const PREFIXES = ['opportunities', 'opportunities-firstrun'];
@@ -55,7 +55,7 @@ function pilotStatus(env) {
       !['off', 'on'].includes(env.GV_PILOT_LIVE) || !Number.isFinite(ends) || Date.now() >= ends) {
     throw Error('Pilot configuration failed validation or the test window expired');
   }
-  return { arm, verification: stage1, catalogue, learning: 'off', armed: env.GV_PILOT_LIVE === 'on', expiresAt: env.GV_PILOT_EXPIRES_AT };
+  return { arm, verification: stage1, catalogue, fallbackTiers: env.FARE_MAP_FALLBACK_TIERS === 'on', learning: 'off', armed: env.GV_PILOT_LIVE === 'on', expiresAt: env.GV_PILOT_EXPIRES_AT };
 }
 
 function limitError(code) {
@@ -76,7 +76,9 @@ function combinedEvidenceViolations(result, input) {
   if (pages.length !== expectedPages) problems.add('missing-page-evidence');
   for (const page of pages) {
     if (page.status !== 200 || !Array.isArray(page.cards)) problems.add('invalid-page-response');
-    if (!page.catalogue?.used || !page.catalogue.version) problems.add('catalogue-not-used');
+    // Fallback-tier validation cases record catalogue use without requiring it (they validate the
+    // tier fallback, which may legitimately come from the regular search).
+    if (!input.catalogueOptional && (!page.catalogue?.used || !page.catalogue.version)) problems.add('catalogue-not-used');
     for (const card of page.cards || []) {
       if (!Number.isSafeInteger(card.totalMinor) || card.totalMinor <= 0 || card.totalMinor > input.budget * 90) {
         problems.add('missing-or-over-budget-total');
@@ -85,7 +87,10 @@ function combinedEvidenceViolations(result, input) {
           leg.currency !== 'CAD' || !Number.isSafeInteger(leg.amountMinor) || leg.amountMinor <= 0)) {
         problems.add('missing-exact-flight-evidence');
       }
-      if (!card.stays?.length || (input.budget > 2000 && card.stays.length < 2) || card.stays.some(stay =>
+      // Fallback tiers (GV-AVAILABILITY-001) allow one-city trips at any budget; every leg and stay
+      // must still be complete. Without them, the strict multi-city rule above C$2,000 stands.
+      const shapeOk = result.status?.fallbackTiers === true ? card.legs.length === card.stays.length + 1 : !(input.budget > 2000 && card.stays.length < 2);
+      if (!card.stays?.length || !shapeOk || card.stays.some(stay =>
         !stay.live || !stay.privateRoom || !stay.checkIn || !stay.checkOut ||
         stay.checkIn !== stay.arrival || stay.checkOut !== stay.departure || stay.checkIn >= stay.checkOut ||
         stay.currency !== 'CAD' || !Number.isSafeInteger(stay.amountMinor) || stay.amountMinor <= 0 ||

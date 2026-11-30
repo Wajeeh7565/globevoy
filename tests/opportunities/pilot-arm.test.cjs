@@ -95,3 +95,16 @@ test('the existing-search Shuffle case sends that route as seen, shuffle=1, one 
   assert.equal(q[0].budget, '2000'); assert.equal(q[0].adults, '1'); assert.equal(q[0].poolShow, '1');
   assert.equal(r.pages, undefined);
 });
+
+test('with fallback tiers a complete one-city card passes the evidence check; incomplete shapes still fail', () => {
+  const input = CASES['tor-2500-couple-member'];
+  const stay = { live: true, privateRoom: true, checkIn: '2027-04-11', checkOut: '2027-04-15', arrival: '2027-04-11', departure: '2027-04-15', amountMinor: 40000, mandatoryFeesMinor: 0, currency: 'CAD' };
+  const leg = d => ({ live: true, exact: true, date: d, checkedDate: d, amountMinor: 50000, currency: 'CAD' });
+  const r = tiers => ({ caseId: 'tor-2500-couple-member', status: { arm: 'opportunity', verification: 'on', catalogue: 'on', learning: 'off', fallbackTiers: tiers },
+    totalSends: 4, usage: { ignav: { sends: 2 }, nuitee: { sends: 2 } },
+    page: { status: 200, catalogue: { used: true, version: 'v' }, cards: [{ totalMinor: 140000, stays: [stay], legs: [leg('2027-04-11'), leg('2027-04-15')] }] } });
+  assert.deepEqual(combinedEvidenceViolations(r(true), input), []);
+  assert.ok(combinedEvidenceViolations(r(false), input).includes('missing-private-stay-evidence'), 'strict rule without tiers');
+  const broken = r(true); broken.page.cards[0].legs.pop();
+  assert.ok(combinedEvidenceViolations(broken, input).includes('missing-private-stay-evidence'));
+});
