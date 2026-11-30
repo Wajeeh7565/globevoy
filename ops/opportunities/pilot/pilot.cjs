@@ -55,6 +55,41 @@ function limitError(code) {
   return Object.assign(new Error(code), { code });
 }
 
+function combinedEvidenceViolations(result, input) {
+  if (!result || result.status?.arm !== 'opportunity' || result.status?.learning !== 'off' ||
+      result.status?.verification !== 'on' || result.status?.catalogue !== 'on' || result.caseId == null) {
+    return ['missing-combined-pilot-evidence'];
+  }
+  const problems = new Set();
+  const pages = result.pages || (result.page ? [result.page] : []);
+  const expectedPages = input.pages || 1;
+  const sends = [result.usage?.ignav?.sends, result.usage?.nuitee?.sends];
+  if (sends.some(n => !Number.isSafeInteger(n) || n < 0) ||
+      sends[0] + sends[1] !== result.totalSends || result.totalSends > 20 * expectedPages) problems.add('provider-meter-invalid');
+  if (pages.length !== expectedPages) problems.add('missing-page-evidence');
+  for (const page of pages) {
+    if (page.status !== 200 || !Array.isArray(page.cards)) problems.add('invalid-page-response');
+    if (!page.catalogue?.used || !page.catalogue.version) problems.add('catalogue-not-used');
+    for (const card of page.cards || []) {
+      if (!Number.isSafeInteger(card.totalMinor) || card.totalMinor <= 0 || card.totalMinor > input.budget * 90) {
+        problems.add('missing-or-over-budget-total');
+      }
+      if (!card.legs?.length || card.legs.some(leg => !leg.live || !leg.exact || !leg.date || leg.checkedDate !== leg.date ||
+          leg.currency !== 'CAD' || !Number.isSafeInteger(leg.amountMinor) || leg.amountMinor <= 0)) {
+        problems.add('missing-exact-flight-evidence');
+      }
+      if (!card.stays?.length || (input.budget > 2000 && card.stays.length < 2) || card.stays.some(stay =>
+        !stay.live || !stay.privateRoom || !stay.checkIn || !stay.checkOut ||
+        stay.checkIn !== stay.arrival || stay.checkOut !== stay.departure || stay.checkIn >= stay.checkOut ||
+        stay.currency !== 'CAD' || !Number.isSafeInteger(stay.amountMinor) || stay.amountMinor <= 0 ||
+        !Number.isSafeInteger(stay.mandatoryFeesMinor) || stay.mandatoryFeesMinor < 0)) {
+        problems.add('missing-private-stay-evidence');
+      }
+    }
+  }
+  return [...problems];
+}
+
 function summarizePage(response, budget) {
   const body = JSON.parse(response.body || '{}');
   const tours = Array.isArray(body.tours) ? body.tours : body.tour ? [body.tour] : [];
@@ -63,6 +98,7 @@ function summarizePage(response, budget) {
     status: response.statusCode,
     estimatedPool: body.diagnostics?.verification?.estimatedPoolSize ?? body.poolSize ?? null,
     stopReason: body.diagnostics?.verification?.stopReason ?? body.reason ?? null,
+    verificationMs: body.diagnostics?.verificationLatencyMs ?? null,
     checks: body.diagnostics?.poolChecks ?? null,
     memoryObservations: body.diagnostics?.flightMemory?.observed ?? 0,
     catalogue: body.diagnostics?.opportunityCatalogue ? { used: body.diagnostics.opportunityCatalogue.used === true,
@@ -82,7 +118,7 @@ function summarizePage(response, budget) {
           const quoteMinutes = Math.max(0, Math.round((Date.now() - Date.parse(evidence.observedAt)) / 60_000));
           return { origin: leg.from?.airportCode || leg.from?.code, destination: leg.to?.airportCode || leg.to?.code,
             date: leg.departureDate || null, checkedDate, live: evidence.sourceType === 'LIVE',
-            exact: evidence.exactDateMatch === true, amountMinor: typeof evidence.providerPartyTotalAmount === 'number' ?
+            exact: evidence.exactDateMatch === true, currency: evidence.providerCurrency || null, amountMinor: typeof evidence.providerPartyTotalAmount === 'number' ?
               Math.round(evidence.providerPartyTotalAmount * 100) : null,
             quoteAgeMinutes: Number.isFinite(quoteMinutes) ? quoteMinutes : null };
         }),
@@ -90,7 +126,8 @@ function summarizePage(response, budget) {
           const rate = stop.hotel?.nuiteeLiveRate;
           return { city: stop.cityId, country: stop.countryCode, checkIn: rate?.checkin || null,
             checkOut: rate?.checkout || null, arrival: stop.arrivalDate || null, departure: stop.departureDate || null,
-            live: rate?.sourceType === 'LIVE', privateRoom: rate?.privateRoom === true,
+            live: rate?.sourceType === 'LIVE', privateRoom: rate?.privateRoom === true, currency: rate?.currency || null,
+            hotelName: stop.hotel?.hotelName || stop.hotel?.name || null, rating: stop.hotel?.rating ?? null,
             amountMinor: typeof rate?.amount === 'number' ? Math.round(rate.amount * 100) : null,
             mandatoryFeesMinor: typeof rate?.payAtHotelAmount === 'number' ? Math.round(rate.payAtHotelAmount * 100) : null };
         })
@@ -208,6 +245,7 @@ async function probe() {
 let pilot;
 exports.createPilot = createPilot;
 exports.CASES = CASES;
+exports.combinedEvidenceViolations = combinedEvidenceViolations;
 exports.handler = (event, context) => {
   if (!pilot) {
     pilot = createPilot({ app: (...args) => require('./src/lambda').handler(...args),

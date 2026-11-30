@@ -17,7 +17,7 @@
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const { CASES } = require('./pilot/pilot.cjs');
+const { CASES, combinedEvidenceViolations } = require('./pilot/pilot.cjs');
 
 const argv = process.argv.slice(2), arg = (n, d) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : d; }, has = n => argv.includes(n);
 const FUNCTIONS = { v28: 'globevoy-verification-v28', s1: 'globevoy-verification-738a98d', s1oe: 'globevoy-verification-opportunity' };
@@ -48,7 +48,8 @@ function invoke(name, payload, ledger, label) {
   if (r.status !== 0) return { error: 'invoke-failed-or-ambiguous', stderr: String(r.stderr || '').slice(0, 300) };
   const meta = JSON.parse(r.stdout || '{}'); let body = null;
   try { body = JSON.parse(fs.readFileSync(output, 'utf8')); } catch { body = null; }
-  return meta.FunctionError ? { error: 'function-error', message: String(body?.errorMessage || '').slice(0, 200) } : body;
+  if (meta.FunctionError) return { error: 'function-error' };
+  return body && typeof body === 'object' ? body : { error: 'missing-invoke-result' };
 }
 
 function violations(result) {
@@ -65,16 +66,36 @@ function violations(result) {
   return [...new Set(out)];
 }
 
+function combinedPreflightOk(result) {
+  return result?.status?.arm === 'opportunity' && result.status.armed === false &&
+    Date.parse(result.status.expiresAt) > Date.now() && result.catalogueCurrent === 'present' &&
+    result.farePresent === true && result.dailyReadAllowed === true &&
+    result.nuiteeProductionKeyPresent === true && result.ignavConfigured === true;
+}
+
 if (!has('--execute') && !has('--preflight')) { console.log(JSON.stringify({ mode: 'plan-only', networkCalls: 0, ...plan }, null, 2)); process.exit(0); }
 const ledger = path.resolve(arg('--ledger', path.join(os.homedir(), 'Downloads', `globevoy-live-comparison-${Date.now()}`)));
 fs.mkdirSync(ledger, { recursive: true });
 
 if (has('--preflight')) {
   const out = Object.fromEntries(arms.map(a => [a, invoke(fn(a), { preflight: true }, ledger, a + '-preflight')]));
-  console.log(JSON.stringify({ mode: 'preflight', providerSends: 0, ledger, out }, null, 2)); process.exit(0);
+  const combined = out.s1oe;
+  const failed = Object.values(out).some(result => result?.error || result?.status?.armed !== false) ||
+    (arms.includes('s1oe') && !combinedPreflightOk(combined));
+  console.log(JSON.stringify({ mode: 'preflight', ok: !failed, providerSends: 0, ledger, out }, null, 2));
+  process.exit(failed ? 1 : 0);
 }
 const approvedBy = arg('--approved-by'), maxCalls = Number(arg('--max-invocations')), maxSends = Number(arg('--max-sends'));
 if (!approvedBy || !(maxCalls > 0) || !(maxSends > 0)) { console.error('--execute needs --approved-by, --max-invocations and --max-sends'); process.exit(2); }
+if (arms.includes('s1oe')) {
+  const preflightPath = path.join(ledger, 's1oe-preflight.result.json');
+  let preflight = null;
+  try { preflight = JSON.parse(fs.readFileSync(preflightPath, 'utf8')); } catch {}
+  if (!combinedPreflightOk(preflight)) {
+    console.error('A passing combined preflight with an unexpired window is required in the same ledger.');
+    process.exit(2);
+  }
+}
 
 const results = [], totals = { invocations: 0, sends: 0 }; let stopped = null;
 outer: for (const id of cases) for (const a of arms) {
@@ -84,6 +105,8 @@ outer: for (const id of cases) for (const a of arms) {
   totals.invocations++; totals.sends += Number(r?.totalSends) || 0;
   const v = r?.error ? [r.error] : violations(r);
   results.push({ arm: a, case: id, ms: Date.now() - t0, violations: v, result: r });
+  if (!r?.error && a === 's1oe') v.push(...combinedEvidenceViolations(r, CASES[id]));
+  if (!r?.error && r.caseId !== id) v.push('case-mismatch');
   if (v.length) { stopped = `${a}/${id}: ${v.join(',')}`; break outer; }
 }
 const pagesIn = x => x.result?.pages || (x.result?.page ? [x.result.page] : []);
