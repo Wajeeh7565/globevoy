@@ -525,3 +525,15 @@ test('availability first: a check that fails fast frees its slot while slower ch
   assert.ok(r.result.tour, 'a trip is verified');
   assert.ok(r.telemetry.usage.ignav.sends + r.telemetry.usage.nuitee.sends <= 20);
 });
+
+test('availability first: when every live total is over the gate, the page names the closest live-priced trip', async () => {
+  const AVAIL = { env: { FARE_MAP_FALLBACK_TIERS: 'on', FARE_MAP_AVAILABILITY_FIRST: 'on' } };
+  const r = await page({ budget: 2500 }, { ...AVAIL, fixture: torontoDomesticFixture, hotels: (tour, query) => quoteHotels(tour, query, 2400) });
+  assert.equal(r.result.tour, null, 'nothing over the gate is shown as a trip');
+  const nt = r.result.noTrip;
+  assert.ok(nt && nt.liveOverBudget, 'recovery names a live-priced trip: ' + JSON.stringify(nt));
+  assert.ok(nt.liveOverBudget.liveTotal > 2250 && nt.liveOverBudget.overBy > 0);
+  assert.ok(nt.suggestedBudget >= nt.liveOverBudget.liveTotal / 0.9);
+  assert.equal(nt.currency, 'CAD');
+  if (process.env.GV_SHOW_NT) console.log(JSON.stringify(nt, null, 1));
+});

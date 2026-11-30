@@ -3932,7 +3932,8 @@ async function getFareMapGeneratedTourCore(query,options) {
   // Default 1 (pool order kept): offline, 1.25 traded one solo multi-city card for a couple card.
   const fitMargin=Math.max(1,Math.min(2,Number(env.FARE_MAP_FIT_FLIGHT_MARGIN)||1));
   // Availability first: realistic means the projected live price (projectedUse) fits.
-  const realisticFit=t=>{if(availOn){const u=projectedUse(t,env);return u==null||u<=1;}
+  const projectedFit=t=>{const u=projectedUse(t,env);return u==null||u<=1;};
+  const realisticFit=t=>{
     const f=Number(t?.totalFlightEstimateUsd),h=Number(t?.totalHotelEstimateUsd),p=Number(t?.usableTripBudgetUsd);
     return !(Number.isFinite(f)&&Number.isFinite(h)&&p>0)||f*fitMargin+h<=p;};
   const confidenceOf=t=>rescueConfidence(t,env)??-1;
@@ -4019,10 +4020,13 @@ async function getFareMapGeneratedTourCore(query,options) {
       const sendsOf=t=>(t?.legs||[]).length+(t?.stops||[]).length;
       if(tiersOn){
         // Tier order, then trips that realistically fit before those likely over budget live.
-        // Availability first: every trip that realistically fits comes before any that does not,
-        // whatever its tier; tier order applies within each group.
-        if(availOn)queue.sort((a,b)=>Number(!realisticFit(a))-Number(!realisticFit(b))||tierOf(a)-tierOf(b));
-        else queue.sort((a,b)=>tierOf(a)-tierOf(b)||Number(!realisticFit(a))-Number(!realisticFit(b)));
+        // Tier order, then trips that realistically fit. Availability first keeps this head (the
+        // preferred trip still leads) and adds a confident affordable trip beside it (below).
+        queue.sort((a,b)=>tierOf(a)-tierOf(b)||Number(!realisticFit(a))-Number(!realisticFit(b)));
+        // Member pages (several cards per round): with availability first, the first batch holds at
+        // least one trip projected to fit at live-like prices, the most confident one.
+        if(availOn&&want>1&&!shown.length&&rounds===0){const surest=queue.filter(t=>confidenceOf(t)>=0).sort((a,b)=>confidenceOf(b)-confidenceOf(a))[0];
+          const w=Math.max(1,want);if(surest&&queue.indexOf(surest)>=w&&!queue.slice(0,w).some(projectedFit)){queue.splice(queue.indexOf(surest),1);queue.splice(w-1,0,surest);diagnostics.availabilityMemberSlot=true;}}
         // Reserve capacity for a fallback: before the first card, if the sends left after the head
         // would not cover the best lower-tier trip, or half the deadline is gone after a failed
         // round, check the lower tier now instead of spending the rest on the head's tier.
@@ -4078,8 +4082,8 @@ async function getFareMapGeneratedTourCore(query,options) {
           if(width>=3){
             const sameTier=queue.filter(t=>tierOf(t)===ht&&realisticFit(t));
             const weak=!realisticFit(head)||sameTier.length<2;
-            const third=availOn?(tierOf(fallback)>ht?queue.filter(t=>!picks.includes(t)&&tierOf(t)===ht&&realisticFit(t)).sort((a,b)=>confidenceOf(b)-confidenceOf(a))[0]:null)
-                ||queue.filter(t=>!picks.includes(t)&&tierOf(t)>ht&&realisticFit(t)).sort((a,b)=>confidenceOf(b)-confidenceOf(a))[0]
+            const third=availOn?(tierOf(fallback)>ht?queue.filter(t=>!picks.includes(t)&&tierOf(t)===ht&&realisticFit(t)).sort((a,b)=>Number(projectedFit(b))-Number(projectedFit(a))||confidenceOf(b)-confidenceOf(a)||a.poolRank-b.poolRank)[0]:null)
+                ||queue.filter(t=>!picks.includes(t)&&tierOf(t)>ht&&projectedFit(t)).sort((a,b)=>confidenceOf(b)-confidenceOf(a))[0]
                 ||queue.find(t=>!picks.includes(t)&&realisticFit(t))
               :weak?queue.find(t=>!picks.includes(t)&&tierOf(t)>ht&&tierOf(t)!==tierOf(fallback)&&realisticFit(t))||queue.find(t=>!picks.includes(t)&&tierOf(t)>ht&&realisticFit(t))
               :queue.filter(t=>!picks.includes(t)&&tierOf(t)===ht&&realisticFit(t)).slice(0,3).sort((a,b)=>Number(b.budgetUse)-Number(a.budgetUse)||a.poolRank-b.poolRank)[0];
@@ -4129,7 +4133,7 @@ async function getFareMapGeneratedTourCore(query,options) {
             if(!r.reason&&r.tour)passed=true;
             else if(!passed&&active>0&&checks<8&&session.remainingMs()>=minMs){
               const left=session.remainingSends()-[...inFlight].reduce((n,x)=>n+sendsFor(x),0);
-              const fit=queue.filter(x=>realisticFit(x)&&sendsFor(x)<=left).sort((x,y)=>confidenceOf(y)-confidenceOf(x)||tierOf(x)-tierOf(y));
+              const fit=queue.filter(x=>projectedFit(x)&&sendsFor(x)<=left).sort((x,y)=>confidenceOf(y)-confidenceOf(x)||tierOf(x)-tierOf(y));
               // As in the main loop, the last two of the 8 checks go to tiers not tried yet.
               const next=(8-checks<=2&&!shown.length&&fit.find(x=>!triedTiers.has(tierOf(x))))||fit[0];
               if(next){queue.splice(queue.indexOf(next),1);checks++;triedTiers.add(tierOf(next));batch.push(next);
@@ -4142,7 +4146,15 @@ async function getFareMapGeneratedTourCore(query,options) {
       }else results.push(...await Promise.all(batch.map(t=>shareVerification(t,reserve))));
       // A spare that passes but is not needed is not marked as shown, so the next
       // "Show other trips" can still show it.
-      batch.forEach((t,i)=>{checkedReason.set(tripKey(t),require('../opportunities/verification-failure-scope').routeReason(results[i]));});
+      batch.forEach((t,i)=>{checkedReason.set(tripKey(t),require('../opportunities/verification-failure-scope').routeReason(results[i]));
+        // GV-AVAILABILITY-002 recovery: the cheapest trip whose flights and every stay were priced
+        // live but came in over the protected limit (informational only; never shown as a trip).
+        const live=results[i]?.verification?.attempt?.live;
+        if(availOn&&/exceed-protected-budget/.test(String(results[i]?.reason||''))&&live?.allStaysQuoted&&Number(live.totalMinor)>0&&live.currency){
+          const prev=diagnostics.availabilityRecovery?.overBudget;
+          if(!prev||Number(live.totalMinor)<prev.liveTotalMinor)diagnostics.availabilityRecovery={overBudget:{liveTotalMinor:Number(live.totalMinor),currency:live.currency,
+            cities:(t.stops||[]).map(st=>st.city||st.name||st.cityId).filter(Boolean),nights:Number(t.totalNights)||null}};
+        }});
       // Tiers on: a batch's passing trips fill the page in tier order (a fallback checked alongside
       // never takes a slot from an international multi-city trip that passed in the same batch).
       const ordered=tiersOn?results.slice().sort((x,y)=>(x.source?tierOf(x.source):9)-(y.source?tierOf(y.source):9)):results;
@@ -4337,6 +4349,19 @@ function fareMapForEveryone(env = process.env) {
 }
 // What the page shows when no trip fits: plain words and a next step, never a code.
 function noTripMessage(result = {}, query = {}) {
+  // GV-AVAILABILITY-002 (availability first): every trip checked came in over the protected limit at
+  // live prices. Name the closest one priced live in full (flights and every stay) and the budget
+  // that would cover it with the 10% reserve; it is not shown as a verified trip.
+  const over = result?.diagnostics?.availabilityRecovery?.overBudget;
+  const askedMinor = Math.round((Number(query.budget) || 0) * 100), qc = String(query.currency || '').toUpperCase();
+  if (over && askedMinor > 0 && over.currency === qc) {
+    const total = over.liveTotalMinor / 100, protectedAmount = askedMinor * 0.9 / 100, overBy = Math.ceil(total - protectedAmount);
+    const suggested = Math.ceil(total / 0.9 / 50) * 50, where = over.cities.join(' + ') || 'one trip', fmt = n => qc + ' ' + Math.round(n).toLocaleString('en-US');
+    return { title: overBy <= protectedAmount * 0.15 ? 'Today’s live prices came in just over your budget' : 'Today’s live prices came in over your budget',
+      message: 'The closest trip we priced live, ' + where + (over.nights ? ' (' + over.nights + ' nights)' : '') + ', costs ' + fmt(total) + ' with flights and hotels, ' + fmt(overBy) +
+        ' more than the 90% of your budget we keep for the trip. Search with ' + fmt(suggested) + ' to see trips like it, or try another month.',
+      suggestedBudget: suggested, currency: qc, liveOverBudget: { cities: over.cities, nights: over.nights, liveTotal: Math.round(total * 100) / 100, overBy, currency: qc } };
+  }
   // Live prices came in above the budget for every trip checked: suggest about 15% more.
   if (result?.diagnostics?.fareMapLivePricesOverBudget) {
     const asked = Number(query.budget ?? query.budgetUsd) || 0, currency = String(query.currency || 'USD').toUpperCase();
@@ -4368,6 +4393,7 @@ function noTripMessage(result = {}, query = {}) {
     return { title: 'We could not confirm live prices just now', message: 'Live flight or hotel prices for the trips we found could not be confirmed. Please try again in a few minutes, or pick another month.', retry: true };
   }
   if (/read-unavailable|not-configured/.test(String(result?.reason || ''))) return { title: 'We could not load prices just now', message: 'Please try again in a minute.', retry: true };
+  if (result?.diagnostics?.availability) return { title: 'No trip passed every live price check today', message: 'We only show trips whose flights and hotels were all confirmed live, and none were this time. Prices change often: search again, or try another month.', retry: true };
   return { title: 'No trip found for these choices', message: 'Try a different month, a longer trip or a slightly higher budget.' };
 }
 
