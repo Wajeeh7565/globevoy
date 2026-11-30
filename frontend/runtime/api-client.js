@@ -53,6 +53,9 @@
         throw new Error(message);
       }
       return payload;
+    } catch (error) {
+      if (controller.signal.aborted) throw Object.assign(new Error('Trip planner request timed out.'), { code: 'timeout' });
+      throw error;
     } finally {
       window.clearTimeout(timer);
     }
@@ -200,6 +203,61 @@
     } catch (_) { return false; }
   }
 
+  // Keep a bounded tab-local outbox for terminal search outcomes when the
+  // request fails before receiving an analytics acknowledgement.
+  const OUTCOME_QUEUE_KEY = 'globevoy.analytics.search-outcomes.v1';
+  const pendingOutcomes = new Map();
+  let flushingOutcomes = false;
+  function readSearchOutcomes() {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(OUTCOME_QUEUE_KEY) || '[]');
+      for (const item of Array.isArray(saved) ? saved.slice(-20) : []) {
+        if (item?.payload?.sid && item.expires > Date.now() && !pendingOutcomes.has(item.payload.sid)) {
+          pendingOutcomes.set(item.payload.sid, item);
+        }
+      }
+    } catch (_) {}
+  }
+  function saveSearchOutcomes() {
+    try { sessionStorage.setItem(OUTCOME_QUEUE_KEY, JSON.stringify([...pendingOutcomes.values()])); } catch (_) {}
+  }
+  async function flushSearchOutcomes() {
+    if (flushingOutcomes || !isConfigured()) return;
+    flushingOutcomes = true;
+    try {
+      while (pendingOutcomes.size) {
+        const [sid, item] = pendingOutcomes.entries().next().value;
+        if (item.expires > Date.now()) {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 5000);
+          let response;
+          try {
+            response = await fetch(baseUrl() + '/api/trip-feedback', {
+              method: 'POST', body: JSON.stringify(item.payload), keepalive: true,
+              headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, signal: controller.signal
+            });
+          } finally { clearTimeout(timer); }
+          if (!response.ok || !['recorded', 'invalid', 'off'].includes(response.headers.get('X-GV-Analytics'))) break;
+        }
+        if (pendingOutcomes.get(sid) === item) pendingOutcomes.delete(sid);
+        saveSearchOutcomes();
+      }
+    } catch (_) { /* retry when the browser reconnects or on the next page */ }
+    finally { flushingOutcomes = false; }
+  }
+  function sendSearchOutcome(payload) {
+    if (!payload?.sid || !isConfigured()) return;
+    pendingOutcomes.set(payload.sid, { payload, expires: Date.now() + 24 * 60 * 60000 });
+    if (pendingOutcomes.size > 20) pendingOutcomes.delete(pendingOutcomes.keys().next().value);
+    saveSearchOutcomes();
+    void flushSearchOutcomes();
+  }
+  if (typeof window !== 'undefined') {
+    readSearchOutcomes();
+    if (pendingOutcomes.size) void flushSearchOutcomes();
+    window.addEventListener?.('online', flushSearchOutcomes);
+  }
+
   // GV-ANALYTICS-V1: signed-in identify (Bearer token; the backend verifies it).
   function sendAnalyticsIdentify(accessToken, payload) {
     try {
@@ -214,6 +272,7 @@
     sendAnalyticsIdentify,
     isConfigured,
     sendTripFeedback,
+    sendSearchOutcome,
     getRecommendations,
     getGeneratedTour,
     getGeneratedTourControl,

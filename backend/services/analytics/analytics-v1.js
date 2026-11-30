@@ -18,7 +18,8 @@ const crypto = require('node:crypto');
 const DAY = 86400;
 const BANDS = [[1500, 'under_1500'], [2000, '1500_2000'], [3000, '2000_3000'], [4000, '3000_4000'], [5000, '4000_5000'], [7500, '5000_7500'], [10000, '7500_10000'], [15000, '10000_15000'], [Infinity, 'over_15000']];
 const CAD_PER = { CAD: 1, USD: 1.36, EUR: 1.47, GBP: 1.72, AUD: 0.9 };
-const ACTIONS = new Set(['impression', 'view', 'select', 'save', 'unsave', 'like', 'dislike', 'shuffle', 'show_other', 'book_click', 'partner_click']);
+const ACTIONS = new Set(['impression', 'view', 'select', 'save', 'unsave', 'like', 'dislike', 'shuffle', 'show_other', 'book_click', 'partner_click', 'search_outcome']);
+const BROWSER_OUTCOMES = new Set(['results', 'empty', 'api_error', 'timeout', 'cache_hit']);
 const ROLES = /^[a-z-]{2,30}$/;
 
 // The commit this package was built from (launch-manifest.json, written by the packager),
@@ -48,6 +49,11 @@ const sha = (s, n = 24) => crypto.createHash('sha256').update(String(s)).digest(
 const validSid = s => /^[A-Za-z0-9-]{16,64}$/.test(String(s || ''));
 const searchIdFor = sid => validSid(sid) ? 's_' + sha('gv-search:' + sid) : null;
 const guestIdFor = gid => validSid(gid) ? 'g_' + sha('gv-guest:' + gid, 20) : 'g_unknown';
+function lineage(query, searchId) {
+  if (String(query.shuffle) !== '1') return {};
+  const parent = searchIdFor(query.parentSid);
+  return { isShuffle: true, ...(parent && parent !== searchId ? { parentSearchId: parent } : {}) };
+}
 function budgetBand(budget, currency) {
   const b = Number(budget), r = CAD_PER[String(currency || 'CAD').toUpperCase()];
   if (!(b > 0) || !r) return 'unknown';
@@ -178,11 +184,12 @@ function liveChecks(d = {}) {
 }
 
 /** Build the Searches UpdateItem for one /api/generated-tour response. Order-independent. */
-function searchUpdate(cfg, { query = {}, body = {}, latencyMs, now = Date.now(), settings = {} }) {
+function searchUpdate(cfg, { query = {}, body = {}, responseStatus = 200, malformed = false, latencyMs, now = Date.now(), settings = {} }) {
   const searchId = searchIdFor(query.sid);
   if (!searchId) return null;
+  const failedResponse = responseStatus !== 200 || malformed || body.ok === false;
   const seenT = new Set();
-  const tours = [body.tour, ...(Array.isArray(body.tours) ? body.tours : [])].filter(t => t && !seenT.has(t.tourId || t) && seenT.add(t.tourId || t)).slice(0, 6);
+  const tours = failedResponse ? [] : [body.tour, ...(Array.isArray(body.tours) ? body.tours : [])].filter(t => t && !seenT.has(t.tourId || t) && seenT.add(t.tourId || t)).slice(0, 6);
   const slot = Math.max(0, Math.min(5, Number(query.slot) || 0));
   const recs = tours.map((t, i) => recommendation(t, searchId, slot + i + 1));
   const cands = candidates(body, searchId);
@@ -190,6 +197,11 @@ function searchUpdate(cfg, { query = {}, body = {}, latencyMs, now = Date.now(),
   const att = Array.isArray(d.fareMapLiveAttempts) ? d.fareMapLiveAttempts : [];
   const failed = att.filter(a => a !== 'ok' && !/stopped/.test(String(a))).length;
   const liveParts = recs.filter(r => r.verified.allLive).length;
+  const link = lineage(query, searchId);
+  const stopReason = d.verification?.stopReason;
+  const outcome = { type: [408, 504].includes(responseStatus) ? 'timeout' : failedResponse ? 'api_error' : tours.length ? 'results' : 'empty',
+    at: new Date(now).toISOString(), status: responseStatus, trips: tours.length,
+    ...(typeof stopReason === 'string' && /^verification-(deadline|provider-budget)$/.test(stopReason) ? { stopReason } : {}) };
   const v = {
     ':now': new Date(now).toISOString(), ':guest': guestIdFor(query.gid), ':false': false,
     ':origin': originCode(query), ':originText': str(query.origin, 80) || 'unknown',
@@ -197,7 +209,9 @@ function searchUpdate(cfg, { query = {}, body = {}, latencyMs, now = Date.now(),
     ':trav': travellers(query), ':ver': cfg.algorithmVersion, ':settings': settings,
     ':lat': Math.round(Number(latencyMs) || 0), ':recs': recs, ':empty': [], ':n': recs.length, ':fail': failed,
     ':pe': { live: liveParts, estimated: recs.length - liveParts }, ':lc': liveChecks(d), ':lcm': { checks: num(d.poolChecks), rounds: num(d.poolRounds), spareUnused: num(d.poolSpareUnused) }, ':ttl': expires(cfg, now), ':zero': 0,
-    ':exp': str(query.experimentId, 40) || 'none', ':cands': cands
+    ':exp': str(query.experimentId, 40) || 'none', ':cands': cands, ':outcomes': [outcome],
+    ...(link.isShuffle ? { ':shuffle': true } : {}),
+    ...(link.parentSearchId ? { ':parent': link.parentSearchId } : {})
   };
   return {
     searchId,
@@ -206,7 +220,10 @@ function searchUpdate(cfg, { query = {}, body = {}, latencyMs, now = Date.now(),
       UpdateExpression: 'SET createdAt = if_not_exists(createdAt, :now), userId = if_not_exists(userId, :guest), registered = if_not_exists(registered, :false), ' +
         'originCode = :origin, originCity = :originText, budgetBand = :band, currency = :cur, travellers = :trav, algorithmVersion = :ver, settings = :settings, ' +
         'experimentId = :exp, latencyMs = :lat, priceEvidence = :pe, liveChecks = :lc, liveCheckRounds = :lcm, recommendations = list_append(if_not_exists(recommendations, :empty), :recs), ' +
-        'candidates = if_not_exists(candidates, :cands), events = if_not_exists(events, :empty), bookingClicks = if_not_exists(bookingClicks, :empty), refreshes = if_not_exists(refreshes, :zero), expiresAt = :ttl ' +
+        'candidates = if_not_exists(candidates, :cands), events = if_not_exists(events, :empty), bookingClicks = if_not_exists(bookingClicks, :empty), refreshes = if_not_exists(refreshes, :zero), expiresAt = :ttl, ' +
+        'serverOutcomes = list_append(if_not_exists(serverOutcomes, :empty), :outcomes)' +
+        (link.isShuffle ? ', isShuffle = :shuffle' : '') +
+        (link.parentSearchId ? ', parentSearchId = if_not_exists(parentSearchId, :parent)' : '') + ' ' +
         'ADD tripsShown :n, liveCheckFailures :fail',
       ExpressionAttributeValues: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, toAttr(x)]))
     }
@@ -220,6 +237,13 @@ function parseFeedback(raw) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
   const searchId = searchIdFor(v.sid), action = String(v.action || '');
   if (!searchId || !ACTIONS.has(action)) return null;
+  if (action === 'search_outcome') {
+    if (!BROWSER_OUTCOMES.has(v.outcome)) return null;
+    return { searchId, ev: { type: action, outcome: v.outcome, keptPrevious: v.keptPrevious === true },
+      browserSearch: { userId: guestIdFor(v.gid), originCode: originCode(v), budgetBand: budgetBand(v.budget, v.currency),
+        currency: /^[A-Z]{3}$/.test(String(v.currency || '')) ? v.currency : 'unknown', travellers: travellers(v),
+        ...lineage(v, searchId) } };
+  }
   const role = ROLES.test(String(v.role || '')) ? v.role : 'none';
   const ev = { type: action, recId: searchId + '-' + role, role, position: Number.isInteger(Number(v.rank)) && v.rank >= 1 && v.rank <= 9 ? Number(v.rank) : null };
   if (action === 'impression') {
@@ -237,14 +261,23 @@ function parseFeedback(raw) {
   }
   return { searchId, ev };
 }
-function feedbackUpdate(cfg, { searchId, ev }, now = Date.now()) {
+function feedbackUpdate(cfg, { searchId, ev, browserSearch }, now = Date.now()) {
   ev = { ...ev, at: new Date(now).toISOString() };
   const isClick = ev.type === 'partner_click', isShuffle = ev.type === 'show_other' || ev.type === 'shuffle';
   return {
     TableName: cfg.searches, Key: { searchId: { S: searchId } }, ReturnValues: isClick ? 'ALL_NEW' : 'NONE',
-    UpdateExpression: 'SET createdAt = if_not_exists(createdAt, :now), expiresAt = if_not_exists(expiresAt, :ttl), events = list_append(if_not_exists(events, :empty), :ev)' +
+    UpdateExpression: 'SET createdAt = if_not_exists(createdAt, :now), expiresAt = if_not_exists(expiresAt, :ttl), ' +
+      (browserSearch ? 'browserOutcome = :ev' : 'events = list_append(if_not_exists(events, :empty), :ev)') +
+      (browserSearch ? ', userId = if_not_exists(userId, :guest), originCode = if_not_exists(originCode, :origin), budgetBand = if_not_exists(budgetBand, :band), currency = if_not_exists(currency, :currency), travellers = if_not_exists(travellers, :trav)' : '') +
+      (browserSearch?.isShuffle ? ', isShuffle = :shuffle' : '') +
+      (browserSearch?.parentSearchId ? ', parentSearchId = if_not_exists(parentSearchId, :parent)' : '') +
       (isClick ? ', bookingClicks = list_append(if_not_exists(bookingClicks, :empty), :ev)' : '') + (isShuffle ? ' ADD refreshes :one' : ''),
-    ExpressionAttributeValues: Object.fromEntries(Object.entries({ ':now': new Date(now).toISOString(), ':ttl': expires(cfg, now), ':empty': [], ':ev': [ev], ...(isShuffle ? { ':one': 1 } : {}) }).map(([k, x]) => [k, toAttr(x)]))
+    ExpressionAttributeValues: Object.fromEntries(Object.entries({ ':now': new Date(now).toISOString(), ':ttl': expires(cfg, now),
+      ...(browserSearch ? { ':ev': ev } : { ':empty': [], ':ev': [ev] }),
+      ...(browserSearch ? { ':guest': browserSearch.userId, ':origin': browserSearch.originCode, ':band': browserSearch.budgetBand,
+        ':currency': browserSearch.currency, ':trav': browserSearch.travellers } : {}),
+      ...(browserSearch?.isShuffle ? { ':shuffle': true } : {}), ...(browserSearch?.parentSearchId ? { ':parent': browserSearch.parentSearchId } : {}),
+      ...(isShuffle ? { ':one': 1 } : {}) }).map(([k, x]) => [k, toAttr(x)]))
   };
 }
 
@@ -314,7 +347,7 @@ const log = (o) => { try { console.log(JSON.stringify({ component: 'analytics_v1
 
 /** Routes for the Lambda: POST /api/trip-feedback and POST /api/analytics/identify. Always 204. */
 async function handleRoute(path, event, { corsHeaders = {}, verify, env } = {}) {
-  const headers = { ...corsHeaders, 'Cache-Control': 'no-store' };
+  const headers = { ...corsHeaders, 'Cache-Control': 'no-store', 'Access-Control-Expose-Headers': 'X-GV-Analytics' };
   const done = s => ({ statusCode: 204, headers: { ...headers, 'X-GV-Analytics': s }, body: '' });
   const method = String(event.requestContext?.http?.method || event.httpMethod || 'GET').toUpperCase();
   if (method === 'OPTIONS') return done('preflight');
@@ -330,7 +363,7 @@ async function handleRoute(path, event, { corsHeaders = {}, verify, env } = {}) 
   }
 }
 
-/** Wraps the public handler: records one Searches update per /api/generated-tour 200. */
+/** Wraps generated-tour requests, including empty and error responses. */
 function wrap(handler, { env } = {}) {
   return async function analyticsHandler(event = {}, context = {}) {
     const started = Date.now();
@@ -343,17 +376,26 @@ function wrap(handler, { env } = {}) {
     const innerContext = cfg && path === '/api/generated-tour'
       ? Object.assign(Object.create(context), { [verificationAnalytics.CAPTURE_VERIFICATION]: value => { telemetry = value; } })
       : context;
-    const result = await handler(event, innerContext);
+    let result, failure;
+    try { result = await handler(event, innerContext); } catch (error) { failure = error; }
     try {
       if (telemetry) console.info(JSON.stringify(verificationAnalytics.invocation({ event, context, query, env: effectiveEnv,
         algorithmVersion: cfg.algorithmVersion, searchId: searchIdFor(query.sid), status: result?.statusCode,
         latencyMs: Date.now()-started, tripBudgetBand: budgetBand(query.budget, query.currency), telemetry })));
-      if (!cfg || path !== '/api/generated-tour' || result?.statusCode !== 200) return result;
-      if (context.getRemainingTimeInMillis && context.getRemainingTimeInMillis() < 600) return result;
-      let body = {}; try { body = JSON.parse(result.body); } catch (_) { return result; }
-      const status = await recordSearch(cfg, { query, body, latencyMs: Date.now() - started, settings: settingsSnapshot(effectiveEnv) });
-      log({ route: path, status });
+      const method = String(event.requestContext?.http?.method || event.httpMethod || 'GET').toUpperCase();
+      if (cfg && path === '/api/generated-tour' && method === 'GET' &&
+          (!context.getRemainingTimeInMillis || context.getRemainingTimeInMillis() >= 600)) {
+        let body = {}, malformed = result?.statusCode === 200 && !result.body;
+        if (result?.body) {
+          try { body = JSON.parse(result.body); if (!body || typeof body !== 'object' || Array.isArray(body)) { body = {}; malformed = true; } }
+          catch (_) { malformed = true; }
+        }
+        const status = await recordSearch(cfg, { query, body, malformed, responseStatus: result?.statusCode || 500,
+          latencyMs: Date.now() - started, settings: settingsSnapshot(effectiveEnv) });
+        log({ route: path, status });
+      }
     } catch (e) { log({ route: 'search', status: 'failed', error: String(e?.name || 'error').slice(0, 60) }); }
+    if (failure) throw failure;
     return result;
   };
 }

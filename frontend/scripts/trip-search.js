@@ -187,6 +187,17 @@
   function cacheKey(search, member) {
     return 'globevoy.results.v2:' + JSON.stringify([search, member]);
   }
+  function savedResults(key) {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(key) || 'null');
+      if (saved?.trips?.some(trip => isFullyLive(trip.tour))) return saved;
+    } catch (_) {}
+    return null;
+  }
+  function shuffleParentKey(search, member) { return cacheKey(search, member) + ':shuffle-parent'; }
+  function rememberShuffleParent(search, member) {
+    try { sessionStorage.setItem(shuffleParentKey(search, member), PAGE_SID); } catch (_) {}
+  }
 
   // Trips this tab has already shown for a search, so "Show other trips" rotates
   // through the API's pool instead of repeating them (GV-POOL-001).
@@ -220,36 +231,65 @@
     const member = !!(options && options.member);
     if (member) identify(search);
     const refresh = !!(options && options.refresh);
+    const force = !!options?.force;
     const key = cacheKey(search, member);
-    if (!refresh) {
+    const saved = savedResults(key);
+    let parentSid;
+    try { if (refresh) parentSid = sessionStorage.getItem(shuffleParentKey(search, member)); } catch (_) {}
+    const lineage = refresh ? { shuffle: '1', ...(parentSid && parentSid !== PAGE_SID ? { parentSid } : {}) } : {};
+    const report = (outcome, result, overrides = {}) => {
       try {
-        const saved = JSON.parse(sessionStorage.getItem(key) || 'null');
-        if (saved && Date.now() - saved.at < CACHE_MS && (saved.trips?.length || saved.noTrip)) return saved;
-        if (saved?.trips?.length && Date.now() - saved.at < 15 * 60000 && window.GlobevoyJourneyQuote) {
+        window.GlobevoyApi?.sendSearchOutcome?.({ sid: PAGE_SID, gid: GUEST_ID, ...lineage,
+          origin: search.origin, budget: search.budget, currency: search.currency, adults: search.adults,
+          action: 'search_outcome', outcome, keptPrevious: overrides.keptPrevious === true });
+      } catch (_) {}
+      return { ...result, ...overrides };
+    };
+    if (!refresh && !force && saved) {
+      try {
+        if (Date.now() - saved.at < CACHE_MS) return report('cache_hit', saved);
+        if (Date.now() - saved.at < 15 * 60000 && window.GlobevoyJourneyQuote) {
           const quotes = await Promise.all(saved.trips.map(trip => window.GlobevoyJourneyQuote.readVerifiedQuote(trip.tour)));
-          if (quotes.some(Boolean)) return saved;
+          if (quotes.some(Boolean)) return report('cache_hit', saved);
         }
       } catch (_) { /* no cache */ }
     }
+    const complete = (result, outcome) => {
+      if (refresh && !result.trips.length && saved) {
+        return report(outcome, result, { trips: saved.trips.filter(trip => isFullyLive(trip.tour)), keptPrevious: true });
+      }
+      return report(outcome, result);
+    };
     const api = window.GlobevoyApi;
-    if (!api || !api.isConfigured || !api.isConfigured()) throw new Error('not-configured');
+    if (!api || !api.isConfigured || !api.isConfigured()) {
+      report('api_error', {});
+      throw new Error('not-configured');
+    }
 
     let seen = refresh ? readSeen(search, member) : [];
     const failed = readFailed(search).map(x => x.route);
-    const ask = list => api.getGeneratedTour({ ...apiParams(search, 'best-balance', 1), pool: '1', poolShow: member ? '3' : '1', seenRoutes: JSON.stringify(list),
+    const ask = list => api.getGeneratedTour({ ...apiParams(search, 'best-balance', 1), ...lineage, pool: '1', poolShow: member ? '3' : '1', seenRoutes: JSON.stringify(list),
       ...(failed.length ? { failedRoutes: JSON.stringify(failed) } : {}) });
     let payload = null;
-    try { payload = await ask(seen); } catch (_) { payload = null; }
+    let requestError;
+    try { payload = await ask(seen); } catch (error) { requestError = error; }
     const torontoCad = search.currency === 'CAD' && search.budget >= 1000 && search.budget <= 4000 &&
       /^(?:YYZ|YTO|YTZ|Toronto(?:\s*\((?:YYZ|YTO|YTZ)\))?)$/i.test(String(search.origin || '').trim());
     // A transport error may arrive after the first request already started paid work.
-    if (!payload && torontoCad) return { at: Date.now(), trips: [], noTrip: null, failed: true, poolSize: 0, poolRemaining: 0 };
+    if (!payload && (torontoCad || refresh)) {
+      return complete({ at: Date.now(), trips: [], noTrip: null, failed: true, poolSize: 0, poolRemaining: 0 },
+        requestError?.code === 'timeout' ? 'timeout' : 'api_error');
+    }
+    if (refresh && payload?.noTrip && !payload.poolMode && !payload.tour && !payload.tours?.length) {
+      return complete({ at: Date.now(), trips: [], noTrip: payload.noTrip, poolRemaining: 0 }, 'empty');
+    }
     if (payload && payload.poolMode) {
       let tours = [payload.tour].concat(Array.isArray(payload.tours) ? payload.tours : []).filter(Boolean);
       if (!tours.some(isFullyLive) && seen.length && !payload.poolRemaining) {
-        // Every pool trip has been shown: start the rotation again.
-        seen = [];
-        if (!payload.diagnostics?.verification) {
+        // Preserve the previous Toronto result when the live queue is exhausted.
+        // Older endpoints outside this pilot can still restart their rotation.
+        if (!torontoCad && !payload.diagnostics?.verification) {
+          seen = [];
           try { payload = await ask(seen); } catch (_) { payload = null; }
           tours = payload ? [payload.tour].concat(Array.isArray(payload.tours) ? payload.tours : []).filter(Boolean) : [];
         }
@@ -266,20 +306,23 @@
       const result = { at: Date.now(), trips: labelled, noTrip: labelled.length ? null : (payload?.noTrip || null), failed: !payload,
         poolSize: Number(payload?.poolSize) || 0, poolRemaining: Number(payload?.poolRemaining) || 0,
         multiCityHint: labelled.length && payload?.multiCityHint ? payload.multiCityHint : null };
-      if (labelled.length || result.noTrip) {
+      if (labelled.length) {
         try { sessionStorage.setItem(key, JSON.stringify(result)); } catch (_) { /* storage full */ }
       }
-      return result;
+      return complete(result, labelled.length ? 'results' : !payload ? 'api_error' : 'empty');
     }
     // Older API: its answer to this request is the main option's answer; reuse it.
-    return findTripsByRole(search, member, key, payload || undefined);
+    const result = await findTripsByRole(search, member, key, payload || undefined, lineage, failed);
+    return complete(result, result.trips.length ? 'results' : result.failed ? (result.timedOut ? 'timeout' : 'api_error') : 'empty');
   }
 
   // Older API: one request per option (kept so the page works with either backend).
-  async function findTripsByRole(search, member, key, prefetched) {
+  async function findTripsByRole(search, member, key, prefetched, lineage, failedRoutes) {
     const api = window.GlobevoyApi;
     const roles = member ? ROLES : ROLES.slice(0, 1);
-    const settled = await Promise.allSettled(roles.map((role, i) => (i === 0 && prefetched ? Promise.resolve(prefetched) : api.getGeneratedTour(apiParams(search, role.id, i + 1)))));
+    const settled = await Promise.allSettled(roles.map((role, i) => (i === 0 && prefetched ? Promise.resolve(prefetched) :
+      api.getGeneratedTour({ ...apiParams(search, role.id, i + 1), ...lineage,
+        ...(failedRoutes.length ? { failedRoutes: JSON.stringify(failedRoutes) } : {}) }))));
 
     let noTrip = null;
     let failures = 0;
@@ -332,8 +375,9 @@
     }
     labelled = labelled.map(x => ({ ...x, meta: ROLES.find(r => r.id === x.role) || ROLES[0] }));
 
-    const result = { at: Date.now(), trips: labelled, noTrip: labelled.length ? null : noTrip, failed: !labelled.length && failures === roles.length };
-    if (labelled.length || noTrip) {
+    const result = { at: Date.now(), trips: labelled, noTrip: labelled.length ? null : noTrip, failed: !labelled.length && failures === roles.length,
+      timedOut: settled.some(row => row.status === 'rejected' && row.reason?.code === 'timeout') };
+    if (labelled.length) {
       try { sessionStorage.setItem(key, JSON.stringify(result)); } catch (_) { /* storage full */ }
     }
     return result;
@@ -403,6 +447,6 @@
   window.GlobevoyTripSearch = Object.freeze({
     pageSid: PAGE_SID,
     guestId: GUEST_ID,
-    ROLES, CURRENCIES, PACES, resultsUrl, readSearch, apiParams, isMember, signIn, isFullyLive, findTrips, tripDetailsUrl, tripTotal, saveInBrowser, savedTrip
+    ROLES, CURRENCIES, PACES, resultsUrl, readSearch, apiParams, isMember, signIn, isFullyLive, findTrips, rememberShuffleParent, tripDetailsUrl, tripTotal, saveInBrowser, savedTrip
   });
 })();

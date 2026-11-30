@@ -19,6 +19,7 @@ const groups = {
     ['node', '--test', 'tests/opportunities/pilot-arm.test.cjs'],
     ['node', '--test', 'tests/backend/search-activity.test.cjs'],
     ['python', '-B', 'tests/backend/search_activity_reporting_test.py'],
+    ['python', '-B', 'tests/backend/searches_export_test.py'],
     ['node', '--test', 'tests/backend/trip-accuracy-005.test.cjs'],
     ['node', '--test', 'tests/backend/providers-ignav-agoda-id.test.cjs'],
     ['node', '--test', 'tests/backend/ignav-live-fares.test.cjs'],

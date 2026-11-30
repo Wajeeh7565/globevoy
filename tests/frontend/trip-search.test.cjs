@@ -8,19 +8,20 @@ const vm = require('node:vm');
 const FIX = JSON.parse(fs.readFileSync('tests/frontend/fixtures/generated-tour-sample.json', 'utf8'));
 const clone = x => JSON.parse(JSON.stringify(x));
 
-function load({ responses, member = false, search = '' } = {}) {
+function load({ responses, member = false, search = '', shared } = {}) {
   const store = () => { const m = new Map(); return { getItem: k => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) }; };
-  const calls = [];
+  const calls = [], outcomes = [];
   const window = {
     GlobevoyApi: {
       isConfigured: () => true,
+      sendSearchOutcome: outcome => outcomes.push(outcome),
       getGeneratedTour: async params => { calls.push(params); const r = responses[params.routeRole]; if (r instanceof Error) throw r; return clone(r); }
     }
   };
-  const context = vm.createContext({ window, location: { search, pathname: '/results.html', hash: '' }, sessionStorage: store(), localStorage: store(), URLSearchParams, Date, JSON, Math, Number, String, Array, Object, Promise, Set });
+  const context = vm.createContext({ window, location: { search, pathname: '/results.html', hash: '' }, sessionStorage: shared?.sessionStorage || store(), localStorage: shared?.localStorage || store(), URLSearchParams, Date, JSON, Math, Number, String, Array, Object, Promise, Set });
   if (member) context.sessionStorage.setItem('globevoy.auth.session.705b-r3', JSON.stringify({ version: 'GV-ACCOUNT-705B-R3', accessToken: 't', user: { sub: 'u' }, expiresAt: Date.now() + 3600e3 }));
   vm.runInContext(fs.readFileSync('frontend/scripts/trip-search.js', 'utf8'), context);
-  return { S: window.GlobevoyTripSearch, calls, context };
+  return { S: window.GlobevoyTripSearch, calls, outcomes, context };
 }
 const okResponses = () => ({ 'best-balance': FIX['best-balance'], 'lowest-cost': FIX['lowest-cost'], 'most-memorable': FIX['most-memorable'] });
 const SEARCH = { origin: 'Toronto (YYZ)', budget: 3000, currency: 'CAD', adults: 1, month: '', pace: 'balanced' };
@@ -161,7 +162,7 @@ test('pool API: a guest asks for one trip', async () => {
   assert.equal(r.trips.length, 1);
 });
 
-test('pool API: "Show other trips" skips trips already shown, then starts over when the pool is used up', async () => {
+test('Toronto Show other trips skips previous routes and retains the last verified result at exhaustion', async () => {
   const { S, calls } = loadPool(true);
   const first = await S.findTrips(SEARCH, { member: true });
   const again = await S.findTrips(SEARCH, { member: true });
@@ -172,7 +173,9 @@ test('pool API: "Show other trips" skips trips already shown, then starts over w
   const firstIds = new Set(first.trips.map(t => t.tour.routeId));
   assert.ok(second.trips.length >= 1 && second.trips.every(t => !firstIds.has(t.tour.routeId)), 'new trips only');
   const third = await S.findTrips(SEARCH, { member: true, refresh: true });
-  assert.ok(third.trips.length >= 1, 'rotation starts over instead of showing nothing');
+  assert.equal(third.keptPrevious, true);
+  assert.deepEqual(clone(third.trips.map(t => t.tour.routeId)), clone(second.trips.map(t => t.tour.routeId)));
+  assert.equal(calls.length, 3);
 });
 
 // Opportunity Engine Shuffle history: routes whose live check failed come back as
@@ -204,4 +207,82 @@ test('pool API: failed live checks are skipped for this search until they expire
   now += 6 * 3600000;
   await S.findTrips(SEARCH, { member: true, refresh: true });
   assert.equal(ctx.calls.at(-1).failedRoutes, undefined, 'nothing is excluded permanently');
+});
+
+test('an empty Shuffle retains the verified route, preserves cache and links to the previous page', async () => {
+  const first = loadPool(false);
+  const original = await first.S.findTrips(SEARCH, { member: false });
+  first.S.rememberShuffleParent(SEARCH, false);
+  const empty = { poolMode: true, poolRemaining: 6, tour: null, tours: [], noTrip: { title: 'No new result' },
+    diagnostics: { verification: {} }, poolFailedRoutes: [{ route: 'lisbon-pt', retryAfterMs: 1800000 }] };
+  const next = load({ responses: { 'best-balance': empty }, shared: first.context });
+  const retained = await next.S.findTrips(SEARCH, { refresh: true });
+  assert.equal(retained.keptPrevious, true);
+  assert.equal(retained.trips[0].tour.routeId, original.trips[0].tour.routeId);
+  assert.equal(next.calls.length, 1);
+  assert.equal(next.calls[0].parentSid, first.S.pageSid);
+  assert.equal(next.calls[0].shuffle, '1');
+  assert.notEqual(next.calls[0].sid, first.S.pageSid);
+  assert.equal(JSON.parse(next.calls[0].seenRoutes).length, 1);
+  assert.equal(next.outcomes[0].outcome, 'empty');
+  assert.equal(next.outcomes[0].keptPrevious, true);
+  const revisit = load({ responses: { 'best-balance': empty }, shared: next.context });
+  assert.equal((await revisit.S.findTrips(SEARCH)).trips.length, 1);
+  assert.equal(revisit.calls.length, 0);
+  assert.equal(revisit.outcomes[0].outcome, 'cache_hit');
+  await revisit.S.findTrips(SEARCH, { force: true });
+  assert.equal(revisit.calls.length, 1);
+  assert.deepEqual(JSON.parse(revisit.calls[0].failedRoutes), ['lisbon-pt']);
+});
+
+test('empty results are retried and a Shuffle timeout records its outcome without launching a second request', async () => {
+  const empty = { poolMode: true, tour: null, noTrip: { title: 'No trip' } };
+  const t = load({ responses: { 'best-balance': empty } });
+  await t.S.findTrips(SEARCH);
+  await t.S.findTrips(SEARCH);
+  assert.equal(t.calls.length, 2);
+  assert.equal(t.outcomes[0].outcome, 'empty');
+  const timeout = Object.assign(new Error('timed out'), { code: 'timeout' });
+  const aborted = load({ responses: { 'best-balance': timeout } });
+  await aborted.S.findTrips(SEARCH, { refresh: true });
+  assert.equal(aborted.calls.length, 1);
+  assert.equal(aborted.outcomes[0].outcome, 'timeout');
+});
+
+test('an unacknowledged browser timeout outcome retries independently of the planner', async () => {
+  const items = new Map();
+  const sessionStorage = { getItem: key => items.get(key), setItem: (key, value) => items.set(key, value) };
+  const calls = [];
+  const next = fetch => {
+    const window = { GLOBEVOY_CONFIG: { enableLiveApi: true, apiBaseUrl: 'https://offline.test' } };
+    vm.runInNewContext(fs.readFileSync('frontend/runtime/api-client.js', 'utf8'), { window, sessionStorage,
+      fetch: async (url, options) => { calls.push({ url, options }); return fetch(); }, AbortController, setTimeout, clearTimeout });
+    return window.GlobevoyApi;
+  };
+  const sid = 'anonymous-timeout-fixture';
+  next(() => { throw Error('offline'); }).sendSearchOutcome({ action: 'search_outcome', outcome: 'timeout', sid });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(JSON.parse(items.get('globevoy.analytics.search-outcomes.v1')).length, 1);
+  next(() => ({ ok: true, headers: { get: () => 'recorded' } }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(JSON.parse(items.get('globevoy.analytics.search-outcomes.v1')).length, 0);
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(call => call.url.endsWith('/api/trip-feedback')));
+  assert.equal(JSON.parse(calls[1].options.body).sid, sid);
+});
+
+test('the quote reader rejects expired evidence even if the endpoint reports success', async () => {
+  const { readVerifiedQuote } = require('../../frontend/runtime/api-client.js');
+  const oldConfig = global.GLOBEVOY_CONFIG;
+  global.GLOBEVOY_CONFIG = { apiBaseUrl: 'https://offline.test' };
+  try {
+    const tour = { ...FIX['best-balance'].tour, bookingEvidence: 'mock-token' };
+    const check = expiresAt => readVerifiedQuote(tour,
+      async () => ({ ok: true, json: async () => ({ ok: true, expiresAt, quote: tour }) }));
+    assert.equal(await check(Date.now() - 1), null);
+    assert.ok(await check(Date.now() + 60000));
+  } finally {
+    if (oldConfig === undefined) delete global.GLOBEVOY_CONFIG;
+    else global.GLOBEVOY_CONFIG = oldConfig;
+  }
 });

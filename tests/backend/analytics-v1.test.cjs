@@ -78,6 +78,38 @@ test('feedback: validated, appended to the search row; partner clicks also go to
   assert.match(sh.UpdateExpression, /ADD refreshes :one/);
 });
 
+test('empty Shuffle and API errors persist terminal outcomes and hash the parent ID', () => {
+  const parentSid = 'parent-page-random-identifier';
+  const query = { ...QUERY, shuffle: '1', parentSid };
+  const update = (body, responseStatus) => {
+    const result = I.searchUpdate(a.config(ON), { query, body, responseStatus });
+    assert.ok(!JSON.stringify(result).includes(parentSid));
+    return Object.fromEntries(Object.entries(result.input.ExpressionAttributeValues).map(([key, value]) => [key, I.fromAttr(value)]));
+  };
+  const empty = update({ tours: [], diagnostics: { verification: { stopReason: 'verification-deadline' } } }, 200);
+  assert.equal(empty[':parent'], I.searchIdFor(parentSid));
+  assert.equal(empty[':n'], 0);
+  assert.equal(empty[':outcomes'][0].type, 'empty');
+  assert.equal(empty[':outcomes'][0].stopReason, 'verification-deadline');
+  assert.equal(update({ error: 'internal detail' }, 500)[':outcomes'][0].type, 'api_error');
+  assert.equal(update({}, 504)[':outcomes'][0].type, 'timeout');
+  assert.equal(update({ ok: false }, 200)[':outcomes'][0].type, 'api_error');
+});
+
+test('browser-only cache and timeout outcomes can create a row without adding verified-card counts', () => {
+  const parentSid = 'parent-page-random-identifier';
+  for (const outcome of ['cache_hit', 'timeout', 'empty', 'api_error']) {
+    const feedback = I.parseFeedback(JSON.stringify({ ...QUERY, action: 'search_outcome', outcome,
+      keptPrevious: true, parentSid, shuffle: '1' }));
+    const update = I.feedbackUpdate(a.config(ON), feedback);
+    assert.match(update.UpdateExpression, /browserOutcome = :ev/);
+    assert.doesNotMatch(update.UpdateExpression, /ADD tripsShown/);
+    assert.equal(I.fromAttr(update.ExpressionAttributeValues[':ev']).outcome, outcome);
+    assert.equal(I.fromAttr(update.ExpressionAttributeValues[':parent']), I.searchIdFor(parentSid));
+    assert.ok(!JSON.stringify(update).includes(parentSid));
+  }
+});
+
 test('users: login counted once per new token; ranges and sets merge', () => {
   const now = Date.parse('2026-11-27T20:00:00Z');
   let u = I.mergeUser({}, { userId: 'u_1', guestId: 'g_1', tokenIat: 100, origin: 'YYZ', band: '4000_5000', currency: 'CAD', adults: 2, hasSearch: true }, now);
