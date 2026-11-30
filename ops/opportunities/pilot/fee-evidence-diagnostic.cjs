@@ -15,7 +15,12 @@ const CASES = [
 let sends = 0;
 (async () => {
   if (process.env.GV_NUITEE_FEE_DIAGNOSTIC !== 'approved') { console.log(JSON.stringify({ sends, outcome: 'approval-gate-closed' })); return; }
-  const key = await n.getApiKey(process.env, {});
+  // Lambda provides the Secrets Manager SDK; a workstation may not, so fall back to the AWS CLI
+  // (output captured in memory, never printed).
+  let sdk = true; try { require.resolve('@aws-sdk/client-secrets-manager'); } catch { sdk = false; }
+  const key = await n.getApiKey(process.env, sdk ? {} : { getSecretValue: async id => require('node:child_process').execFileSync('aws',
+    ['secretsmanager', 'get-secret-value', '--secret-id', id, '--query', 'SecretString', '--output', 'text', '--region', 'us-east-2'],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], shell: process.platform === 'win32' }).trim() });
   if (n._internal.keyMode(key) !== 'production') { console.log(JSON.stringify({ sends, outcome: 'production-mode-key-required' })); return; }
   const out = [];
   for (const c of CASES) {

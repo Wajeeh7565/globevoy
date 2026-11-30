@@ -30,3 +30,25 @@ Deploy a build containing this reviewed guard before enabling the switch. The cu
 The optional Las Vegas and Dallas fee diagnostic remains approval-gated. It reports fee declaration and rejection counts without logging free-text supplier descriptions. A market search can test availability under the gate. It cannot establish that the original short-lived offer included or waived the resort fee.
 
 [Nuitée hotel rates data structure](https://docs.nuitee.com/docs/hotel-rates-api-json-data-structure) · [SAHARA booking terms](https://www.saharalasvegas.com/booking-terms-conditions)
+
+## Approved diagnostic result (Nov 30, 2026)
+
+The owner approved exactly two Nuitée rates requests: Las Vegas Dec 14–17 and Dallas Dec 17–21, 2026, two adults, one room, CAD. The run used **2 sends, 0 Ignav, no retries, no prebook or booking**. Only counts are recorded (`.cache/fee-diagnostic/result.json`).
+
+| | Las Vegas | Dallas |
+|---|---|---|
+| HTTP / elapsed | 200 / 9.8 s | 200 / 9.5 s |
+| Rates; fee declaration stated / null / missing | 18; 18 / 0 / 0 | 20; 20 / 0 / 0 |
+| Fee entries: payable (`included:false`) / included | 16 / 16 | 11 / 38 |
+| Eligible offers, guard off → on | 18 → **17** | 20 → **18** |
+| Rejected with the guard on | `property-fees-unreconciled` 1 (SAHARA) | `room-price-unconfirmed` 2 |
+| Disputed property in the eligible pool, off → on | 1 → **0** | – |
+| Eligible offers under C$100/night (guard on) | **5**; cheapest C$37.97/night (C$113.91 for 3 nights) | 0; cheapest C$136.38/night |
+| Offers with payable fees; fees counted exactly once | 11; **17/17** | 8; **18/18** |
+
+**Result:**
+- The disputed property is excluded.
+- Affordable private rooms remain eligible.
+- Every eligible offer totals the prepaid price plus its listed payable fees exactly once; included fees are not added again.
+
+**Residual risk:** the cheapest eligible Las Vegas offer declares no payable fee. The guard verifies the supplier's declaration, but it cannot prove that the supplier reported every charge made at the property.
