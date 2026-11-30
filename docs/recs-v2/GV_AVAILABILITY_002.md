@@ -104,3 +104,41 @@ Remaining empty pages are almost all searches where **no** trip projects to fit 
 5. **Rollback:** remove the one key (immediate), or go back to version 33/32 code.
 
 No frontend deploy is needed: the existing `noTrip` rendering shows the recovery message.
+
+## 6. Live validation result (Nov 30, 2026, ~23:30 UTC): PASS, 5 of 5
+
+- **Setup:** private pilot on code `hGND1sJ2…` (branch `3aec543`). Settings: `FARE_MAP_AVAILABILITY_FIRST=on`, tiers on, fee guard on, 20 requests per call. Preflight: 0 sends, catalogue present.
+- **Usage:** 5 invocations, **47 of 100 approved requests**: Ignav 30, all HTTP 200; Nuitée 17.
+- **Evidence:** 0 violations. Every leg live with an exact date, every room private, fees counted, and every total within the 90% gate. Ledger: `.cache/live-validation-avail2-*`.
+
+| Case | Result | Requests |
+|---|---|---|
+| C$2,200 solo guest | Halifax, 5 nights, C$848.41 against the C$1,980 limit. 5 checks inside one 15 s window: failed slots were refilled. | 15 |
+| C$2,500 solo guest (production empty `s_66b322e6…`) | Las Vegas → Dallas, C$1,584.06 against C$2,250. Catalogue used. | 9 |
+| C$2,500 couple guest (empty in V31/V32 live) | Nashville, 4 nights, C$1,773.50 against C$2,250 (fees C$14.25 counted) | 9 |
+| C$1,600 couple guest | Halifax, 5 nights, C$1,293.22 against C$1,440 | 7 |
+| C$3,000 solo member | Best Use: Lisbon → Cairo, C$2,388.25 (88% of the limit). Lowest Cost: Halifax, C$848.41. Something Different: Las Vegas → Dallas, C$1,447.49. | 7 |
+
+**Confirmations requested:**
+- **Rescue candidates survive pool construction:** a domestic one (Halifax) and international ones (Nashville; Las Vegas → Dallas) were checked and shown.
+- **Fast failures release slots:** 5 checks ran inside one round's window in the C$2,200 case. This is also covered by a unit test.
+- **Shorter vacations respect preferences:** the 3-night pass runs only for flexible searches (no explicit nights) and only when nothing else projects to fit. It was not needed in these 5 calls.
+- **Over-budget alternatives are separate:** they appear only in `noTrip.liveOverBudget` on an empty page, never as a card. This was not triggered live (5 of 5 verified) and is covered by a unit test.
+- **Higher-budget suggestions include the 10% reserve:** `suggestedBudget = ceil(liveTotal / 0.9 / 50) × 50`.
+
+**Honest note:** the C$2,200 solo guest received a C$848 trip, 43% of the entered budget. This is the availability-first trade-off: no preferred trip passed inside the window.
+
+**Pilot:** restored to Codex's original (`6KssWzzI…`), disarmed, with tiers and availability-first removed.
+
+## 7. Production release (Nov 30, 2026, ~23:45 UTC): ACTIVE
+
+| Step | Result |
+|---|---|
+| `main` | Fast-forwarded to `0274a5e`. Workflows only package; none deploys. |
+| V34 dark | Code `6UlPyUcF5dw54tFA/oPQYCfe5/6GkKUTJcyfBzDupv4=`, identical to the pilot-tested package apart from `launch-manifest.json`. **Version 34** (availability first off). Smoke: registry 200, CORS 204 ×2, `/` and `/results.html` 200, 0 log errors. |
+| Activation | `ops/opportunities/activate-availability-first.cjs --activate` (code-hash and revision guarded; requires tiers, Stage 1, 20 requests and the fee guard). Changed keys: `FARE_MAP_AVAILABILITY_FIRST=on` only. Flight learning and automatic builds unset. |
+| After activation | Registry 200, CORS 204 ×2, `/`, `/results.html`, `/index.html`, `/release-manifest.json`, `/scripts/trip-search.js` all 200, 0 log errors. Published as **version 35**. Frontend unchanged. |
+
+**Rollback:**
+- Immediate: `node ops/opportunities/activate-availability-first.cjs --deactivate --expected-code 6UlPyUcF… --approved`.
+- Code: version 33 (V32 with tiers on) with `.cache/prod-rollback/latest-config-before-v34.json`, or versions 31, 30 and 28.
