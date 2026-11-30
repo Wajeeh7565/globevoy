@@ -112,6 +112,7 @@ async function postJson(path, body, options = {}) {
   if (!requestGuard.reserve()) deny('ignav-local-quota-exhausted');
   const reservation = await quota.reserve(endpoint, options);
   if (!reservation.ok) deny(reservation.reason);
+  const requestBody = JSON.stringify(body);
   const send = options.verification?.beginSend('ignav');
   if (send?.blocked) deny(send.blocked);
   const controller = new AbortController();
@@ -127,7 +128,7 @@ async function postJson(path, body, options = {}) {
         const response = await fetchFn(`${BASE_URL}${path}`, {
           method: 'POST', redirect: 'error',
           headers: { 'Content-Type': 'application/json', 'X-Api-Key': clean(env.IGNAV_API_KEY) },
-          body: JSON.stringify(body), signal
+          body: requestBody, signal
         });
         send?.headers(response.status);
         if (response.status === 429) requestGuard.block();
@@ -140,6 +141,7 @@ async function postJson(path, body, options = {}) {
         }, timeout);
       })
     ]);
+    send?.finish?.('response');
     if (!response.ok) {
       const code = response.status === 402 ? 'ignav-billing-required'
         : response.status === 401 || response.status === 403 ? 'ignav-unauthorized'
@@ -154,7 +156,9 @@ async function postJson(path, body, options = {}) {
     record(options, 'completed', { endpoint, status: response.status, latencyMs: Date.now() - started });
     return payload;
   } catch (error) {
-    const outcome = error instanceof IgnavError ? error.code : controller.signal.aborted || error?.name === 'AbortError'
+    const cancelled = options.verification?.signal.aborted && !controller.signal.aborted;
+    send?.finish?.(cancelled ? 'deadline-cancelled' : controller.signal.aborted ? 'timeout' : 'transport-error');
+    const outcome = cancelled ? 'verification-deadline' : error instanceof IgnavError ? error.code : controller.signal.aborted || error?.name === 'AbortError'
       ? 'ignav-timeout' : 'ignav-network-error';
     record(options, 'failed', { endpoint, outcome, status: error.status, latencyMs: Date.now() - started });
     if (outcome === 'ignav-timeout') record(options, 'timeout', { endpoint });

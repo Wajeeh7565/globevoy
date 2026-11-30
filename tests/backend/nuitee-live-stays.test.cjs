@@ -28,7 +28,7 @@ function rateHotel(id, name, rating, amount, refundable = 'RFN', currency = 'CAD
 }
 function mockFetch(byCity, seen = []) {
   return async (url, init) => {
-    const body = JSON.parse(init.body); seen.push({ url, body, headers: init.headers });
+    const body = JSON.parse(init.body); seen.push({ url, body, headers: init.headers, redirect: init.redirect });
     const rows = byCity[body.cityName] || [];
     return { status: 200, text: async () => JSON.stringify({ data: rows.map(r => r.rate), hotels: rows.map(r => r.hotel) }) };
   };
@@ -61,6 +61,7 @@ test('prices each stop live, picks cheap well-rated hotel, links to White Label 
   assert.deepEqual(seen[0].body.occupancies, [{ adults: 2, children: [] }]);
   assert.equal(seen[0].body.guestNationality, 'CA');
   assert.ok(!seen.some(s => /prebook/i.test(s.url)), 'must never call prebook');
+  assert.ok(seen.every(s => s.redirect === 'error'), 'redirects must not issue another HTTP request');
   const lis = r.tour.stops[0].hotel;
   assert.equal(lis.nuiteeHotelId, 'lpB');
   assert.equal(lis.name, 'Good Value');
@@ -80,6 +81,59 @@ test('a stop with no usable offer keeps its estimate', async () => {
   assert.equal(r.summary.appliedCount, 1);
   assert.equal(r.tour.stops[1].hotel.name, 'Estimate Budapest');
   assert.equal(r.tour.stops[1].hotel.nuiteeWhitelabel, undefined);
+});
+
+test('rate responses separate application errors, HTTP failures, empty inventory and malformed data', async () => {
+  const privateText = 'secret-message offer-opaque customer@example.test';
+  const supplierError = code => ({ error: { code, message: privateText, description: privateText } });
+  const cases = [
+    [200, supplierError(2001), 'inventory-unavailable', 2001],
+    [200, supplierError('40020'), 'invalid-request', 40020],
+    [400, {}, 'invalid-request'],
+    [200, supplierError(401), 'authentication-failed', 401],
+    [403, supplierError(40302), 'authentication-failed', 40302],
+    [200, supplierError(4011), 'supplier-unavailable', 4011],
+    [429, supplierError(4290), 'rate-limited', 4290],
+    [200, supplierError(4291), 'supplier-unavailable', 4291],
+    [200, supplierError(9876), 'rate-response-error', 9876],
+    [200, supplierError(privateText), 'rate-response-error'],
+    [200, { data: [] }, 'empty-offers'],
+    [200, { data: [{ hotelId: 'offer-opaque', roomTypes: [{ rates: [] }] }] }, 'empty-offers'],
+    [200, { data: [null] }, 'malformed-response'],
+    [200, { hotels: [] }, 'malformed-response'],
+    [200, '<html>upstream error</html>', 'malformed-response']
+  ];
+  for (const [status, payload, category, supplierCode] of cases) {
+    const fetch = async () => ({ status, text: async () => typeof payload === 'string' ? payload : JSON.stringify(payload) });
+    const { summary } = await applyNuiteeLiveStays(tour(), QUERY, { env: ENV, getSecretValue: prodSecret, fetch });
+    assert.equal(summary.providerRequests, 2);
+    for (const row of summary.rows) {
+      assert.equal(row.reason, 'rates-' + category);
+      assert.deepEqual(row.rateFailure, { category, httpStatus: status, supplierCode });
+      assert.equal(row.roomRejections, undefined);
+    }
+    assert.doesNotMatch(JSON.stringify(summary), /secret-message|offer-opaque|customer@example|upstream error|prod_test/);
+  }
+});
+
+test('two callers sharing failed rate requests count only the original fetches', async () => {
+  let fetches = 0;
+  let release;
+  const hold = new Promise(resolve => { release = resolve; });
+  const rateCache = new Map();
+  const cacheHits = [];
+  const verification = { signal: new AbortController().signal, beginSend: () => ({ headers() {} }),
+    cache: (...args) => cacheHits.push(args) };
+  const fetch = async () => { fetches++; await hold; throw new Error('private transport error'); };
+  const options = { env: ENV, getSecretValue: prodSecret, fetch, rateCache, verification };
+  const pending = [applyNuiteeLiveStays(tour(), QUERY, options), applyNuiteeLiveStays(tour(), QUERY, options)];
+  await new Promise(resolve => setImmediate(resolve));
+  release();
+  const results = await Promise.all(pending);
+  assert.equal(fetches, 2);
+  assert.equal(cacheHits.length, 2);
+  assert.equal(results.reduce((sum, result) => sum + result.summary.providerRequests, 0), fetches);
+  assert.ok(results.every(result => result.summary.rows.every(row => row.reason === 'rates-error')));
 });
 
 test('private-room verification uses the existing mapping request and reports quote exclusions per stop', async () => {
@@ -207,11 +261,16 @@ test('rate search asks for 20 hotels, allows 12 s, and records per-stop timing (
   let timeoutMs = null;
   const fetch = async (url, init) => {
     const body = JSON.parse(init.body);
-    if (body.cityName === 'Budapest') { const e = new Error('aborted'); e.name = 'AbortError'; throw e; }
+    if (body.cityName === 'Budapest') return new Promise((_, reject) => {
+      init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+    });
     return ok(url, init);
   };
   const realSetTimeout = global.setTimeout;
-  global.setTimeout = (fn, ms, ...a) => { if (ms >= 1000) timeoutMs = Math.max(timeoutMs || 0, ms); return realSetTimeout(fn, ms, ...a); };
+  global.setTimeout = (fn, ms, ...a) => {
+    if (ms >= 1000) { timeoutMs = Math.max(timeoutMs || 0, ms); return realSetTimeout(fn, 10, ...a); }
+    return realSetTimeout(fn, ms, ...a);
+  };
   try {
     const r = await applyNuiteeLiveStays(tour(), QUERY, { env: ENV, getSecretValue: prodSecret, fetch });
     assert.equal(seen[0].body.limit, 20);

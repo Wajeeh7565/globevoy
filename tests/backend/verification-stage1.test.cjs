@@ -274,10 +274,106 @@ test('transport accounting includes a 200 before body failure and blocks the nex
     const { usage } = session.snapshot(1, 0);
     assert.equal(usage.ignav.sends, 1);
     assert.equal(usage.ignav.http200, 1);
+    assert.equal(usage.ignav.cancelled, 0);
+    assert.equal(session.snapshot(1, 0).attempts[0].providerRequests[0].outcome, 'transport-error');
     assert.equal(usage.ignav.estimatedCostMicroUsd, 2000);
     assert.equal(usage.nuitee.sends, 0);
     assert.equal(usage.nuitee.estimatedCostMicroUsd, null);
   } finally { session.close(); }
+});
+
+test('page totals include Ignav requests interrupted before headers and after HTTP 200', async () => {
+  const awaitAbort = signal => new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  });
+  const { result, telemetry } = await page({}, {
+    deadlineMs: 120,
+    flights: async (_tour, _query, { verification }) => {
+      const search = (destination, fetchFn) => ignav.searchOneWay({ origin: 'YYZ', destination,
+        departureDate: '2027-03-01', currency: 'CAD' }, {
+        verification, env, requestGuard: { reserve: () => true }, fetchFn
+      });
+      await Promise.all([
+        search('CDG', async (_url, { signal }) => awaitAbort(signal)),
+        search('LIS', async (_url, { signal }) => ({ status: 200, ok: true, text: () => awaitAbort(signal) }))
+      ]);
+      return { reason: 'should-not-be-reported' };
+    },
+    hotels: () => assert.fail('a cancelled flight phase must not start hotels')
+  });
+  const { ignav: usage } = telemetry.usage;
+  assert.equal(result.diagnostics.ignavCalls, 2);
+  assert.equal(result.diagnostics.ignavUsage.fareRequests, 2);
+  assert.equal(result.diagnostics.ignavUsage.cancelledRequests, 2);
+  assert.equal(usage.http200, 1);
+  assert.equal(usage.unknownStatus, 1);
+  assert.equal(usage.timedOut, 0);
+  assert.equal(usage.cancelled, 2);
+  assert.equal(telemetry.attempts[0].timing.staysStartedMs, undefined);
+  for (const row of telemetry.attempts[0].providerRequests) {
+    assert.equal(row.outcome, 'deadline-cancelled');
+    assert.ok(row.latencyMs > 0);
+  }
+});
+
+test('a Nuitée transport timeout counts as a send and stays separate from deadline cancellation', async () => {
+  const session = createVerificationSession({ deadlineMs: 1000 });
+  try {
+    await session.verify({}, { verifyFlights: async () => ({}), verifyStays: async (_tour, _flights, verification) => {
+      await assert.rejects(nuitee.postJson('https://unused.invalid/', {}, 'offline', { verification,
+        timeoutMs: 10, fetch: (_url, { signal }) => new Promise((_, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        }) }), { code: 'rates-timeout' });
+      return { reason: 'fixture-timeout' };
+    } });
+    const { usage, attempts } = session.snapshot(1, 0);
+    assert.equal(usage.nuitee.sends, 1);
+    assert.equal(usage.nuitee.unknownStatus, 1);
+    assert.equal(usage.nuitee.timedOut, 1);
+    assert.equal(usage.nuitee.cancelled, 0);
+    assert.equal(attempts[0].providerRequests[0].outcome, 'timeout');
+    assert.ok(attempts[0].timing.staysMs >= attempts[0].providerRequests[0].latencyMs);
+  } finally { session.close(); }
+});
+
+test('a completed HTTP 200 application error survives a different stay running past the deadline', async () => {
+  const session = createVerificationSession({ deadlineMs: 120 });
+  try {
+    await session.verify({}, { verifyFlights: async () => ({}), verifyStays: async (_tour, _flights, verification) => {
+      const { RATE_URL } = nuitee;
+      await Promise.allSettled([
+        nuitee.postJson(RATE_URL, {}, 'offline', { verification, fetch: async () => ({
+          status: 200, text: async () => JSON.stringify({ error: { code: 2001, message: 'private-payload' } })
+        }) }),
+        nuitee.postJson(RATE_URL, {}, 'offline', { verification,
+          fetch: (_url, { signal }) => new Promise((_, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+          }) })
+      ]);
+      return { reason: 'should-not-be-reported' };
+    } });
+    const { attempts, usage } = session.snapshot(1, 0);
+    assert.equal(attempts[0].reason, 'stopped-live-check-time-limit');
+    assert.equal(usage.nuitee.sends, 2);
+    assert.equal(usage.nuitee.cancelled, 1);
+    const [completed, cancelled] = attempts[0].providerRequests;
+    assert.deepEqual(completed.rateFailure, { category: 'inventory-unavailable', httpStatus: 200, supplierCode: 2001 });
+    assert.equal(cancelled.outcome, 'deadline-cancelled');
+    assert.doesNotMatch(JSON.stringify(attempts), /private-payload/);
+  } finally { session.close(); }
+});
+
+test('supplier diagnostics survive the analytics projection without payload text', async () => {
+  const { telemetry } = await page({}, { hotels: async tour => ({
+    tour, summary: { rows: [{ index: 0, applied: false, reason: 'rates-inventory-unavailable',
+      rateFailure: { category: 'inventory-unavailable', httpStatus: 200, supplierCode: 2001, message: 'private-payload' }
+    }] }
+  }) });
+  const event = invocation({ event: {}, context: {}, query: {}, env, telemetry });
+  assert.deepEqual(event.verification.attempts[0].stayRateFailures, [
+    { stop: 0, category: 'inventory-unavailable', httpStatus: 200, supplierCode: 2001 }
+  ]);
+  assert.doesNotMatch(JSON.stringify(event), /private-payload/);
 });
 
 test('invocation telemetry suppresses exact inputs and stay costs unless independently enabled', async () => {

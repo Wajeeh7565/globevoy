@@ -1,8 +1,9 @@
 'use strict';
 
 const { createHash, randomUUID } = require('node:crypto');
-const { budgetMinor, DEFAULT_DEADLINE_MS } = require('../domain/live-fares/verification-session');
+const { budgetMinor } = require('../domain/live-fares/verification-session');
 const { normalizeParty } = require('../domain/pricing/traveller-pricing');
+const { safeRateOutcome } = require('../providers/stays/nuitee/nuitee-rate-outcome');
 
 const CAPTURE_VERIFICATION = Symbol('captureVerification');
 const SETTINGS = [
@@ -30,9 +31,16 @@ function privateRoomRejections(rows) {
   }));
 }
 
+function stayRateFailures(rows) {
+  return rows?.slice(0, 4).flatMap(row => {
+    const safe = safeRateOutcome(row);
+    return safe && Number.isInteger(row.stop) && row.stop >= 0 && row.stop < 4 ? [{ stop: row.stop, ...safe }] : [];
+  });
+}
+
 function configurationFingerprint(env, algorithmVersion, telemetry) {
   return hash(JSON.stringify([algorithmVersion, env.AWS_LAMBDA_FUNCTION_VERSION || null, telemetry.policy,
-    DEFAULT_DEADLINE_MS, telemetry.maxSends, SETTINGS.map(key => [key, env[key] ?? null])]));
+    telemetry.deadlineMs, telemetry.maxSends, SETTINGS.map(key => [key, env[key] ?? null])]));
 }
 
 function invocation({ event, context, query, env, algorithmVersion, searchId, status, latencyMs, tripBudgetBand, telemetry }) {
@@ -64,6 +72,8 @@ function invocation({ event, context, query, env, algorithmVersion, searchId, st
         planned: row.planned, stage: code(row.stage), reason: code(row.reason),
         projectedOver: row.projectedOver, flightOutcome: code(row.flightOutcome), flightOutcomes: row.flightOutcomes?.map(code),
         stayOutcomes: row.stayOutcomes?.map(code), privateRoomRejections: privateRoomRejections(row.privateRoomRejections),
+        stayRateFailures: stayRateFailures(row.stayRateFailures), timing: row.timing,
+        providerRequests: row.providerRequests?.map(request => ({ ...request, rateFailure: safeRateOutcome(request.rateFailure) })),
         sends: row.sends, shown: row.shown,
         live: { currency: row.live.currency, confirmedFlightMinor: row.live.confirmedFlightMinor,
           allStaysQuoted: row.live.allStaysQuoted, ...(stays ? { hotelsUsd: row.live.hotelsUsd, totalMinor: row.live.totalMinor } : {}) },

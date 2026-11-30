@@ -3689,8 +3689,10 @@ async function getFareMapGeneratedTourCore(query,options) {
   let reportedVerification=false;
   let estimatedPoolSize=(result.pool||[]).length;
   function finishVerification(tours,rounds,unusedSpares,strategy,sparesStarted=0){
+    let meteredIgnav;
     if(session){
       const telemetry=session.snapshot(estimatedPoolSize,tours.length);
+      meteredIgnav=telemetry.usage.ignav;
       diagnostics.verification={estimatedPoolSize:telemetry.estimatedPoolSize,verifiedShownCount:tours.length,stopReason:telemetry.stopReason};
       options.onVerification?.(telemetry);
       reportedVerification=true;
@@ -3699,8 +3701,14 @@ async function getFareMapGeneratedTourCore(query,options) {
     for(const summary of verificationSummaries){
       for(const [key,count] of Object.entries(summary?.usage||{}))usage[key]=(usage[key]||0)+count;
     }
+    if(meteredIgnav){
+      // A candidate interrupted by the shared deadline may never return its provider summary.
+      usage.fareRequests=meteredIgnav.sends;
+      usage.timeouts=meteredIgnav.timedOut;
+      usage.cancelledRequests=meteredIgnav.cancelled;
+    }
     diagnostics.ignavUsage=usage;
-    diagnostics.ignavCalls=verificationSummaries.reduce((n,s)=>n+(Number(s?.providerRequests)||0),0);
+    diagnostics.ignavCalls=meteredIgnav?.sends??verificationSummaries.reduce((n,s)=>n+(Number(s?.providerRequests)||0),0);
     diagnostics.ignavCacheHits=verificationSummaries.reduce((n,s)=>n+(Number(s?.cacheHits)||0),0);
     if(verificationSummaries.length)diagnostics.ignavLiveFares=verificationSummaries.find(Boolean);
     diagnostics.verificationLatencyMs=Date.now()-started;
@@ -3822,6 +3830,8 @@ async function getFareMapGeneratedTourCore(query,options) {
         verification.attempt.privateRoomRejections=(priced?.diagnostics?.nuiteeLiveStays?.rows||[])
           .filter(row=>row.roomRejections&&Object.keys(row.roomRejections).length)
           .map(row=>({stop:row.index, counts:row.roomRejections}));
+        verification.attempt.stayRateFailures=(priced?.diagnostics?.nuiteeLiveStays?.rows||[])
+          .filter(row=>row.rateFailure).map(row=>({stop:row.index,...row.rateFailure}));
       }
       if(overWithRealHotels(priced))priced=await priceFinalTourWithNuitee({ok:true,tour,tours:[tour],diagnostics:{}},pricingQuery,{...pricingOptions,hotelChoice:'cheapest'});
       diagnostics.nuiteeLiveStays=priced?.diagnostics?.nuiteeLiveStays||diagnostics.nuiteeLiveStays;
