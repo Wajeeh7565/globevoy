@@ -154,7 +154,7 @@ async function search(query, options = {}, deps = {}) {
   // meter is not spent on one 3-city check and leaves no room for the next card.
   const vs = require('../live-fares/verification-session');
   // Also for any page under the shared budget (FARE_MAP_VERIFICATION_BUDGET).
-  const shared = vs.verificationBudget(env), pilotPage = options.verificationPool && vs.torontoPolicy(query, base.requested?.origin);
+  const shared = vs.verificationBudget(env), pilotPage = options.verificationPool && vs.torontoPolicy(query, base.requested?.origin, env);
   if (pilotPage || (shared && /^(1|true|yes)$/i.test(String(query.pool || '')))) {
     const cap = Number(deps.liveCheckMaxSends ?? options.liveCheckMaxSends) || shared?.sends || Number(vs.DEFAULT_MAX_SENDS) || 20, want = 3;
     const sendsOf = t => t.fareMap?.opportunity?.verificationPriority?.sends ?? ((t.legs || []).length + (t.stops || []).length);

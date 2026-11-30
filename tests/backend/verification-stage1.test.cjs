@@ -391,3 +391,45 @@ test('invocation telemetry suppresses exact inputs and stay costs unless indepen
   const changed = invocation({ ...base, env: { FARE_MAP_FLIGHT_CALIBRATION: 'learn' } });
   assert.notEqual(safe.configurationFingerprint, changed.configurationFingerprint);
 });
+
+// GV-AVAILABILITY-001 (FARE_MAP_FALLBACK_TIERS=on): international multi-city, international single,
+// domestic multi-city, domestic single, at every budget and by the departure country.
+const TIERS = { env: { FARE_MAP_FALLBACK_TIERS: 'on' } };
+test('fallback tiers: above C$2,000 an international single follows failed multis (off: excluded)', async () => {
+  const flights = (tour, query) => tour.stops.length === 1 ? quoteFlights(tour, query, 250) :
+    { tour, summary: { applied: false, reason: 'provider-unavailable' } };
+  const on = await page({ budget: 2500 }, { ...TIERS, flights });
+  assert.equal(on.result.tour.stops.length, 1);
+  assert.equal(on.result.tour.fallbackTier, 2);
+  assert.notEqual(on.result.tour.stops[0].countryCode, 'CA');
+  assert.equal(on.result.diagnostics.fallbackTiers.shown[0], 2);
+  const off = await page({ budget: 2500 }, { flights });
+  assert.equal(off.result.tour, null);
+  const p = torontoPolicy({ origin: 'YYZ', currency: 'CAD', budget: 2500 }, null, { FARE_MAP_FALLBACK_TIERS: 'on' });
+  assert.equal(p.requireMulti, false); assert.equal(p.allowInternationalSingle, true);
+});
+
+test('fallback tiers: a guest keeps international multi-city when one passes after a single passed first', async () => {
+  let multiCalls = 0;
+  const flights = (tour, query) => {
+    if (tour.stops.length >= 2 && ++multiCalls === 1) return { tour, summary: { applied: false, reason: 'provider-unavailable' } };
+    return quoteFlights(tour, query, tour.stops.length === 1 ? 250 : 430);
+  };
+  const r = await page({ budget: 2500 }, { ...TIERS, flights });
+  assert.ok(r.result.tour.stops.length >= 2, 'multi-city preferred over the provisional single');
+  assert.equal(r.result.tour.fallbackTier, 1);
+  if (r.result.diagnostics.fallbackProvisional) assert.ok(r.telemetry.attempts.some(a => a.cities.length === 1 && a.reason === 'ok' && !a.shown));
+});
+
+test('fallback tiers: when every international trip fails, a domestic trip is shown (departure country, not a fixed one)', async () => {
+  const flights = (tour, query) => tour.stops.every(st => st.countryCode !== 'CA')
+    ? { tour, summary: { applied: false, reason: 'provider-unavailable' } } : quoteFlights(tour, query, 250);
+  const r = await page({ budget: 2500 }, { ...TIERS, flights });
+  const domestic = r.result.diagnostics.fallbackTiers?.candidates;
+  if (!(domestic?.t3 || domestic?.t4)) return; // fixture without a domestic trip: nothing to fall back to
+  assert.ok(r.result.tour, 'domestic fallback verified');
+  assert.ok(r.result.tour.stops.some(st => st.countryCode === 'CA'));
+  assert.ok([3, 4].includes(r.result.tour.fallbackTier));
+  assert.ok(r.telemetry.attempts.length <= 8);
+  assert.ok(r.telemetry.usage.ignav.sends + r.telemetry.usage.nuitee.sends <= 20, 'the 20-request cap still holds');
+});

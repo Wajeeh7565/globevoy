@@ -144,3 +144,39 @@ test('v1.1: candidate pool logged compactly; impressions carry the live check; v
   assert.equal(I.algorithmVersion({ GV_ALGORITHM_VERSION: 'x1' }), 'x1');
   assert.match(I.algorithmVersion({}), /^(main-[0-9a-f]{7}|unknown|\$LATEST)$/);
 });
+
+test('GV-AVAILABILITY-001: every search outcome is traced, with a Shuffle parent link and safe diagnostics', async () => {
+  const I = a._internal, PARENT = '11112222-3333-4444-5555-666677778888';
+  // Empty Shuffle response: outcome, parent link and counts; no prices or identities.
+  const empty = { ok: true, poolMode: true, tour: null, tours: [], noNewAlternative: true, reason: 'fare-map-live-total-exceeds-protected-budget', poolSize: 9,
+    diagnostics: { poolChecks: 3, ignavCalls: 7, verificationLatencyMs: 15004, failedRoutesSkipped: 1, verification: { estimatedPoolSize: 9, stopReason: 'verification-deadline' },
+      fallbackTiers: { candidates: { t1: 1, t2: 6, t4: 2 }, checked: { t2: 3 }, shown: [] }, opportunityCatalogue: { used: false, reason: 'no-catalogue-for-origin' } } };
+  const q = { ...QUERY, parentSid: PARENT, seenRoutes: JSON.stringify(['mexico-city-mx>guatemala-city-gt']) };
+  const u = I.searchUpdate(a.config(ON), { query: q, body: empty, latencyMs: 16670 });
+  const so = I.fromAttr(u.input.ExpressionAttributeValues[':so']);
+  assert.equal(so.outcome, 'empty-no-new-alternative');
+  assert.equal(so.shuffle, true);
+  assert.equal(so.seenRoutes, 1);
+  assert.deepEqual(so.fallbackTiers.candidates, { t1: 1, t2: 6, t4: 2 });
+  assert.equal(so.dispatches.ignav, 7);
+  assert.equal(so.stopReason, 'verification-deadline');
+  assert.deepEqual(so.catalogue, { used: false, reason: 'no-catalogue-for-origin', version: null });
+  assert.equal(I.fromAttr(u.input.ExpressionAttributeValues[':parent']), I.searchIdFor(PARENT));
+  assert.match(u.input.UpdateExpression, /parentSearchId = :parent, searchOutcome = :so/);
+  assert.doesNotMatch(JSON.stringify(so), /mexico|guatemala|Toronto|YYZ/);
+  assert.equal(I.searchOutcome({}, BODY, [TOUR]).outcome, 'verified');
+  // Non-200 and thrown handler errors are recorded (outcome only); the response is unchanged.
+  const db = fakeDb(); I.resetForTests(); I.setClientForTests(db.x);
+  const bad = { statusCode: 502, headers: {}, body: 'upstream' };
+  assert.equal(await a.wrap(async () => bad, { env: ON })({ rawPath: '/api/generated-tour', queryStringParameters: q }, {}), bad);
+  assert.equal(db.calls.length, 1);
+  assert.equal(I.fromAttr(db.calls[0].input.ExpressionAttributeValues[':so']).outcome, 'http-502');
+  await assert.rejects(a.wrap(async () => { throw Error('boom'); }, { env: ON })({ rawPath: '/api/generated-tour', queryStringParameters: q }, {}), /boom/);
+  assert.equal(db.calls.length, 2);
+  assert.equal(I.fromAttr(db.calls[1].input.ExpressionAttributeValues[':so']).outcome, 'backend-error');
+  // Browser-side outcomes (cache hit, transport error) arrive as a feedback event.
+  const ev = I.parseFeedback(JSON.stringify({ sid: SID, action: 'search_outcome', outcome: 'cache-hit', parentSid: PARENT }));
+  assert.equal(ev.ev.outcome, 'cache-hit');
+  assert.equal(I.parseFeedback(JSON.stringify({ sid: SID, action: 'search_outcome', outcome: 'drop table' })).ev.outcome, 'frontend-error');
+  I.resetForTests();
+});

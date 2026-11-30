@@ -18,7 +18,9 @@ const crypto = require('node:crypto');
 const DAY = 86400;
 const BANDS = [[1500, 'under_1500'], [2000, '1500_2000'], [3000, '2000_3000'], [4000, '3000_4000'], [5000, '4000_5000'], [7500, '5000_7500'], [10000, '7500_10000'], [15000, '10000_15000'], [Infinity, 'over_15000']];
 const CAD_PER = { CAD: 1, USD: 1.36, EUR: 1.47, GBP: 1.72, AUD: 0.9 };
-const ACTIONS = new Set(['impression', 'view', 'select', 'save', 'unsave', 'like', 'dislike', 'shuffle', 'show_other', 'book_click', 'partner_click']);
+const ACTIONS = new Set(['impression', 'view', 'select', 'save', 'unsave', 'like', 'dislike', 'shuffle', 'show_other', 'book_click', 'partner_click', 'search_outcome']);
+// GV-AVAILABILITY-001: outcomes the page reports for searches the backend never answered or answered from the browser cache.
+const CLIENT_OUTCOMES = new Set(['cache-hit', 'transport-error', 'timeout', 'cancelled', 'frontend-error', 'previous-kept']);
 const ROLES = /^[a-z-]{2,30}$/;
 
 // The commit this package was built from (launch-manifest.json, written by the packager),
@@ -177,6 +179,23 @@ function liveChecks(d = {}) {
   return out;
 }
 
+/** GV-AVAILABILITY-001: safe per-search outcome diagnostics (codes and counts only). */
+function searchOutcome(query = {}, body = {}, tours = []) {
+  const d = body.diagnostics || {}, cat = d.opportunityCatalogue || null, ft = d.fallbackTiers || null, u = d.verification?.usage || body.verification?.usage || null;
+  const code = x => (typeof x === 'string' && /^[a-z0-9:._-]{1,80}$/i.test(x) ? x : null);
+  const seen = (() => { try { const v = JSON.parse(query.seenRoutes || '[]'); return Array.isArray(v) ? v.length : 0; } catch (_) { return 0; } })();
+  return {
+    outcome: tours.length ? 'verified' : body.noNewAlternative ? 'empty-no-new-alternative' : 'empty',
+    shuffle: seen > 0, seenRoutes: Math.min(seen, 99),
+    catalogue: cat ? { used: cat.used === true, reason: code(cat.reason), version: code(cat.version) } : null,
+    fallbackTiers: ft ? { shown: Array.isArray(ft.shown) ? ft.shown.slice(0, 6).filter(Number.isInteger) : [], candidates: ft.candidates || {}, checked: ft.checked || {} } : null,
+    candidates: num(d.verification?.estimatedPoolSize ?? body.poolSize), checks: num(d.poolChecks),
+    dispatches: { ignav: num(d.ignavCalls), nuitee: num(d.nuiteeRequests ?? d.nuiteeLiveStays?.providerRequests) },
+    stopReason: code(d.verification?.stopReason || (tours.length ? null : body.reason)), verificationMs: num(d.verificationLatencyMs),
+    failedRoutesSkipped: num(d.failedRoutesSkipped), lateStartSkipped: d.verificationLateStartSkipped === true
+  };
+}
+
 /** Build the Searches UpdateItem for one /api/generated-tour response. Order-independent. */
 function searchUpdate(cfg, { query = {}, body = {}, latencyMs, now = Date.now(), settings = {} }) {
   const searchId = searchIdFor(query.sid);
@@ -197,7 +216,8 @@ function searchUpdate(cfg, { query = {}, body = {}, latencyMs, now = Date.now(),
     ':trav': travellers(query), ':ver': cfg.algorithmVersion, ':settings': settings,
     ':lat': Math.round(Number(latencyMs) || 0), ':recs': recs, ':empty': [], ':n': recs.length, ':fail': failed,
     ':pe': { live: liveParts, estimated: recs.length - liveParts }, ':lc': liveChecks(d), ':lcm': { checks: num(d.poolChecks), rounds: num(d.poolRounds), spareUnused: num(d.poolSpareUnused) }, ':ttl': expires(cfg, now), ':zero': 0,
-    ':exp': str(query.experimentId, 40) || 'none', ':cands': cands
+    ':exp': str(query.experimentId, 40) || 'none', ':cands': cands,
+    ':parent': searchIdFor(query.parentSid), ':so': searchOutcome(query, body, tours)
   };
   return {
     searchId,
@@ -205,7 +225,7 @@ function searchUpdate(cfg, { query = {}, body = {}, latencyMs, now = Date.now(),
       TableName: cfg.searches, Key: { searchId: { S: searchId } },
       UpdateExpression: 'SET createdAt = if_not_exists(createdAt, :now), userId = if_not_exists(userId, :guest), registered = if_not_exists(registered, :false), ' +
         'originCode = :origin, originCity = :originText, budgetBand = :band, currency = :cur, travellers = :trav, algorithmVersion = :ver, settings = :settings, ' +
-        'experimentId = :exp, latencyMs = :lat, priceEvidence = :pe, liveChecks = :lc, liveCheckRounds = :lcm, recommendations = list_append(if_not_exists(recommendations, :empty), :recs), ' +
+        'experimentId = :exp, latencyMs = :lat, parentSearchId = :parent, searchOutcome = :so, priceEvidence = :pe, liveChecks = :lc, liveCheckRounds = :lcm, recommendations = list_append(if_not_exists(recommendations, :empty), :recs), ' +
         'candidates = if_not_exists(candidates, :cands), events = if_not_exists(events, :empty), bookingClicks = if_not_exists(bookingClicks, :empty), refreshes = if_not_exists(refreshes, :zero), expiresAt = :ttl ' +
         'ADD tripsShown :n, liveCheckFailures :fail',
       ExpressionAttributeValues: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, toAttr(x)]))
@@ -226,6 +246,10 @@ function parseFeedback(raw) {
     ev.live = ['live', 'estimate'].includes(v.live) ? v.live : null;
     ev.value = num(v.value) != null && v.value > 0 && v.value < 1e6 ? num(v.value) : null;
     ev.currency = /^[A-Z]{3}$/.test(String(v.currency || '')) ? v.currency : null;
+  }
+  if (action === 'search_outcome') {
+    ev.outcome = CLIENT_OUTCOMES.has(String(v.outcome || '')) ? v.outcome : 'frontend-error';
+    ev.parentSearchId = searchIdFor(v.parentSid);
   }
   if (action === 'partner_click') {
     ev.kind = ['flight', 'hotel'].includes(v.kind) ? v.kind : 'other';
@@ -330,7 +354,20 @@ async function handleRoute(path, event, { corsHeaders = {}, verify, env } = {}) 
   }
 }
 
-/** Wraps the public handler: records one Searches update per /api/generated-tour 200. */
+/** Outcome-only Searches update for a /api/generated-tour request without a 200 body. */
+function outcomeUpdate(cfg, { query = {}, outcome, latencyMs, now = Date.now() }) {
+  const v = { ':now': new Date(now).toISOString(), ':guest': guestIdFor(query.gid), ':false': false, ':origin': originCode(query),
+    ':band': budgetBand(query.budget, query.currency), ':cur': str(String(query.currency || 'CAD').toUpperCase(), 3), ':trav': travellers(query),
+    ':ver': cfg.algorithmVersion, ':lat': Math.round(Number(latencyMs) || 0), ':parent': searchIdFor(query.parentSid), ':ttl': expires(cfg, now),
+    ':so': { outcome: String(outcome).slice(0, 40), shuffle: !!query.seenRoutes && query.seenRoutes !== '[]' }, ':zero': 0, ':empty': [] };
+  return { TableName: cfg.searches, Key: { searchId: { S: searchIdFor(query.sid) } },
+    UpdateExpression: 'SET createdAt = if_not_exists(createdAt, :now), userId = if_not_exists(userId, :guest), registered = if_not_exists(registered, :false), ' +
+      'originCode = :origin, budgetBand = :band, currency = :cur, travellers = :trav, algorithmVersion = :ver, latencyMs = :lat, parentSearchId = :parent, ' +
+      'searchOutcome = :so, events = if_not_exists(events, :empty), refreshes = if_not_exists(refreshes, :zero), expiresAt = :ttl ADD tripsShown :zero',
+    ExpressionAttributeValues: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, toAttr(x)])) };
+}
+
+/** Wraps the public handler: records one Searches update per /api/generated-tour request. */
 function wrap(handler, { env } = {}) {
   return async function analyticsHandler(event = {}, context = {}) {
     const started = Date.now();
@@ -343,7 +380,16 @@ function wrap(handler, { env } = {}) {
     const innerContext = cfg && path === '/api/generated-tour'
       ? Object.assign(Object.create(context), { [verificationAnalytics.CAPTURE_VERIFICATION]: value => { telemetry = value; } })
       : context;
-    const result = await handler(event, innerContext);
+    let result, thrown;
+    try { result = await handler(event, innerContext); } catch (e) { thrown = e; }
+    try {
+      // GV-AVAILABILITY-001: searches that failed in the backend are traced too (outcome only).
+      if (cfg && path === '/api/generated-tour' && (thrown || result?.statusCode !== 200) && searchIdFor(query.sid)) {
+        const outcome = thrown ? (String(thrown?.name || '') === 'TimeoutError' ? 'timeout' : 'backend-error') : 'http-' + (Number(result?.statusCode) || 0);
+        await send(cfg, 'UpdateItemCommand', outcomeUpdate(cfg, { query, outcome, latencyMs: Date.now() - started }));
+      }
+    } catch (e) { log({ route: 'search', status: 'failed', error: String(e?.name || 'error').slice(0, 60) }); }
+    if (thrown) throw thrown;
     try {
       if (telemetry) console.info(JSON.stringify(verificationAnalytics.invocation({ event, context, query, env: effectiveEnv,
         algorithmVersion: cfg.algorithmVersion, searchId: searchIdFor(query.sid), status: result?.statusCode,
@@ -358,4 +404,4 @@ function wrap(handler, { env } = {}) {
   };
 }
 
-module.exports = { config, wrap, handleRoute, _internal: { liveChecks, candidates, algorithmVersion, budgetBand, originCode, travellers, searchIdFor, guestIdFor, userIdFor, recommendation, searchUpdate, parseFeedback, feedbackUpdate, mergeUser, toAttr, fromAttr, settingsSnapshot, resetForTests() { ddb = sm = secretCache = undefined; }, setClientForTests(x) { ddb = x; }, setKeyForTests(k) { secretCache = k; } } };
+module.exports = { config, wrap, handleRoute, _internal: { searchOutcome, outcomeUpdate, liveChecks, candidates, algorithmVersion, budgetBand, originCode, travellers, searchIdFor, guestIdFor, userIdFor, recommendation, searchUpdate, parseFeedback, feedbackUpdate, mergeUser, toAttr, fromAttr, settingsSnapshot, resetForTests() { ddb = sm = secretCache = undefined; }, setClientForTests(x) { ddb = x; }, setKeyForTests(k) { secretCache = k; } } };

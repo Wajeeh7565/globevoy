@@ -681,8 +681,21 @@
       });
       return;
     }
+    if (result.previousKept) {
+      // GV-AVAILABILITY-001: Shuffle found nothing new; the previous verified trips stay.
+      await showTrips(result.trips, 'No new verified alternative found right now. Here is your previous trip; its price stays verified only while its quote is valid.');
+      return;
+    }
     if (!result.trips.length) {
       const nt = result.noTrip;
+      if (result.noNewAlternative && !nt) {
+        showState('no-trip', {
+          kicker: 'No new alternative', title: 'We couldn’t verify another trip right now',
+          copy: 'Every other trip we found failed a live price or availability check. Prices move quickly; try again shortly or change your budget.',
+          primaryText: 'Change search', primaryHref: homeUrl()
+        });
+        return;
+      }
       if (nt) {
         const suggested = Number(nt.suggestedBudget);
         showState('no-trip', {
@@ -732,7 +745,7 @@
     a.className = 'btn show-more-trips';
     a.href = url.toString();
     a.textContent = 'Show other trips';
-    a.addEventListener('click', () => feedback('show_other', active));
+    a.addEventListener('click', () => { feedback('show_other', active); S.markParent?.(); });
     note.textContent = '';
     note.appendChild(a);
   }

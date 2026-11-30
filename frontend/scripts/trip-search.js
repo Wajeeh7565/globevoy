@@ -212,6 +212,19 @@
     try { sessionStorage.setItem(failedKey(search), JSON.stringify(merged)); } catch (_) { /* storage full */ }
   }
 
+  // GV-AVAILABILITY-001: the last trips that passed live checks for a search, kept apart from the
+  // latest attempt, so an empty Shuffle never replaces them. A Shuffle links to the search it came
+  // from (parentSid) and outcomes the backend never sees are reported (cache hit, transport error).
+  function lastGoodKey(search, member) { return 'globevoy.results.lastgood.v1:' + JSON.stringify([search, member]); }
+  const PARENT_KEY = 'globevoy.analytics.parent.v1';
+  function parentSid() {
+    try { const p = JSON.parse(sessionStorage.getItem(PARENT_KEY) || 'null'); return p && /^[A-Za-z0-9-]{16,64}$/.test(p.sid || '') && Date.now() - p.at < 30 * 60000 ? p.sid : null; } catch (_) { return null; }
+  }
+  function markParent() { try { sessionStorage.setItem(PARENT_KEY, JSON.stringify({ sid: PAGE_SID, at: Date.now() })); } catch (_) {} }
+  function reportOutcome(outcome) {
+    try { window.GlobevoyApi?.sendTripFeedback?.({ sid: PAGE_SID, action: 'search_outcome', outcome, ...(parentSid() ? { parentSid: parentSid() } : {}) }); } catch (_) {}
+  }
+
   // One request returns up to three live trips from the search's pool. options.refresh
   // skips the saved result and the trips already shown; when the pool is used up the
   // rotation starts again. An older API without pool mode falls back to one request
@@ -224,10 +237,10 @@
     if (!refresh) {
       try {
         const saved = JSON.parse(sessionStorage.getItem(key) || 'null');
-        if (saved && Date.now() - saved.at < CACHE_MS && (saved.trips?.length || saved.noTrip)) return saved;
+        if (saved && Date.now() - saved.at < CACHE_MS && saved.trips?.length) { reportOutcome('cache-hit'); return saved; }
         if (saved?.trips?.length && Date.now() - saved.at < 15 * 60000 && window.GlobevoyJourneyQuote) {
           const quotes = await Promise.all(saved.trips.map(trip => window.GlobevoyJourneyQuote.readVerifiedQuote(trip.tour)));
-          if (quotes.some(Boolean)) return saved;
+          if (quotes.some(Boolean)) { reportOutcome('cache-hit'); return saved; }
         }
       } catch (_) { /* no cache */ }
     }
@@ -236,10 +249,11 @@
 
     let seen = refresh ? readSeen(search, member) : [];
     const failed = readFailed(search).map(x => x.route);
+    const parent = refresh ? parentSid() : null;
     const ask = list => api.getGeneratedTour({ ...apiParams(search, 'best-balance', 1), pool: '1', poolShow: member ? '3' : '1', seenRoutes: JSON.stringify(list),
-      ...(failed.length ? { failedRoutes: JSON.stringify(failed) } : {}) });
+      ...(failed.length ? { failedRoutes: JSON.stringify(failed) } : {}), ...(parent ? { parentSid: parent } : {}) });
     let payload = null;
-    try { payload = await ask(seen); } catch (_) { payload = null; }
+    try { payload = await ask(seen); } catch (error) { payload = null; reportOutcome(error?.name === 'AbortError' ? 'timeout' : 'transport-error'); }
     const torontoCad = search.currency === 'CAD' && search.budget >= 1000 && search.budget <= 4000 &&
       /^(?:YYZ|YTO|YTZ|Toronto(?:\s*\((?:YYZ|YTO|YTZ)\))?)$/i.test(String(search.origin || '').trim());
     // A transport error may arrive after the first request already started paid work.
@@ -266,8 +280,24 @@
       const result = { at: Date.now(), trips: labelled, noTrip: labelled.length ? null : (payload?.noTrip || null), failed: !payload,
         poolSize: Number(payload?.poolSize) || 0, poolRemaining: Number(payload?.poolRemaining) || 0,
         multiCityHint: labelled.length && payload?.multiCityHint ? payload.multiCityHint : null };
-      if (labelled.length || result.noTrip) {
-        try { sessionStorage.setItem(key, JSON.stringify(result)); } catch (_) { /* storage full */ }
+      // Only trips that passed live checks are cached; an empty answer is never reused or saved
+      // over a good one, so "Search again" always asks again.
+      if (labelled.length) {
+        try { sessionStorage.setItem(key, JSON.stringify(result)); sessionStorage.setItem(lastGoodKey(search, member), JSON.stringify(result)); } catch (_) { /* storage full */ }
+        return result;
+      }
+      // Shuffle found no new verified alternative: keep showing the previous trips while their
+      // quotes are still valid, and say so.
+      if (refresh) {
+        try {
+          const prev = JSON.parse(sessionStorage.getItem(lastGoodKey(search, member)) || 'null');
+          const quotes = prev?.trips?.length && window.GlobevoyJourneyQuote ? await Promise.all(prev.trips.map(t => window.GlobevoyJourneyQuote.readVerifiedQuote(t.tour))) : [];
+          if (prev?.trips?.length && (Date.now() - prev.at < CACHE_MS || quotes.some(Boolean))) {
+            reportOutcome('previous-kept');
+            return { ...prev, previousKept: true, noNewAlternative: true, poolSize: 0, poolRemaining: 0, multiCityHint: null };
+          }
+        } catch (_) { /* nothing kept */ }
+        result.noNewAlternative = true;
       }
       return result;
     }
@@ -402,6 +432,7 @@
 
   window.GlobevoyTripSearch = Object.freeze({
     pageSid: PAGE_SID,
+    markParent,
     guestId: GUEST_ID,
     ROLES, CURRENCIES, PACES, resultsUrl, readSearch, apiParams, isMember, signIn, isFullyLive, findTrips, tripDetailsUrl, tripTotal, saveInBrowser, savedTrip
   });

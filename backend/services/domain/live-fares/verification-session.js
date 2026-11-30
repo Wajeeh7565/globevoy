@@ -28,14 +28,21 @@ function budgetMinor(query = {}) {
   return Number.isFinite(amount) && amount > 0 ? Math.round(amount * 100) : null;
 }
 
-function torontoPolicy(query = {}, origin) {
+// GV-AVAILABILITY-001 (FARE_MAP_FALLBACK_TIERS=on; off by default): the recommendation order is
+// international multi-city, international single-city, domestic multi-city, domestic
+// single-city, at every budget, by the departure country. Off: the earlier rule (C$2,000+ needs
+// two cities; up to C$2,000 one international single may follow).
+function fallbackTiersOn(env = process.env) { return String(env?.FARE_MAP_FALLBACK_TIERS || '').trim().toLowerCase() === 'on'; }
+function torontoPolicy(query = {}, origin, env = process.env) {
   const originLabel = String(origin?.airportCode || origin?.originCode || origin?.code || query.originCode || query.origin || '').trim();
   const amount = budgetMinor(query);
   if (!/^(?:YYZ|YTO|YTZ|Toronto(?:\s*\((?:YYZ|YTO|YTZ)\))?)$/i.test(originLabel) ||
       String(query.currency || '').toUpperCase() !== 'CAD' || amount < 100000 || amount > 400000) return null;
+  const tiers = fallbackTiersOn(env);
   return {
-    requireMulti: amount > 200000,
-    allowInternationalSingle: amount <= 200000,
+    requireMulti: !tiers && amount > 200000,
+    allowInternationalSingle: tiers || amount <= 200000,
+    fallbackTiers: tiers,
     protectedMinor: Math.floor(amount * 9 / 10)
   };
 }
@@ -179,7 +186,7 @@ function createVerificationSession({ deadlineMs = DEFAULT_DEADLINE_MS, maxSends 
           requests.filter(row => row.provider === provider && row.attempt === attempt.attempt).length])) })) };
   }
 
-  return { verify, run, remainingSends, stopReason, snapshot, close() { clearTimeout(timer); cancelPending('cancelled'); controller.abort(); } };
+  return { verify, run, remainingSends, remainingMs, stopReason, snapshot, close() { clearTimeout(timer); cancelPending('cancelled'); controller.abort(); } };
 }
 
 function stableVisitorSeed(query = {}) {
@@ -190,5 +197,5 @@ function stableVisitorSeed(query = {}) {
   return createHash('sha256').update(`gv-variety-v1:${identity}`).digest('hex').slice(0, 24);
 }
 
-module.exports = { POLICY_VERSION, DEFAULT_DEADLINE_MS, DEFAULT_MAX_SENDS, budgetMinor, verificationStage1Enabled, verificationBudget, torontoPolicy,
+module.exports = { POLICY_VERSION, DEFAULT_DEADLINE_MS, DEFAULT_MAX_SENDS, budgetMinor, verificationStage1Enabled, verificationBudget, torontoPolicy, fallbackTiersOn,
   confirmedFlightFloorMinor, liveStayCosts, createVerificationSession, stableVisitorSeed };

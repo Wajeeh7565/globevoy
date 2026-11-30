@@ -205,3 +205,42 @@ test('pool API: failed live checks are skipped for this search until they expire
   await S.findTrips(SEARCH, { member: true, refresh: true });
   assert.equal(ctx.calls.at(-1).failedRoutes, undefined, 'nothing is excluded permanently');
 });
+
+// GV-AVAILABILITY-001: an empty Shuffle keeps the previous verified trips (while valid), is never
+// cached over them, links to the search it came from, and "Search again" always asks again.
+test('Shuffle with no new verified alternative keeps the previous trips and never caches the empty answer', async () => {
+  const ctx = loadPool(false), api = poolApi();
+  let empty = false;
+  ctx.context.window.GlobevoyApi.getGeneratedTour = async params => { ctx.calls.push(params);
+    return empty ? { poolMode: true, poolSize: 5, poolRemaining: 2, poolShownRoutes: [], tour: null, tours: [], noNewAlternative: true,
+      noTrip: null, diagnostics: { verification: {} } } : clone(api(params)); };
+  const sent = []; ctx.context.window.GlobevoyApi.sendTripFeedback = p => sent.push(p);
+  vm.runInContext(fs.readFileSync('frontend/scripts/trip-search.js', 'utf8'), ctx.context);
+  const S = ctx.context.window.GlobevoyTripSearch;
+  const first = await S.findTrips(SEARCH, { member: false });
+  assert.equal(first.trips.length, 1);
+  S.markParent();
+  empty = true;
+  const shuffled = await S.findTrips(SEARCH, { member: false, refresh: true });
+  assert.equal(shuffled.previousKept, true);
+  assert.equal(shuffled.noNewAlternative, true);
+  assert.equal(shuffled.trips[0].tour.routeId, first.trips[0].tour.routeId, 'previous trip still shown');
+  assert.equal(ctx.calls[1].parentSid, S.pageSid, 'Shuffle links to the search it came from');
+  assert.ok(sent.some(p => p.action === 'search_outcome' && p.outcome === 'previous-kept'));
+  // The cached good result is unchanged: a plain reload reuses it (cache hit, reported).
+  const again = await S.findTrips(SEARCH, { member: false });
+  assert.equal(again.trips[0].tour.routeId, first.trips[0].tour.routeId);
+  assert.equal(ctx.calls.length, 2);
+  assert.ok(sent.some(p => p.action === 'search_outcome' && p.outcome === 'cache-hit'));
+});
+
+test('an empty first search is not cached, so "Search again" asks the backend again', async () => {
+  const ctx = load({ responses: {} });
+  ctx.context.window.GlobevoyApi.getGeneratedTour = async params => { ctx.calls.push(params);
+    return { poolMode: true, poolSize: 0, poolRemaining: 0, poolShownRoutes: [], tour: null, tours: [], noTrip: { title: 'none' } }; };
+  const S = ctx.context.window.GlobevoyTripSearch;
+  const a1 = await S.findTrips(SEARCH, { member: false });
+  assert.equal(a1.trips.length, 0);
+  await S.findTrips(SEARCH, { member: false });
+  assert.equal(ctx.calls.length, 2, 'empty answer was not reused');
+});

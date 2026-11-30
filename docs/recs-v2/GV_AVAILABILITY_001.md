@@ -1,0 +1,118 @@
+# GV-AVAILABILITY-001: intelligent fallback and empty-search recovery (Nov 30, 2026)
+
+Branch `gv-availability-001`, built on production V30 (`main` at `6b8279c`) plus the integration-branch operator tools. This is one focused change.
+- **Backend:** behind the new switch `FARE_MAP_FALLBACK_TIERS`, **off by default**. Off, it behaves exactly as V30; the full test suite runs with it off.
+- **Frontend:** the Shuffle fix needs an Amplify upload to the existing app.
+- **Analytics:** the outcome tracing is always on when analytics is on. It records codes and counts only.
+
+Nothing in this document has been deployed. No paid provider calls were made and staging was not used.
+
+## What production showed (Codex's read-only investigation, 12:18 Toronto time)
+
+| Case | Cause |
+|---|---|
+| C$1,600 solo, empty | Single-city fallback: Warsaw's live flights cost C$1,449, over the C$1,440 protected budget. Nashville's hotel request was cancelled at the 15 s deadline. Only 2 of 10 candidates were checked. |
+| C$2,000 Mexico City + Guatemala City, then Shuffle empty | The pool had **one** complete multi-city trip and 19 singles. On Shuffle, Phuket's flights alone were over budget, Frankfurt failed on total, and Yerevan was cut off by the deadline. The rigid rules left nothing else to try: C$2,000+ was multi-only, domestic singles were excluded, and the guest page never fell back to another tier. |
+| Missing from the analytics export | **Not lost.** Both rows exist (`s_8afff61a…`, `s_605e0ace…`, `main-6b8279c`). The console's CSV is one unsorted 50-row scan page of a 165-row table. |
+| Shuffle traceability | Shuffle reloaded the page with a new search ID and no parent link. Non-200 responses, browser cache hits and transport failures had no record. An empty Shuffle answer was cached over the last good result. |
+| Failed-route history | The deployed browser script sends `seenRoutes` but not `failedRoutes`, and the backend only returned failed routes when the catalogue was used. |
+
+## Changes
+
+### 1. Fallback hierarchy (`FARE_MAP_FALLBACK_TIERS=on`)
+- **Order:** tier 1 international multi-city, tier 2 international single, tier 3 domestic multi-city, tier 4 domestic single, then a graceful empty result. It applies at every budget.
+- **Home country:** "domestic" means a trip touching the **departure country**, taken from the registry for any origin. Nothing is hardcoded per country.
+- **Toronto rule removed:** `torontoPolicy` no longer requires multi-city above C$2,000 when the switch is on. Off, the old rule stands.
+- **Backups:** the optimizer adds up to 3 international singles, 2 domestic multi-city trips and 2 domestic singles, all from trips the same search already found (`fallbackBackups`).
+
+### 2. Verification scheduling (same 20-request cap and 15 s deadline)
+- **Order:** checks run in tier order. A realistic-fit ordering within a tier is available (`FARE_MAP_FIT_FLIGHT_MARGIN`, default 1, which keeps pool order). Offline, a margin of 1.25 traded a solo multi-city card for a couple card, so it stays off until live data settles it.
+- **Guest pages, bounded parallel:** the first round checks the best international multi-city trip together with the best lower-tier backup.
+- **Provisional hold:** a lower-tier trip that passes while higher-tier trips remain unchecked is held. Higher tiers are still tried; the held trip is shown only if none of them passes. International multi-city stays preferred.
+- **Reserve rule (guest and Toronto pages):** before the first card, the scheduler checks a lower-tier trip now if the requests left after the head would not cover it, or if half the deadline is gone after a failed round.
+- **Admission:** spare slots take the best remaining tier first, so a cheaper single never uses the requests a multi-city check needs. A lower tier is admitted only when nothing better fits.
+- **No late starts:** no new check starts with less than 6 s of the deadline left (`FARE_MAP_MIN_CHECK_MS`).
+- **Caching:** the existing Ignav shared and memory caches and the Nuitée request cache still apply. No new cache was added.
+
+### 3. Search Again and Shuffle
+- **Backend:** with the switch on, failed-route history (`poolFailedRoutes`, with temporary scopes) is returned and honoured on **every** path, not only the catalogue path. Supplier errors and our own limits are never listed. An empty Shuffle returns `noNewAlternative`.
+- **Frontend (`trip-search.js`, `results.js`):**
+  - The last verified trips are kept apart from the latest attempt.
+  - An empty Shuffle shows them again with "No new verified alternative found right now", while their quote is valid or within 10 minutes.
+  - Empty answers are never cached, so "Search again" always asks again.
+  - Shuffle sends `parentSid`.
+
+### 4. Analytics
+- **Every search request is recorded:** an explicit `searchOutcome` (`verified`, `empty`, `empty-no-new-alternative`, `http-<status>`, `backend-error`, `timeout`) and `parentSearchId`.
+- **Safe diagnostics:** catalogue used, reason and version; fallback tiers (candidates, checked, shown); candidate and check counts; Ignav and Nuitée dispatches; stop reason; verification time; failed routes skipped; late starts skipped.
+- **Browser-side outcomes:** the page reports `cache-hit`, `transport-error`, `timeout` and `previous-kept` as `search_outcome` events.
+- **Privacy:** no routes, prices, credentials or identities are stored in these fields; a test checks this.
+- **Complete export:** `node ops/analytics/export-searches.cjs [--since ISO]` is a read-only, paginated, time-sorted scan written to `.cache/analytics/searches.csv`. It found both "missing" searches.
+
+## Offline comparison: production V30 vs this branch
+
+**Method:**
+- **Same fixtures:** fare snapshot v4, the Nov 29 Toronto catalogue (production scope), and measured live-to-cached flight ratios (`globevoy-flight-truth.json`).
+- **Mocked hotels and flights:** booked hotel truth and the harness's mocked Ignav and Nuitée. **This is mocked verification, not live verification, and latency is mocked.**
+- **V30 baseline:** the pinned `6b8279c` tree with Stage 1, the 20-request budget, the catalogue and the fee guard.
+- **New branch:** the same settings plus `FARE_MAP_FALLBACK_TIERS=on`.
+- **Cases:** Toronto at the 12 budgets; worldwide at C$1,500, 2,000, 3,000 and 4,000 for London, Paris, Dubai, New York, Mexico City, Sydney, Singapore and Vancouver. Each case is a guest page, a member page and 3 Shuffle pages.
+
+| Scope | Party | Variant | Guest success | Empty | Member success | Member cards / search | Unique combinations | Mean budget use | In 85–90% band | Guest requests mean / max | Member requests mean / max | Shuffle: new cards / repeats / empty pages (of pages) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Toronto | Solo | V30 | 100% | 0% | 100% | 2.17 | 20 | 80.7% | 42% | 8.7 / 18 | 16.5 / 20 | 49 / 0 / 11 (36) |
+| Toronto | Solo | **Tiers** | 100% | 0% | 100% | **2.33** | **22** | 80.9% | 40% | 10.7 / 17 | 17.1 / 20 | **70 / 0 / 7** (36) |
+| Toronto | Couple | V30 | 58.3% | **41.7%** | 66.7% | 1.08 | 10 | 83.7% | 60% | 7.8 / 18 | 12.1 / 20 | 15 / 0 / 25 (36) |
+| Toronto | Couple | **Tiers** | **91.7%** | **8.3%** | **83.3%** | **1.92** | **14** | 79.9% | 41% | 9.5 / 18 | 15.8 / 20 | **47 / 1 / 14** (36) |
+| Worldwide | Solo | V30 | 96.9% | 3.1% | 96.9% | 2.34 | 64 | 74.7% | 23% | 7.4 / 18 | 17.6 / 20 | 154 / 1 / 31 (96) |
+| Worldwide | Solo | **Tiers** | **100%** | **0%** | 96.9% | **2.47** | **69** | 74.5% | 24% | 9.9 / 18 | 18.2 / 20 | **205 / 2 / 18** (96) |
+| Worldwide | Couple | V30 | 65.6% | **34.4%** | 71.9% | 1.38 | 44 | 75.7% | 26% | 9.4 / 17 | 14.9 / 20 | 83 / 1 / 53 (96) |
+| Worldwide | Couple | **Tiers** | **90.6%** | **9.4%** | **90.6%** | **1.72** | **54** | 76.4% | 30% | 11.4 / 19 | 16.9 / 20 | **132 / 3 / 39** (96) |
+
+Cards shown (guest and member) by tier:
+
+| Scope | Party | Variant | International multi | International single | Domestic multi | Domestic single |
+|---|---|---|---|---|---|---|
+| Toronto | Solo | V30 | 28 | 10 | 0 | 0 |
+| Toronto | Solo | Tiers | 28 | 9 | 0 | 3 |
+| Toronto | Couple | V30 | 11 | 9 | 0 | 0 |
+| Toronto | Couple | Tiers | 12 | 20 | 0 | 2 |
+| Worldwide | Solo | V30 | 85 | 21 | 0 | 0 |
+| Worldwide | Solo | Tiers | 87 | 24 | 0 | 0 |
+| Worldwide | Couple | V30 | 45 | 15 | 2 | 3 |
+| Worldwide | Couple | Tiers | 47 | 30 | 0 | 7 |
+
+Toronto guest card by budget (M = multi-city, S = single, i = international, d = domestic, – = empty):
+
+| C$ | 1,000 | 1,500 | 1,600 | 2,000 | 2,250 | 2,500 | 2,800 | 3,000 | 3,500 | 4,000 | 5,000 | 6,000 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Solo V30 | Si | Si | Si | Mi | Mi | Mi | Mi | Mi | Mi | Mi | Mi | Mi |
+| Solo tiers | Si | Si | Si | Mi | Mi | Mi | Mi | Mi | Mi | Mi | Mi | Mi |
+| Couple V30 | – | Si | Si | Si | **–** | **–** | Mi | Mi | Mi | Mi | **–** | **–** |
+| Couple tiers | – | Si | Si | Si | Si | Si | Mi | Mi | Mi | Mi | Si | Mi |
+
+**Regressions checked case by case:**
+- **Guest pages:** 0 guest pages lost a card or an international multi-city trip; 13 guest searches V30 left empty now verify a card.
+- **Member pages:** 2 member pages show one fewer international multi-city card (Vancouver C$4,000 solo, Sydney C$3,000 couple), and 4 show one more.
+- **Budget rules:** 0 cards broke the 90% gate or the private-room rule, in both variants.
+- **Request cap:** the cap held in every case (maximum 20).
+- **Duplicates:** V30 showed one duplicate member card (Singapore C$4,000); the new branch didn't.
+- **Domestic fallback:** it works dynamically, for example Mexico City C$1,500 → Monterrey (MX) and Vancouver C$2,000 couple → Toronto (CA).
+- **Still empty:** Toronto C$1,000 couple is empty in both variants, because real prices are the limit.
+
+**Trade-offs:**
+- **Requests:** guest pages use about 2 more requests on average (8.7 → 10.7 Toronto solo) because the first round checks a fallback in parallel. Still at most 20.
+- **Budget use:** mean budget use is unchanged for solo and about 4 points lower for couple, where the rescued cards are singles.
+
+## Release (each step needs approval)
+1. **Merge:** `gv-availability-001` → `main`, then package from `main` with `ops/release/package-backend.cjs`. It ships with the switch **off**: production behaviour stays V30 apart from always-on analytics tracing.
+2. **Deploy backend V31:** code only, then free smoke tests, then publish version 31.
+3. **Paid live validation:** a small set on the private candidate pilot, with the switch on and the 20-request / 15 s limits. Suggested cases:
+   - Toronto C$1,600 solo;
+   - Toronto C$2,500 couple;
+   - a Toronto C$2,000 solo Shuffle after a successful first page.
+4. **Activate:** `FARE_MAP_FALLBACK_TIERS=on`, one setting. Turning it off restores V30 scheduling.
+5. **Frontend:** build the production package from `main` (`package-production.mjs`), run the ancestry check against the live manifest, then upload to the existing Amplify app. Roll back by re-uploading the previous zip.
+6. **Rollback stays in place:** V30 (version 30) and V28 code and configuration snapshots under `.cache/prod-rollback/`. Flight learning stays off.
+
+**Codex overlap:** Codex's investigation (read-only, no code) is folded in above. This branch doesn't touch Codex's pilot wrapper or fee guard.

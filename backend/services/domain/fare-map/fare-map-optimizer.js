@@ -1463,7 +1463,7 @@ async function search(query={},options={}){
  // cities; when the search built none, the result is "no trip" with the recorded reason
  // (diagnostics.requirementCheck) rather than a single city.
  const {torontoPolicy,stableVisitorSeed}=require('../live-fares/verification-session');
- const pilot=options.verificationPool?torontoPolicy(query,origin):null;
+ const pilot=options.verificationPool?torontoPolicy(query,origin,env):null;
  const strictRule=pilot?pilot.requireMulti:String(env.FARE_MAP_STRICT_MULTI_CITY||'').trim().toLowerCase()==='on'&&!exact&&K>=2&&budget>=MULTI_COUNTRY_FROM_USD;
  // GV-RECS-FALLBACK-001 (FARE_MAP_SINGLE_CITY_FALLBACK=on, off by default): up to about C$2,000
  // (US$1,500), when the search built no multi-city trip at all, one attractive trip entirely
@@ -1532,6 +1532,18 @@ async function search(query={},options={}){
  const output=response(picked,picked.length?null:diagnostics.readErrors?'fare-map-read-unavailable':'no-complete-date-compatible-fare-map-route');
  if(pilot?.allowInternationalSingle&&!exact&&K>=2&&options.allowCityExpansion){
    output.singleCityBackups=buildPool(expanded.filter(s=>s.cities.length===1&&abroadOnly(s)),spendable,{...poolSettings,size:3,multiCity:false}).slice(0,3);
+ }
+ // GV-AVAILABILITY-001 (FARE_MAP_FALLBACK_TIERS=on): backups for the lower tiers, from trips this
+ // search already found, by the departure country (any origin): international single-city,
+ // domestic multi-city, domestic single-city. The verification step checks them only after
+ // (or alongside) the preferred international multi-city trips.
+ if(require('../live-fares/verification-session').fallbackTiersOn(env)&&!exact&&options.allowCityExpansion&&originCountry){
+   const pick=(f,n,multi)=>buildPool(expanded.filter(f),spendable,{...poolSettings,size:n,multiCity:multi}).slice(0,n);
+   output.fallbackBackups=[
+     ...pick(s=>s.cities.length===1&&abroadOnly(s),3,false).map(t=>({...t,fallbackTier:2})),
+     ...pick(s=>s.cities.length>=2&&!abroadOnly(s),2,true).map(t=>({...t,fallbackTier:3})),
+     ...pick(s=>s.cities.length===1&&!abroadOnly(s),2,false).map(t=>({...t,fallbackTier:4}))];
+   diagnostics.fallbackBackups=output.fallbackBackups.length;
  }
  return output;
 }
