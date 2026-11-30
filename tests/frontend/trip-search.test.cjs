@@ -174,3 +174,34 @@ test('pool API: "Show other trips" skips trips already shown, then starts over w
   const third = await S.findTrips(SEARCH, { member: true, refresh: true });
   assert.ok(third.trips.length >= 1, 'rotation starts over instead of showing nothing');
 });
+
+// Opportunity Engine Shuffle history: routes whose live check failed come back as
+// poolFailedRoutes with a temporary scope; the page sends them as failedRoutes on later
+// requests for the SAME search until each expires, shared by guest and member pages.
+test('pool API: failed live checks are skipped for this search until they expire', async () => {
+  const ctx = loadPool(true), api = poolApi();
+  let now = 1_800_000_000_000;
+  ctx.context.Date = class extends Date { static now() { return now; } };
+  ctx.context.window.GlobevoyApi.getGeneratedTour = async params => {
+    ctx.calls.push(params);
+    const r = clone(api(params));
+    if (ctx.calls.length === 1) r.poolFailedRoutes = [{ route: 'a>b', scope: 'price', retryAfterMs: 30 * 60000 }, { route: 'c>d', scope: 'schedule', retryAfterMs: 6 * 3600000 }];
+    return r;
+  };
+  vm.runInContext(fs.readFileSync('frontend/scripts/trip-search.js', 'utf8'), ctx.context);
+  const S = ctx.context.window.GlobevoyTripSearch;
+  await S.findTrips(SEARCH, { member: true });
+  assert.equal(ctx.calls[0].failedRoutes, undefined, 'nothing failed yet: request unchanged');
+  await S.findTrips(SEARCH, { member: true, refresh: true });
+  assert.deepEqual(JSON.parse(ctx.calls[1].failedRoutes).sort(), ['a>b', 'c>d']);
+  await S.findTrips(SEARCH, { member: false });
+  assert.deepEqual(JSON.parse(ctx.calls[2].failedRoutes).sort(), ['a>b', 'c>d'], 'guest page of the same search too');
+  await S.findTrips({ ...SEARCH, budget: 3500 }, { member: true });
+  assert.equal(ctx.calls[3].failedRoutes, undefined, 'another search is not affected');
+  now += 31 * 60000;
+  await S.findTrips(SEARCH, { member: true, refresh: true });
+  assert.deepEqual(JSON.parse(ctx.calls.at(-1).failedRoutes), ['c>d'], 'price failure expired after 30 min');
+  now += 6 * 3600000;
+  await S.findTrips(SEARCH, { member: true, refresh: true });
+  assert.equal(ctx.calls.at(-1).failedRoutes, undefined, 'nothing is excluded permanently');
+});

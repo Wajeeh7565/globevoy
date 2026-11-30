@@ -3621,7 +3621,16 @@ async function getFareMapGeneratedTourCore(query,options) {
     priceIndexStore.loadAll({...searchOptions,env:memEnv||process.env}).catch(()=>new Map()),
     flightMemory.mode(memEnv||process.env)==='on'?flightMemory.load({...searchOptions,env:memEnv||process.env}).catch(()=>new Map()):new Map()]);
   const stage1=verificationStage1Enabled(options.env);
-  const result=await optimizer.search(query,{...searchOptions,hotelRatios,priceIndex,flightRatios,allowCityExpansion:true,verificationPool:stage1});
+  // Opportunity Engine (FARE_MAP_OPPORTUNITY_CATALOGUE=on, off by default): the precomputed
+  // catalogue chooses which destination groups are planned; tours are still built by the
+  // optimizer and verified below exactly as before (Stage 1 limits included). Off: the
+  // original call, unchanged.
+  const optimizerOptions={...searchOptions,hotelRatios,priceIndex,flightRatios,allowCityExpansion:true,verificationPool:stage1};
+  const opportunitySource=require('../opportunities/opportunity-candidate-source');
+  const opportunityEnv=searchOptions.env||options.env||process.env;
+  const result=opportunitySource.enabled(opportunityEnv)
+    ?await opportunitySource.search(query,optimizerOptions,{optimizer,env:opportunityEnv,liveCheckMaxSends:options.liveCheckMaxSends,loadCatalogue:options.opportunityCatalogueLoader||searchOptions.opportunityCatalogueLoader||opportunitySource.defaultLoader(opportunityEnv)})
+    :await optimizer.search(query,optimizerOptions);
   const pilot=stage1&&torontoPolicy(query,result.requested?.origin);
   const poolRequested=/^(1|true|yes)$/i.test(String(query.pool||''));
   const {singleCityBackups=[],...exposedResult}=result;
@@ -4063,6 +4072,13 @@ async function getFareMapGeneratedTourCore(query,options) {
     const name=strategy==='adaptive'?'adaptive':poolSpareCount(strategy,3,3,[])===0?'zero':poolSpareCount(strategy,3,3,[])===1?'one':'two';
     finishVerification(tours,rounds,spareOk,name,sparesStarted);
     const poolInfo={poolMode:true,poolSize:estimatedPool.length,poolRemaining:queue.length,poolShownRoutes:labelled.map(r=>tripKey(r.source))};
+    // Opportunity catalogue only (absent when the flag is off): failed checks the page should
+    // skip on its next Shuffle for this search, each with a temporary scope by reason; failures
+    // caused by our own limits or provider errors are never excluded.
+    if(diagnostics.opportunityCatalogue?.used){
+      poolInfo.poolFailedRoutes=require('../opportunities/verification-failure-scope').failedRoutes(checkedReason);
+      diagnostics.opportunityCatalogue={...diagnostics.opportunityCatalogue,failedRoutes:poolInfo.poolFailedRoutes.map(x=>x.route),checkedRoutes:checkedReason.size};
+    }
     if(!tours.length)return {...empty(liveAttempts.at(-1)||'fare-map-no-route'),...poolInfo,diagnostics:{...result.diagnostics,...diagnostics}};
     // GV-RECS-FALLBACK-001: a single-city fallback still says what a two-city trip needs.
     const multiUsd=Number(result?.requested?.suggestedMultiCityBudgetUsd)||null;

@@ -1,0 +1,61 @@
+# Opportunity catalogue bucket (prepared, NOT deployed). Review, then deploy manually:
+#   aws cloudformation deploy --region us-east-2 --stack-name globevoy-opportunity-catalogues \
+#     --template-file ops/opportunities/infra/catalogue-bucket.yaml
+# Private, encrypted, TLS-only; old catalogue versions and builder run reports expire.
+AWSTemplateFormatVersion: '2010-09-09'
+Description: GlobeVoy opportunity catalogues (cached estimates; never bookable prices)
+Parameters:
+  Prefix:
+    Type: String
+    Default: opportunities
+  VersionRetentionDays:
+    Type: Number
+    Default: 10
+    Description: Catalogue versions are rebuilt every 2 days and expire 3 days after build; keep 10 days for rollback and audit.
+Resources:
+  CatalogueBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    Properties:
+      BucketName: !Sub 'globevoy-opportunity-catalogues-${AWS::AccountId}'
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      VersioningConfiguration: { Status: Suspended }
+      LifecycleConfiguration:
+        Rules:
+          # Every object is immutable except CURRENT.json (rewritten every build, so it never
+          # reaches the age limit while builds run). If builds stop, the catalogue expires in
+          # the Lambda after 3 days and the regular search serves every request.
+          - Id: expire-catalogue-versions
+            Status: Enabled
+            Prefix: !Sub '${Prefix}/'
+            ExpirationInDays: !Ref VersionRetentionDays
+            AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 }
+          - Id: keep-builder-reports-30-days
+            Status: Enabled
+            Prefix: !Sub '${Prefix}/_builder/runs/'
+            ExpirationInDays: 30
+  CatalogueBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref CatalogueBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt CatalogueBucket.Arn, !Sub '${CatalogueBucket.Arn}/*']
+            Condition: { Bool: { 'aws:SecureTransport': 'false' } }
+Outputs:
+  BucketName:
+    Value: !Ref CatalogueBucket

@@ -193,6 +193,24 @@
   function seenKey(search, member) { return 'globevoy.results.seen.v1:' + JSON.stringify([search, member]); }
   function readSeen(search, member) { try { const v = JSON.parse(sessionStorage.getItem(seenKey(search, member)) || '[]'); return Array.isArray(v) ? v.slice(-60) : []; } catch (_) { return []; } }
   function writeSeen(search, member, list) { try { sessionStorage.setItem(seenKey(search, member), JSON.stringify(list.slice(-60))); } catch (_) { /* storage full */ } }
+  // Routes whose live check failed for THIS search (any audience), each until its own expiry
+  // set by the server (poolFailedRoutes: price/availability 30 min, schedule 6 h). Failures
+  // caused by time or provider limits are never listed, and nothing is excluded permanently.
+  function failedKey(search) { return 'globevoy.results.failed.v1:' + JSON.stringify(search); }
+  function readFailed(search) {
+    try {
+      const now = Date.now(), v = JSON.parse(sessionStorage.getItem(failedKey(search)) || '[]');
+      return Array.isArray(v) ? v.filter(x => x && typeof x.route === 'string' && Number(x.until) > now).slice(-40) : [];
+    } catch (_) { return []; }
+  }
+  function writeFailed(search, entries) {
+    const now = Date.now(), fresh = (Array.isArray(entries) ? entries : [])
+      .filter(x => x && typeof x.route === 'string' && Number(x.retryAfterMs) > 0)
+      .map(x => ({ route: x.route, until: now + Math.min(Number(x.retryAfterMs), 6 * 3600000) }));
+    if (!fresh.length) return;
+    const merged = readFailed(search).filter(x => !fresh.some(f => f.route === x.route)).concat(fresh).slice(-40);
+    try { sessionStorage.setItem(failedKey(search), JSON.stringify(merged)); } catch (_) { /* storage full */ }
+  }
 
   // One request returns up to three live trips from the search's pool. options.refresh
   // skips the saved result and the trips already shown; when the pool is used up the
@@ -217,7 +235,9 @@
     if (!api || !api.isConfigured || !api.isConfigured()) throw new Error('not-configured');
 
     let seen = refresh ? readSeen(search, member) : [];
-    const ask = list => api.getGeneratedTour({ ...apiParams(search, 'best-balance', 1), pool: '1', poolShow: member ? '3' : '1', seenRoutes: JSON.stringify(list) });
+    const failed = readFailed(search).map(x => x.route);
+    const ask = list => api.getGeneratedTour({ ...apiParams(search, 'best-balance', 1), pool: '1', poolShow: member ? '3' : '1', seenRoutes: JSON.stringify(list),
+      ...(failed.length ? { failedRoutes: JSON.stringify(failed) } : {}) });
     let payload = null;
     try { payload = await ask(seen); } catch (_) { payload = null; }
     const torontoCad = search.currency === 'CAD' && search.budget >= 1000 && search.budget <= 4000 &&
@@ -242,6 +262,7 @@
         return { tour, role: role.id, meta: role };
       });
       writeSeen(search, member, seen.concat(payload?.poolShownRoutes || []));
+      writeFailed(search, payload?.poolFailedRoutes);
       const result = { at: Date.now(), trips: labelled, noTrip: labelled.length ? null : (payload?.noTrip || null), failed: !payload,
         poolSize: Number(payload?.poolSize) || 0, poolRemaining: Number(payload?.poolRemaining) || 0,
         multiCityHint: labelled.length && payload?.multiCityHint ? payload.multiCityHint : null };

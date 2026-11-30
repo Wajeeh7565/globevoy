@@ -162,7 +162,7 @@ function main() {
   fs.mkdirSync(path.join(stage, 'src'));
   fs.writeFileSync(path.join(stage, 'src/lambda.js'), "'use strict';\nmodule.exports = require('../production-account-lambda');\n");
 
-  console.log('Installing locked DynamoDB dependencies locally (no AWS calls)...');
+  console.log('Installing locked AWS SDK dependencies (DynamoDB, S3) locally (no AWS calls)...');
   run('npm', ['ci', '--prefix', stage, '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], { failMessage: 'npm install failed. No ZIP created.' });
 
   console.log('Verifying packaged entrypoints...');
@@ -177,12 +177,18 @@ function main() {
   run(process.execPath, packageCheck, { failMessage: 'Packaged configuration/JWT/CRUD regression failed.' });
 
   const sdkVersion = JSON.parse(fs.readFileSync(path.join(stage, 'node_modules/@aws-sdk/client-dynamodb/package.json'), 'utf8')).version;
+  // Opportunity catalogues (FARE_MAP_OPPORTUNITY_CATALOGUE) are read from S3; the SDK is bundled
+  // and locked like DynamoDB's so the Lambda never depends on the runtime's own copy.
+  const s3Manifest = path.join(stage, 'node_modules/@aws-sdk/client-s3/package.json');
+  if (!fs.existsSync(s3Manifest)) fail('@aws-sdk/client-s3 missing from the package.');
+  const s3SdkVersion = JSON.parse(fs.readFileSync(s3Manifest, 'utf8')).version;
   const manifest = {
     sourceCommit: commit,
     expectedLambdaHandler: 'src/lambda.handler',
     legacyLambdaHandler: 'lambda.handler',
     nodeVersion: process.versions.node,
     dynamodbSdkVersion: sdkVersion,
+    s3SdkVersion,
     createdAtUtc: new Date().toISOString(),
     productionAccountsIncluded: args.enable,
     activityConfigIncluded: Boolean(args.activity),

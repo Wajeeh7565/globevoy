@@ -21,8 +21,13 @@ ExecStart=/usr/bin/node ops/fare-map/run-full-pass.cjs --worldwide
 # FARE_MAP_DATE_PASS=on in fare-map.env. It stops itself after 15 hours and resumes
 # at the next boot, so the machine is always off well before the next start.
 ExecStart=/usr/bin/node ops/fare-map/run-date-pass.cjs --origin-set worldwide --routes 30 --max-minutes 900
-# Worldwide main pass at most 20 h (its own limit), date pass at most 15 h; stop both past
-# 37 h, so the machine is always off before the next start 48 h later.
+# Then the opportunity catalogues (only with FARE_MAP_OPPORTUNITY_BUILD=on): systemd runs this
+# line only when both passes above exited successfully, and the builder itself builds only
+# when META#job/full-pass has a completedAt newer than its last build. DynamoDB read-only,
+# S3 write; at most 90 minutes ("-": a failed build never marks the collection failed).
+ExecStart=-/usr/bin/timeout 95m /usr/bin/node ops/opportunities/run-after-collector.cjs
+# Worldwide main pass at most 20 h (its own limit), date pass at most 15 h, catalogues at most
+# 95 min; stop all past 37 h, so the machine is always off before the next start 48 h later.
 TimeoutStartSec=37h
 Nice=10
 # Always switch the machine off afterwards, whether the pass finished, stopped
