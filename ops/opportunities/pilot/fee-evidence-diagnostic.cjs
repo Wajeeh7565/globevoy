@@ -29,13 +29,24 @@ let sends = 0;
     if (result.rateFailure) { out.push({ city: c.city, httpStatus: result.status, category: result.rateFailure.category }); continue; }
     const rates = (result.payload.data || []).flatMap(h => (h.roomTypes || []).flatMap(rt => rt.rates || []));
     const declarations = rates.map(r => r?.retailRate?.taxesAndFees);
+    const nights = Math.round((Date.parse(c.checkout) - Date.parse(c.checkin)) / 86400000);
+    const disputedInReply = [...(result.payload.hotels || []), ...(result.payload.data || [])].filter(h => /sahara las vegas/i.test(String(h?.name || h?.hotelName || ''))).length;
+    const includedFeeEntries = declarations.flatMap(fees => Array.isArray(fees) ? fees.filter(f => f?.included === true) : []).length;
+    const nullDeclarations = declarations.filter(fees => fees === null).length, missingDeclarations = declarations.filter(fees => fees === undefined).length;
     const stated = declarations.filter(fees => fees === null || (Array.isArray(fees) && fees.every(f => typeof f?.included === 'boolean')));
     const excluded = declarations.flatMap(fees => Array.isArray(fees) ? fees.filter(f => f?.included === false) : []);
     const choose = env => { const feeRejections = {}; const pool = live.chooseOffer(result.payload, 'CAD', { env, roomCount: 1, requirePrivateRoom: true, roomRejections: {}, occupancies: body.occupancies, feeRejections, all: true }) || [];
       const best = pool.length ? pool.slice().sort((a, b) => a.effectiveAmount - b.effectiveAmount)[0] : null;
-      return { offers: pool.length, cheapestCad: best ? best.effectiveAmount : null, cheapestPayAtHotelCad: best?.payAtHotel?.amount ?? 0, feeRejections }; };
+      // Fees counted once: effective = prepaid amount + payable (included:false) fees only.
+      const withPayable = pool.filter(o => o.payAtHotel);
+      const countedOnce = pool.filter(o => Math.round(100 * o.effectiveAmount) === Math.round(100 * (o.amount + (o.payAtHotel?.amount || 0)))).length;
+      const disputed = pool.filter(o => /sahara las vegas/i.test(String(o.hotelName || ''))).length;
+      const nightly = pool.map(o => o.effectiveAmount / nights).sort((a, b) => a - b);
+      return { offers: pool.length, cheapestCad: best ? best.effectiveAmount : null, cheapestPerNightCad: nightly.length ? Number(nightly[0].toFixed(2)) : null,
+        offersUnderCad100PerNight: nightly.filter(x => x < 100).length, offersWithPayableFees: withPayable.length, feesCountedOnce: countedOnce,
+        disputedPropertyOffers: disputed, cheapestPayAtHotelCad: best?.payAtHotel?.amount ?? 0, feeRejections }; };
     out.push({ city: c.city, httpStatus: result.status, elapsedMs: result.latencyMs, rates: rates.length, ratesWithFeesStated: stated.length,
-      excludedFeeEntries: excluded.length, guardOff: choose({}), guardOn: choose({ NUITEE_REQUIRE_FEE_EVIDENCE: 'on' }) });
+      excludedFeeEntries: excluded.length, includedFeeEntries, nullDeclarations, missingDeclarations, disputedPropertyInReply: disputedInReply, guardOff: choose({}), guardOn: choose({ NUITEE_REQUIRE_FEE_EVIDENCE: 'on' }) });
   }
   console.log(JSON.stringify({ sends, results: out }, null, 2));
 })().catch(e => { console.log(JSON.stringify({ sends, outcome: sends ? 'transport-failure' : 'preflight-failure', code: e?.code || null })); process.exitCode = 1; });
