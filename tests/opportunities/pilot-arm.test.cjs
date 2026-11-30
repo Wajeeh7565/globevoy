@@ -2,7 +2,7 @@
 // Three-arm pilot wrapper (ops/opportunities/pilot/pilot.cjs): offline only, no network.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createPilot, CASES } = require('../../ops/opportunities/pilot/pilot.cjs');
+const { createPilot, CASES, combinedEvidenceViolations } = require('../../ops/opportunities/pilot/pilot.cjs');
 
 const base = { FARE_MAP_FLIGHT_CALIBRATION: 'off', FARE_MAP_TABLE: 'globevoy-fare-map', IGNAV_SHARED_LEASE: 'off', IGNAV_QUOTA_ENABLED: 'off',
   GV_ANALYTICS: 'on', GV_ANALYTICS_EXACT_VERIFICATION_INPUTS: 'off', GV_ANALYTICS_VERIFICATION_STAY_COSTS: 'off',
@@ -52,4 +52,35 @@ test('shuffle case runs two pages, echoes shown and failed routes, 20 sends per 
   assert.equal(seenQueries[1].failedRoutes, JSON.stringify(['YTO>CUN']));
   assert.equal(r.totalSends, 40);
   assert.equal(seenQueries[0].origin, 'Toronto (YYZ)');
+});
+
+test('combined pilot requires actual catalogue use, complete exact pricing evidence and independent send counts', () => {
+  const input = CASES['4000-couple-member'];
+  const stay = { live: true, privateRoom: true, checkIn: '2027-04-11', checkOut: '2027-04-15',
+    arrival: '2027-04-11', departure: '2027-04-15', amountMinor: 40000, mandatoryFeesMinor: 2000, currency: 'CAD' };
+  const result = {
+    caseId: '4000-couple-member',
+    status: { arm: 'opportunity', verification: 'on', catalogue: 'on', learning: 'off' },
+    totalSends: 5, usage: { ignav: { sends: 3 }, nuitee: { sends: 2 } },
+    page: { status: 200, catalogue: { used: true, version: 'offline-catalogue' }, cards: [{
+      totalMinor: 360000, stays: [stay, { ...stay, checkIn: '2027-04-15', arrival: '2027-04-15',
+        checkOut: '2027-04-19', departure: '2027-04-19' }],
+      legs: [{ live: true, exact: true, date: '2027-04-10', checkedDate: '2027-04-10', amountMinor: 190000, currency: 'CAD' }]
+    }] }
+  };
+  assert.deepEqual(combinedEvidenceViolations(result, input), []);
+  const invalid = (change, reason) => {
+    const next = structuredClone(result);
+    change(next, next.page, next.page.cards[0]);
+    assert.ok(combinedEvidenceViolations(next, input).includes(reason), reason);
+  };
+  invalid((_, page) => { page.catalogue.used = false; }, 'catalogue-not-used');
+  invalid((_, page) => { page.status = 500; }, 'invalid-page-response');
+  invalid((_, __, card) => { card.totalMinor++; }, 'missing-or-over-budget-total');
+  invalid((_, __, card) => { card.totalMinor = null; }, 'missing-or-over-budget-total');
+  invalid((_, __, card) => { card.legs[0].checkedDate = '2027-04-11'; }, 'missing-exact-flight-evidence');
+  invalid((_, __, card) => { card.stays[0].privateRoom = false; }, 'missing-private-stay-evidence');
+  invalid((_, __, card) => { card.stays[0].checkOut = '2027-04-16'; }, 'missing-private-stay-evidence');
+  invalid((next) => { next.totalSends++; }, 'provider-meter-invalid');
+  assert.deepEqual(combinedEvidenceViolations(null, input), ['missing-combined-pilot-evidence']);
 });
