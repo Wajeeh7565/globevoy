@@ -131,3 +131,27 @@ Toronto guest card by budget (M = multi-city, S = single, i = international, d =
 6. **Rollback stays in place:** V30 (version 30) and V28 code and configuration snapshots under `.cache/prod-rollback/`. Flight learning stays off.
 
 **Codex overlap:** Codex's investigation (read-only, no code) is folded in above. This branch doesn't touch Codex's pilot wrapper or fee guard.
+
+## V31 release record (Nov 30, 2026)
+
+| Step | Result |
+|---|---|
+| Codex PR #220 | Merged (`2c563c4`). One implementation each, as described in section 3. Integrated suite: 86 commands. Browser group: 5 commands, including `shuffle-recovery-browser`. |
+| `main` | Fast-forwarded to `2c563c4`. |
+| Backend V31 (dark) | Code `EUPfg/XyRRxmQndo3IMXVdvLvkPGMxYNleksy1ohl4Q=`, **version 31** published. Configuration unchanged: `FARE_MAP_FALLBACK_TIERS` unset (off); Stage 1, catalogue and fee guard on as in V30; flight learning unset. Smoke: registry 200, CORS 204 (`generated-tour`, analytics), website 200, 0 log errors. |
+| Private live validation | Reused candidate pilot, V31 code with `FARE_MAP_FALLBACK_TIERS=on`, 20 requests / 15 s per call. Ledger `.cache/live-validation-v31-*`. 3 invocations, **15 of 60 approved requests**, 0 evidence violations. |
+| Frontend | Built from clean `main` (`d4da61c9…86dd`). Ancestry PASS (contains live `0e42a9a`). Amplify app `dttux5e6ddtzb` / `main`, **job 275 SUCCEED**. Live manifest commit `2c563c4`; 70 served files hash-verified; `?v=gv-shuffle-1` assets live. |
+| Rollback | Backend: versions 30 and 28, plus configuration snapshots in `.cache/prod-rollback/`. Frontend: `.cache/prod-rollback/frontend-live-0e42a9a.zip`, identical to the previous live manifest; re-upload it to the same branch. |
+
+Live validation (the switch on only inside the private pilot):
+
+| Case | Card | Total vs protected | Requests | Verification time | Notes |
+|---|---|---|---|---|---|
+| Toronto C$1,600 solo | **Halifax** (domestic single): The Sutton Place, rating 9.2, private room, fees C$11.40 stated | **C$1,080.60** / C$1,440 (75% of entered) | 5 (Ignav 4, Nuitée 1) | 9.8 s | Warsaw failed on live price and was returned as a failed route. Production had returned nothing for this search. |
+| Toronto C$2,500 couple | **None** | – | 7 (Ignav 5, Nuitée 2) | 10.3 s | No international multi-city trip in the pool. The parallel first round (Warsaw; Ottawa + Halifax) failed. Not enough time was left for a second round (late-start guard), with 13 requests unused. |
+| C$2,000 solo Shuffle of the existing production search (Mexico City + Guatemala City as seen) | **Moncton** (domestic single): Crowne Plaza, rating 8.5, private room | **C$1,440.97** / C$1,800 (72%) | 3 (Ignav 2, Nuitée 1) | 9.7 s | The same Shuffle in production returned no alternative. |
+
+**Readiness:** 2 of 3 cases produced a qualifying card where production returned none; no safety or evidence failure. Open points:
+- **Couple case:** C$2,500 couple stayed empty. Live checks take about 10 s each, so only the first parallel round fits in 15 s. A wider first round for guest pages (three candidates within the 20 requests) is the evident next step. That is a scheduling change and would need one more approved live call.
+- **Budget use:** both cards are at 72–75%, below the 85–90% Best Use band. The hotel upgrade step had little time left.
+- **Activation:** `FARE_MAP_FALLBACK_TIERS=on` is one setting; removing it restores V30 scheduling. It awaits owner approval.
