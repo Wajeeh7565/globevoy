@@ -54,12 +54,19 @@ test('conditional pointer writes resolve concurrent publication', async () => {
 
 test('expiry follows the 2-day collector cycle plus grace, staleness follows each fare source', async () => {
   const c = catalogue();
-  assert.equal(Date.parse(c.manifest.expiresAt) - now, 3 * DAY);
-  // Day 2.5: still usable (a 24 h expiry would have discarded it).
-  const d25 = S.deserialize(c.manifest, c.chunks, { now: now + 2.5 * DAY });
-  assert.equal(d25.expired, false);
-  assert.ok(d25.groups.size > 0);
-  assert.equal(S.deserialize(c.manifest, c.chunks, { now: now + 3 * DAY }).expired, true);
+  // Catalogue expiry = min(build + 2-day cycle + 1-day grace, last itinerary whose fares are
+  // all still fresh). Fixture fares were observed 12 h before the build with 3-day monthly
+  // freshness, so every itinerary (and the catalogue) expires at build + 2.5 days.
+  assert.equal(Date.parse(c.manifest.expiresAt) - now, 2.5 * DAY);
+  // Day 2.4: still usable (a 24 h catalogue expiry would have discarded it).
+  const d24 = S.deserialize(c.manifest, c.chunks, { now: now + 2.4 * DAY });
+  assert.equal(d24.expired, false);
+  assert.ok(d24.groups.size > 0);
+  assert.equal(S.deserialize(c.manifest, c.chunks, { now: now + 2.5 * DAY }).expired, true);
+  // With fresh fares the cycle bound applies: build + 3 days.
+  const freshCat = (() => { const E2 = require('../../backend/services/domain/opportunities/opportunity-engine'); const f = [fare('HOM', 'AAA', 20, 100, { observedAt: new Date(now).toISOString() }), fare('AAA', 'BBB', 24, 30, { observedAt: new Date(now).toISOString() }), fare('BBB', 'HOM', 28, 100, { source: 'travelpayouts-month-matrix', observedAt: new Date(now).toISOString() })];
+    const r = E2.enumerate({ origin, cities, legIndex: E2.buildLegIndex(f, { now }), capUsd: 10000, now }); return S.serialize({ origin, cities, groups: r.groups, model: null, stats: r.stats, inputs: {}, now }); })();
+  assert.equal(Date.parse(freshCat.manifest.expiresAt) - now, 3 * DAY);
   // Monthly legs older than 3 days drop their variants; daily rows last 7.
   const late = S.deserialize({ ...c.manifest, expiresAt: new Date(now + 30 * DAY).toISOString() }, c.chunks, { now: now + 4 * DAY });
   assert.equal(late.groups.size, 0);

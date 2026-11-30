@@ -5,6 +5,8 @@
 //   node ops/opportunities/run-after-collector.cjs               build if the collector pass is newer
 //   node ops/opportunities/run-after-collector.cjs --plan        estimate the expansion, no AWS call
 //   node ops/opportunities/run-after-collector.cjs --force       rebuild even if current
+//   node ops/opportunities/run-after-collector.cjs --dry-run [--retention-hours 24,none] [--focus YTO,LON] [--out f.json] [--max-calls 25000] [--rcu-per-sec 200] [--max-minutes 90]
+//     provider-free: bounded DynamoDB reads, catalogues in memory only, aggregate coverage out
 //   Supervised first build (writes only under a prefix the Lambda never reads):
 //   node ops/opportunities/run-after-collector.cjs --supervised [--prefix opportunities-firstrun]
 //     [--max-calls 25000] [--rcu-per-sec 200] [--max-origins 50]
@@ -25,6 +27,25 @@ const has = f => process.argv.includes(f);
     const i = process.argv.indexOf('--snapshot');
     const snapshot = i > 0 ? JSON.parse(require('zlib').gunzipSync(fs.readFileSync(process.argv[i + 1]))) : null;
     console.log(JSON.stringify({ plan: inputs.planExpansion({ codes, snapshot }), limits: inputs.LIMITS, awsCallsMade: 0 }, null, 2));
+    return;
+  }
+  if (has('--dry-run')) {
+    // Provider-free, nothing persisted: DynamoDB reads (bounded) into memory, catalogues built in
+    // memory, aggregate coverage to stdout and --out. No S3, no DynamoDB write, no provider call.
+    if (!process.env.FARE_MAP_TABLE) throw new Error('FARE_MAP_TABLE is required');
+    const S = require(R + '/backend/services/domain/opportunities/opportunity-catalogue-store');
+    const { runBuild } = require(R + '/backend/services/domain/opportunities/opportunity-builder');
+    const { DynamoDBClient } = require('@aws-sdk/client-dynamodb');
+    const argv = process.argv, opt = (n, d) => { const i = argv.indexOf(n); return i > 0 ? argv[i + 1] : d; };
+    const mem = S.memoryBackend();
+    const priceIndexLoader = db => require(R + '/backend/services/domain/pricing/hotel-price-index/store').loadAll({ env: { ...process.env, PRICE_INDEX_STORAGE: 'on', PRICE_INDEX_PLANNING: 'on' }, dynamo: db, fresh: true });
+    const variants = String(opt('--retention-hours', 'none')).split(',').map(h => h.trim()).filter(Boolean).map(h => ({ label: h === 'none' ? 'freshness-rules' : h + 'h', freshness: h === 'none' ? {} : S.retentionFreshness({ FARE_MAP_OPPORTUNITY_FARE_RETENTION_HOURS: h }) }));
+    const result = await runBuild({ dryRun: true, retentionVariants: variants, focus: opt('--focus') ? opt('--focus').split(',') : undefined, dynamo: new DynamoDBClient({ region: process.env.AWS_REGION || 'us-east-2' }), backend: mem, catalogues: S.catalogueStore(mem), priceIndexLoader,
+      limits: { expansion: { maxCalls: Number(opt('--max-calls', 25000)), rcuPerSec: Number(opt('--rcu-per-sec', 200)), timeBudgetMs: Number(opt('--max-minutes', 90)) * 60000 } },
+      log: m => process.stderr.write(JSON.stringify({ component: 'opportunity-builder', event: 'progress', message: m }) + String.fromCharCode(10)) });
+    const text = JSON.stringify(result, null, 2);
+    if (opt('--out')) fs.writeFileSync(opt('--out'), text);
+    console.log(text);
     return;
   }
   if (String(process.env.FARE_MAP_OPPORTUNITY_BUILD || '').trim().toLowerCase() !== 'on') { console.log(JSON.stringify({ component: 'opportunity-builder', event: 'skipped', reason: 'FARE_MAP_OPPORTUNITY_BUILD is not on' })); return; }

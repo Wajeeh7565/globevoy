@@ -87,3 +87,45 @@ test('shared verification budget setting', () => {
   assert.deepEqual(verificationBudget({ FARE_MAP_VERIFICATION_BUDGET: '24/12000' }), { sends: 24, deadlineMs: 12000 });
   for (const bad of ['3', '61', '20/1000', '20/40000', 'on', '20x']) assert.equal(verificationBudget({ FARE_MAP_VERIFICATION_BUDGET: bad }), null, bad);
 });
+
+test('fare retention cap: expired fares never enter a catalogue, also on rebuild; catalogue expiry follows its fares', async () => {
+  const E = require('../../backend/services/domain/opportunities/opportunity-engine');
+  const G = require('../../backend/services/domain/opportunities/opportunity-generator');
+  const fresh = S.retentionFreshness({ FARE_MAP_OPPORTUNITY_FARE_RETENTION_HOURS: '24' });
+  assert.equal(fresh.monthlyMaxAgeMs, DAY); assert.equal(fresh.dailyMaxAgeMs, DAY);
+  assert.deepEqual(S.retentionFreshness({}), {});
+  const iso = d => new Date(now + d * DAY).toISOString().slice(0, 10);
+  const row = (o, d, day, obsAgoH) => ({ origin: o, destination: d, departureDate: iso(day), priceUsd: 100, source: 'travelpayouts-cached', observedAt: new Date(now - obsAgoH * 3600000).toISOString() });
+  const fares = o => [row(o, 'LIS', 20, 12), row('LIS', 'MAD', 24, 12), row('MAD', o, 28, 12)];
+  const build = async (at, f) => { const mem = S.memoryBackend(), cat = S.catalogueStore(mem); const r = await G.generate({ fares: f, priceIndex: new Map(), catalogues: cat, now: at, limits: { minFirstLegs: 1, maxOrigins: 1 }, origins: ['YTO'], freshness: fresh }); return { r, cat }; };
+  const a = await build(now, fares('YTO'));
+  assert.equal(a.r.built.length, 1);
+  const loaded = await a.cat.load('YTO', { now });
+  // Catalogue expiry = oldest leg's observedAt + 24 h = now + 12 h (not the 3-day default).
+  assert.equal(Date.parse(loaded.manifest.expiresAt), now + 12 * 3600000);
+  assert.equal((await a.cat.load('YTO', { now: now + 13 * 3600000 })).expired, true);
+  // Rebuilt 13 h later from the SAME rows: they are past 24 h, so nothing is built.
+  const b = await build(now + 13 * 3600000, fares('YTO'));
+  assert.equal(b.r.built.length, 0);
+  assert.ok(b.r.skipped.some(s => s.reason === 'too-few-fresh-first-legs' || s.reason === 'no-opportunities'));
+  assert.ok(E.buildLegIndex(fares('YTO'), { now: now + 13 * 3600000, maxAgeMs: DAY, dailyMaxAgeMs: DAY }).legs === 0);
+});
+
+test('dry run reads while a pass runs, persists nothing and reports aggregates only', async () => {
+  const env = { FARE_MAP_TABLE: 'globevoy-fare-map' };
+  const mem = S.memoryBackend(), catalogues = S.catalogueStore(mem);
+  const r = await B.runBuild({ dryRun: true, dynamo: fakeDynamo({ pass: { startedAt: new Date(now - 3600000).toISOString(), completedAt: null, index: 5, tasksTotal: 10 } }), backend: mem, catalogues, env, now,
+    priceIndexLoader: async () => new Map(), limits: { expansion: { months: 1 }, generation: { minFirstLegs: 1 } }, focus: ['YTO'] });
+  assert.equal(r.dryRun, true); assert.equal(r.collectorPassRunning, true); assert.equal(r.persisted, 'nothing');
+  const v = r.variants['freshness-rules'];
+  assert.equal(v.worldwide.built >= 1, true);
+  assert.ok(Array.isArray(v.focus.YTO) && v.focus.YTO.length === 18);
+  assert.ok(r.inputs.fareRows > 0 && r.inputs.within24h > 0);
+  const two = await B.runBuild({ dryRun: true, dynamo: fakeDynamo(), backend: mem, catalogues, env, now, priceIndexLoader: async () => new Map(), limits: { expansion: { months: 1 }, generation: { minFirstLegs: 1 } }, focus: ['YTO'],
+    retentionVariants: [{ label: '24h', freshness: S.retentionFreshness({ FARE_MAP_OPPORTUNITY_FARE_RETENTION_HOURS: '24' }) }, { label: 'freshness-rules', freshness: {} }] });
+  assert.equal(two.variants['24h'].worldwide.built >= 1, true);
+  assert.deepEqual(Object.keys(two.variants), ['24h', 'freshness-rules'], 'one bounded read, evaluated under each retention cap');
+  assert.ok(![...mem.objects.keys()].some(k => k.includes('_builder')), 'no builder state written');
+  const text = JSON.stringify(r);
+  assert.ok(!/"priceUsd"|"observedAt"/.test(text), 'aggregates only, no fare values');
+});

@@ -32,10 +32,20 @@ function encodeLeg(l) { return [l.from, l.to, l.day, Math.round(l.priceUsd * 100
 function decodeLeg(a) { return { from: a[0], to: a[1], day: a[2], priceUsd: a[3], stops: a[4], minutes: a[5], daily: !!a[6], observedAt: a[7] }; }
 const legsKey = legs => legs.map(l => l.from + l.to + l.day).join(',');
 
+// Fare retention cap (hours) from the provider agreement, e.g. 24: no fare row is used or kept
+// in a catalogue past observedAt + cap, whatever the catalogue's own expiry. Unset: the fare
+// freshness rules alone (monthly 3 d, daily 7 d).
+function retentionFreshness(env = process.env) {
+  const h = Number(env.FARE_MAP_OPPORTUNITY_FARE_RETENTION_HOURS);
+  if (!Number.isFinite(h) || h <= 0) return {};
+  const ms = Math.max(1, Math.min(14 * 24, h)) * 3600000;
+  return { monthlyMaxAgeMs: Math.min(FRESHNESS.monthlyMaxAgeMs, ms), dailyMaxAgeMs: Math.min(FRESHNESS.dailyMaxAgeMs, ms), retentionCapMs: ms };
+}
+
 function serialize({ origin, cities, groups, model, stats, inputs, now, freshness = {} }) {
   const f = { ...FRESHNESS, ...freshness };
   const usedCities = new Set(), opportunities = [];
-  let staleAt = Infinity;
+  let staleAt = Infinity, lastValidAt = -Infinity;
   for (const g of groups.values()) {
     // Variants are kept under several keys (nights, month, flight-light); store each once.
     const unique = new Map();
@@ -43,7 +53,10 @@ function serialize({ origin, cities, groups, model, stats, inputs, now, freshnes
     const variants = [];
     for (const v of unique.values()) {
       v.order.forEach(c => usedCities.add(c));
-      for (const l of v.legs) staleAt = Math.min(staleAt, l.observedAt + (l.daily ? f.dailyMaxAgeMs : f.monthlyMaxAgeMs));
+      // A variant is valid only while ALL its fares are: its own expiry is its oldest leg's.
+      let variantUntil = Infinity;
+      for (const l of v.legs) { const until = l.observedAt + (l.daily ? f.dailyMaxAgeMs : f.monthlyMaxAgeMs); staleAt = Math.min(staleAt, until); variantUntil = Math.min(variantUntil, until); }
+      lastValidAt = Math.max(lastValidAt, variantUntil);
       variants.push([v.order, v.nights, v.legs.map(encodeLeg), Math.round(v.hotelUsd * 100) / 100]);
     }
     opportunities.push([g.key, g.id, g.size, g.itineraries, variants]);
@@ -56,7 +69,9 @@ function serialize({ origin, cities, groups, model, stats, inputs, now, freshnes
   for (let i = 0; i < gz.length; i += CHUNK_BYTES) chunks.push(gz.subarray(i, i + CHUNK_BYTES));
   const manifest = {
     format: FORMAT, engine: engine.VERSION, version, origin: origin.homeCode, originCodes: origin.codes, originCountry: origin.countryCode,
-    builtAt: new Date(now).toISOString(), expiresAt: new Date(now + f.collectorIntervalMs + f.graceMs).toISOString(),
+    // The catalogue never outlives its last valid itinerary (each fare's own expiry), even when
+    // it is rebuilt from the same rows: a rebuild keeps every leg's original observedAt.
+    builtAt: new Date(now).toISOString(), expiresAt: new Date(Math.min(now + f.collectorIntervalMs + f.graceMs, Number.isFinite(lastValidAt) ? lastValidAt : now)).toISOString(),
     freshness: f, firstLegStaleAt: Number.isFinite(staleAt) ? new Date(staleAt).toISOString() : null,
     calibrated: !!model, priceTiers: model ? 'experimental-unvalidated' : 'uncalibrated', inputs, stats,
     counts: { groups: groups.size, pairs: [...groups.values()].filter(g => g.size === 2).length, triples: [...groups.values()].filter(g => g.size === 3).length, variants: opportunities.reduce((n, o) => n + o[4].length, 0) },
@@ -175,4 +190,4 @@ function catalogueStore(backend, { prefix = 'opportunities' } = {}) {
   };
 }
 
-module.exports = { FORMAT, CHUNK_BYTES, FRESHNESS, serialize, deserialize, memoryBackend, fileBackend, s3Backend, catalogueStore };
+module.exports = { FORMAT, CHUNK_BYTES, FRESHNESS, retentionFreshness, serialize, deserialize, memoryBackend, fileBackend, s3Backend, catalogueStore };

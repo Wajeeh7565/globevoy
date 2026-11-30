@@ -37,10 +37,13 @@ function prioritize(origins, popularity = {}) {
 
 // fares: collector rows (F# and D# shapes). catalogues: a catalogueStore. model: optional
 // uncertainty model (experimental). Returns a run report; never throws for one origin.
-async function generate({ fares, priceIndex, catalogues, now, model = null, popularity = {}, limits = {}, origins: only = null, log = () => {} }) {
+async function generate({ fares, priceIndex, catalogues, now, model = null, popularity = {}, limits = {}, origins: only = null, log = () => {}, freshness = {} }) {
   const L = { ...LIMITS, ...limits }, t0 = Date.now();
   const { cities, excluded } = world.buildCities(priceIndex);
-  const legIndex = engine.buildLegIndex(fares, { now });
+  // Fares older than their freshness (or the retention cap) are never indexed, so a rebuild can
+  // not revive an expired fare.
+  const f = { ...store.FRESHNESS, ...freshness };
+  const legIndex = engine.buildLegIndex(fares, { now, maxAgeMs: f.monthlyMaxAgeMs, dailyMaxAgeMs: f.dailyMaxAgeMs });
   let candidates = prioritize(supportedOrigins(legIndex), popularity);
   if (only) { const want = new Set(only); candidates = candidates.filter(o => want.has(o.homeCode) || want.has(o.label)); }
   const report = { startedAt: new Date(t0).toISOString(), limits: L, cities: cities.size, excludedCities: excluded, legs: legIndex.legs, supported: candidates.length, built: [], skipped: [], stoppedBy: null };
@@ -51,7 +54,7 @@ async function generate({ fares, priceIndex, catalogues, now, model = null, popu
     try {
       const en = engine.enumerate({ origin, cities, legIndex, capUsd: L.capUsd, now, options: { maxStatesVisited: L.maxStatesPerOrigin } });
       if (!en.groups.size) { report.skipped.push({ origin: origin.homeCode, reason: 'no-opportunities' }); continue; }
-      const ser = store.serialize({ origin, cities, groups: en.groups, model, stats: { ...en.stats, partial: en.stats.stoppedAtLimit }, inputs: { legs: legIndex.legs, capUsd: Math.round(L.capUsd), engine: engine.VERSION }, now });
+      const ser = store.serialize({ origin, cities, groups: en.groups, model, stats: { ...en.stats, partial: en.stats.stoppedAtLimit }, inputs: { legs: legIndex.legs, capUsd: Math.round(L.capUsd), engine: engine.VERSION, retentionCapMs: f.retentionCapMs || null }, now, freshness });
       const pub = await catalogues.publish(ser, { now });
       report.built.push({ origin: origin.homeCode, groups: en.groups.size, variants: ser.manifest.counts.variants, ms: Math.round(en.stats.ms), partial: en.stats.stoppedAtLimit, gzipBytes: ser.manifest.bytes.gzip, published: pub.published, reason: pub.reason || null });
       log(`${origin.homeCode}: ${en.groups.size} groups, ${Math.round(en.stats.ms)} ms, ${pub.published ? 'published' : pub.reason}`);
