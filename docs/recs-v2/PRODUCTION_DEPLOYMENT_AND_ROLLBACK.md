@@ -95,6 +95,14 @@ Before the Opportunity Engine switch, it also needs one IAM change (APPROVAL): `
 
 The temporary catalogue expires per fare. The earliest variant expires 2026-12-01 09:55 UTC, and catalogues are rebuilt manually from the workstation, at no provider cost. An expired or missing catalogue falls back automatically to the Stage 1 search (`no-catalogue-for-origin`), so expiry degrades to Stage 1, not to an error.
 
+## Status (Nov 30, ~15:40 UTC)
+
+- **Done:** `main` fast-forwarded to `6a3e1f8`, a review of the deployment triggers, and the dark deploy of **V29** (code `26co8l/EfYoWzZ8bDbOaOs294dk1WKjdNNfXfC48Bzc=`, version 29 published).
+  - Trigger review: on `main`, only test/validation workflows and a local CI container build run. None has AWS credentials or deploy commands, and the Amplify app has no Git connection.
+  - V29 configuration is unchanged from V28 (no new switches). Smoke test: registry 200, CORS 204, website 200, 0 log errors.
+  - V28 rollback: version 28 is kept, plus `.cache/prod-rollback/v28-rollback-5kNI.zip` (hash matches) and the saved configuration.
+- **Next:** the fee-evidence fix ([HOTEL_FEE_EVIDENCE_FIX.md](HOTEL_FEE_EVIDENCE_FIX.md)) needs Codex review, then a merge and a V30 dark deploy (APPROVAL). Activation adds `NUITEE_REQUIRE_FEE_EVIDENCE=on` to the settings below.
+
 ## Final combined activation (validated Nov 30; see [INTEGRATED_RELEASE_VALIDATION_RESULT.md](INTEGRATED_RELEASE_VALIDATION_RESULT.md))
 
 Activation is one configuration change after the dark deploy and smoke test. It needs **APPROVAL**.
@@ -107,6 +115,7 @@ Activation is one configuration change after the dark deploy and smoke test. It 
   - `FARE_MAP_OPPORTUNITY_BUCKET=globevoy-opportunity-catalogues-216241083409`
   - `FARE_MAP_OPPORTUNITY_PREFIX=opportunities-firstrun`
   - `FARE_MAP_FLIGHT_CALIBRATION=off`
+  - `NUITEE_REQUIRE_FEE_EVIDENCE=on` (from V30)
   - `FARE_MAP_OPPORTUNITY_BUILD` unset
 - Independent off switches:
   - Opportunity Engine only: remove `FARE_MAP_OPPORTUNITY_CATALOGUE`, which leaves Stage 1.
@@ -118,6 +127,7 @@ Activation is one configuration change after the dark deploy and smoke test. It 
 | Item | Plan |
 |---|---|
 | How it expires | Per fare. Each trip variant drops when its oldest fare passes 24 h. The catalogue as a whole expires at its last valid trip (current build: earliest variant 2026-12-01 09:55Z, last 12:55Z). Expired or missing means Toronto silently uses the Stage 1 search. Never an error, never a stale price. |
+| Manual schedule (until automated rebuilds) | `bash ops/opportunities/refresh-temporary-catalogue.sh` at **08:00 and 20:00 Toronto time** daily (13:00 and 01:00 UTC), and once after a collector pass completes (`META#job/full-pass-worldwide.completedAt` set). Owner: the operator on shift, signed in with `aws sso login`. A missed run is safe: Toronto falls back to Stage 1 within 24 h. The script exits non-zero if the build or the Toronto verification fails. |
 | Refresh | **Operator-run rebuild from this workstation**, at least every 12 h, plus once after each collector pass completes. Command: `FARE_MAP_OPPORTUNITY_BUILD=on FARE_MAP_OPPORTUNITY_FARE_RETENTION_HOURS=24 node ops/opportunities/run-after-collector.cjs --supervised --during-collector-pass --prefix opportunities-firstrun --max-calls 25000 --rcu-per-sec 200`, then `verify-catalogues.cjs --prefix opportunities-firstrun --require YTO`. Cost: about 14k DynamoDB reads (about US$0.002), about 4 min, 0 provider calls. Publication is atomic per origin and never regresses. |
 | Limit | Under the 24 h cap, coverage follows the collector. A worldwide pass runs about 20 h every 2 days, so roughly 24 h after a pass ends the Toronto fares are all older than 24 h and Toronto falls back to Stage 1 until the next pass. **Expect the Opportunity Engine active for about half of each 48 h cycle.** |
 | To close the gap (APPROVAL, later) | (a) Travelpayouts confirms a longer retention, which is one setting; or (b) a daily Toronto-focused collector run; or (c) an approved small scheduled build job. None is part of today's release. |

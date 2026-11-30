@@ -76,6 +76,23 @@ function payAtHotel(offer, currency) {
   }
   return { amount: Number(amount.toFixed(2)), parts };
 }
+// GV-HOTEL-FEES-002 (NUITEE_REQUIRE_FEE_EVIDENCE=on; off by default): a recommendation stay
+// is priced only when Nuitee states its taxes and fees (the booking path already requires
+// this: hotel-fees-unconfirmed), and never at an implausibly low rate per room-night
+// (default under US$25, NUITEE_MIN_NIGHTLY_USD), which signals fees paid at the property
+// that the reply does not list (e.g. resort fees). Fails closed: the offer is skipped.
+function feeEvidenceOn(env = process.env) { return clean(env.NUITEE_REQUIRE_FEE_EVIDENCE).toLowerCase() === 'on'; }
+function feeEvidenceRejection(offer, currency, options = {}) {
+  if (!feeEvidenceOn(options.env)) return null;
+  if (offer.taxesAndFeesPresent !== true) return 'fees-unconfirmed';
+  const nights = Number(options.nights), rooms = Math.max(1, Number(options.roomCount) || 1);
+  const floor = Number(clean(options.env?.NUITEE_MIN_NIGHTLY_USD)) || 25;
+  if (nights > 0) {
+    const usd = (offer.effectiveAmount ?? offer.amount) * currencyToUsdRate(currency);
+    if (Number.isFinite(usd) && usd / (nights * rooms) < floor) return 'implausible-nightly-rate';
+  }
+  return null;
+}
 function priced(offer, currency, env = process.env) {
   if (offer.excludedFeesPresent !== true) return { ...offer, payAtHotel: null, effectiveAmount: offer.amount };
   if (clean(env.NUITEE_DROP_PAY_AT_HOTEL).toLowerCase() === 'true') return null;
@@ -156,6 +173,11 @@ function chooseOffer(payload = {}, currency, options = {}) {
       if (!offer.hotelId || !(offer.amount > 0) || offer.currency !== currency) continue;
       const withFees = priced(offer, currency, options.env);
       if (!withFees) continue;
+      const feeReason = feeEvidenceRejection(withFees, currency, options);
+      if (feeReason) {
+        if (options.feeRejections) options.feeRejections[feeReason] = (options.feeRejections[feeReason] || 0) + 1;
+        continue;
+      }
       if (options.requirePrivateRoom) {
         const reason = privateRoomRejection(offer, rh, hotel, Array.isArray(rt?.rates) ? rt.rates : [], options.occupancies);
         if (reason) {
@@ -221,17 +243,19 @@ async function priceStop(stop, index, tour, query, env, options, apiKey, currenc
   if (result.payload?.sandbox === true) return { index, applied: false, reason: 'sandbox-response' };
   const travellers = (body.occupancies || []).reduce((n, o) => n + (Number(o.adults) || 0) + ((o.children || []).length || 0), 0);
   const roomRejections = options.requirePrivateRoom ? {} : undefined;
+  const feeRejections = feeEvidenceOn(env) ? {} : undefined;
   const offerOptions = { env, roomCount: body.occupancies.length, solo: travellers <= 1, requirePrivateRoom: options.requirePrivateRoom,
-    occupancies: body.occupancies, roomRejections,
+    occupancies: body.occupancies, roomRejections, feeRejections, nights: stayWindow?.nights,
     ...(verifyMarket ? { market: { stop, occupancies: body.occupancies } } : {}) };
   const pool = chooseOffer(result.payload || {}, currency, { ...offerOptions, all: true }) || [];
   if (!pool.length) {
     const reason = roomRejections && Object.keys(roomRejections).length ? 'no-confirmed-private-room' :
+      feeRejections && Object.keys(feeRejections).length ? 'no-fee-confirmed-offer' :
       verifyMarket ? 'no-matching-market-and-occupancy-offer' : 'no-usable-offer';
-    return { index, applied: false, reason, roomRejections };
+    return { index, applied: false, reason, roomRejections, ...(feeRejections ? { feeRejections } : {}) };
   }
   const offer = selectBestOffer(pool, { cheapest: options.hotelChoice === 'cheapest' });
-  return { index, applied: true, offer, pool, stayWindow, marketVerified: verifyMarket, roomRejections,
+  return { index, applied: true, offer, pool, stayWindow, marketVerified: verifyMarket, roomRejections, ...(feeRejections ? { feeRejections } : {}),
     occupancies: body.occupancies, roomCount: body.occupancies.length };
 }
 
@@ -379,10 +403,11 @@ async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
       budgetUpgrade: upgrade,
       rows: rows.map(r => ({ index: r.index, applied: r.applied, reason: r.reason || null, hotelId: r.offer?.hotelId || null, ms: r.ms ?? null,
         ...(r.rateFailure ? { rateFailure: r.rateFailure } : {}),
-        ...(r.roomRejections ? { roomRejections: r.roomRejections } : {}) }))
+        ...(r.roomRejections ? { roomRejections: r.roomRejections } : {}),
+        ...(r.feeRejections && Object.keys(r.feeRejections).length ? { feeRejections: r.feeRejections } : {}) }))
     }
   };
 }
 
 module.exports = {
-  _hotelClass: { hostelClass, HOSTEL }, VERSION, FLAG, enabled, status, applyNuiteeLiveStays, _internal: { chooseOffer, whitelabelUrl, checkoutUrl, upgradeHotels, meaningful, payAtHotel, priced } };
+  _hotelClass: { hostelClass, HOSTEL }, VERSION, FLAG, enabled, status, applyNuiteeLiveStays, _internal: { feeEvidenceRejection, chooseOffer, whitelabelUrl, checkoutUrl, upgradeHotels, meaningful, payAtHotel, priced } };
