@@ -98,13 +98,15 @@ test('empty Shuffle and API errors persist terminal outcomes and hash the parent
 
 test('browser-only cache and timeout outcomes can create a row without adding verified-card counts', () => {
   const parentSid = 'parent-page-random-identifier';
+  const now = Date.parse('2026-11-30T17:00:00Z');
   for (const outcome of ['cache_hit', 'timeout', 'empty', 'api_error']) {
     const feedback = I.parseFeedback(JSON.stringify({ ...QUERY, action: 'search_outcome', outcome,
-      keptPrevious: true, parentSid, shuffle: '1' }));
-    const update = I.feedbackUpdate(a.config(ON), feedback);
+      keptPrevious: true, parentSid, shuffle: '1', observedAt: now - 60000 }));
+    const update = I.feedbackUpdate(a.config(ON), feedback, now);
     assert.match(update.UpdateExpression, /browserOutcome = :ev/);
     assert.doesNotMatch(update.UpdateExpression, /ADD tripsShown/);
     assert.equal(I.fromAttr(update.ExpressionAttributeValues[':ev']).outcome, outcome);
+    assert.equal(I.fromAttr(update.ExpressionAttributeValues[':ev']).at, '2026-11-30T16:59:00.000Z');
     assert.equal(I.fromAttr(update.ExpressionAttributeValues[':parent']), I.searchIdFor(parentSid));
     assert.ok(!JSON.stringify(update).includes(parentSid));
   }
@@ -142,7 +144,7 @@ test('identify: verified token -> hashed Users row + search row marked registere
   I.resetForTests();
 });
 
-test('wrap: never changes the response; records only generated-tour 200s when on', async () => {
+test('wrap records generated-tour success, HTTP errors and thrown errors without changing the handler outcome', async () => {
   const db = fakeDb(); I.resetForTests(); I.setClientForTests(db.x);
   const res = { statusCode: 200, headers: {}, body: JSON.stringify(BODY) };
   const h = a.wrap(async () => res, { env: ON });
@@ -154,6 +156,12 @@ test('wrap: never changes the response; records only generated-tour 200s when on
   const off = a.wrap(async () => res, { env: {} });
   await off({ rawPath: '/api/generated-tour', queryStringParameters: QUERY }, {});
   assert.equal(db.calls.length, 1);
+  const endpoint = { rawPath: '/api/generated-tour', queryStringParameters: QUERY };
+  const unavailable = { statusCode: 503, body: '{"ok":false}' };
+  assert.equal(await a.wrap(async () => unavailable, { env: ON })(endpoint), unavailable);
+  const error = new Error('search rejected');
+  await assert.rejects(a.wrap(async () => { throw error; }, { env: ON })(endpoint), actual => actual === error);
+  assert.deepEqual(db.calls.slice(1).map(call => I.fromAttr(call.input.ExpressionAttributeValues[':outcomes'])[0].status), [503, 500]);
   db.x.c.send = async () => { throw Error('ddb down'); };
   assert.equal(await h({ rawPath: '/api/generated-tour', queryStringParameters: QUERY }, {}), res);
   I.resetForTests();
@@ -162,6 +170,7 @@ test('wrap: never changes the response; records only generated-tour 200s when on
 test('routes answer 204 and are off without the setting', async () => {
   const r = await a.handleRoute('/api/trip-feedback', { requestContext: { http: { method: 'POST' } }, body: '{}' }, { env: {} });
   assert.deepEqual([r.statusCode, r.headers['X-GV-Analytics']], [204, 'off']);
+  assert.equal(r.headers['Access-Control-Expose-Headers'], 'X-GV-Analytics');
 });
 
 test('v1.1: candidate pool logged compactly; impressions carry the live check; version from the package', () => {

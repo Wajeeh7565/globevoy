@@ -50,7 +50,7 @@
         } else if (payload && payload.reason) {
           message = String(payload.reason);
         }
-        throw new Error(message);
+        throw Object.assign(new Error(message), { code: [408, 504].includes(response.status) ? 'timeout' : 'api_error' });
       }
       return payload;
     } catch (error) {
@@ -247,7 +247,8 @@
   }
   function sendSearchOutcome(payload) {
     if (!payload?.sid || !isConfigured()) return;
-    pendingOutcomes.set(payload.sid, { payload, expires: Date.now() + 24 * 60 * 60000 });
+    const observedAt = Date.now();
+    pendingOutcomes.set(payload.sid, { payload: { ...payload, observedAt }, expires: observedAt + 24 * 60 * 60000 });
     if (pendingOutcomes.size > 20) pendingOutcomes.delete(pendingOutcomes.keys().next().value);
     saveSearchOutcomes();
     void flushSearchOutcomes();

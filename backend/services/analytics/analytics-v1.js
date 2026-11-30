@@ -242,6 +242,7 @@ function parseFeedback(raw) {
     return { searchId, ev: { type: action, outcome: v.outcome, keptPrevious: v.keptPrevious === true },
       browserSearch: { userId: guestIdFor(v.gid), originCode: originCode(v), budgetBand: budgetBand(v.budget, v.currency),
         currency: /^[A-Z]{3}$/.test(String(v.currency || '')) ? v.currency : 'unknown', travellers: travellers(v),
+        observedAt: Number.isSafeInteger(v.observedAt) ? v.observedAt : null,
         ...lineage(v, searchId) } };
   }
   const role = ROLES.test(String(v.role || '')) ? v.role : 'none';
@@ -262,7 +263,9 @@ function parseFeedback(raw) {
   return { searchId, ev };
 }
 function feedbackUpdate(cfg, { searchId, ev, browserSearch }, now = Date.now()) {
-  ev = { ...ev, at: new Date(now).toISOString() };
+  const observed = browserSearch?.observedAt;
+  const at = new Date(observed != null && observed <= now && observed >= now - DAY * 1000 ? observed : now).toISOString();
+  ev = { ...ev, at };
   const isClick = ev.type === 'partner_click', isShuffle = ev.type === 'show_other' || ev.type === 'shuffle';
   return {
     TableName: cfg.searches, Key: { searchId: { S: searchId } }, ReturnValues: isClick ? 'ALL_NEW' : 'NONE',
@@ -272,7 +275,7 @@ function feedbackUpdate(cfg, { searchId, ev, browserSearch }, now = Date.now()) 
       (browserSearch?.isShuffle ? ', isShuffle = :shuffle' : '') +
       (browserSearch?.parentSearchId ? ', parentSearchId = if_not_exists(parentSearchId, :parent)' : '') +
       (isClick ? ', bookingClicks = list_append(if_not_exists(bookingClicks, :empty), :ev)' : '') + (isShuffle ? ' ADD refreshes :one' : ''),
-    ExpressionAttributeValues: Object.fromEntries(Object.entries({ ':now': new Date(now).toISOString(), ':ttl': expires(cfg, now),
+    ExpressionAttributeValues: Object.fromEntries(Object.entries({ ':now': at, ':ttl': expires(cfg, now),
       ...(browserSearch ? { ':ev': ev } : { ':empty': [], ':ev': [ev] }),
       ...(browserSearch ? { ':guest': browserSearch.userId, ':origin': browserSearch.originCode, ':band': browserSearch.budgetBand,
         ':currency': browserSearch.currency, ':trav': browserSearch.travellers } : {}),
