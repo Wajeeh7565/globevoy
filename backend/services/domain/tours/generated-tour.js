@@ -3910,6 +3910,8 @@ async function getFareMapGeneratedTourCore(query,options) {
   let excluded=new Set();
   for(const raw of [query.diversityExcludedRoutes,query.seenRoutes]){try{for(const x of (Array.isArray(raw)?raw:JSON.parse(raw||'[]')))excluded.add(String(x).toLowerCase());}catch{}}
   const tripKey=t=>(t?.stops||[]).map(st=>String(st.cityId||st.city||'').toLowerCase()).join('>');
+  const failedGroups=new Set(opportunitySource.history({failedRoutes:query.failedRoutes}).failed);
+  const notFailed=t=>!failedGroups.size||!failedGroups.has(opportunitySource.groupIdOfRoute(tripKey(t)));
   const single=t=>t.stops?.length===1;
   const internationalSingle=t=>single(t)&&!!t.stops[0].countryCode&&t.stops[0].countryCode!=='CA';
   const eligibleShape=t=>!pilot||(pilot.requireMulti?t.stops?.length>=2:
@@ -3944,6 +3946,7 @@ async function getFareMapGeneratedTourCore(query,options) {
   // (Nuitee, no Ignav cost); each extra flight check is 2-3 Ignav calls.
   if(role==='best-balance'&&roleList&&!excluded.size){const extra=[...(result.roleCandidates['lowest-cost']||[]).slice(0,2),...(result.roleCandidates.fallback||[])].filter((t,i,a)=>!candidates.some(c=>tripKey(c)===tripKey(t))&&a.findIndex(x=>tripKey(x)===tripKey(t))===i);candidates=[...candidates,...extra].slice(0,7);}
   if(pilot)candidates=[...candidates,...singleCityBackups.filter(t=>!candidates.some(c=>tripKey(c)===tripKey(t)))].filter(t=>eligibleShape(t)&&!excluded.has(tripKey(t))).sort((a,b)=>Number(single(a))-Number(single(b)));
+  candidates=candidates.filter(notFailed);
   if(roleList)diagnostics.fareMapRole=role;
   // Best use of budget: hotels may be upgraded with the money the route leaves unspent.
   const useBudget=role==='best-balance'&&!!roleList;
@@ -3960,6 +3963,7 @@ async function getFareMapGeneratedTourCore(query,options) {
     const estimatedPool=[...(result.pool||[]),...singleCityBackups.filter(t=>!(result.pool||[]).some(c=>tripKey(c)===tripKey(t)))].filter(eligibleShape);
     estimatedPoolSize=estimatedPool.length;
     const queue=String(env.FARE_MAP_REFRESH_ROTATION||'').trim().toLowerCase()==='on'&&excluded.size?optimizer.rotateQueue(estimatedPool,excluded):estimatedPool.filter(t=>!excluded.has(tripKey(t)));
+    for(let i=queue.length-1;i>=0;i--)if(!notFailed(queue[i]))queue.splice(i,1);
     const intelligence=env.FARE_MAP_DESTINATION_DISCOVERY==='on';
     if(intelligence&&excluded.size){
       const unordered=k=>k.split('>').sort().join('>');
@@ -4101,12 +4105,10 @@ async function getFareMapGeneratedTourCore(query,options) {
     diagnostics.fareMapLiveAttempts=liveAttempts;diagnostics.fareMapRequireLive=requireLive;diagnostics.poolChecks=checks;diagnostics.poolRounds=rounds;diagnostics.poolSpareUnused=spareOk;diagnostics.poolSparesStarted=sparesStarted;
     const name=strategy==='adaptive'?'adaptive':poolSpareCount(strategy,3,3,[])===0?'zero':poolSpareCount(strategy,3,3,[])===1?'one':'two';
     finishVerification(tours,rounds,spareOk,name,sparesStarted);
-    const poolInfo={poolMode:true,poolSize:estimatedPool.length,poolRemaining:queue.length,poolShownRoutes:labelled.map(r=>tripKey(r.source))};
-    // Opportunity catalogue only (absent when the flag is off): failed checks the page should
-    // skip on its next Shuffle for this search, each with a temporary scope by reason; failures
-    // caused by our own limits or provider errors are never excluded.
+    const poolInfo={poolMode:true,poolSize:estimatedPool.length,poolRemaining:queue.length,poolShownRoutes:labelled.map(r=>tripKey(r.source)),
+      poolFailedRoutes:require('../opportunities/verification-failure-scope').failedRoutes(checkedReason)};
+    // Temporary failed routes apply to either candidate source.
     if(diagnostics.opportunityCatalogue?.used){
-      poolInfo.poolFailedRoutes=require('../opportunities/verification-failure-scope').failedRoutes(checkedReason);
       diagnostics.opportunityCatalogue={...diagnostics.opportunityCatalogue,failedRoutes:poolInfo.poolFailedRoutes.map(x=>x.route),checkedRoutes:checkedReason.size};
     }
     if(!tours.length)return {...empty(liveAttempts.at(-1)||'fare-map-no-route'),...poolInfo,diagnostics:{...result.diagnostics,...diagnostics}};

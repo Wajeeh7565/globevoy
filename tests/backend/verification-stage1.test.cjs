@@ -79,6 +79,20 @@ test('a real private-room quote rescues a projected over-budget multi-city plan'
   assert.ok(telemetry.attempts.some(row => row.projectedOver && row.shown && row.attempt > 0));
 });
 
+test('the existing optimizer returns scoped failures and excludes a reversed failed route', async () => {
+  let checks = 0;
+  const first = await page({}, { env: { FARE_MAP_OPPORTUNITY_CATALOGUE: 'off' },
+    flights: (tour, query) => quoteFlights(tour, query, checks++ === 0 ? 2500 : 430) });
+  const [failure] = first.result.poolFailedRoutes;
+  assert.equal(failure.scope, 'price');
+  assert.equal(failure.retryAfterMs, 30 * 60 * 1000);
+  const reverse = failure.route.split('>').reverse().join('>');
+  const second = await page({ failedRoutes: JSON.stringify([reverse]) }, { env: { FARE_MAP_OPPORTUNITY_CATALOGUE: 'off' } });
+  const tried = second.telemetry.attempts.map(row => row.cities.slice().sort().join('>'));
+  assert.ok(tried.length);
+  assert.ok(!tried.includes(failure.route.split('>').sort().join('>')));
+});
+
 test('Stage 1 defaults off and restores the v28 verification path when switched off', async () => {
   const legacyFlights = (tour, query, options) => {
     assert.equal(options.verification, undefined);

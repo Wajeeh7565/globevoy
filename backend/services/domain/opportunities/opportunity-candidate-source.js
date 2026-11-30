@@ -133,7 +133,8 @@ async function search(query, options = {}, deps = {}) {
   const priceTiers = catalogue.manifest?.priceTiers || (catalogue.model ? 'experimental-unvalidated' : 'uncalibrated');
   // Price-sensitivity tiers are experimental until validated against live outcomes: selection
   // uses cached costs only (model withheld); the tier is computed separately for diagnostics.
-  const pick = engine.retrieve({ ...catalogue, model: null }, { budgetUsd, party, seen: h.excluded, pageSize: groups, minUnseen: 3, targetBand: env.FARE_MAP_TARGET_BAND || '85-90' });
+  const pick = engine.retrieve({ ...catalogue, model: null }, { budgetUsd, party, seen: h.shown, failed: h.failed,
+    pageSize: groups, minUnseen: String(query.shuffle) === '1' ? 0 : 3, targetBand: env.FARE_MAP_TARGET_BAND || '85-90' });
   if (catalogue.model) for (const sel of pick.page) sel.tier = engine.scoreGroup({ ...sel.group, variants: new Map([['x', sel.variant]]) }, { spendUsd: spendable, party }, catalogue.cities, catalogue.model)?.tier || 'cached-only';
   const origin = require('../routing/global-route-graph').resolveAnyOrigin(query.origin || query.originCode);
   const ctx = { I, origin, budgetUsd, query, options, party, now: options.now || Date.now(), priceTiers, spendable, guard: deps.guard === undefined ? require('../routing/route-feasibility').evaluateTour : deps.guard, guardRejected: [] };
