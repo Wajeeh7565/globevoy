@@ -27,4 +27,6 @@ A stay with no remaining offer fails with `no-fee-confirmed-offer`, so the card 
 
 Deploy a build containing this reviewed guard before enabling the switch. The current dark V29 package predates the guard. The exact 90% final budget gate and private-room checks stay in effect. The earlier pilot proves catalogue utilization and basic availability under the prior build. It does not establish full post-guard availability. The original SAHARA offer must remain excluded unless supplier evidence reconciles its charges. Any paid follow-up still needs approval.
 
+The optional Las Vegas and Dallas fee diagnostic remains approval-gated. It reports fee declaration and rejection counts without logging free-text supplier descriptions. A market search can test availability under the gate. It cannot establish that the original short-lived offer included or waived the resort fee.
+
 [Nuitée hotel rates data structure](https://docs.nuitee.com/docs/hotel-rates-api-json-data-structure) · [SAHARA booking terms](https://www.saharalasvegas.com/booking-terms-conditions)

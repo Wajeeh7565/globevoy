@@ -115,7 +115,7 @@ Activation is one configuration change after the dark deploy and smoke test. It 
   - `FARE_MAP_OPPORTUNITY_BUCKET=globevoy-opportunity-catalogues-216241083409`
   - `FARE_MAP_OPPORTUNITY_PREFIX=opportunities-firstrun`
   - `FARE_MAP_FLIGHT_CALIBRATION=off`
-  - `NUITEE_REQUIRE_FEE_EVIDENCE=on` (from V30)
+  - `NUITEE_REQUIRE_FEE_EVIDENCE=on` (from V30; requires stated fees, no price threshold)
   - `FARE_MAP_OPPORTUNITY_BUILD` unset
 - Independent off switches:
   - Opportunity Engine only: remove `FARE_MAP_OPPORTUNITY_CATALOGUE`, which leaves Stage 1.

@@ -419,6 +419,7 @@ test('fee evidence validates every room and adds disclosed charges exactly once'
     const feeRejections = {};
     assert.equal(_internal.chooseOffer(payload, 'CAD', { env, roomCount: 2, feeRejections }), null);
     assert.deepEqual(feeRejections, { [reason]: 1 });
+    if (value === undefined) assert.equal(_internal.chooseOffer(payload, 'CAD', { env: {}, roomCount: 2 }).effectiveAmount, 120);
   }
   roomType.rates[1].retailRate.taxesAndFees = fees;
   roomType.offerRetailRate.amount = 121;
