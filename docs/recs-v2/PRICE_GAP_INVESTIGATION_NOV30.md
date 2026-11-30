@@ -54,20 +54,7 @@ The evidence says the decisive problem is price estimation, not search architect
 
 Recommended order: (1) flight price memory and calibrated planning, measured on the existing real-data replay with live outcomes from analytics as the test set; (2) verification memory; (3) analytics fixes (exact budget, active settings, failed-candidate prices, request counts); (4) precomputed pools for the top origins. Each is one coherent change, not a new set of switches.
 
-## Built: flight price memory and calibrated planning (branch flight-calibration, not merged)
-`FARE_MAP_FLIGHT_CALIBRATION` (off by default): `learn` records each live-checked leg's live price against the planned leg price (backend/services/domain/live-fares/flight-price-memory.js, item MEM#flight), including checks that then fail; `on` also plans each flight at its learned level (route blended with its bucket: leg type x cached/estimated date x distance; prior 1.6 until evidence exists).
+## Built: flight price memory (branch flight-calibration, not merged)
+Superseded design notes and the learn-mode safety review: [FLIGHT_MEMORY_LEARN_REVIEW.md](FLIGHT_MEMORY_LEARN_REVIEW.md). The first version (one MEM#flight item, a 1.6 prior) was replaced: append-only deduplicated observations, the original cached fare as denominator, and planning from evidence only (>= 5 observations).
 
-Replay with a realistic flight truth (`--flight-truth`, measured live/cached ratios by leg type: first 1.50, between 1.63, home 2.01) and booked hotel truth; simulated verification. v28 under this truth reproduces production (62-63% of checks fail the budget at C$1,500-2,000; live Nov 29: 21 of 28).
-
-| 1 traveller, C$ | found (guest) | Best Use guest / signed in | multi-city shown | checks failing budget | Ignav requests / search |
-|---|---|---|---|---|---|
-| 1,500 | 100 -> 90 | 84/84 -> 82/84 | 33 -> 29 | 62 -> 40% | 20.8 -> 11.5 |
-| 2,000 | 80 -> 100 | 84/84 -> 80/81 | 74 -> 49 | 63 -> 21% | 22.1 -> 13.3 |
-| 3,000 | 100 -> 100 | 84/84 -> 78/83 | 100 | 28 -> 20% | 17.1 -> 16.5 |
-| 4,000 | 100 -> 100 | 85/86 -> 82/83 | 100 | 32 -> 11% | 23.0 -> 17.8 |
-| 5,000 | 100 | 84/86 -> 86/85 | 100 | 18 -> 8% | 22.4 -> 18.1 |
-| 7,500 | 100 | 86/87 -> 84/86 | 100 | 2 -> 0% | 22.4 -> 22.8 |
-
-2 travellers: checks failing the budget 45-76% -> 13-32%, Ignav requests roughly halved at C$1,500-4,000, but fewer searches find a trip at C$3,000-4,000 (guest 60 -> 50%, 80 -> 70%): the flat 1.6 prior is too pessimistic for routes whose live price is close to the cache. With `learn` the search is unchanged (identical results).
-
-Recommendation: deploy with `learn` first so production collects real per-route evidence at no cost to results; switch to `on` once memory covers the main routes (the prior then matters little), and re-run this replay with the learned memory before doing so.
+Earlier exploratory replay of `on` with the 1.6 prior (flight truth from all analytics legs, so not independent): checks failing the budget fell from 62-63% to 21-40% at C$1,500-2,000 and Ignav requests by 36-48%, but fewer 2-city trips fit at C$2,000 (74 -> 49%) and fewer 2-traveller searches found a trip at C$3,000-4,000. `on` is not to be activated until learned evidence replaces the prior.

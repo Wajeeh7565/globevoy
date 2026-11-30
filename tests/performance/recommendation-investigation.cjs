@@ -59,8 +59,9 @@ async function mockPage(query, options, want, { cold = true, seen = [], shared =
   const dynamo = { async send(command) {
     const { Key, Item } = command.input;
     if (Key?.pk?.S === 'MEM#hotel') return { Item: memory };
-    // Flight price memory (GV-FLIGHT-MEM-001) is learned across the whole replay, as it would be live.
-    if (Key?.pk?.S === 'MEM#flight') return { Item: FLIGHT_MEM.item };
+    // Flight price memory (GV-FLIGHT-MEM-002): observation items, kept across the whole replay as live.
+    if (command.input?.RequestItems) { for (const w of Object.values(command.input.RequestItems)[0] || []) { const it = w.PutRequest?.Item; if (it?.pk?.S?.startsWith('FLOBS#')) FLIGHT_MEM.items.set(it.pk.S + '|' + it.sk.S, it); } return {}; }
+    if (command.input?.ExpressionAttributeValues?.[':pk']?.S?.startsWith('FLOBS#')) { const pk = command.input.ExpressionAttributeValues[':pk'].S; return { Items: [...FLIGHT_MEM.items.values()].filter(it => it.pk.S === pk) }; }
     // The page loads Price Index summaries with one Query (pk PI#city); serve the replay's index
     // so the live page plans hotels as production does (before: always empty offline).
     if (command.input?.KeyConditionExpression && command.input.ExpressionAttributeValues?.[':pk']?.S === 'PI#city')
@@ -68,7 +69,6 @@ async function mockPage(query, options, want, { cold = true, seen = [], shared =
     if (Key?.pk?.S === 'LIVE#ignav') return { Item: shared.get(Key.sk.S) };
     if (Item?.pk?.S === 'LIVE#ignav') { shared.set(Item.sk.S, Item); return {}; }
     if (Item?.pk?.S === 'MEM#hotel') return {};
-    if (Item?.pk?.S === 'MEM#flight') { FLIGHT_MEM.item = Item; return {}; }
     throw Error('Unexpected offline storage operation');
   } };
   const sources = new Map(), keys = [], attempts = [], guardRejections = [];
@@ -270,7 +270,7 @@ function bookedTruth() {
 // estimated date) times a ratio drawn, fixed per route and date, from the live/cached ratios
 // measured for that leg type (analytics x snapshot). Without it: cached x 0.9-1.2 as before.
 let FLIGHT_TRUTH = null;
-const FLIGHT_MEM = { item: undefined };
+const FLIGHT_MEM = { items: new Map() };
 function legTruthUsd(leg, index, count) {
   const ev = leg.providerDateEvidence || {}, planned = Number(leg.estimatedTransportUsd) || 0;
   const raw = ev.dateEstimated && Number(ev.monthCheapestUsd) > 0 && Number(ev.amountUsd) > 0 ? planned * Number(ev.monthCheapestUsd) / Number(ev.amountUsd) : planned;
@@ -441,7 +441,7 @@ async function main() {
   const cases = [];
   for (const x of origins) for (const b of BUDGETS_USED) cases.push(await runOne(x, b, o.env, o.costStudy));
   const s = summarise(cases);
-  if (o.json) { console.log(JSON.stringify({ input: SNAP ? 'cached-fare-snapshot' : 'synthetic-fares', env: o.env, adults: ADULTS, truth: TRUTH_BOOKED ? 'booked' : 'price-index', flightTruth: FLIGHT_TRUTH ? 'measured' : 'simulated', inputs: { syntheticPrices: !!o.syntheticPrices, syntheticDates: !!o.syntheticDates, snapshot: SNAP_BODY ? { version: SNAP_BODY.version, takenAt: SNAP_BODY.takenAt, missingPartitions: SNAP.keys.size, missingDates: SNAP.missingDates || 0 } : null }, memory: o.memoryFile ? 'real export' : 'simulated', summary: s, cases }, null, 1)); return; }
+  if (o.json) { console.log(JSON.stringify({ input: SNAP ? 'cached-fare-snapshot' : 'synthetic-fares', env: o.env, adults: ADULTS, flightObservations: FLIGHT_MEM.items.size, truth: TRUTH_BOOKED ? 'booked' : 'price-index', flightTruth: FLIGHT_TRUTH ? 'measured' : 'simulated', inputs: { syntheticPrices: !!o.syntheticPrices, syntheticDates: !!o.syntheticDates, snapshot: SNAP_BODY ? { version: SNAP_BODY.version, takenAt: SNAP_BODY.takenAt, missingPartitions: SNAP.keys.size, missingDates: SNAP.missingDates || 0 } : null }, memory: o.memoryFile ? 'real export' : 'simulated', summary: s, cases }, null, 1)); return; }
   console.log(`Investigation: ${origins.length} origins x ${BUDGETS_USED.length} budgets, memory ${o.memoryFile ? 'REAL export' : 'simulated clean'}, settings ${JSON.stringify(o.env)}`);
   console.log('budget  found  legacy-first  nights  cities  3-city  maxNightsHit  multiCountry(2+ city trips)  sameCountry(shown)  refresh: months/repeatCity  topMonth');
   for (const [b, r] of Object.entries(s.byBudget)) console.log(`C$${String(b).padEnd(6)} ${String(r.withTrip + '/' + r.searches).padEnd(6)} ${String(r.bestUse + '%').padEnd(8)} ${String(r.bestNights).padEnd(7)} ${String(r.bestCities).padEnd(7)} ${String(r.threeCityBest + '%').padEnd(7)} ${String(r.maxNightsHitBest + '%').padEnd(13)} ${String(r.multiCountry + '%').padEnd(28)} ${String(r.sameCountryShown + '%').padEnd(19)} ${r.refreshDistinctMonths}/${r.refreshRepeatCity}%   ${r.topMonth}`);

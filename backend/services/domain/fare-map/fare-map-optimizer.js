@@ -1063,10 +1063,12 @@ async function search(query={},options={}){
        const dynLevel=String(stop?.cityId||'').startsWith('discovered-')?dynMargin:1;
        return est*level*(shape??1)*dynLevel;};
       const stopHotels=(tour.stops||[]).reduce((n,stop)=>n+hotelFor(stop),0);
-      // GV-FLIGHT-MEM-001 (FARE_MAP_FLIGHT_CALIBRATION=on): flights at their calibrated live level
-      // (cached fares were a median 1.6-1.9x below live); otherwise the cached price as before.
-      const flightSafe=flightCalibration==='on'?(tour.legs||[]).reduce((n,l,i,a)=>n+(Number(l.estimatedTransportUsd)||0)*flightMemory.levelFor(options.flightRatios,l,i,a.length,env),0):tour.totalFlightEstimateUsd;
-      if(flightCalibration==='on')diagnostics.calibratedFlightTrips=(diagnostics.calibratedFlightTrips||0)+1;
+      // GV-FLIGHT-MEM-002 (FARE_MAP_FLIGHT_CALIBRATION=on): a leg with enough live evidence (route or
+      // bucket, >= 5 observations) is planned at its original cached fare x the learned live ratio;
+      // a leg without evidence exactly as before. learn and off never change the plan.
+      let calibratedLegs=0;
+      const flightSafe=flightCalibration==='on'?(tour.legs||[]).reduce((n,l,i,a)=>{const c=flightMemory.plannedUsd(options.flightRatios,l,i,a.length);if(c!=null)calibratedLegs++;return n+(c??(Number(l.estimatedTransportUsd)||0));},0):tour.totalFlightEstimateUsd;
+      if(calibratedLegs)diagnostics.calibratedFlightLegs=(diagnostics.calibratedFlightLegs||0)+calibratedLegs;
       const safeCost=Math.round(flightSafe+(stopHotels>0?stopHotels:tour.totalHotelEstimateUsd*margin));
       if(safeCost>tour.usableTripBudgetUsd){
        // Over budget: remember the cheapest (to say what budget would work) and keep

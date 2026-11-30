@@ -3585,7 +3585,16 @@ function verificationBackups(queue, summaries) {
   return [safest, ...viable.filter(t => t !== safest)];
 }
 
+// GV-FLIGHT-MEM-002: the search runs as before; flight observations recorded during its live
+// checks are flushed (at most 300 ms, writes already in flight) and counted in diagnostics.
 async function getFareMapGeneratedTour(query,options) {
+  const flightRecorder=require('../live-fares/flight-price-memory').createRecorder({...(options||{}),env:(options&&options.env)||process.env});
+  const result=await getFareMapGeneratedTourCore(query,{...options,flightRecorder});
+  const stats=await flightRecorder.flush();
+  if(stats.observed&&result&&typeof result==='object')result.diagnostics={...(result.diagnostics||{}),flightMemory:stats};
+  return result;
+}
+async function getFareMapGeneratedTourCore(query,options) {
   const optimizer=require('../fare-map/fare-map-optimizer');
   if(!generatedTourEnabled())return {ok:true,supported:false,reason:'feature-disabled',tour:null,tours:[]};
   // Learned real-vs-model hotel prices per city (GV-HOTEL-MEMORY-001); empty on any error.
@@ -3598,17 +3607,14 @@ async function getFareMapGeneratedTour(query,options) {
   const [hotelRatios,priceIndex,flightRatios]=await Promise.all([
     hotelMemory.load({...searchOptions,env:memEnv}).catch(()=>new Map()),
     priceIndexStore.loadAll({...searchOptions,env:memEnv||process.env}).catch(()=>new Map()),
-    flightMemory.load({...searchOptions,env:memEnv||process.env}).catch(()=>new Map())]);
+    flightMemory.mode(memEnv||process.env)==='on'?flightMemory.load({...searchOptions,env:memEnv||process.env}).catch(()=>new Map()):new Map()]);
   const result=await optimizer.search(query,{...searchOptions,hotelRatios,priceIndex,flightRatios,allowCityExpansion:true});
-  // GV-FLIGHT-MEM-001: after a live flight check, remember each leg's live price against the price
-  // the plan used (FARE_MAP_FLIGHT_CALIBRATION=learn|on), including checks that then fail the budget.
-  const learnFlights=async(planned,checked)=>{
-    if(!flightMemory.mode(options.env||process.env))return;
-    const before=planned?.legs||[],after=checked?.legs||[];if(!before.length||after.length!==before.length)return;
-    const obs=before.map((leg,i)=>({leg,index:i,count:before.length,plannedUsd:Number(leg.estimatedTransportUsd),liveUsd:after[i]?.liveFareVerified?Number(after[i].estimatedTransportUsd):NaN})).filter(o=>o.liveUsd>0);
-    if(!obs.length)return;diagnostics.flightObservations=(diagnostics.flightObservations||0)+obs.length;
-    try{await flightMemory.record(obs,{...searchOptions,env:searchOptions.env||options.env});}catch(_){}
-  };
+  // GV-FLIGHT-MEM-002: one recorder per search. After each live flight check the legs' live prices
+  // are recorded against their original cached fares (FARE_MAP_FLIGHT_CALIBRATION=learn|on),
+  // including checks that then fail the budget; writes run in parallel with the rest of the live
+  // step and are flushed (at most 300 ms) before the page is returned. No extra provider request.
+  const flightRecorder=options.flightRecorder||flightMemory.createRecorder({...searchOptions,env:searchOptions.env||options.env});
+  const flightParty=normalizeParty(query);
   const needsExpansionVerification=tour=>tour?.fareMap?.expansionCandidate===true;
   const overWithProtectedDisplayBudget=tour=>!!tour?.displayBudget?.lineItems&&tour.displayBudget.affordabilityStatus==='over-protected-budget';
   const verifiedStays=(tour, source)=>{
@@ -3665,7 +3671,7 @@ async function getFareMapGeneratedTour(query,options) {
     catch{checked={summary:{applied:false,reason:'provider-unavailable'}}}
     ignavSummary=checked?.summary||{applied:false,reason:'provider-invalid-response'};
     verificationSummaries[attemptIndex]=ignavSummary;
-    if(checked?.summary?.applied)await learnFlights(selected,checked.tour);
+    if(checked?.summary?.applied)flightRecorder.observe(selected,checked.tour,flightParty);
     if(checked?.summary?.applied&&checked.summary.partial){
       // Some legs live, some estimated: keep the live legs, but without every arrival
       // time the hotel nights cannot be re-dated, so stays remain planning estimates.
