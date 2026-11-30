@@ -194,6 +194,10 @@ function offerFromRoomType(rateHotel = {}, roomType = {}, contentHotel = null, a
     refundableTag: clean(rate?.cancellationPolicies?.refundableTag) || 'UNKNOWN',
     cancellationDetailsPresent: Array.isArray(rate?.cancellationPolicies?.cancelPolicyInfos),
     taxesAndFeesPresent: Array.isArray(rate?.retailRate?.taxesAndFees),
+    // Every priced room's rate states its fees and whether each is included (the booking
+    // path's evidence rule); read by NUITEE_REQUIRE_FEE_EVIDENCE in recommendation pricing.
+    feeEntriesStated: (allRoomFees && Array.isArray(roomType.rates) ? roomType.rates : [rate]).every(room =>
+      Array.isArray(room?.retailRate?.taxesAndFees) && room.retailRate.taxesAndFees.every(fee => typeof fee?.included === 'boolean')),
     excludedFeesPresent: fees.some((fee) => fee?.included === false),
     // Fees not in `amount` that the guest pays at the property (e.g. city tourist tax).
     excludedFees: fees.filter((fee) => fee?.included === false).map((fee) => ({ amount: finite(fee.amount, null), currency: upper(fee.currency), description: clean(fee.description) }))
