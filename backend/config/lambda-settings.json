@@ -67,6 +67,8 @@
     "FARE_MAP_POOL_SPARE_STRATEGY": "adaptive",
     "FARE_MAP_READ_PLAN": "on",
     "FARE_MAP_TABLE": "globevoy-fare-map",
+    "FARE_MAP_VERIFICATION_STAGE1": "off",
+    "FARE_MAP_FLIGHT_CALIBRATION": "off",
     "GLOBEVOY_FARE_CALENDAR": "true",
     "GLOBEVOY_FLEX_DATES": "true",
     "GLOBEVOY_USE_MOCKS": "false",

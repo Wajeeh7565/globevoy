@@ -93,7 +93,45 @@ function priced(offer, currency, env = process.env) {
 // the room name and the star rating when Nuitee sends one.
 const HOSTEL = /\b(hostel|backpacker|dorm|dormitory|capsule|pod hotel|bed in|shared (room|bathroom|dorm)|mixed (dorm|room)|bunk)\b/i;
 const PRIVATE_ROOM_LABEL = /\b(room|suite|studio|villa|cabin|apartment|bungalow|chalet|cottage|king|queen|twin|double|single)\b/i;
-const SHARED_OFFER_LABEL = /\b(shared|per bed|bed only|dormitory|dorm|bunk|capsule)\b/i;
+const SHARED_OFFER_LABEL = /\b(shared|per bed|bed only|dormitory|dorm|bunk|capsule|common bathroom|dortoir|compartid[ao]|partage[es]?|schlafsaal|mehrbettzimmer|ostello|albergue|auberge de jeunesse|jugendherberge)\b|ドミトリー|多人间|多人間|床位|도미토리/i;
+const SHARED_ROOM_DETAILS = /\b(shared (room|bedroom|bathroom|dorm)|common bathroom|per bed|dormitory bed)\b/i;
+const roomLabel = value => clean(value).normalize('NFKD').replace(/\p{M}/gu, '');
+
+function privateRoomRejection(offer, rateHotel, hotel, rates, occupancies) {
+  const type = hotel?.hotelType ?? rateHotel.hotelType;
+  const typeName = roomLabel(typeof type === 'string' ? type : type?.name);
+  const propertyLabels = [offer.hotelName, rateHotel.name, hotel?.name, typeName];
+  const stars = Number(hotel?.starRating ?? hotel?.stars);
+  if (propertyLabels.some(value => HOSTEL.test(roomLabel(value)) || SHARED_OFFER_LABEL.test(roomLabel(value))) ||
+      (Number.isFinite(stars) && stars > 0 && stars < 1.5)) return 'hostel-property';
+
+  const roomContent = hotel?.rooms ?? rateHotel.rooms;
+  const mappedRooms = new Map((Array.isArray(roomContent) ? roomContent : []).filter(room => room?.id != null)
+    .map(room => [clean(room.id), room]));
+  const evidence = rates.map(rate => {
+    const mapped = mappedRooms.get(clean(rate?.mappedRoomId));
+    const names = [rate?.name, mapped?.roomName].map(roomLabel);
+    const beds = Array.isArray(mapped?.bedTypes) ? mapped.bedTypes.map(bed => roomLabel(bed?.bedType)) : [];
+    const amenities = Array.isArray(mapped?.roomAmenities) ? mapped.roomAmenities.map(amenity => amenity?.name) : [];
+    const shared = [...names, ...beds].some(name => HOSTEL.test(name) || SHARED_OFFER_LABEL.test(name)) ||
+      [mapped?.description, ...amenities].some(detail => SHARED_ROOM_DETAILS.test(roomLabel(detail)));
+    return { names, shared };
+  });
+  if (evidence.some(room => room.shared)) return 'shared-room';
+  // The rate feed may provide only a numeric type. An unclassified type can be a hostel.
+  const typeId = hotel?.hotelTypeId ?? rateHotel.hotelTypeId ?? type?.id ?? type;
+  const opaqueType = /^\d+$/.test(clean(typeId)) && !/\p{L}/u.test(typeName);
+  if (opaqueType || !propertyLabels.some(value => /\p{L}/u.test(roomLabel(value)))) return 'property-class-unconfirmed';
+  // Occupancy is a consistency check. Capacity or a bed type alone cannot establish exclusive use.
+  const hasOccupancy = rates.length > 0 && rates.every(rate => Number.isInteger(rate?.adultCount) &&
+    Number.isInteger(rate?.childCount) && (rate.childCount === 0 || Array.isArray(rate.childrenAges)));
+  if (occupancies && hasOccupancy && !matchesOccupancies(rates, occupancies)) return 'occupancy-mismatch';
+  if (!evidence.length || evidence.some(room => !room.names.some(name => PRIVATE_ROOM_LABEL.test(name)))) {
+    return 'private-room-unconfirmed';
+  }
+  return null;
+}
+
 function hostelClass(offer = {}, content = null) {
   const stars = Number(content?.starRating ?? content?.stars);
   return HOSTEL.test(String(offer.hotelName || '')) || HOSTEL.test(String(offer.roomName || '')) || (Number.isFinite(stars) && stars > 0 && stars < 1.5);
@@ -114,18 +152,31 @@ function chooseOffer(payload = {}, currency, options = {}) {
           rt.rates.some(rate => Array.isArray(rate.retailRate?.total) &&
             rate.retailRate.total.some(total => clean(total?.currency).toUpperCase() !== currency)))) continue;
       if (options.roomCount > 1 && rt?.rates?.length !== options.roomCount) continue;
-      { const o = internal.offerFromRoomType(rh, rt, hotel || null, Boolean(market) || options.roomCount > 1); o.hostelClass = hostelClass(o, hotel || null); offers.push(o); }
+      const offer = internal.offerFromRoomType(rh, rt, hotel || null, Boolean(market) || options.roomCount > 1);
+      if (!offer.hotelId || !(offer.amount > 0) || offer.currency !== currency) continue;
+      const withFees = priced(offer, currency, options.env);
+      if (!withFees) continue;
+      if (options.requirePrivateRoom) {
+        const reason = privateRoomRejection(offer, rh, hotel, Array.isArray(rt?.rates) ? rt.rates : [], options.occupancies);
+        if (reason) {
+          if (options.roomRejections) options.roomRejections[reason] = (options.roomRejections[reason] || 0) + 1;
+          continue;
+        }
+      }
+      offers.push({ ...withFees, hostelClass: hostelClass(offer, hotel || null) });
     }
   }
-  let valid = offers.filter(o => o.hotelId && o.amount > 0 && o.currency === currency).map(o => priced(o, currency, options.env)).filter(Boolean);
-  if (options.requirePrivateRoom) {
-    valid = valid.filter(o => !o.hostelClass && PRIVATE_ROOM_LABEL.test(o.roomName || '') && !SHARED_OFFER_LABEL.test(o.roomName || ''));
-  } else if (classOn(options.env)) {
+  let valid = offers;
+  if (!options.requirePrivateRoom && classOn(options.env)) {
     const hotels = valid.filter(o => !o.hostelClass);
     valid = hotels.length || !options.solo ? hotels : valid;
   }
   if (!valid.length) return null;
   if (options.all) return valid;
+  return selectBestOffer(valid, options);
+}
+
+function selectBestOffer(valid, options) {
   // Cheapest offer from a hotel rated 7.0+ (if any are rated); refundable only
   // breaks exact ties. Budget-first: price matters more than free cancellation.
   const good = valid.filter(o => Number(o.rating) >= GOOD_RATING);
@@ -169,12 +220,18 @@ async function priceStop(stop, index, tour, query, env, options, apiKey, currenc
   if (result.status !== 200 || result.payload?.error) return { index, applied: false, reason: `rates-http-${result.status}`, providerRequests: requests };
   if (result.payload?.sandbox === true) return { index, applied: false, reason: 'sandbox-response', providerRequests: requests };
   const travellers = (body.occupancies || []).reduce((n, o) => n + (Number(o.adults) || 0) + ((o.children || []).length || 0), 0);
+  const roomRejections = options.requirePrivateRoom ? {} : undefined;
   const offerOptions = { env, roomCount: body.occupancies.length, solo: travellers <= 1, requirePrivateRoom: options.requirePrivateRoom,
+    occupancies: body.occupancies, roomRejections,
     ...(verifyMarket ? { market: { stop, occupancies: body.occupancies } } : {}) };
-  const offer = chooseOffer(result.payload || {}, currency, { ...offerOptions, cheapest: options.hotelChoice === 'cheapest' });
-  if (!offer) return { index, applied: false, reason: verifyMarket ? 'no-matching-market-and-occupancy-offer' : 'no-usable-offer', providerRequests: requests };
   const pool = chooseOffer(result.payload || {}, currency, { ...offerOptions, all: true }) || [];
-  return { index, applied: true, offer, pool, stayWindow, marketVerified: verifyMarket,
+  if (!pool.length) {
+    const reason = roomRejections && Object.keys(roomRejections).length ? 'no-confirmed-private-room' :
+      verifyMarket ? 'no-matching-market-and-occupancy-offer' : 'no-usable-offer';
+    return { index, applied: false, reason, providerRequests: requests, roomRejections };
+  }
+  const offer = selectBestOffer(pool, { cheapest: options.hotelChoice === 'cheapest' });
+  return { index, applied: true, offer, pool, stayWindow, marketVerified: verifyMarket, roomRejections,
     occupancies: body.occupancies, roomCount: body.occupancies.length, providerRequests: requests };
 }
 
@@ -319,7 +376,8 @@ async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
       currency,
       reason: appliedCount === targets.length ? null : 'partial-hotel-coverage',
       budgetUpgrade: upgrade,
-      rows: rows.map(r => ({ index: r.index, applied: r.applied, reason: r.reason || null, hotelId: r.offer?.hotelId || null, ms: r.ms ?? null }))
+      rows: rows.map(r => ({ index: r.index, applied: r.applied, reason: r.reason || null, hotelId: r.offer?.hotelId || null, ms: r.ms ?? null,
+        ...(r.roomRejections ? { roomRejections: r.roomRejections } : {}) }))
     }
   };
 }

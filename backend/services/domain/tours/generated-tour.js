@@ -16,6 +16,8 @@ const { GUARD_VERSION, guardEnabled, maxStopsForTrip, normalizeAirportIntegrity,
 const { GLOBAL_ROUTE_GRAPH_VERSION, globalRouteGraphEnabled, generateProviderDrivenGlobalRouteCandidates } = require('../routing/global-route-graph');
 const { PRICING_INTEGRITY_VERSION, normalizeParty, providerFarePartyTotalUsd, priceTransportLeg, applyTravellerPricingToTour } = require('../pricing/traveller-pricing');
 const { LIVE_PROVIDER_VERIFICATION_VERSION, enabled: liveProviderVerificationEnabled, verifyTourWithLiveProviders } = require('../live-fares/live-provider-verification');
+const { verificationStage1Enabled, torontoPolicy, confirmedFlightFloorMinor, liveStayCosts, createVerificationSession,
+  DEFAULT_DEADLINE_MS } = require('../live-fares/verification-session');
 const { VERSION_684A, applyPublicLiveFarePilot684A, status684A } = require('../live-fares/public-live-fare-pilot-684a');
 const { preferSelectedExactFlights } = require('../live-fares/selected-flight-policy-005');
 const { applyIgnavLiveFares, status: ignavLiveFareStatus } = require('../live-fares/ignav-live-fares');
@@ -3591,16 +3593,21 @@ async function getFareMapGeneratedTour(query,options) {
   const flightRecorder=require('../live-fares/flight-price-memory').createRecorder({...(options||{}),env:(options&&options.env)||process.env});
   let verificationTelemetry;
   const capture=options?.onVerification;
-  const result=await getFareMapGeneratedTourCore(query,{...options,flightRecorder,
-    ...(capture?{onVerification:telemetry=>{verificationTelemetry=telemetry;}}:{})});
-  const stats=await flightRecorder.flush();
-  if(stats.observed&&result&&typeof result==='object')result.diagnostics={...(result.diagnostics||{}),flightMemory:stats};
-  if(verificationTelemetry)capture({...verificationTelemetry,flightMemory:stats});
+  let result, stats;
+  try {
+    result=await getFareMapGeneratedTourCore(query,{...options,flightRecorder,
+      ...(capture?{onVerification:telemetry=>{verificationTelemetry=telemetry;}}:{})});
+  } finally {
+    stats=await flightRecorder.flush().catch(()=>undefined);
+    if(verificationTelemetry){
+      try { capture({...verificationTelemetry,flightMemory:stats}); } catch (_) { /* Telemetry is best effort. */ }
+    }
+  }
+  if(stats?.observed&&result&&typeof result==='object')result.diagnostics={...(result.diagnostics||{}),flightMemory:stats};
   return result;
 }
 async function getFareMapGeneratedTourCore(query,options) {
   const optimizer=require('../fare-map/fare-map-optimizer');
-  const {torontoPolicy,confirmedFlightFloorMinor,liveStayCosts,createVerificationSession,DEFAULT_DEADLINE_MS}=require('../live-fares/verification-session');
   if(!generatedTourEnabled())return {ok:true,supported:false,reason:'feature-disabled',tour:null,tours:[]};
   // Learned real-vs-model hotel prices per city (GV-HOTEL-MEMORY-001); empty on any error.
   const hotelMemory=require('../live-fares/hotel-price-memory');
@@ -3613,8 +3620,9 @@ async function getFareMapGeneratedTourCore(query,options) {
     hotelMemory.load({...searchOptions,env:memEnv}).catch(()=>new Map()),
     priceIndexStore.loadAll({...searchOptions,env:memEnv||process.env}).catch(()=>new Map()),
     flightMemory.mode(memEnv||process.env)==='on'?flightMemory.load({...searchOptions,env:memEnv||process.env}).catch(()=>new Map()):new Map()]);
-  const result=await optimizer.search(query,{...searchOptions,hotelRatios,priceIndex,flightRatios,allowCityExpansion:true,verificationPool:true});
-  const pilot=torontoPolicy(query,result.requested?.origin);
+  const stage1=verificationStage1Enabled(options.env);
+  const result=await optimizer.search(query,{...searchOptions,hotelRatios,priceIndex,flightRatios,allowCityExpansion:true,verificationPool:stage1});
+  const pilot=stage1&&torontoPolicy(query,result.requested?.origin);
   const poolRequested=/^(1|true|yes)$/i.test(String(query.pool||''));
   const {singleCityBackups=[],...exposedResult}=result;
   // GV-FLIGHT-MEM-002: one recorder per search. After each live flight check the legs' live prices
@@ -3659,7 +3667,7 @@ async function getFareMapGeneratedTourCore(query,options) {
   const want=Math.min(3,Math.max(1,Math.trunc(Number(query.poolShow)||3)));
   const audience=poolRequested?(want===1?'guest':'member'):'single';
   const usageOptions={...options,ignavAudience:audience};
-  const availableMs=options.getRemainingTimeInMillis?.();
+  const availableMs=pilot?options.getRemainingTimeInMillis?.():undefined;
   const session=pilot?createVerificationSession({deadlineMs:Math.min(options.liveCheckDeadlineMs??DEFAULT_DEADLINE_MS,
     Number.isFinite(availableMs)?Math.max(0,availableMs-700):Infinity),maxSends:options.liveCheckMaxSends}):null;
   const verificationSummaries=[];
@@ -3791,7 +3799,13 @@ async function getFareMapGeneratedTourCore(query,options) {
       // price than the well-rated rooms trips are planned with (a downward bias); with
       // HOTEL_MEMORY_SKIP_FALLBACK=on memory learns from the first, well-rated pass only.
       const firstObserved=priced?.diagnostics?.nuiteeHotelObservations||[];
-      if(verification)verification.attempt.firstLiveHotelsUsd=liveStayCosts(priced?.tour).hotelsUsd;
+      if(verification){
+        verification.attempt.firstLiveHotelsUsd=liveStayCosts(priced?.tour).hotelsUsd;
+        // Each stay response is classified once per attempt. Cheapest and upgrade passes can reuse it.
+        verification.attempt.privateRoomRejections=(priced?.diagnostics?.nuiteeLiveStays?.rows||[])
+          .filter(row=>row.roomRejections&&Object.keys(row.roomRejections).length)
+          .map(row=>({stop:row.index, counts:row.roomRejections}));
+      }
       if(overWithRealHotels(priced))priced=await priceFinalTourWithNuitee({ok:true,tour,tours:[tour],diagnostics:{}},pricingQuery,{...pricingOptions,hotelChoice:'cheapest'});
       diagnostics.nuiteeLiveStays=priced?.diagnostics?.nuiteeLiveStays||diagnostics.nuiteeLiveStays;
       if(verification){
@@ -4104,8 +4118,11 @@ async function getFareMapGeneratedTourCore(query,options) {
   return {...publicResult,tour:outcome.tour,tours,diagnostics};
   } finally {
     if(session){
-      if(!reportedVerification)options.onVerification?.(session.snapshot(estimatedPoolSize,0));
-      session.close();
+      try {
+        if(!reportedVerification)options.onVerification?.(session.snapshot(estimatedPoolSize,0));
+      } finally {
+        session.close();
+      }
     }
   }
 }
@@ -4166,7 +4183,7 @@ async function getGeneratedTour(query = {}, options = {}) {
   let result=mapEnabled?await getFareMapGeneratedTour(query,options):await getGeneratedTourCore(query);
   const noTours=!(Array.isArray(result?.tours)&&result.tours.length)&&!result?.tour;
   if(mapEnabled&&noTours){
-    const pilot=require('../live-fares/verification-session').torontoPolicy(query,result?.requested?.origin);
+    const pilot=verificationStage1Enabled(baseEnv)&&torontoPolicy(query,result?.requested?.origin);
     if(!pilot){
       if(String(baseEnv.FARE_MAP_OLD_ENGINE_FALLBACK||'').trim().toLowerCase()==='true'){
         const reason=result?.reason||'fare-map-no-route',fareMapDiagnostics=result?.diagnostics||null;

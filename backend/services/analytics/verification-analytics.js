@@ -6,7 +6,7 @@ const { normalizeParty } = require('../domain/pricing/traveller-pricing');
 
 const CAPTURE_VERIFICATION = Symbol('captureVerification');
 const SETTINGS = [
-  'ENABLE_FARE_MAP_OPTIMIZER', 'ENABLE_FARE_MAP_OPTIMIZER_PREVIEW', 'FARE_MAP_REQUIRE_LIVE',
+  'ENABLE_FARE_MAP_OPTIMIZER', 'ENABLE_FARE_MAP_OPTIMIZER_PREVIEW', 'FARE_MAP_REQUIRE_LIVE', 'FARE_MAP_VERIFICATION_STAGE1',
   'FARE_MAP_STRICT_MULTI_CITY', 'FARE_MAP_SINGLE_CITY_FALLBACK', 'FARE_MAP_VISITOR_VARIETY',
   'FARE_MAP_EXPERIENCE', 'FARE_MAP_GUEST_ORDER', 'FARE_MAP_ROLE_RULES', 'FARE_MAP_BEST_USE_TOPUP',
   'FARE_MAP_ABROAD_BACKUPS', 'FARE_MAP_HOTEL_PLAN', 'FARE_MAP_FLIGHT_CALIBRATION',
@@ -19,6 +19,16 @@ const hash = value => createHash('sha256').update(value).digest('hex').slice(0, 
 const code = value => typeof value === 'string' && /^[a-z0-9-]{1,80}$/i.test(value) ? value : null;
 const date = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
 const month = value => typeof value === 'string' && /^\d{4}-\d{2}$/.test(value) ? value : null;
+const ROOM_REJECTION_REASONS = ['hostel-property', 'shared-room', 'property-class-unconfirmed',
+  'occupancy-mismatch', 'private-room-unconfirmed'];
+
+function privateRoomRejections(rows) {
+  return rows?.slice(0, 4).map(row => ({
+    stop: row.stop,
+    counts: Object.fromEntries(ROOM_REJECTION_REASONS.filter(reason => Number.isSafeInteger(row.counts[reason]) &&
+      row.counts[reason] > 0).map(reason => [reason, row.counts[reason]]))
+  }));
+}
 
 function configurationFingerprint(env, algorithmVersion, telemetry) {
   return hash(JSON.stringify([algorithmVersion, env.AWS_LAMBDA_FUNCTION_VERSION || null, telemetry.policy,
@@ -53,7 +63,8 @@ function invocation({ event, context, query, env, algorithmVersion, searchId, st
         legs: row.legs.map(leg => ({ from: code(leg.from), to: code(leg.to), ...(exact ? { date: date(leg.date) } : {}) })),
         planned: row.planned, stage: code(row.stage), reason: code(row.reason),
         projectedOver: row.projectedOver, flightOutcome: code(row.flightOutcome), flightOutcomes: row.flightOutcomes?.map(code),
-        stayOutcomes: row.stayOutcomes?.map(code), sends: row.sends, shown: row.shown,
+        stayOutcomes: row.stayOutcomes?.map(code), privateRoomRejections: privateRoomRejections(row.privateRoomRejections),
+        sends: row.sends, shown: row.shown,
         live: { currency: row.live.currency, confirmedFlightMinor: row.live.confirmedFlightMinor,
           allStaysQuoted: row.live.allStaysQuoted, ...(stays ? { hotelsUsd: row.live.hotelsUsd, totalMinor: row.live.totalMinor } : {}) },
         ...(stays ? { firstLiveHotelsUsd: row.firstLiveHotelsUsd, finalLive: row.finalLive } : {})

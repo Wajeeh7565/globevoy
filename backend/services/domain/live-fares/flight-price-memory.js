@@ -7,13 +7,13 @@
 // (analytics, Nov 28-29, 2026) live was a median 1.89x the cached fare. Trips planned at 92-100%
 // of the protected budget then failed the live check (21 of 28 checks on Nov 29).
 //
-// Storage (fare-map table, no new permission: BatchWriteItem + Query, which the Lambda already has):
+// Storage (fare-map table: BatchWriteItem in learn mode, Query for calibrated planning):
 //   one small item per observation, pk "FLOBS#<YYYY-MM-DD>" (day observed), sk = hash of route,
 //   departure date, travellers, currency, live and cached price. Append-only: no read-modify-write,
 //   so concurrent searches never lose an observation, and no single item can outgrow DynamoDB's
 //   400 KB limit. The deterministic key makes repeats idempotent: a cached Ignav reply served to
-//   several searches (15-minute fare cache) writes the same item and counts once. Items expire
-//   after 45 days (table TTL).
+//   several searches (15-minute fare cache) writes the same item and counts once. Items receive a
+//   45-day expiration timestamp and need TTL enabled on the ttl attribute for automatic deletion.
 //
 // Ratio = live party price / the leg's ORIGINAL cached party price: before the planner's buffer for
 // an estimated date (x1.3, mirrored x1.5) and before any calibration, so calibrating can never

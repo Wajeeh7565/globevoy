@@ -82,6 +82,25 @@ test('a stop with no usable offer keeps its estimate', async () => {
   assert.equal(r.tour.stops[1].hotel.nuiteeWhitelabel, undefined);
 });
 
+test('private-room verification uses the existing mapping request and reports quote exclusions per stop', async () => {
+  const seen = [];
+  const mapped = rateHotel('lpA', 'Hotel Lisbon', 8.1, 410);
+  mapped.hotel.rooms = [{ id: 43, roomName: 'King Suite' }];
+  Object.assign(mapped.rate.roomTypes[0].rates[0], { name: 'Deluxe', mappedRoomId: 43 });
+  const hostel = rateHotel('lpB', 'Budapest Hostel', 9, 90);
+  const shared = rateHotel('lpC', 'Lisbon Hotel', 9, 90);
+  shared.rate.roomTypes[0].rates[0].name = 'Shared Double Room';
+  const r = await applyNuiteeLiveStays(tour(), QUERY, { env: ENV, getSecretValue: prodSecret, requirePrivateRoom: true,
+    fetch: mockFetch({ Lisbon: [mapped, shared], Budapest: [hostel] }, seen) });
+  assert.equal(seen.length, 2);
+  assert.ok(seen.every(request => request.body.roomMapping === true));
+  assert.equal(r.tour.stops[0].hotel.nuiteeLiveRate.privateRoom, true);
+  assert.equal(r.tour.stops[0].hotel.nuiteeLiveRate.roomName, 'Deluxe');
+  assert.equal(r.tour.stops[1].hotel.nuiteeLiveRate, undefined);
+  assert.equal(r.summary.rows[1].reason, 'no-confirmed-private-room');
+  assert.deepEqual(r.summary.rows.map(row => row.roomRejections), [{ 'shared-room': 1 }, { 'hostel-property': 1 }]);
+});
+
 test('booking data exposes the White Label link and keeps Agoda as comparison', async () => {
   const fetch = mockFetch({ Lisbon: [rateHotel('lpB', 'Good Value', 8.4, 520)], Budapest: [] });
   const r = await applyNuiteeLiveStays(tour(), QUERY, { env: ENV, getSecretValue: prodSecret, fetch });

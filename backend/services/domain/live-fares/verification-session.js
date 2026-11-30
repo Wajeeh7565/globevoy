@@ -7,6 +7,10 @@ const DEFAULT_DEADLINE_MS = 15000;
 const DEFAULT_MAX_SENDS = 20;
 const IGNAV_200_MICRO_USD = 2000;
 
+function verificationStage1Enabled(env = process.env) {
+  return String(env.FARE_MAP_VERIFICATION_STAGE1 || '').trim().toLowerCase() === 'on';
+}
+
 function budgetMinor(query = {}) {
   const amount = Number(query.budget);
   return Number.isFinite(amount) && amount > 0 ? Math.round(amount * 100) : null;
@@ -146,5 +150,5 @@ function stableVisitorSeed(query = {}) {
   return createHash('sha256').update(`gv-variety-v1:${identity}`).digest('hex').slice(0, 24);
 }
 
-module.exports = { POLICY_VERSION, DEFAULT_DEADLINE_MS, DEFAULT_MAX_SENDS, budgetMinor, torontoPolicy,
+module.exports = { POLICY_VERSION, DEFAULT_DEADLINE_MS, DEFAULT_MAX_SENDS, budgetMinor, verificationStage1Enabled, torontoPolicy,
   confirmedFlightFloorMinor, liveStayCosts, createVerificationSession, stableVisitorSeed };

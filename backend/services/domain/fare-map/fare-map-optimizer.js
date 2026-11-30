@@ -1488,7 +1488,8 @@ async function search(query={},options={}){
  const balanced=huge&&query.totalNights==null&&!query.departureDate&&!query.returnDate&&String(env.FARE_MAP_BALANCED_POOL||'').trim().toLowerCase()==='on';
  const poolSettings={env,multiCountry:budget>=MULTI_COUNTRY_FROM_USD,abroadFirst:budget>=MULTI_CITY_FROM_USD,discoveryFeatures:intelligence?discoveryFeatures:null,variants,explore:intelligence||flexible,balanced,origin,originCC:String(origin.countryCode||'').toUpperCase(),bigBudget,multiCity:multiFirst,size:Number(options.poolSize)||(experience?(Number(env.FARE_MAP_EXPERIENCE_POOL_SIZE)>=8&&Number(env.FARE_MAP_EXPERIENCE_POOL_SIZE)<=40?Number(env.FARE_MAP_EXPERIENCE_POOL_SIZE):20):POOL_SIZE)};
  if(String(env.FARE_MAP_VISITOR_VARIETY||'').trim().toLowerCase()==='on'){
-  const seed=stableVisitorSeed(query);let h=2166136261;for(const ch of seed){h^=ch.charCodeAt(0);h=Math.imul(h,16777619)>>>0;}
+  const seed=pilot?stableVisitorSeed(query):String(query.varietySeed??query.visitorId??Math.random());
+  let h=2166136261;for(const ch of seed){h^=ch.charCodeAt(0);h=Math.imul(h,16777619)>>>0;}
   let x=h||1;poolSettings.rng=()=>(x=Math.imul(x^(x>>>15),2246822519)>>>0,x=(x^(x>>>13))>>>0,(x%1000003)/1000003);diagnostics.visitorVariety=true;
  }
  result_pool=buildPool(experience?[...poolBase,...comfortVariants(poolBase,spendable)]:poolBase,spendable,poolSettings);

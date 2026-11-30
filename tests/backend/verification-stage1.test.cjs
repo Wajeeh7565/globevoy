@@ -13,7 +13,8 @@ const ignav = require('../../backend/services/providers/flights/ignav/ignav');
 const nuitee = require('../../backend/services/providers/stays/nuitee/nuitee-hotel-708c');
 
 const env = { ENABLE_FARE_MAP_OPTIMIZER: 'true', ENABLE_IGNAV_FLIGHTS: 'true', IGNAV_API_KEY: 'offline',
-  ENABLE_NUITEE_LIVE_STAYS: 'true', NUITEE_SECRET_ID: 'offline', FARE_MAP_VISITOR_VARIETY: 'on' };
+  ENABLE_NUITEE_LIVE_STAYS: 'true', NUITEE_SECRET_ID: 'offline', FARE_MAP_VISITOR_VARIETY: 'on',
+  FARE_MAP_VERIFICATION_STAGE1: 'on' };
 
 function torontoFixture() {
   const f = fixture(14);
@@ -61,7 +62,7 @@ async function page(overrides = {}, hooks = {}) {
       dynamo: hooks.dynamo, liveCheckDeadlineMs: hooks.deadlineMs, liveCheckMaxSends: hooks.maxSends,
       applyIgnavLiveFares: hooks.flights || ((tour, query) => quoteFlights(tour, query, 430)),
       applyNuiteeLiveStays: hooks.hotels || ((tour, query) => quoteHotels(tour, query, 180)),
-      onVerification(data) { telemetry = data; }
+      onVerification(data) { telemetry = data; hooks.onVerification?.(data); }
     });
     return { result, telemetry };
   } finally {
@@ -76,6 +77,33 @@ test('a real private-room quote rescues a projected over-budget multi-city plan'
   assert.equal(result.tour.stops.length, 2);
   assert.equal(result.tour.displayBudget.lineItems.exactTotal, 1770);
   assert.ok(telemetry.attempts.some(row => row.projectedOver && row.shown && row.attempt > 0));
+});
+
+test('Stage 1 defaults off and restores the v28 verification path when switched off', async () => {
+  const legacyFlights = (tour, query, options) => {
+    assert.equal(options.verification, undefined);
+    return quoteFlights(tour, query, 320);
+  };
+  const legacyHotels = (tour, query, options) => {
+    assert.equal(options.requirePrivateRoom, false);
+    return quoteHotels(tour, query, 180, 0, false);
+  };
+  const query = { budget: 2300, varietySeed: 'legacy-comparator' };
+  const legacyEnv = { FARE_MAP_STRICT_MULTI_CITY: 'on' };
+  const unset = await page(query, { env: { ...legacyEnv, FARE_MAP_VERIFICATION_STAGE1: undefined }, flights: legacyFlights, hotels: legacyHotels });
+  const off = await page(query, { env: { ...legacyEnv, FARE_MAP_VERIFICATION_STAGE1: 'off' }, flights: legacyFlights, hotels: legacyHotels });
+  assert.ok(unset.result.tour);
+  assert.equal(unset.result.tour.tourId, off.result.tour.tourId);
+  assert.equal(unset.telemetry, undefined);
+  assert.equal(off.telemetry, undefined);
+  assert.equal(off.result.diagnostics.verification, undefined);
+  assert.equal(off.result.diagnostics.flightMemory, undefined);
+  let hotelCalls = 0;
+  const preHotelGate = await page(query, { env: { ...legacyEnv, FARE_MAP_VERIFICATION_STAGE1: 'off' },
+    flights: (tour, query) => quoteFlights(tour, query, 800),
+    hotels: () => { hotelCalls++; } });
+  assert.equal(preHotelGate.result.tour, null);
+  assert.equal(hotelCalls, 0);
 });
 
 test('a confirmed mandatory flight floor skips hotels even with partial flight evidence', async () => {
@@ -108,6 +136,24 @@ test('learn mode records rejected exact flight quotes without reading observatio
   assert.deepEqual(learn.result.diagnostics.flightMemory, learn.telemetry.flightMemory);
   const event = invocation({ event: {}, context: {}, query: { budget: 2000 }, env: {}, algorithmVersion: 'test', telemetry: learn.telemetry });
   assert.deepEqual(event.verification.flightMemory, learn.telemetry.flightMemory);
+});
+
+test('a core exception waits for in-flight flight observation writes and preserves the original error', async () => {
+  const original = new Error('post-flight pricing failed');
+  let completed = 0;
+  let telemetry;
+  const dynamo = { async send(command) {
+    if (!command.input.RequestItems) return {};
+    await new Promise(resolve => setTimeout(resolve, 30));
+    completed += Object.values(command.input.RequestItems).flat().length;
+    return {};
+  } };
+  await assert.rejects(page({}, { env: { FARE_MAP_FLIGHT_CALIBRATION: 'learn', FARE_MAP_TABLE: 'offline' }, dynamo,
+    hotels: () => ({ summary: { applied: true }, tour: { get stops() { throw original; } } }),
+    onVerification(data) { telemetry = data; throw new Error('metrics sink failed'); }
+  }), error => error === original);
+  assert.ok(completed > 0);
+  assert.deepEqual(telemetry.flightMemory, { observed: completed, written: completed, failed: 0, timedOut: 0 });
 });
 
 test('exact cap accepts equality, rejects one cent over including mandatory stay fees', async () => {
@@ -154,6 +200,48 @@ test('the private-room filter rejects shared and unknown room labels for every p
     assert.equal(hotel.chooseOffer({ ...data, data: [{ ...property, roomTypes: property.roomTypes.slice(0, 2) }] },
       'CAD', { solo, requirePrivateRoom: true }), null);
   }
+});
+
+test('private rooms may use mapped room names, with shared evidence and occupancy mismatch taking precedence', () => {
+  const rate = (name, mappedRoomId, adultCount = 2) => ({ name, mappedRoomId, adultCount, childCount: 0,
+    retailRate: { total: [{ amount: 10, currency: 'CAD' }] } });
+  const offer = (offerId, rates) => ({ offerId, offerRetailRate: { amount: 100, currency: 'CAD' }, rates });
+  const data = { data: [
+    { hotelId: 'lp1', roomTypes: [offer('private', [rate('Deluxe', 1)]), offer('unknown', [rate('Standard', 2)]),
+      offer('shared', [rate('Double Room', 3)]), offer('wrong-occupancy', [rate('Double Room', 1, 1)]),
+      offer('translated-shared', [rate('Habitación compartida', 1)]), offer('shared-amenity', [rate('Double Room', 4)])] },
+    { hotelId: 'lp2', roomTypes: [offer('hostel', [rate('Private Double Room', 1)])] },
+    { hotelId: 'lp3', roomTypes: [offer('opaque-property', [rate('Private Double Room', 1)])] }
+  ], hotels: [
+    { id: 'lp1', name: 'Hotel', rooms: [{ id: 1, roomName: 'Queen Suite' },
+      { id: 2, roomName: 'Standard', maxOccupancy: 2, bedTypes: [{ bedType: 'Double bed' }] },
+      { id: 3, roomName: 'Double Room', bedTypes: [{ bedType: 'Bunk bed' }] },
+      { id: 4, roomName: 'Double Room', roomAmenities: [{ name: 'Shared bathroom' }] }] },
+    { id: 'lp2', name: 'Deluxe', hotelType: { name: 'Hostel' } },
+    { id: 'lp3', name: 'Deluxe', hotelTypeId: 99 }
+  ] };
+  const counts = {};
+  const selected = hotel.chooseOffer(data, 'CAD', { requirePrivateRoom: true, occupancies: [{ adults: 2, children: [] }],
+    roomRejections: counts, all: true });
+  assert.deepEqual(selected.map(row => [row.offerId, row.roomName]), [['private', 'Deluxe']]);
+  assert.deepEqual(counts, { 'private-room-unconfirmed': 1, 'shared-room': 3, 'occupancy-mismatch': 1, 'hostel-property': 1,
+    'property-class-unconfirmed': 1 });
+  const multi = { ...data, data: [{ hotelId: 'lp1', roomTypes: [offer('two-rooms', [rate('Double Room', 1), rate('Standard', 2)])] }] };
+  assert.equal(hotel.chooseOffer(multi, 'CAD', { requirePrivateRoom: true, roomCount: 2 }), null);
+});
+
+test('invocation analytics reports room rejection counts without provider labels or identifiers', async () => {
+  const { result, telemetry } = await page({}, { hotels: async tour => ({ tour, summary: { applied: false, rows: [{
+    index: 0, reason: 'no-confirmed-private-room', hotelId: 'private-hotel-id',
+    roomRejections: { 'private-room-unconfirmed': 3, 'shared-room': 2, 'private-provider-label': 19 }
+  }] } }) });
+  assert.equal(result.tour, null);
+  const event = invocation({ event: {}, context: {}, query: { budget: 2000 }, env: {}, algorithmVersion: 'test', telemetry });
+  assert.deepEqual(event.verification.attempts[0].stayOutcomes, ['no-confirmed-private-room']);
+  assert.deepEqual(event.verification.attempts[0].privateRoomRejections, [
+    { stop: 0, counts: { 'shared-room': 2, 'private-room-unconfirmed': 3 } }
+  ]);
+  assert.doesNotMatch(JSON.stringify(event), /private-hotel-id|private-provider-label/);
 });
 
 test('one deadline returns promptly and aborts outstanding verification', async () => {
