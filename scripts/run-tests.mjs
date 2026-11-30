@@ -110,6 +110,7 @@ const groups = {
   ],
 
   syntax: [
+    ['node', '--check', 'tests/performance/cached-opportunity-overlap.cjs'],
     ['node', '--check', 'backend/lambda.js'],
     ['node', '--check', 'backend/staging-lambda.js'],
     ['node', '--check', 'backend/staging-lambda-702d.js'],
