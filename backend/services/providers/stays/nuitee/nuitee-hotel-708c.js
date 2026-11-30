@@ -11,6 +11,7 @@
 // - individual provider failures fail closed to the caller's saved estimate.
 
 const worldwide701A = require('../../../cities/registry/worldwide-city-registry-701a');
+const { classifyRateResponse } = require('./nuitee-rate-outcome');
 
 const VERSION = 'GV-LIVE-712'; // Successor to GV-HOTEL-708C; existing route/flag retained.
 const RATE_URL = 'https://api.liteapi.travel/v3.0/hotels/rates';
@@ -332,6 +333,7 @@ async function getApiKey(env = process.env, options = {}) {
 async function postJson(url, body, apiKey, options = {}) {
   const fetchImpl = options.fetch || globalThis.fetch;
   if (typeof fetchImpl !== 'function') throw new Error('fetch-unavailable');
+  const requestBody = JSON.stringify(body);
   const send = options.verification?.beginSend('nuitee');
   if (send?.blocked) throw Object.assign(new Error(send.blocked), { code: send.blocked });
   const controller = new AbortController();
@@ -344,8 +346,9 @@ async function postJson(url, body, apiKey, options = {}) {
     if (options.requestAccounting) options.requestAccounting.count += 1;
     const response = await fetchImpl(url, {
       method: 'POST',
+      redirect: 'error',
       headers: { accept: 'application/json', 'content-type': 'application/json', 'X-API-Key': apiKey },
-      body: JSON.stringify(body),
+      body: requestBody,
       signal
     });
     send?.headers(response.status);
@@ -354,7 +357,21 @@ async function postJson(url, body, apiKey, options = {}) {
     if (text) {
       try { payload = JSON.parse(text); } catch (_) { payload = null; }
     }
-    return { status: response.status, latencyMs: Date.now() - started, payload };
+    const result = { status: response.status, latencyMs: Date.now() - started, payload };
+    if (url === RATE_URL) result.rateFailure = classifyRateResponse(result);
+    send?.finish?.('response', result.rateFailure);
+    return result;
+  } catch (error) {
+    if (options.verification?.signal.aborted && !controller.signal.aborted) {
+      send?.finish?.('deadline-cancelled');
+      throw Object.assign(new Error('verification-deadline'), { code: 'verification-deadline' });
+    }
+    if (controller.signal.aborted) {
+      send?.finish?.('timeout');
+      throw Object.assign(new Error('Nuitée request timed out'), { name: 'AbortError', code: 'rates-timeout' });
+    }
+    send?.finish?.('transport-error');
+    throw error;
   } finally {
     clearTimeout(timer);
   }

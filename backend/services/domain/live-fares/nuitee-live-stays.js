@@ -216,9 +216,9 @@ async function priceStop(stop, index, tour, query, env, options, apiKey, currenc
   if (cacheKey && !hit) options.rateCache.set(cacheKey, nuitee.postJson(RATE_URL, body, apiKey, options).catch(e => { options.rateCache.delete(cacheKey); throw e; }));
   const result = cacheKey ? await options.rateCache.get(cacheKey) : await nuitee.postJson(RATE_URL, body, apiKey, options);
   if (cacheKey && result.status !== 200) options.rateCache.delete(cacheKey);
-  const requests = hit ? 0 : 1;
-  if (result.status !== 200 || result.payload?.error) return { index, applied: false, reason: `rates-http-${result.status}`, providerRequests: requests };
-  if (result.payload?.sandbox === true) return { index, applied: false, reason: 'sandbox-response', providerRequests: requests };
+  const { rateFailure } = result;
+  if (rateFailure) return { index, applied: false, reason: 'rates-' + rateFailure.category, rateFailure };
+  if (result.payload?.sandbox === true) return { index, applied: false, reason: 'sandbox-response' };
   const travellers = (body.occupancies || []).reduce((n, o) => n + (Number(o.adults) || 0) + ((o.children || []).length || 0), 0);
   const roomRejections = options.requirePrivateRoom ? {} : undefined;
   const offerOptions = { env, roomCount: body.occupancies.length, solo: travellers <= 1, requirePrivateRoom: options.requirePrivateRoom,
@@ -228,11 +228,11 @@ async function priceStop(stop, index, tour, query, env, options, apiKey, currenc
   if (!pool.length) {
     const reason = roomRejections && Object.keys(roomRejections).length ? 'no-confirmed-private-room' :
       verifyMarket ? 'no-matching-market-and-occupancy-offer' : 'no-usable-offer';
-    return { index, applied: false, reason, providerRequests: requests, roomRejections };
+    return { index, applied: false, reason, roomRejections };
   }
   const offer = selectBestOffer(pool, { cheapest: options.hotelChoice === 'cheapest' });
   return { index, applied: true, offer, pool, stayWindow, marketVerified: verifyMarket, roomRejections,
-    occupancies: body.occupancies, roomCount: body.occupancies.length, providerRequests: requests };
+    occupancies: body.occupancies, roomCount: body.occupancies.length };
 }
 
 // Best use of budget (GV-HOTEL-BUDGET-UPGRADE-001): when the caller passes the most the
@@ -296,11 +296,12 @@ async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
   const rows = await Promise.all(targets.map(({ stop, index }) =>
     (async () => {
       const started = Date.now();
-      const row = await priceStop(stop, index, tour, query, env, { ...options, timeoutMs: options.timeoutMs || RATE_TIMEOUT_MS }, apiKey, currency)
+      const requestAccounting = { count: 0 };
+      const row = await priceStop(stop, index, tour, query, env, { ...options, requestAccounting, timeoutMs: options.timeoutMs || RATE_TIMEOUT_MS }, apiKey, currency)
         .catch(error => ({ index, applied: false,
-          reason: error?.code === 'verification-provider-budget' || error?.code === 'verification-deadline' ? error.code : error?.name === 'AbortError' ? 'rates-timeout' : 'rates-error',
-          providerRequests: String(error?.code || '').startsWith('verification-') ? 0 : 1 }));
-      return { ...row, ms: Date.now() - started };
+          reason: ['verification-provider-budget','verification-deadline','rates-timeout'].includes(error?.code)
+            ? error.code : 'rates-error' }));
+      return { ...row, providerRequests: requestAccounting.count, ms: Date.now() - started };
     })()));
 
   const upgrade = upgradeHotels(rows, options.hotelBudgetUsd, usdRate, options.upgradePolicy || null);
@@ -377,6 +378,7 @@ async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
       reason: appliedCount === targets.length ? null : 'partial-hotel-coverage',
       budgetUpgrade: upgrade,
       rows: rows.map(r => ({ index: r.index, applied: r.applied, reason: r.reason || null, hotelId: r.offer?.hotelId || null, ms: r.ms ?? null,
+        ...(r.rateFailure ? { rateFailure: r.rateFailure } : {}),
         ...(r.roomRejections ? { roomRejections: r.roomRejections } : {}) }))
     }
   };

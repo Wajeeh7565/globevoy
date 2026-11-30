@@ -72,9 +72,19 @@ function createVerificationSession({ deadlineMs = DEFAULT_DEADLINE_MS, maxSends 
   const remainingSends = () => maxSends - requests.length;
   const stopReason = () => !remainingMs() || controller.signal.aborted ? 'verification-deadline' :
     remainingSends() <= 0 ? 'verification-provider-budget' : null;
+  function finish(request, outcome, rateFailure) {
+    if (request.outcome) return;
+    request.outcome = outcome;
+    request.latencyMs = Date.now() - request.started;
+    if (rateFailure) request.rateFailure = rateFailure;
+  }
+  function cancelPending(outcome) {
+    for (const request of requests) finish(request, outcome);
+  }
   let timer;
   const expired = new Promise(resolve => {
     timer = setTimeout(() => {
+      cancelPending('deadline-cancelled');
       controller.abort();
       resolve({ stage: 'verification', reason: 'stopped-live-check-time-limit' });
     }, remainingMs());
@@ -84,7 +94,8 @@ function createVerificationSession({ deadlineMs = DEFAULT_DEADLINE_MS, maxSends 
     const attempt = { attempt: attempts.length + 1, poolRank: tour.poolRank ?? null,
       cities: (tour.stops || []).map(stop => stop.cityId), legs: (tour.legs || []).map(leg => ({
         from: leg.from?.airportCode || leg.from?.code, to: leg.to?.airportCode || leg.to?.code, date: leg.departureDate })),
-      planned: plannedCosts(tour), live: {}, stage: 'flights', reason: null, shown: false };
+      planned: plannedCosts(tour), live: {}, stage: 'flights', reason: null, shown: false,
+      timing: { startedMs: Date.now() - started } };
     attempts.push(attempt);
     return {
       attempt,
@@ -95,9 +106,12 @@ function createVerificationSession({ deadlineMs = DEFAULT_DEADLINE_MS, maxSends 
       beginSend(provider) {
         const blocked = stopReason() || (remainingSends() <= reservedSends ? 'verification-provider-budget' : null);
         if (blocked) return { blocked };
-        const request = { attempt: attempt.attempt, provider, status: null };
+        const request = { attempt: attempt.attempt, provider, status: null, started: Date.now(), outcome: null };
         requests.push(request);
-        return { headers(status) { if (Number.isInteger(status)) request.status = status; } };
+        return {
+          headers(status) { if (!request.outcome && Number.isInteger(status)) request.status = status; },
+          finish(outcome, rateFailure) { finish(request, outcome, rateFailure); }
+        };
       }
     };
   }
@@ -109,24 +123,34 @@ function createVerificationSession({ deadlineMs = DEFAULT_DEADLINE_MS, maxSends 
 
   async function verify(tour, { verifyFlights, verifyStays, reservedSends = 0 }) {
     const verification = startCandidate(tour, reservedSends);
+    const timing = verification.attempt.timing;
     const outcome = await run(async () => {
       const flights = await verifyFlights(tour, verification);
+      if (verification.signal.aborted) return { stage: 'verification', reason: 'stopped-live-check-time-limit' };
+      timing.flightsMs = Date.now() - started - timing.startedMs;
       if (flights.reason) return flights;
       if (!remainingMs()) return { stage: 'verification', reason: 'stopped-live-check-time-limit' };
-      return verifyStays(tour, flights, verification);
+      timing.staysStartedMs = Date.now() - started;
+      const result = await verifyStays(tour, flights, verification);
+      if (!verification.signal.aborted) timing.staysMs = Date.now() - started - timing.staysStartedMs;
+      return result;
     });
+    timing.elapsedMs = Date.now() - started - timing.startedMs;
     verification.attempt.stage = outcome.stage || (outcome.reason ? verification.attempt.stage : 'verified');
     verification.attempt.reason = outcome.reason || 'ok';
     return { ...outcome, verification };
   }
 
   function snapshot(estimatedPoolSize, shownCount) {
+    if (!remainingMs()) cancelPending('deadline-cancelled');
     const usage = {};
     for (const provider of ['ignav', 'nuitee']) {
       const sends = requests.filter(row => row.provider === provider);
       const http200 = sends.filter(row => row.status === 200).length;
       usage[provider] = {
         sends: sends.length, http200, unknownStatus: sends.filter(row => row.status == null).length,
+        timedOut: sends.filter(row => row.outcome === 'timeout').length,
+        cancelled: sends.filter(row => row.outcome === 'deadline-cancelled' || row.outcome === 'cancelled').length,
         cache: Object.fromEntries(['memory', 'shared', 'joined', 'request'].map(layer => [layer,
           cacheEvents.filter(row => row.provider === provider && row.layer === layer).length])),
         estimatedCostMicroUsd: provider === 'ignav' ? http200 * IGNAV_200_MICRO_USD : null
@@ -135,11 +159,15 @@ function createVerificationSession({ deadlineMs = DEFAULT_DEADLINE_MS, maxSends 
     return { policy: POLICY_VERSION, deadlineMs, maxSends, elapsedMs: Date.now() - started,
       estimatedPoolSize, verifiedShownCount: shownCount, stopReason: stopReason() || undefined,
       usage, attempts: attempts.map(attempt => ({ ...structuredClone(attempt),
+        providerRequests: requests.filter(row => row.attempt === attempt.attempt).map(row => ({
+          provider: row.provider, status: row.status, outcome: row.outcome || 'pending',
+          startedMs: row.started - started, latencyMs: row.latencyMs ?? null, rateFailure: row.rateFailure
+        })),
         sends: Object.fromEntries(['ignav', 'nuitee'].map(provider => [provider,
           requests.filter(row => row.provider === provider && row.attempt === attempt.attempt).length])) })) };
   }
 
-  return { verify, run, remainingSends, stopReason, snapshot, close() { clearTimeout(timer); controller.abort(); } };
+  return { verify, run, remainingSends, stopReason, snapshot, close() { clearTimeout(timer); cancelPending('cancelled'); controller.abort(); } };
 }
 
 function stableVisitorSeed(query = {}) {
