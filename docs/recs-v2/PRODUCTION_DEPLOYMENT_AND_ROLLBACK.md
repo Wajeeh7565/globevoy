@@ -95,6 +95,33 @@ Before the Opportunity Engine switch, it also needs one IAM change (APPROVAL): `
 
 The temporary catalogue expires per fare. The earliest variant expires 2026-12-01 09:55 UTC, and catalogues are rebuilt manually from the workstation, at no provider cost. An expired or missing catalogue falls back automatically to the Stage 1 search (`no-catalogue-for-origin`), so expiry degrades to Stage 1, not to an error.
 
+## Final combined activation (validated Nov 30; see [INTEGRATED_RELEASE_VALIDATION_RESULT.md](INTEGRATED_RELEASE_VALIDATION_RESULT.md))
+
+Activation is one configuration change after the dark deploy and smoke test. It needs **APPROVAL**.
+- Production role `globevoy-recommendations-role-tdjd59uh` gets the inline policy `ops/opportunities/infra/lambda-read-iam-policy-toronto.json`. It reads **only** the validated Toronto catalogue (`opportunities-firstrun/YTO/*`).
+- Every other origin gets AccessDenied on its catalogue and falls back to the Stage 1 search (`catalogue-load-error`). This keeps consumption to the validated geography with no code change. Widening it later is a policy change only.
+- Settings:
+  - `FARE_MAP_VERIFICATION_STAGE1=on`
+  - `FARE_MAP_VERIFICATION_BUDGET=20`
+  - `FARE_MAP_OPPORTUNITY_CATALOGUE=on`
+  - `FARE_MAP_OPPORTUNITY_BUCKET=globevoy-opportunity-catalogues-216241083409`
+  - `FARE_MAP_OPPORTUNITY_PREFIX=opportunities-firstrun`
+  - `FARE_MAP_FLIGHT_CALIBRATION=off`
+  - `FARE_MAP_OPPORTUNITY_BUILD` unset
+- Independent off switches:
+  - Opportunity Engine only: remove `FARE_MAP_OPPORTUNITY_CATALOGUE`, which leaves Stage 1.
+  - Stage 1 only: remove `FARE_MAP_VERIFICATION_STAGE1` and `FARE_MAP_VERIFICATION_BUDGET`. Note that the catalogue then uses V28 verification, which was not validated, so remove both together.
+  - Full rollback: below.
+
+## Keeping the temporary catalogue fresh (automatic builds stay disabled)
+
+| Item | Plan |
+|---|---|
+| How it expires | Per fare. Each trip variant drops when its oldest fare passes 24 h. The catalogue as a whole expires at its last valid trip (current build: earliest variant 2026-12-01 09:55Z, last 12:55Z). Expired or missing means Toronto silently uses the Stage 1 search. Never an error, never a stale price. |
+| Refresh | **Operator-run rebuild from this workstation**, at least every 12 h, plus once after each collector pass completes. Command: `FARE_MAP_OPPORTUNITY_BUILD=on FARE_MAP_OPPORTUNITY_FARE_RETENTION_HOURS=24 node ops/opportunities/run-after-collector.cjs --supervised --during-collector-pass --prefix opportunities-firstrun --max-calls 25000 --rcu-per-sec 200`, then `verify-catalogues.cjs --prefix opportunities-firstrun --require YTO`. Cost: about 14k DynamoDB reads (about US$0.002), about 4 min, 0 provider calls. Publication is atomic per origin and never regresses. |
+| Limit | Under the 24 h cap, coverage follows the collector. A worldwide pass runs about 20 h every 2 days, so roughly 24 h after a pass ends the Toronto fares are all older than 24 h and Toronto falls back to Stage 1 until the next pass. **Expect the Opportunity Engine active for about half of each 48 h cycle.** |
+| To close the gap (APPROVAL, later) | (a) Travelpayouts confirms a longer retention, which is one setting; or (b) a daily Toronto-focused collector run; or (c) an approved small scheduled build job. None is part of today's release. |
+
 ## Rollback
 
 | Trigger | Action | Time |
