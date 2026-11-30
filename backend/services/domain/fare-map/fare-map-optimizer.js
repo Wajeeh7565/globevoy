@@ -852,7 +852,10 @@ async function search(query={},options={}){
  if(K<1||K>capK)return response([],'destination-count-not-supported');
  const preferred=(Array.isArray(query.preferredStops)?query.preferredStops:String(query.preferredStops||'').split(',')).map(x=>String(x).trim().toLowerCase()).filter(Boolean);
  if(preferred.length>K)return response([],'destination-count-not-supported');
- const durations=expOn&&bigBudget&&query.totalNights==null&&query.nights==null&&String(env.FARE_MAP_EXPERIENCE_LONG_STAYS||'').toLowerCase()==='on'?[...durationChoices(query),35]:durationChoices(query),nights=Math.max(...durations),
+ // GV-AVAILABILITY-002 (FARE_MAP_AVAILABILITY_FIRST=on): a short-trip rescue pass (below) also
+ // accepts 3-night trips when the normal search found none projected to fit; explicit nights stay exact.
+ const shortTrips=!!options.shortTripRescue&&query.totalNights==null&&query.nights==null;
+ const durations=[...(shortTrips?[3]:[]),...(expOn&&bigBudget&&query.totalNights==null&&query.nights==null&&String(env.FARE_MAP_EXPERIENCE_LONG_STAYS||'').toLowerCase()==='on'?[...durationChoices(query),35]:durationChoices(query))],nights=Math.max(...durations),
   // One cached date per city pair per month: an exact-length match is rare, so flexible
   // searches accept any length in the range; an explicit night count stays exact.
   durationOk=n=>durations.length===1?n===durations[0]:n>=Math.min(...durations)&&n<=nights,budget=legacy._internal.normalizeBudgetUsd(query),party=normalizeParty(query);
@@ -1566,6 +1569,12 @@ async function search(query={},options={}){
    const count=(list,f)=>list.filter(x=>f(x.s)).length,byTier=list=>[1,2,3,4].map(t=>count(list,s=>tierOf(s)===t));
    diagnostics.availability={found:rows.length,safe:safe.length,foundByTier:byTier(rows),safeByTier:byTier(safe),rescue:picked.length,
      shortestNights:rows.length?Math.min(...rows.map(x=>x.s.tour.totalNights||0)):null,bestProjectedUse:rows.length?Number(Math.min(...rows.map(x=>x.use)).toFixed(3)):null};
+   // Nothing projects to fit: search once more accepting 3-night trips; use it only if it finds one.
+   if(!safe.length&&!options.shortTripRescue&&query.totalNights==null&&query.nights==null&&!stopped()){
+     try{const again=await search(query,{...options,shortTripRescue:true,timeBudgetMs:Math.max(1000,deadline-clock())});
+       if(again?.diagnostics?.availability?.safe>0){again.diagnostics.shortTripRescue=true;return again;}
+       diagnostics.shortTripRescue='none-found';}catch(_){diagnostics.shortTripRescue='error';}
+   }
  }
  return output;
 }
