@@ -31,7 +31,7 @@ function fakeDynamo({ pass = { completedAt: new Date(now - 3600000).toISOString(
   return { sent, async send(cmd) {
     sent.push(cmd);
     const i = cmd.input || {};
-    if (cmd.constructor.name === 'GetItemCommand' && i.Key?.pk?.S === 'META#job') return pass ? { Item: { state: { S: JSON.stringify(pass) } } } : {};
+    if (cmd.constructor.name === 'GetItemCommand' && i.Key?.pk?.S === 'META#job' && i.Key?.sk?.S === 'full-pass-worldwide') return pass ? { Item: { state: { S: JSON.stringify(pass) } } } : {};
     if (cmd.constructor.name === 'QueryCommand') { const pk = i.ExpressionAttributeValues[':pk'].S; return { Items: (F_[pk] || []), ConsumedCapacity: { CapacityUnits: 0.5 } }; }
     throw new Error('unexpected ' + cmd.constructor.name);
   } };
@@ -60,6 +60,7 @@ test('builder runs only after a newer successful collector pass', async () => {
   const mem = S.memoryBackend(), catalogues = S.catalogueStore(mem);
   const deps = (pass) => ({ dynamo: fakeDynamo({ pass }), backend: mem, catalogues, env, now, priceIndexLoader: async () => new Map(), limits: { expansion: { months: 1 }, generation: { minFirstLegs: 1, maxOrigins: 2 } } });
   assert.equal((await B.runBuild(deps(null))).reason, 'collector-pass-not-complete');
+  assert.equal((await B.runBuild(deps({ startedAt: new Date(now - 3600000).toISOString(), completedAt: null, index: 2123, tasksTotal: 27053 }))).reason, 'collector-pass-running');
   assert.equal((await B.runBuild(deps({ completedAt: null }))).reason, 'collector-pass-not-complete');
   assert.equal((await B.runBuild(deps({ completedAt: new Date(now).toISOString(), lastError: 'x' }))).reason, 'collector-pass-not-complete');
   const first = await B.runBuild(deps({ completedAt: new Date(now - 3600000).toISOString() }));

@@ -16,7 +16,46 @@
 
 A production artifact must be rebuilt from the approved clean source after promotion.
 
-**What was not done.** Nothing was deployed, no AWS resource was changed, no paid provider request was made, and staging was not used. Price calibration stays off.
+**What was not done.** Apart from approved Step A (below), nothing was deployed and no AWS resource was changed. No paid provider request was made, staging was not used, and price calibration stays off.
+
+## Status update: Step A complete (Nov 30, 2026, approved "Step A only")
+
+**Bucket `globevoy-opportunity-catalogues-216241083409`** (us-east-2), created by the CloudFormation stack `globevoy-opportunity-catalogues`:
+
+| Check | Verified state |
+|---|---|
+| Encryption | SSE-S3 (AES256) by default; SSE-C blocked |
+| Public access | All four Block Public Access settings on; policy status not public; bucket owner enforced (no ACLs) |
+| Transport | Bucket policy denies any request without TLS |
+| Lifecycle | `opportunities/` expires after **7 days** (lowered from 10 so no object outlives the shortest source retention, the 7-day `D#` rows); incomplete uploads abort after 1 day; `opportunities-firstrun/` expires after 3 days. The former 30-day builder-report rule was removed: it overlapped the prefix rule, and S3 applies the earliest expiration. |
+| Retention on stack delete | Retain |
+| Contents | Empty |
+
+**Builder permissions on the collector role** (`globevoy-fare-map-collector`):
+- One new inline policy, `globevoy-opportunity-catalogue-builder` (`ops/opportunities/infra/builder-iam-policy-collector-role.json`), with S3 only:
+  - `GetObject` and `PutObject` on `opportunities/*` and `opportunities-firstrun/*`;
+  - `ListBucket` on this one bucket.
+- Unconditioned `ListBucket` is required so that a missing key returns 404 instead of 403. The builder reads a missing `CURRENT.json` and `LAST.json` on its first publish.
+- No DynamoDB statement was added: the existing collector policy already allows `Query` and `GetItem`. The builder's read-only use is enforced in code (its client refuses anything except Query, GetItem and BatchGetItem).
+
+**Collector unchanged:**
+- The managed policy `globevoy-fare-map-collector` is still at v1, byte-identical to the recorded copy.
+- `AmazonSSMManagedInstanceCore` is unchanged.
+- No permissions boundary.
+- The running worldwide pass was not touched.
+- `FARE_MAP_OPPORTUNITY_BUILD` is not set on the machine.
+
+**Effective permissions (IAM simulation):**
+
+| Role | Action | Result |
+|---|---|---|
+| Collector | S3 put/get on both prefixes; `ListBucket` on the bucket | allowed |
+| Collector | Other prefixes, `DeleteObject`, `PutBucketPolicy`, other buckets | implicit deny |
+| Collector | DynamoDB `Query` and `BatchWriteItem` on the fare table; the Travelpayouts secret | still allowed |
+| Production Lambda role `globevoy-recommendations-role-tdjd59uh` | Catalogue reads | implicit deny |
+| Codex's pilot role `globevoy-verification-pilot-execution` | Catalogue reads | implicit deny (deliberate until Step C) |
+
+Evidence (policy copies, bucket configuration) is in the local `.cache/stepA/`, which is not committed. No production Lambda was changed.
 
 ## 1. What is ready (local, tested)
 
@@ -36,21 +75,32 @@ A production artifact must be rebuilt from the approved clean source after promo
 
 `npm test` passes 84/84 and `npm run test:repo` passes.
 
-## 2. Coordination with Codex's private Lambda pilot (no duplicate resources)
+## 2. Coordination with Codex's private Lambda pilots (updated)
 
-Codex's RC plan asks for one authenticated, traffic-isolated candidate target for its Stage 1 safety test, plus a provider allowance covering both arms. None exists yet: the production Function URL is unqualified, with no aliases, and the RC records `$LATEST` = version 28. To avoid duplicates:
+Codex has deployed two private pilot functions (read-only inspection):
 
-- **One candidate target for everything.** Use the single isolated function or alias that Codex's plan requests; its name is to be agreed with Codex, for example `globevoy-recommendations-candidate`, with an IAM-authenticated Function URL. Publish two immutable versions of the same `integration/opportunity-engine-rc` code with these aliases:
+| Function | Handler | Function URL | Runtime and limits | Live mode |
+|---|---|---|---|---|
+| `globevoy-verification-v28` | `pilot.handler` | None: invoke-only; the public production endpoint is not used | nodejs24.x, 1769 MB, 90 s | Armed separately (`GV_PILOT_LIVE`) |
+| `globevoy-verification-738a98d` | `pilot.handler` | None | nodejs24.x, 1769 MB, 90 s | Armed separately (`GV_PILOT_LIVE`) |
 
-  | Alias | Settings | Purpose |
-  |---|---|---|
-  | `stage1` | `FARE_MAP_VERIFICATION_STAGE1=on` | Codex's arm |
-  | `stage1oe` | the same plus `FARE_MAP_OPPORTUNITY_CATALOGUE=on`, `FARE_MAP_VERIFICATION_BUDGET=20`, `FARE_MAP_OPPORTUNITY_BUCKET=<bucket>` | Engine arm |
+- **Shared role.** Both use `globevoy-verification-pilot-execution`. Its fare-table, secret and invoke permissions carry `aws:CurrentTime` expiries (the last set ended 2026-11-30T12:08:03Z). Codex renews them per test window with `Renew-PilotFunction.ps1`, which requires separate AWS-change and spend approvals.
+- **No new pilot infrastructure.**
+- **Opportunity Engine arm (Step C, to agree with Codex).** Add a third arm to Codex's same mechanism: the same role, the same `pilot.handler` wrapper, the same expiry and arming model, and the same direct-invoke policy. There is no Function URL and the public production endpoint is never used. Its code is the integration build, with these settings:
+  - `FARE_MAP_VERIFICATION_STAGE1=on`
+  - `FARE_MAP_OPPORTUNITY_CATALOGUE=on`
+  - `FARE_MAP_VERIFICATION_BUDGET=20`
+  - `FARE_MAP_OPPORTUNITY_BUCKET=globevoy-opportunity-catalogues-216241083409`
+  - `FARE_MAP_FLIGHT_CALIBRATION=off`
 
-  Production V28 stays untouched as the third arm.
-- **Shared infrastructure, nothing new.** Use the same fare table (read-only use), the same collector EC2 instance and role (extended with one policy, no new instance) and the same secrets. The only new resource is the catalogue bucket; Codex's plan creates none.
-- **Candidate role.** It needs Codex's prerequisites (fare-table read for `F#`/`D#`/`MEM#`/`PI#`, verified by IAM simulation) plus `lambda-read-iam-policy.json`. Attach that policy only to the candidate's role, never to the production role, until promotion.
-- **Settings.** Flight learning stays off (`FARE_MAP_FLIGHT_CALIBRATION=off`), as the RC requires. Visitor variety stays on with stable visitor IDs.
+  There are two ways to do it:
+  - **(a) Preferred:** a new arm value in Codex's renew script, for example `opportunity`, giving `globevoy-verification-<integration-commit>`. Codex creates it, which keeps the V28/candidate comparison intact.
+  - **(b)** Re-point `globevoy-verification-738a98d` to the integration build between windows. That loses the Stage 1-only arm, so only use it if Codex agrees.
+- **Pilot role addition (Step C approval).** One time-boxed statement for catalogue reads, in Codex's style:
+  - `s3:GetObject` on `opportunities/*`;
+  - `s3:ListBucket` on the bucket;
+  - `DateLessThan` set to the window end.
+- **Live comparison runner.** `ops/opportunities/live-comparison.mjs` currently calls arm URLs. For these invoke-only pilots it needs Codex's invocation input format: the pilot wrapper input such as `candidate-2250-couple-member.input.json`. Adapt it with Codex before Step D.
 
 ## 3. Offline evidence (Nov 29 snapshot, mocked providers, identical fixtures)
 
@@ -100,7 +150,7 @@ Engine without any budget: 2,410 / 2,252 sends outside Toronto (+24% / +28%), an
 
 ## 4. Execution plan (each step needs your approval; stop at any failed gate)
 
-### Step A: AWS infrastructure (one-time; approval: AWS changes)
+### Step A: AWS infrastructure: **COMPLETE** (Nov 30; see the status update above)
 1. Deploy `ops/opportunities/infra/catalogue-bucket.yaml` in us-east-2. It creates a private, SSE-S3, TLS-only bucket with public access blocked and these lifecycle rules:
 
    | Objects | Expire after |
@@ -121,43 +171,67 @@ Engine without any budget: 2,410 / 2,252 sends outside Toronto (+24% / +28%), an
 
 **Rollback:** delete the policy; the bucket is retained and empty.
 
-### Step B: supervised first catalogue build (approval: DynamoDB reads, about US$0.002)
-1. On the collector machine, with `sudo touch /etc/globevoy/hold` so it stays on:
-   1. Update `/opt/globevoy` to the approved commit.
-   2. Run `node ops/opportunities/run-after-collector.cjs --plan`. Expect about 972 codes, about 11.7k calls and about 17.5k RCU.
-2. Run the build:
-   ```
-   FARE_MAP_OPPORTUNITY_BUILD=on FARE_MAP_OPPORTUNITY_BUCKET=<bucket> node ops/opportunities/run-after-collector.cjs --supervised
-   ```
-   - It writes only `opportunities-firstrun/`.
-   - It is limited to 15,000 calls at 200 RCU/s.
-   - It builds only if `META#job/full-pass` has completed with no `lastError`; `--supervised` implies `--force`.
-3. Watch `ConsumedReadCapacity` on `globevoy-fare-map` and any production search latency alarms. Stop (Ctrl-C) on any throttling.
-4. Verify:
-   ```
-   node ops/opportunities/verify-catalogues.cjs --bucket <bucket> --prefix opportunities-firstrun
-   ```
-   Gates:
-   - `ok: true`;
-   - 0 unbacked legs;
-   - Toronto, London, Paris, Dubai, New York, Singapore and Sydney all published;
-   - expansion `coverage.complete: true` in `_builder/runs/*.json`.
+### Step B: supervised first catalogue build (ready; needs approval)
 
-   Expect many more than 404 origins built: the expansion reads every reachable origin, which the replay snapshot did not.
-5. Then the first live-prefix build:
-   1. `node ops/opportunities/run-after-collector.cjs --force` (writes `opportunities/`).
-   2. Verify again without `--prefix`.
-   3. Set `FARE_MAP_OPPORTUNITY_BUILD=on` in `/etc/globevoy/fare-map.env`.
-   4. Install the updated `globevoy-fare-map.service`.
-   5. `systemctl daemon-reload`.
-   6. Remove the hold.
+**Runbook.** `ops/opportunities/step-b-supervised-build.sh <commit> [--plan-only]`, run as user `globevoy` through Session Manager. It:
+1. Checks the caller is the collector role.
+2. Puts the code in a **separate worktree**, `/opt/globevoy-opportunities`, pinned to the approved commit. The collector's `/opt/globevoy` checkout and its running pass are untouched.
+3. Installs `@aws-sdk/client-s3@3.922.0` there only.
+4. Requires the worldwide pass record `META#job / full-pass-worldwide` to show `completedAt` with no `lastError`.
+5. Checks bucket access.
+6. Prints the plan.
+7. Builds with `--supervised`:
+   - writes only `opportunities-firstrun/`, which no Lambda reads;
+   - at most 25,000 DynamoDB calls, paced at 200 RCU/s, within 95 minutes;
+   - no provider calls.
+8. Verifies the result read-only.
 
-**Rollback:** `FARE_MAP_OPPORTUNITY_BUILD=off`. Catalogues expire in the Lambda after 3 days, and the regular search serves every request.
+The build setting is passed only to that one command. `/etc/globevoy/fare-map.env` is not edited, so automatic builds stay off.
 
-### Step C: isolated candidate target (approval: Lambda changes, shared with Codex)
-1. Create or confirm the single candidate function agreed with Codex (section 2). Use the package rebuilt from the approved commit. Attach `lambda-read-iam-policy.json` to its role only.
-2. Publish version `stage1` and version `stage1oe` with the settings from section 2, and create aliases with IAM-authenticated Function URLs.
-3. Confirm the effective flags with a configuration read, and the code hash against the local build manifest.
+**Pass gates** (`verify-catalogues.cjs --require YTO,LON,PAR,DXB,NYC,SIN,SYD`):
+- `ok: true`, meaning:
+  - no read errors and no expired catalogue;
+  - 0 legs without a collector fare row;
+  - 0 retention-field violations;
+  - all seven required origins published.
+- `coverage.complete: true` in `opportunities-firstrun/_builder/runs/*.json`.
+- No DynamoDB throttling during the run.
+
+The live-prefix build (`opportunities/`) and turning on automatic builds stay separate, later approvals.
+
+**Remaining requirements before running Step B:**
+1. **A completed collector pass.** The worldwide pass that started 2026-11-30T09:26Z was at 2,123 / 27,053 tasks at 11:08Z and is capped at 20 h. `completedAt` is empty until it finishes. Running before then is refused (`collector-pass-running`). Option: run during the following date pass, which reads collector output only. A bug was fixed here: the builder previously read `META#job/full-pass`, which the worldwide collector never updates (last completed Nov 25). It now reads `full-pass-worldwide`.
+2. **Keep the machine on for the build:** `sudo touch /etc/globevoy/hold` before the pass ends. The unit otherwise powers off after the date pass. Remove the hold after Step B.
+3. **Code access on the machine.** The existing read-only deploy key must be able to fetch `integration/opportunity-engine-rc`. Node 22 is already on the machine, and the code needs nothing newer.
+4. **Your approvals:** Session Manager access to the collector, and the DynamoDB reads (25,000 calls at most, about US$0.003-0.01).
+5. **Contractual confirmation of data retention** (see the data-retention validation below).
+
+**Data-retention validation for catalogue storage**
+
+What a catalogue stores (enforced by the `verify-catalogues.cjs` field allowlist):
+- **City fields:** registry metadata (code, name, country, region, coordinates, stay limits), a modelled per-room nightly cost, and quality and WOW scores.
+- **Leg fields:** origin, destination, date, cached USD price, stops, duration, a monthly or daily flag, and the observation time. These are copies of collector rows from the Travelpayouts Data API.
+- **Variant fields:** the city order, nights and a modelled hotel total.
+
+What it never stores: hotel IDs or names, Nuitée or Ignav quotes, live-check results, booking tokens, visitor or personal data.
+
+Retention by source:
+
+| Source | Source retention | Catalogue retention |
+|---|---|---|
+| Travelpayouts monthly fares (`F#`) | 14 days (table TTL) | At most 7 days in S3; used 3 days; variants dropped on read after 3 days |
+| Travelpayouts daily rows (`D#`) | 7 days | At most 7 days in S3; used 3 days; variants dropped on read after 7 days |
+| Price Index summaries (Nuitée-derived aggregates) | 35 days | Only a derived level × model per city, at most 7 days |
+
+S3 lifecycle deletion is asynchronous and usually completes within about a day of expiry. The first-run prefix lasts at most 3 days.
+
+**Result:** technically compliant with the existing internal retention. The catalogue never keeps any provider-derived value longer than the table or Price Index already does, and it adds no new data category. **Open (contractual, not technical):** the same confirmation Codex's RC lists. The affiliate-specific Travelpayouts/Aviasales terms must allow storing cached-fare-derived planning data for up to 7 days in a second store; public material recommends short-lived partner caching. The signed account terms were not available for review. Until that is confirmed, Step B output stays in the 3-day first-run prefix.
+
+### Step C: Opportunity Engine pilot arm in Codex's pilot mechanism (approval: Lambda/IAM changes, done with Codex; see section 2)
+1. With Codex, add the `opportunity` arm to `Renew-PilotFunction.ps1`. It uses the integration package rebuilt from the approved commit, through Codex's `pilot.handler` wrapper, the same role and time-boxed expiry, and no Function URL. Do not create a second pilot role or any public endpoint.
+2. Add one time-boxed statement to `globevoy-verification-pilot-execution`: S3 `GetObject` on `opportunities/*` and `ListBucket` on the bucket, with `DateLessThan` set to the window end. It is based on `ops/opportunities/infra/lambda-read-iam-policy.json` and attached only to the pilot role, never the production role.
+3. Confirm the effective settings with a configuration read that projects names and values only for non-secret settings, check the code hash against the build manifest, and keep the arm disarmed until Step D is approved.
+4. Prerequisite: a live-prefix catalogue (`opportunities/`) published after Step B passes and the retention terms are confirmed. Without one the arm safely falls back to Stage 1 (`no-catalogue-for-origin`).
 
 ### Step D: compact live comparison (approval: about 30 page calls; provider allowance below)
 1. Plan only, no network:
@@ -175,7 +249,7 @@ Engine without any budget: 2,410 / 2,252 sends outside Toronto (+24% / +28%), an
    GLOBEVOY_ARM_V28=<v28 url> GLOBEVOY_ARM_S1=<stage1 alias url> GLOBEVOY_ARM_S1OE=<stage1oe alias url> \
      node ops/opportunities/live-comparison.mjs --execute --approved-by "<you>" --max-page-calls 30 --max-sends 720
    ```
-   Use `GLOBEVOY_ARM_HEADERS` for the authenticated aliases. Output goes to `~/Downloads`, never the repository.
+   **Superseded for the pilots:** Codex's arms are invoke-only (no URL). Before Step D, adapt the runner to call `lambda invoke` on `globevoy-verification-v28`, `globevoy-verification-738a98d` and the `opportunity` arm, using Codex's pilot input format. Keep the same cases, caps and stop rules. The public production endpoint is never used. Output goes to `~/Downloads`, never the repository.
 4. **Stop rules** (automatic for budget and room; manual for the others):
    - a shared or hostel room shown;
    - a private room rejected only for its English label;

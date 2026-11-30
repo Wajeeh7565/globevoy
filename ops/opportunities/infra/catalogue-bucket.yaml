@@ -10,8 +10,8 @@ Parameters:
     Default: opportunities
   VersionRetentionDays:
     Type: Number
-    Default: 10
-    Description: Catalogue versions are rebuilt every 2 days and expire 3 days after build; keep 10 days for rollback and audit.
+    Default: 7
+    Description: Catalogues are rebuilt every 2 days and expire in the Lambda 3 days after build. Objects are deleted after 7 days, never longer than the shortest source retention (D# date rows, 7-day TTL); builder reports under the same prefix follow it.
 Resources:
   CatalogueBucket:
     Type: AWS::S3::Bucket
@@ -44,10 +44,6 @@ Resources:
             Status: Enabled
             Prefix: opportunities-firstrun/
             ExpirationInDays: 3
-          - Id: keep-builder-reports-30-days
-            Status: Enabled
-            Prefix: !Sub '${Prefix}/_builder/runs/'
-            ExpirationInDays: 30
   CatalogueBucketPolicy:
     Type: AWS::S3::BucketPolicy
     Properties:

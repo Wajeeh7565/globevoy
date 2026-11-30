@@ -7,7 +7,7 @@
 //   node ops/opportunities/run-after-collector.cjs --force       rebuild even if current
 //   Supervised first build (writes only under a prefix the Lambda never reads):
 //   node ops/opportunities/run-after-collector.cjs --supervised [--prefix opportunities-firstrun]
-//     [--max-calls 15000] [--rcu-per-sec 200] [--max-origins 50]
+//     [--max-calls 25000] [--rcu-per-sec 200] [--max-origins 50]
 //   then: node ops/opportunities/verify-catalogues.cjs --bucket <bucket> --prefix opportunities-firstrun
 // Settings (environment): FARE_MAP_TABLE, AWS_REGION, FARE_MAP_OPPORTUNITY_BUCKET,
 // FARE_MAP_OPPORTUNITY_PREFIX (default opportunities), FARE_MAP_OPPORTUNITY_BUILD=on,
@@ -37,7 +37,7 @@ const has = f => process.argv.includes(f);
   const supervised = has('--supervised');
   const prefix = opt('--prefix', supervised ? 'opportunities-firstrun' : String(process.env.FARE_MAP_OPPORTUNITY_PREFIX || 'opportunities'));
   if (supervised && prefix === String(process.env.FARE_MAP_OPPORTUNITY_PREFIX || 'opportunities')) throw new Error('--supervised must not write the live prefix');
-  const limits = { expansion: { ...(supervised ? { maxCalls: 15000, rcuPerSec: 200 } : {}), ...(opt('--max-calls') ? { maxCalls: Number(opt('--max-calls')) } : {}), ...(opt('--rcu-per-sec') ? { rcuPerSec: Number(opt('--rcu-per-sec')) } : {}) },
+  const limits = { expansion: { ...(supervised ? { maxCalls: 25000, rcuPerSec: 200 } : {}), ...(opt('--max-calls') ? { maxCalls: Number(opt('--max-calls')) } : {}), ...(opt('--rcu-per-sec') ? { rcuPerSec: Number(opt('--rcu-per-sec')) } : {}) },
     generation: opt('--max-origins') ? { maxOrigins: Number(opt('--max-origins')) } : {} };
   const backend = S.s3Backend({ bucket });
   const popularity = process.env.OPPORTUNITY_POPULARITY_FILE ? JSON.parse(fs.readFileSync(process.env.OPPORTUNITY_POPULARITY_FILE, 'utf8')) : {};

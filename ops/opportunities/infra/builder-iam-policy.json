@@ -17,15 +17,7 @@
       "Sid": "OpportunityCataloguesList",
       "Effect": "Allow",
       "Action": "s3:ListBucket",
-      "Resource": "arn:aws:s3:::globevoy-opportunity-catalogues-216241083409",
-      "Condition": {
-        "StringLike": {
-          "s3:prefix": [
-            "opportunities/*",
-            "opportunities-firstrun/*"
-          ]
-        }
-      }
+      "Resource": "arn:aws:s3:::globevoy-opportunity-catalogues-216241083409"
     },
     {
       "Sid": "FareMapReadOnlyInputs",

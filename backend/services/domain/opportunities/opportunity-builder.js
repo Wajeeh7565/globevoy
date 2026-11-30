@@ -19,8 +19,13 @@ async function runBuild(deps) {
   if (typeof deps.priceIndexLoader !== 'function') throw new Error('runBuild needs deps.priceIndexLoader');
   const { dynamo, backend, catalogues, env = process.env, now = Date.now(), popularity = {}, limits = {}, force = false, log = () => {}, prefix = 'opportunities' } = deps;
   const stateKey = `${prefix}/_builder/LAST.json`;
-  const pass = await store.readMeta('full-pass', { env, dynamo: inputs._internal.readOnlyClient(dynamo, { calls: 0, rcu: 0, pace: async () => {} }) });
-  if (!pass?.completedAt || pass.lastError) return { built: false, reason: 'collector-pass-not-complete', pass: pass ? { completedAt: pass.completedAt || null, lastError: pass.lastError || null } : null };
+  // The EC2 collector runs `run-full-pass.cjs --worldwide`, which records its progress under
+  // META#job / full-pass-worldwide (a new pass clears completedAt when it starts).
+  const triggerKey = String(env.FARE_MAP_OPPORTUNITY_TRIGGER || 'full-pass-worldwide').trim();
+  const pass = await store.readMeta(triggerKey, { env, dynamo: inputs._internal.readOnlyClient(dynamo, { calls: 0, rcu: 0, pace: async () => {} }) });
+  const passInfo = pass ? { key: triggerKey, startedAt: pass.startedAt || null, completedAt: pass.completedAt || null, lastError: pass.lastError || null, progress: pass.tasksTotal ? `${pass.index || 0}/${pass.tasksTotal}` : null } : { key: triggerKey };
+  if (pass && !pass.completedAt && !pass.lastError && pass.startedAt) return { built: false, reason: 'collector-pass-running', pass: passInfo };
+  if (!pass?.completedAt || pass.lastError) return { built: false, reason: 'collector-pass-not-complete', pass: passInfo };
   const last = await readJson(backend, stateKey);
   if (!force && last?.collectorCompletedAt && Date.parse(last.collectorCompletedAt) >= Date.parse(pass.completedAt)) return { built: false, reason: 'catalogues-current', collectorCompletedAt: pass.completedAt, lastBuiltAt: last.builtAt };
   const I = require('../fare-map/fare-map-optimizer.js')._internal;

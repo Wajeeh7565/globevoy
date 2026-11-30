@@ -11,8 +11,7 @@
       "Sid": "OpportunityCataloguesMissingIs404",
       "Effect": "Allow",
       "Action": "s3:ListBucket",
-      "Resource": "arn:aws:s3:::globevoy-opportunity-catalogues-216241083409",
-      "Condition": { "StringLike": { "s3:prefix": ["opportunities/*"] } }
+      "Resource": "arn:aws:s3:::globevoy-opportunity-catalogues-216241083409"
     }
   ]
 }
