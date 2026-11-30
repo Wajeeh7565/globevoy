@@ -1,6 +1,6 @@
 # Opportunity Engine + Verification Stage 1: integration branch (Nov 30, 2026)
 
-**Branch.** `integration/opportunity-engine-rc` combines two branches:
+**Branch.** `integration/opportunity-engine-rc` (execution plan: [OPPORTUNITY_ENGINE_PRODUCTION_PLAN.md](OPPORTUNITY_ENGINE_PRODUCTION_PLAN.md)) combines two branches:
 - Codex's latest release candidate, `codex/recs-integrated@738a98d` (Verification Stage 1 + flight learning);
 - `opportunity-engine-v1@42f9263`.
 
