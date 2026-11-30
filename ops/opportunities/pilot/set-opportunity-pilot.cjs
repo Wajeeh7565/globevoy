@@ -32,7 +32,7 @@ Object.assign(vars, {
   ENABLE_NUITEE_LIVE_STAYS: 'true', NUITEE_SECRET_ID: 'arn:aws:secretsmanager:us-east-2:216241083409:secret:globevoy/production/nuitee-2j7Pej',
   GV_ANALYTICS: 'on', GV_ANALYTICS_EXACT_VERIFICATION_INPUTS: 'off', GV_ANALYTICS_VERIFICATION_STAY_COSTS: 'off',
   FARE_MAP_OPPORTUNITY_CATALOGUE: 'on', FARE_MAP_VERIFICATION_BUDGET: '20', FARE_MAP_OPPORTUNITY_BUCKET: 'globevoy-opportunity-catalogues-216241083409',
-  FARE_MAP_OPPORTUNITY_PREFIX: 'opportunities-firstrun'
+  FARE_MAP_OPPORTUNITY_PREFIX: 'opportunities-firstrun', NUITEE_REQUIRE_FEE_EVIDENCE: 'on'
 });
 const checked = JSON.parse(aws(['lambda', 'get-function-configuration', '--function-name', FUNCTION, '--query', '{Role:Role,Handler:Handler}', '--output', 'json']));
 if (checked.Role !== ROLE || checked.Handler !== 'pilot.handler') throw Error('Pilot role or handler does not match. Refusing update.');

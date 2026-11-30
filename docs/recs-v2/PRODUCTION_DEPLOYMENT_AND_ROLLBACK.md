@@ -95,6 +95,23 @@ Before the Opportunity Engine switch, it also needs one IAM change (APPROVAL): `
 
 The temporary catalogue expires per fare. The earliest variant expires 2026-12-01 09:55 UTC, and catalogues are rebuilt manually from the workstation, at no provider cost. An expired or missing catalogue falls back automatically to the Stage 1 search (`no-catalogue-for-origin`), so expiry degrades to Stage 1, not to an error.
 
+## Production activation record (Nov 30, 2026, ~16:35 UTC): ACTIVE
+
+| Step | Result |
+|---|---|
+| Merge | `main` fast-forwarded to `6b8279c` (Codex PR #219 fee validation included) |
+| V30 dark | Code `Cvs+UsFxGp3e8gi8xPcoglc1KqXD2iD2hm4XfJTCmDI=`, version **30** published. Smoke: registry 200, CORS 204, website 200, 0 log errors. |
+| Toronto read | Inline policy `globevoy-opportunity-catalogue-read-toronto` on the production role. Simulation: `opportunities-firstrun/YTO/*` allowed; LON, the live prefix and any write denied. |
+| Catalogue | Refreshed 16:15Z: 456 origins, verified, 0 expired. Toronto has 247 groups, valid until 2026-12-01 13:11Z. |
+| Final private validation | Toronto C$4,000 couple on the reused candidate pilot (V30 plus fee guard). Catalogue used (version `…161527`), 0 evidence violations. One verified card: Toronto → Las Vegas (Hilton at Resorts World) → Dallas, Dec 14–21, **C$2,539.37** against the C$3,600 protected limit. 17 of 20 requests (Ignav 10/10 HTTP 200; Nuitée 7, of which 2 HTTP 200 and 5 cut off at the 15 s deadline). The pilot was restored to Codex's original and disarmed afterwards. |
+| Activation | One configuration change via `ops/opportunities/activate-combined.cjs`. Exactly these keys changed: `FARE_MAP_VERIFICATION_STAGE1=on`, `FARE_MAP_VERIFICATION_BUDGET=20`, `FARE_MAP_OPPORTUNITY_CATALOGUE=on`, `FARE_MAP_OPPORTUNITY_BUCKET`, `FARE_MAP_OPPORTUNITY_PREFIX=opportunities-firstrun`, `NUITEE_REQUIRE_FEE_EVIDENCE=on`. `FARE_MAP_FLIGHT_CALIBRATION` and `FARE_MAP_OPPORTUNITY_BUILD` stay unset. |
+| After activation | Registry 200, CORS 204, `/`, `/results.html`, `/index.html`, `/release-manifest.json`, `/scripts/trip-search.js` all 200, 0 log errors. |
+| Rollback ready | Switches off: `node ops/opportunities/activate-combined.cjs --deactivate --expected-code Cvs+UsFx… --approved`. Code: version 29/28 ZIPs; `.cache/prod-rollback/v28-rollback-5kNI.zip` (hash verified) plus saved configurations. |
+
+**Residual risk:** the guard verifies Nuitée's fee declaration. It can't prove that a property reported every charge it makes (for example a Las Vegas resort fee). The same offers were already shown by V28 with no fee check.
+
+**Next manual refresh:** 20:00 Toronto time (01:00Z), using `bash ops/opportunities/refresh-temporary-catalogue.sh`.
+
 ## Status (Nov 30, ~15:40 UTC)
 
 - **Done:** `main` fast-forwarded to `6a3e1f8`, a review of the deployment triggers, and the dark deploy of **V29** (code `26co8l/EfYoWzZ8bDbOaOs294dk1WKjdNNfXfC48Bzc=`, version 29 published).
