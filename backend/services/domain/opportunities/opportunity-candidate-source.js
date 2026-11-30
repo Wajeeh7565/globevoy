@@ -153,13 +153,15 @@ async function search(query, options = {}, deps = {}) {
   // first the candidates whose checks fit what the cap leaves for the remaining cards, so the
   // meter is not spent on one 3-city check and leaves no room for the next card.
   const vs = require('../live-fares/verification-session');
-  if (options.verificationPool && vs.torontoPolicy(query, base.requested?.origin)) {
-    const cap = Number(deps.liveCheckMaxSends ?? options.liveCheckMaxSends) || Number(vs.DEFAULT_MAX_SENDS) || 20, want = 3;
+  // Also for any page under the shared budget (FARE_MAP_VERIFICATION_BUDGET).
+  const shared = vs.verificationBudget(env), pilotPage = options.verificationPool && vs.torontoPolicy(query, base.requested?.origin);
+  if (pilotPage || (shared && /^(1|true|yes)$/i.test(String(query.pool || '')))) {
+    const cap = Number(deps.liveCheckMaxSends ?? options.liveCheckMaxSends) || shared?.sends || Number(vs.DEFAULT_MAX_SENDS) || 20, want = 3;
     const sendsOf = t => t.fareMap?.opportunity?.verificationPriority?.sends ?? ((t.legs || []).length + (t.stops || []).length);
     const head = pool.splice(0, 1), per = (cap - (head[0] ? sendsOf(head[0]) : 0)) / (want - 1);
     const fit = pool.filter(t => sendsOf(t) <= per), rest = pool.filter(t => sendsOf(t) > per);
     pool.splice(0, pool.length, ...head, ...fit, ...rest);
-    info.stage1SendBudget = { cap, perRemainingCard: Math.round(per * 10) / 10, fitting: fit.length };
+    info.stage1SendBudget = { cap, scope: pilotPage ? 'toronto-pilot' : 'shared-budget', perRemainingCard: Math.round(per * 10) / 10, fitting: fit.length };
   }
   pool.forEach((t, i) => { t.poolRank = i + 1; });
   const byCost = states.slice().sort((a, b) => a.cost - b.cost || a.key.localeCompare(b.key));

@@ -5,6 +5,10 @@
 //   node ops/opportunities/run-after-collector.cjs               build if the collector pass is newer
 //   node ops/opportunities/run-after-collector.cjs --plan        estimate the expansion, no AWS call
 //   node ops/opportunities/run-after-collector.cjs --force       rebuild even if current
+//   Supervised first build (writes only under a prefix the Lambda never reads):
+//   node ops/opportunities/run-after-collector.cjs --supervised [--prefix opportunities-firstrun]
+//     [--max-calls 15000] [--rcu-per-sec 200] [--max-origins 50]
+//   then: node ops/opportunities/verify-catalogues.cjs --bucket <bucket> --prefix opportunities-firstrun
 // Settings (environment): FARE_MAP_TABLE, AWS_REGION, FARE_MAP_OPPORTUNITY_BUCKET,
 // FARE_MAP_OPPORTUNITY_PREFIX (default opportunities), FARE_MAP_OPPORTUNITY_BUILD=on,
 // optional OPPORTUNITY_POPULARITY_FILE (JSON {origin: searches}).
@@ -29,10 +33,17 @@ const has = f => process.argv.includes(f);
   const S = require(R + '/backend/services/domain/opportunities/opportunity-catalogue-store');
   const { runBuild } = require(R + '/backend/services/domain/opportunities/opportunity-builder');
   const { DynamoDBClient } = require('@aws-sdk/client-dynamodb');
-  const prefix = String(process.env.FARE_MAP_OPPORTUNITY_PREFIX || 'opportunities');
+  const argv = process.argv, opt = (n, d) => { const i = argv.indexOf(n); return i > 0 ? argv[i + 1] : d; };
+  const supervised = has('--supervised');
+  const prefix = opt('--prefix', supervised ? 'opportunities-firstrun' : String(process.env.FARE_MAP_OPPORTUNITY_PREFIX || 'opportunities'));
+  if (supervised && prefix === String(process.env.FARE_MAP_OPPORTUNITY_PREFIX || 'opportunities')) throw new Error('--supervised must not write the live prefix');
+  const limits = { expansion: { ...(supervised ? { maxCalls: 15000, rcuPerSec: 200 } : {}), ...(opt('--max-calls') ? { maxCalls: Number(opt('--max-calls')) } : {}), ...(opt('--rcu-per-sec') ? { rcuPerSec: Number(opt('--rcu-per-sec')) } : {}) },
+    generation: opt('--max-origins') ? { maxOrigins: Number(opt('--max-origins')) } : {} };
   const backend = S.s3Backend({ bucket });
   const popularity = process.env.OPPORTUNITY_POPULARITY_FILE ? JSON.parse(fs.readFileSync(process.env.OPPORTUNITY_POPULARITY_FILE, 'utf8')) : {};
-  const result = await runBuild({ dynamo: new DynamoDBClient({ region: process.env.AWS_REGION || 'us-east-2' }), backend, catalogues: S.catalogueStore(backend, { prefix }), prefix, popularity, force: has('--force'),
+  // Price Index summaries (PI#city) through the existing read-only loader.
+  const priceIndexLoader = db => require(R + '/backend/services/domain/pricing/hotel-price-index/store').loadAll({ env: { ...process.env, PRICE_INDEX_STORAGE: 'on', PRICE_INDEX_PLANNING: 'on' }, dynamo: db, fresh: true });
+  const result = await runBuild({ dynamo: new DynamoDBClient({ region: process.env.AWS_REGION || 'us-east-2' }), backend, priceIndexLoader, catalogues: S.catalogueStore(backend, { prefix }), prefix, popularity, limits, force: has('--force') || supervised,
     log: m => console.log(JSON.stringify({ component: 'opportunity-builder', event: 'progress', message: m })) });
   console.log(JSON.stringify({ component: 'opportunity-builder', event: result.built ? 'finished' : 'skipped', ...result }));
 })().catch(e => { console.error(JSON.stringify({ component: 'opportunity-builder', event: 'crashed', message: e.message })); process.exitCode = 1; });

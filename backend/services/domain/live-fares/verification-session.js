@@ -7,6 +7,18 @@ const DEFAULT_DEADLINE_MS = 15000;
 const DEFAULT_MAX_SENDS = 20;
 const IGNAV_200_MICRO_USD = 2000;
 
+// Shared verification budget outside the Toronto pilot (and the pilot's own cap):
+// FARE_MAP_VERIFICATION_BUDGET="<sends>[/<deadlineMs>]", e.g. "20" or "20/15000". Unset or
+// invalid: no budget (pages outside the pilot behave exactly as before, the pilot keeps 20).
+// Sends 6-60, deadline 5-30 s.
+function verificationBudget(env = process.env) {
+  const m = String(env.FARE_MAP_VERIFICATION_BUDGET || '').trim().match(/^(\d{1,2})(?:\/(\d{4,5}))?$/);
+  if (!m) return null;
+  const sends = Number(m[1]), deadlineMs = m[2] ? Number(m[2]) : null;
+  if (sends < 6 || sends > 60 || (deadlineMs != null && (deadlineMs < 5000 || deadlineMs > 30000))) return null;
+  return { sends, deadlineMs };
+}
+
 function verificationStage1Enabled(env = process.env) {
   return String(env.FARE_MAP_VERIFICATION_STAGE1 || '').trim().toLowerCase() === 'on';
 }
@@ -150,5 +162,5 @@ function stableVisitorSeed(query = {}) {
   return createHash('sha256').update(`gv-variety-v1:${identity}`).digest('hex').slice(0, 24);
 }
 
-module.exports = { POLICY_VERSION, DEFAULT_DEADLINE_MS, DEFAULT_MAX_SENDS, budgetMinor, verificationStage1Enabled, torontoPolicy,
+module.exports = { POLICY_VERSION, DEFAULT_DEADLINE_MS, DEFAULT_MAX_SENDS, budgetMinor, verificationStage1Enabled, verificationBudget, torontoPolicy,
   confirmedFlightFloorMinor, liveStayCosts, createVerificationSession, stableVisitorSeed };

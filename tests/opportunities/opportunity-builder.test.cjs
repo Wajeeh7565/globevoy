@@ -69,3 +69,20 @@ test('builder runs only after a newer successful collector pass', async () => {
   assert.equal((await B.runBuild(deps({ completedAt: new Date(now - 3600000).toISOString() }))).reason, 'catalogues-current');
   assert.equal((await B.runBuild(deps({ completedAt: new Date(now - 1000).toISOString() }))).built, true);
 });
+
+test('opportunity sources contain no hardcoded airport, city or route codes', () => {
+  const fs = require('fs'), path = require('path'), dir = path.join(__dirname, '../../backend/services/domain/opportunities');
+  for (const f of fs.readdirSync(dir).filter(n => n.endsWith('.js'))) {
+    const code = fs.readFileSync(path.join(dir, f), 'utf8').split('\n').filter(l => !/^\s*\/\//.test(l)).join('\n');
+    assert.equal((code.match(/['"`][A-Z]{3}['"`]/g) || []).length, 0, f + ' has a quoted 3-letter code');
+    assert.ok(!/[A-Z]{3}>[A-Z]{3}/.test(code), f + ' has a literal route');
+  }
+});
+
+test('shared verification budget setting', () => {
+  const { verificationBudget } = require('../../backend/services/domain/live-fares/verification-session');
+  assert.equal(verificationBudget({}), null);
+  assert.deepEqual(verificationBudget({ FARE_MAP_VERIFICATION_BUDGET: '20' }), { sends: 20, deadlineMs: null });
+  assert.deepEqual(verificationBudget({ FARE_MAP_VERIFICATION_BUDGET: '24/12000' }), { sends: 24, deadlineMs: 12000 });
+  for (const bad of ['3', '61', '20/1000', '20/40000', 'on', '20x']) assert.equal(verificationBudget({ FARE_MAP_VERIFICATION_BUDGET: bad }), null, bad);
+});

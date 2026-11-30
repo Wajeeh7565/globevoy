@@ -4,22 +4,47 @@
     {
       "Sid": "OpportunityCataloguesWrite",
       "Effect": "Allow",
-      "Action": ["s3:PutObject", "s3:GetObject"],
-      "Resource": "arn:aws:s3:::globevoy-opportunity-catalogues-216241083409/opportunities/*"
+      "Action": [
+        "s3:PutObject",
+        "s3:GetObject"
+      ],
+      "Resource": [
+        "arn:aws:s3:::globevoy-opportunity-catalogues-216241083409/opportunities/*",
+        "arn:aws:s3:::globevoy-opportunity-catalogues-216241083409/opportunities-firstrun/*"
+      ]
     },
     {
       "Sid": "OpportunityCataloguesList",
       "Effect": "Allow",
       "Action": "s3:ListBucket",
       "Resource": "arn:aws:s3:::globevoy-opportunity-catalogues-216241083409",
-      "Condition": { "StringLike": { "s3:prefix": ["opportunities/*"] } }
+      "Condition": {
+        "StringLike": {
+          "s3:prefix": [
+            "opportunities/*",
+            "opportunities-firstrun/*"
+          ]
+        }
+      }
     },
     {
       "Sid": "FareMapReadOnlyInputs",
       "Effect": "Allow",
-      "Action": ["dynamodb:Query", "dynamodb:GetItem"],
+      "Action": [
+        "dynamodb:Query",
+        "dynamodb:GetItem"
+      ],
       "Resource": "arn:aws:dynamodb:us-east-2:216241083409:table/globevoy-fare-map",
-      "Condition": { "ForAllValues:StringLike": { "dynamodb:LeadingKeys": ["F#*", "D#*", "PI#city", "META#job"] } }
+      "Condition": {
+        "ForAllValues:StringLike": {
+          "dynamodb:LeadingKeys": [
+            "F#*",
+            "D#*",
+            "PI#city",
+            "META#job"
+          ]
+        }
+      }
     }
   ]
 }

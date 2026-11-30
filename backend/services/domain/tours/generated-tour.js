@@ -16,7 +16,7 @@ const { GUARD_VERSION, guardEnabled, maxStopsForTrip, normalizeAirportIntegrity,
 const { GLOBAL_ROUTE_GRAPH_VERSION, globalRouteGraphEnabled, generateProviderDrivenGlobalRouteCandidates } = require('../routing/global-route-graph');
 const { PRICING_INTEGRITY_VERSION, normalizeParty, providerFarePartyTotalUsd, priceTransportLeg, applyTravellerPricingToTour } = require('../pricing/traveller-pricing');
 const { LIVE_PROVIDER_VERIFICATION_VERSION, enabled: liveProviderVerificationEnabled, verifyTourWithLiveProviders } = require('../live-fares/live-provider-verification');
-const { verificationStage1Enabled, torontoPolicy, confirmedFlightFloorMinor, liveStayCosts, createVerificationSession,
+const { verificationStage1Enabled, verificationBudget, torontoPolicy, confirmedFlightFloorMinor, liveStayCosts, createVerificationSession,
   DEFAULT_DEADLINE_MS } = require('../live-fares/verification-session');
 const { VERSION_684A, applyPublicLiveFarePilot684A, status684A } = require('../live-fares/public-live-fare-pilot-684a');
 const { preferSelectedExactFlights } = require('../live-fares/selected-flight-policy-005');
@@ -3676,9 +3676,14 @@ async function getFareMapGeneratedTourCore(query,options) {
   const want=Math.min(3,Math.max(1,Math.trunc(Number(query.poolShow)||3)));
   const audience=poolRequested?(want===1?'guest':'member'):'single';
   const usageOptions={...options,ignavAudience:audience};
-  const availableMs=pilot?options.getRemainingTimeInMillis?.():undefined;
-  const session=pilot?createVerificationSession({deadlineMs:Math.min(options.liveCheckDeadlineMs??DEFAULT_DEADLINE_MS,
-    Number.isFinite(availableMs)?Math.max(0,availableMs-700):Infinity),maxSends:options.liveCheckMaxSends}):null;
+  // Shared verification budget (FARE_MAP_VERIFICATION_BUDGET, unset by default): the Stage 1
+  // send meter and deadline for pool pages outside the Toronto pilot too, and the cap of the
+  // pilot itself. Only sends and time are limited outside the pilot; its other rules are not.
+  const sharedBudget=verificationBudget(options.env||process.env);
+  const metered=!!pilot||!!(sharedBudget&&poolRequested);
+  const availableMs=metered?options.getRemainingTimeInMillis?.():undefined;
+  const session=metered?createVerificationSession({deadlineMs:Math.min(options.liveCheckDeadlineMs??sharedBudget?.deadlineMs??(pilot?DEFAULT_DEADLINE_MS:25000),
+    Number.isFinite(availableMs)?Math.max(0,availableMs-700):Infinity),maxSends:options.liveCheckMaxSends??sharedBudget?.sends}):null;
   const verificationSummaries=[];
   let verificationChecks=0;
   let reportedVerification=false;
@@ -3727,7 +3732,10 @@ async function getFareMapGeneratedTourCore(query,options) {
       verification.attempt.live.currency=currency;
       verification.attempt.flightOutcome=ignavSummary.reason||'ok';
       verification.attempt.flightOutcomes=ignavSummary.failedLegs?.map(leg=>leg.reason);
-      if(floor>pilot.protectedMinor)return {reason:'fare-map-confirmed-flights-exceed-protected-budget',stage:'flight-budget'};
+      // Pilot: its protected amount. Shared budget elsewhere: 90% of the entered budget in the
+      // query currency (confirmed flights alone above it can never fit; skips hotel sends).
+      const protectedMinor=pilot?pilot.protectedMinor:Math.floor((require('../live-fares/verification-session').budgetMinor(query)||Infinity)*9/10);
+      if(floor>protectedMinor)return {reason:'fare-map-confirmed-flights-exceed-protected-budget',stage:'flight-budget'};
     }
     if(checked?.summary?.applied&&checked.summary.partial){
       // Some legs live, some estimated: keep the live legs, but without every arrival
@@ -3909,7 +3917,7 @@ async function getFareMapGeneratedTourCore(query,options) {
   const finishShown=(row,tour)=>{
     if(!row.verification)return;
     row.verification.attempt.shown=true;
-    row.verification.attempt.finalLive={...liveStayCosts(tour),totalMinor:Math.round(tour.displayBudget.lineItems.exactTotal*100)};
+    const exact=Number(tour?.displayBudget?.lineItems?.exactTotal);row.verification.attempt.finalLive={...liveStayCosts(tour),totalMinor:Number.isFinite(exact)?Math.round(exact*100):null};
   };
   const optionalUpgrade=async(fn,row)=>{
     if(!session)return fn(row);
@@ -3974,7 +3982,19 @@ async function getFareMapGeneratedTourCore(query,options) {
       // round instead of waiting for another one. Still at most 8 checks per search.
       const lead=pilot&&shown.length===0;
       const need=lead?1:want-shown.length,spare=lead?0:poolSpareCount(strategy,want,need,queue);
-      const batch=queue.splice(0,Math.min(need+spare,8-checks));checks+=batch.length;rounds++;
+      // Shared budget only (FARE_MAP_VERIFICATION_BUDGET): admit a check only when the sends left
+      // cover all its flight legs and stays, so no check buys flights and is then cut off before
+      // its hotels; candidates that fit move forward, the rest wait for a later page. Off: as before.
+      const sendsFor=t=>(t?.legs||[]).length+(t?.stops||[]).length;
+      let admittedCount=null;
+      if(sharedBudget&&session){
+        let left=session.remainingSends();const admitted=[];
+        for(let i=0;i<queue.length&&admitted.length<Math.min(need+spare,8-checks);){if(sendsFor(queue[i])<=left){left-=sendsFor(queue[i]);admitted.push(...queue.splice(i,1));}else i++;}
+        if(!admitted.length){liveAttempts.push('stopped-live-check-provider-budget');diagnostics.verificationAdmissionStopped=true;break;}
+        queue.unshift(...admitted);admittedCount=admitted.length;
+        diagnostics.verificationAdmissionDeferred=(diagnostics.verificationAdmissionDeferred||0)+Math.max(0,Math.min(need+spare,8-checks)-admitted.length);
+      }
+      const batch=queue.splice(0,admittedCount??Math.min(need+spare,8-checks));checks+=batch.length;rounds++;
       sparesStarted+=Math.max(0,batch.length-need);
       const reserve=lead&&batch.some(t=>!single(t))&&queue.some(internationalSingle)?3:0;
       const results=await Promise.all(batch.map(t=>shareVerification(t,reserve)));

@@ -39,6 +39,11 @@ Resources:
             Prefix: !Sub '${Prefix}/'
             ExpirationInDays: !Ref VersionRetentionDays
             AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 }
+          # Supervised first build (run-after-collector.cjs --supervised): never read by the Lambda.
+          - Id: expire-first-run
+            Status: Enabled
+            Prefix: opportunities-firstrun/
+            ExpirationInDays: 3
           - Id: keep-builder-reports-30-days
             Status: Enabled
             Prefix: !Sub '${Prefix}/_builder/runs/'

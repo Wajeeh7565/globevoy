@@ -4,6 +4,8 @@
 #   s1     this tree, FARE_MAP_VERIFICATION_STAGE1=on
 #   s1oe   this tree, Stage 1 + FARE_MAP_OPPORTUNITY_CATALOGUE=on (local catalogues)
 #   off    this tree, both flags off (parity check against v28)
+#   s1b    Stage 1 + shared verification budget (BUDGET, default 20 sends) on every pool page
+#   s1oeb  Stage 1 + shared budget + opportunity catalogue
 # Usage: tests/performance/opportunity-three-way.sh <out-prefix> <v28-tree> <snapshot.json.gz> <catalogue-dir> [variants]
 # No AWS, no provider calls: every provider and storage call is mocked by the harness.
 set -u
@@ -20,6 +22,8 @@ run() { # variant adults origins budgets tag
     v28) tree="$V28" ;;
     s1) extra=(--env FARE_MAP_VERIFICATION_STAGE1=on) ;;
     s1oe) extra=(--env FARE_MAP_VERIFICATION_STAGE1=on --env FARE_MAP_OPPORTUNITY_CATALOGUE=on --opportunity-catalogue "$CAT") ;;
+    s1b) extra=(--env FARE_MAP_VERIFICATION_STAGE1=on --env "FARE_MAP_VERIFICATION_BUDGET=${BUDGET:-20}") ;;
+    s1oeb) extra=(--env FARE_MAP_VERIFICATION_STAGE1=on --env "FARE_MAP_VERIFICATION_BUDGET=${BUDGET:-20}" --env FARE_MAP_OPPORTUNITY_CATALOGUE=on --opportunity-catalogue "$CAT") ;;
     off) ;;
   esac
   (cd "$tree" && node tests/performance/recommendation-investigation.cjs --json --fare-snapshot "$SNAP" --origins "$o" --budgets "$b" --adults "$a" --truth booked "${base[@]}" "${extra[@]}" > "$OUT-$tag-$v-$a.json" 2> "$OUT-$tag-$v-$a.err")

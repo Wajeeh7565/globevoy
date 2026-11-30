@@ -16,6 +16,7 @@ async function readJson(backend, key) { const r = await backend.get(key); return
 // deps: {dynamo, backend (catalogue S3/file backend), catalogues (catalogueStore), env, now,
 //        popularity, limits:{expansion, generation}, priceIndexLoader, prefix, force, log}
 async function runBuild(deps) {
+  if (typeof deps.priceIndexLoader !== 'function') throw new Error('runBuild needs deps.priceIndexLoader');
   const { dynamo, backend, catalogues, env = process.env, now = Date.now(), popularity = {}, limits = {}, force = false, log = () => {}, prefix = 'opportunities' } = deps;
   const stateKey = `${prefix}/_builder/LAST.json`;
   const pass = await store.readMeta('full-pass', { env, dynamo: inputs._internal.readOnlyClient(dynamo, { calls: 0, rcu: 0, pace: async () => {} }) });
@@ -26,7 +27,9 @@ async function runBuild(deps) {
   const eligibleCodes = new Set(I.rows().filter(I.eligible).map(I.code).filter(Boolean));
   const seeds = [...new Set(I.rows().filter(r => r?.unifiedRegistry?.origin?.eligible).flatMap(r => [I.code(r), ...(r.unifiedRegistry.origin.airportCodes || [])]).filter(c => /^[A-Z]{3}$/.test(c || '')))];
   const snapshot = await inputs.expandSnapshot({ dynamo, env, now, seeds, eligible: c => eligibleCodes.has(c), limits: limits.expansion, log,
-    loadPriceIndex: deps.priceIndexLoader || (db => require('../pricing/hotel-price-index/store').loadAll({ env: { ...env, PRICE_INDEX_STORAGE: 'on', PRICE_INDEX_PLANNING: 'on' }, dynamo: db, fresh: true })) });
+    // Injected by the caller (ops/opportunities/run-after-collector.cjs): the trip search stays
+    // the only backend reader of Price Index summaries.
+    loadPriceIndex: deps.priceIndexLoader });
   const report = await generator.generate({ fares: world.snapshotFares(snapshot), priceIndex: new Map(snapshot.priceIndex.map(x => [x.cityId, x])), catalogues, now, model: null, popularity, limits: limits.generation, log });
   const run = { builtAt: new Date(now).toISOString(), collectorCompletedAt: pass.completedAt, expansion: { coverage: snapshot.coverage, usage: snapshot.usage },
     generation: { supported: report.supported, built: report.built.length, published: report.built.filter(b => b.published).length, skipped: report.skipped.length, stoppedBy: report.stoppedBy, ms: report.ms } };
