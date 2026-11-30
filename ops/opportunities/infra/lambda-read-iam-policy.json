@@ -5,7 +5,10 @@
       "Sid": "OpportunityCataloguesRead",
       "Effect": "Allow",
       "Action": "s3:GetObject",
-      "Resource": "arn:aws:s3:::globevoy-opportunity-catalogues-216241083409/opportunities/*"
+      "Resource": [
+        "arn:aws:s3:::globevoy-opportunity-catalogues-216241083409/opportunities/*",
+        "arn:aws:s3:::globevoy-opportunity-catalogues-216241083409/opportunities-firstrun/*"
+      ]
     },
     {
       "Sid": "OpportunityCataloguesMissingIs404",

@@ -6,7 +6,7 @@ The procedure is a direct production deployment with no staging. It follows [doc
 
 | Item | Value |
 |---|---|
-| Source | `integration/opportunity-engine-rc`. It is 0 commits behind and 17 ahead of `origin/main`, merges cleanly, and fast-forwards. |
+| Source | `integration/opportunity-engine-rc`. It is 0 commits behind `origin/main`, merges cleanly, and fast-forwards. |
 | Contents | Verification Stage 1 (Codex `738a98d`), Codex supplier diagnostics `ffc2697`, Opportunity Engine candidate source and builder, shared verification budget, flight price memory (`f6c850b`, off), Shuffle failure history |
 | Target | Lambda `globevoy-recommendations` (us-east-2), new numbered version 29. The function URL is **unqualified**, so it serves `$LATEST`. |
 | Behaviour at deploy | **Same as V28.** Every new setting stays unset or off: `FARE_MAP_VERIFICATION_STAGE1`, `FARE_MAP_OPPORTUNITY_CATALOGUE`, `FARE_MAP_VERIFICATION_BUDGET`, `FARE_MAP_FLIGHT_CALIBRATION=off`, `FARE_MAP_OPPORTUNITY_BUILD`. The code ships dark. Each behaviour is switched on later as its own configuration change. |
@@ -76,6 +76,24 @@ All steps run from one terminal, signed in with `aws sso login`.
       - `s3:GetObject` and `s3:ListBucket` on the production role (`infra/lambda-read-iam-policy.json`).
 
       Without a catalogue it falls back to the regular search (`no-catalogue-for-origin`).
+
+## Integrated release variant (owner request, Nov 30): Stage 1 and the Opportunity Engine together
+
+The same package and the same steps 1–5 apply. Step 6 becomes one configuration change, after the validation in [INTEGRATED_RELEASE_VALIDATION_PLAN.md](INTEGRATED_RELEASE_VALIDATION_PLAN.md) passes. Each switch can still be turned off on its own.
+
+| Setting | Value | Turns off by |
+|---|---|---|
+| `FARE_MAP_VERIFICATION_STAGE1` | `on` | removing it (V28 verification) |
+| `FARE_MAP_VERIFICATION_BUDGET` | `20` | removing it |
+| `FARE_MAP_OPPORTUNITY_CATALOGUE` | `on` | removing it (Stage 1 regular search) |
+| `FARE_MAP_OPPORTUNITY_BUCKET` | `globevoy-opportunity-catalogues-216241083409` | – |
+| `FARE_MAP_OPPORTUNITY_PREFIX` | `opportunities-firstrun` (temporary 24 h catalogue) | – |
+| `FARE_MAP_FLIGHT_CALIBRATION` | `off` (flight learning stays disabled) | – |
+| `FARE_MAP_OPPORTUNITY_BUILD` | unset (no automatic builds) | – |
+
+Before the Opportunity Engine switch, it also needs one IAM change (APPROVAL): `infra/lambda-read-iam-policy.json` attached to the production role `globevoy-recommendations-role-tdjd59uh`, extended to the `opportunities-firstrun/*` prefix.
+
+The temporary catalogue expires per fare. The earliest variant expires 2026-12-01 09:55 UTC, and catalogues are rebuilt manually from the workstation, at no provider cost. An expired or missing catalogue falls back automatically to the Stage 1 search (`no-catalogue-for-origin`), so expiry degrades to Stage 1, not to an error.
 
 ## Rollback
 
