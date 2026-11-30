@@ -473,3 +473,21 @@ test('fallback tiers (deterministic domestic fixture): every international check
   const off = await page({ budget: 2500 }, { fixture: torontoDomesticFixture, flights: intlFails });
   assert.equal(off.result.tour, null);
 });
+
+test('fallback tiers: the guest first round checks up to three trips together, with a realistic fallback', async () => {
+  const fx = torontoDomesticFixture();
+  const intlFails = (tour, query) => tour.stops.every(st => st.countryCode !== 'CA')
+    ? { tour, summary: { applied: false, reason: 'provider-unavailable' } } : quoteFlights(tour, query, 250);
+  for (const adults of [1, 2]) {
+    const r = await page({ budget: 2500, adults }, { ...TIERS, fixture: torontoDomesticFixture, flights: intlFails });
+    const d = r.result.diagnostics;
+    assert.ok(d.firstRoundWidth >= 2 && d.firstRoundWidth <= 3, 'first round width ' + d.firstRoundWidth);
+    const first = r.telemetry.attempts.slice(0, d.firstRoundWidth);
+    assert.ok(first.some(a => a.cities.some(c => fx.domestic.includes(c)) || a.cities.length === 1), 'a lower-tier fallback is in the first round');
+    assert.ok(r.result.tour, 'a trip is verified for ' + adults + ' adult(s)');
+    assert.ok(r.telemetry.usage.ignav.sends + r.telemetry.usage.nuitee.sends <= 20, 'the 20-request cap still holds');
+  }
+  // Narrower setting keeps the previous two-trip round.
+  const two = await page({ budget: 2500 }, { env: { ...TIERS.env, FARE_MAP_GUEST_FIRST_ROUND: '2' }, fixture: torontoDomesticFixture, flights: intlFails });
+  assert.ok(two.result.diagnostics.firstRoundWidth <= 2);
+});

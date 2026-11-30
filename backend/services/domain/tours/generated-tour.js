@@ -4044,14 +4044,36 @@ async function getFareMapGeneratedTourCore(query,options) {
       const lead=(pilot||tiersOn&&!!session&&want===1)&&shown.length===0;
       // Bounded parallel lead (tiers on): the head and the best lower-tier backup are checked
       // together, so a failed international check does not use the whole deadline alone.
-      let parallelFallback=false;
+      // planned = how many trips the first round checks together (1 = no planned parallel round).
+      let planned=1;
       // First round only: later rounds follow tier order, and the reserve rule above switches tier
       // when the sends or time left would not cover a fallback.
+      // Up to FARE_MAP_GUEST_FIRST_ROUND trips (default 3, 2-3; member pages already run up to 5
+      // checks in one batch): the head, the best realistic lower-tier fallback, and a third
+      // promising trip. When international multi-city looks weak (the head is not a realistic
+      // fit, or it is the only realistic one in its tier), the third is a second realistic
+      // fallback from another tier; otherwise it is, of the next three realistic trips in the head's
+      // tier, the one planned to use the most of the budget (as the guest order picks after a failure).
       if(tiersOn&&lead&&!provisional&&rounds===0&&queue.length>1){
-        const lower=queue.findIndex(t=>tierOf(t)>tierOf(queue[0]));
-        if(lower>0&&(!session||session.remainingSends()>=sendsOf(queue[0])+sendsOf(queue[lower]))){queue.splice(1,0,...queue.splice(lower,1));parallelFallback=true;}
+        const width=Math.max(2,Math.min(3,Math.round(Number(env.FARE_MAP_GUEST_FIRST_ROUND))||3));
+        const head=queue[0],ht=tierOf(head),picks=[head];
+        const pickFirst=(pred,prefer=realisticFit)=>queue.find(t=>!picks.includes(t)&&pred(t)&&prefer(t))||queue.find(t=>!picks.includes(t)&&pred(t));
+        const fallback=pickFirst(t=>tierOf(t)>ht);
+        let left=session?session.remainingSends():Infinity;const fits=t=>t&&sendsOf(t)<=left;
+        left-=sendsOf(head);
+        if(fits(fallback)){picks.push(fallback);left-=sendsOf(fallback);
+          if(width>=3){
+            const sameTier=queue.filter(t=>tierOf(t)===ht&&realisticFit(t));
+            const weak=!realisticFit(head)||sameTier.length<2;
+            const third=weak?queue.find(t=>!picks.includes(t)&&tierOf(t)>ht&&tierOf(t)!==tierOf(fallback)&&realisticFit(t))||queue.find(t=>!picks.includes(t)&&tierOf(t)>ht&&realisticFit(t))
+              :queue.filter(t=>!picks.includes(t)&&tierOf(t)===ht&&realisticFit(t)).slice(0,3).sort((a,b)=>Number(b.budgetUse)-Number(a.budgetUse)||a.poolRank-b.poolRank)[0];
+            if(fits(third)){picks.push(third);left-=sendsOf(third);diagnostics.firstRoundWeakMulti=weak;}
+          }
+          queue.splice(0,queue.length,...picks,...queue.filter(t=>!picks.includes(t)));planned=picks.length;
+        }
       }
-      const need=lead?(parallelFallback?2:1):want-shown.length,spare=lead?0:poolSpareCount(strategy,want,need,queue);
+      const parallelFallback=planned>1;
+      const need=lead?planned:want-shown.length,spare=lead?0:poolSpareCount(strategy,want,need,queue);
       // Shared budget only (FARE_MAP_VERIFICATION_BUDGET): admit a check only when the sends left
       // cover all its flight legs and stays, so no check buys flights and is then cut off before
       // its hotels; candidates that fit move forward, the rest wait for a later page. Off: as before.
@@ -4065,7 +4087,7 @@ async function getFareMapGeneratedTourCore(query,options) {
         // parallel fallback (second in the batch).
         const minTier=tiersOn&&queue.length?Math.min(...queue.map(tierOf)):0;
         const admit=pass=>{for(let i=0;i<queue.length&&admitted.length<Math.min(need+spare,8-checks);){const t=queue[i];
-          const ok=sendsFor(t)<=left&&(pass>0||!tiersOn||tierOf(t)===minTier||(i===0&&!admitted.length)||(parallelFallback&&admitted.length===1));
+          const ok=sendsFor(t)<=left&&(pass>0||!tiersOn||tierOf(t)===minTier||(i===0&&admitted.length<planned));
           if(ok){left-=sendsFor(t);admitted.push(...queue.splice(i,1));}else i++;}};
         admit(0);if(tiersOn&&!admitted.length)admit(1);
         if(!admitted.length){liveAttempts.push('stopped-live-check-provider-budget');diagnostics.verificationAdmissionStopped=true;break;}
@@ -4076,7 +4098,7 @@ async function getFareMapGeneratedTourCore(query,options) {
       if(tiersOn)for(const t of batch)triedTiers.add(tierOf(t));
       sparesStarted+=Math.max(0,batch.length-need);
       const reserve=tiersOn?0:lead&&batch.some(t=>!single(t))&&queue.some(internationalSingle)?3:0;
-      if(parallelFallback)diagnostics.parallelFallbackRounds=(diagnostics.parallelFallbackRounds||0)+1;
+      if(parallelFallback){diagnostics.parallelFallbackRounds=(diagnostics.parallelFallbackRounds||0)+1;diagnostics.firstRoundWidth=batch.length;}
       const results=await Promise.all(batch.map(t=>shareVerification(t,reserve)));
       // A spare that passes but is not needed is not marked as shown, so the next
       // "Show other trips" can still show it.
