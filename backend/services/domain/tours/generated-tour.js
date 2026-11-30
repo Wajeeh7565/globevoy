@@ -3594,10 +3594,21 @@ async function getFareMapGeneratedTour(query,options) {
   const memEnv=searchOptions.env||options.env;
   // Price Index summaries (GV-HOTEL-PLAN-002) load in parallel with hotel memory; both
   // are off or empty unless configured, and neither can delay the search past ~1 s.
-  const [hotelRatios,priceIndex]=await Promise.all([
+  const flightMemory=require('../live-fares/flight-price-memory');
+  const [hotelRatios,priceIndex,flightRatios]=await Promise.all([
     hotelMemory.load({...searchOptions,env:memEnv}).catch(()=>new Map()),
-    priceIndexStore.loadAll({...searchOptions,env:memEnv||process.env}).catch(()=>new Map())]);
-  const result=await optimizer.search(query,{...searchOptions,hotelRatios,priceIndex,allowCityExpansion:true});
+    priceIndexStore.loadAll({...searchOptions,env:memEnv||process.env}).catch(()=>new Map()),
+    flightMemory.load({...searchOptions,env:memEnv||process.env}).catch(()=>new Map())]);
+  const result=await optimizer.search(query,{...searchOptions,hotelRatios,priceIndex,flightRatios,allowCityExpansion:true});
+  // GV-FLIGHT-MEM-001: after a live flight check, remember each leg's live price against the price
+  // the plan used (FARE_MAP_FLIGHT_CALIBRATION=learn|on), including checks that then fail the budget.
+  const learnFlights=async(planned,checked)=>{
+    if(!flightMemory.mode(options.env||process.env))return;
+    const before=planned?.legs||[],after=checked?.legs||[];if(!before.length||after.length!==before.length)return;
+    const obs=before.map((leg,i)=>({leg,index:i,count:before.length,plannedUsd:Number(leg.estimatedTransportUsd),liveUsd:after[i]?.liveFareVerified?Number(after[i].estimatedTransportUsd):NaN})).filter(o=>o.liveUsd>0);
+    if(!obs.length)return;diagnostics.flightObservations=(diagnostics.flightObservations||0)+obs.length;
+    try{await flightMemory.record(obs,{...searchOptions,env:searchOptions.env||options.env});}catch(_){}
+  };
   const needsExpansionVerification=tour=>tour?.fareMap?.expansionCandidate===true;
   const overWithProtectedDisplayBudget=tour=>!!tour?.displayBudget?.lineItems&&tour.displayBudget.affordabilityStatus==='over-protected-budget';
   const verifiedStays=(tour, source)=>{
@@ -3654,6 +3665,7 @@ async function getFareMapGeneratedTour(query,options) {
     catch{checked={summary:{applied:false,reason:'provider-unavailable'}}}
     ignavSummary=checked?.summary||{applied:false,reason:'provider-invalid-response'};
     verificationSummaries[attemptIndex]=ignavSummary;
+    if(checked?.summary?.applied)await learnFlights(selected,checked.tour);
     if(checked?.summary?.applied&&checked.summary.partial){
       // Some legs live, some estimated: keep the live legs, but without every arrival
       // time the hotel nights cannot be re-dated, so stays remain planning estimates.
