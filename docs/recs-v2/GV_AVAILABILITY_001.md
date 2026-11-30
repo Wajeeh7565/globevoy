@@ -155,3 +155,48 @@ Live validation (the switch on only inside the private pilot):
 - **Couple case:** C$2,500 couple stayed empty. Live checks take about 10 s each, so only the first parallel round fits in 15 s. A wider first round for guest pages (three candidates within the 20 requests) is the evident next step. That is a scheduling change and would need one more approved live call.
 - **Budget use:** both cards are at 72–75%, below the 85–90% Best Use band. The hotel upgrade step had little time left.
 - **Activation:** `FARE_MAP_FALLBACK_TIERS=on` is one setting; removing it restores V30 scheduling. It awaits owner approval.
+
+## V32 release and fallback-tier activation (Nov 30, 2026, ~20:15 UTC): ACTIVE
+
+**Change (`85b4d3e`):**
+- With `FARE_MAP_FALLBACK_TIERS=on`, the guest first round checks up to three trips together (`FARE_MAP_GUEST_FIRST_ROUND`, default 3, range 2–3): the head, the best realistic lower-tier fallback, and a third trip.
+- When international multi-city looks weak, the third trip is a second realistic fallback from another tier. "Weak" means the head is not a realistic fit, or it is the only realistic trip in its tier.
+- Otherwise the third trip is the same-tier realistic trip planned to use the most budget, chosen from the next three. This is the same rule as the guest order.
+- Unchanged: the 20-request cap, the admission check that sends cover a whole trip, the 15 s deadline, the late-start guard, the 90% gate, the private-room and fee guards, and member pages. Member pages already ran up to 5 checks in one batch, so supplier concurrency stays within existing behaviour.
+
+**Offline comparison** (mocked providers, identical fixtures; V31 tiers re-run first and reproduced exactly):
+
+| Scope | Guest success V30 → V31 tiers → V32 | Guest sends mean (max) V31 → V32 | Multi-city cards V31 → V32 | Non-compliant |
+|---|---|---|---|---|
+| Toronto solo | 100 → 100 → 100% | 10.7 (17) → 12.5 (17) | 28 → 26 | 0 |
+| Toronto couple | 58.3 → 91.7 → 91.7% | 9.5 (18) → 12.0 (18) | 12 → 12 | 0 |
+| Worldwide solo | 96.9 → 100 → 100% | 9.9 (18) → 12.2 (18) | 87 → 87 | 0 |
+| Worldwide couple | 65.6 → 90.6 → 90.6% | 11.4 (19) → 12.4 (19) | 47 → 47 | 0 |
+
+- Six of 88 guest pages changed, usually to a similar trip at a similar budget use.
+  - New York C$4,000 couple went from multi-city to single-city: a 3-city third check used the requests a later multi-city check needed.
+  - Sydney C$4,000 couple went from single-city to multi-city.
+- The two member pages with one fewer card at C$4,000 moved that trip onto the same visitor's Shuffle page; nothing was lost.
+- Mocked page latency median fell by about 25–40%. Live, checking three trips together replaces a second ~10 s round.
+- An earlier variant took the next realistic trip in pool order and lowered Toronto C$5,000 solo from 86% to 78% budget use. It was fixed before release.
+
+**Live validation:**
+- One approved call, Toronto C$2,500 couple, on the reused pilot (code `9a07mXL6…`).
+- Catalogue: `no-catalogue-opportunity-fits`, meaning no international multi-city trip fits a C$2,500 couple.
+- The first round checked 3 trips together: Warsaw, Lisbon (international single-city) and Ottawa + Halifax (domestic multi-city). All three failed.
+- Then the late-start guard stopped at 13.5 s.
+- **No card, 10 of 20 requests (Ignav 7, Nuitée 3, all HTTP 200), 0 evidence violations.**
+- As instructed, there were no repeat calls. The pilot was restored to Codex's original (`6KssWzzI…`), disarmed, with tiers removed.
+
+**Production:**
+
+| Step | Result |
+|---|---|
+| `main` | Fast-forwarded to `3bd979f`. Workflows only package; none deploys. |
+| V32 dark | Code `59c4djbwwXeeUP4u0gHlLXcJXgZHvjBEvbEYd3BMPCk=` (identical to the pilot-tested package apart from `launch-manifest.json`), **version 32** (tiers off). Smoke: registry 200, CORS 204 ×2, `/` and `/results.html` 200, 0 log errors. |
+| Activation | `ops/opportunities/activate-fallback-tiers.cjs --activate` (code-hash and revision guarded). Changed keys: `FARE_MAP_FALLBACK_TIERS=on` only. Stage 1, 20-request budget, catalogue and fee guard still on. Flight learning and automatic builds unset. |
+| After activation | Registry 200, CORS 204 ×2, `/`, `/results.html`, `/index.html`, `/release-manifest.json`, `/scripts/trip-search.js` all 200, 0 log errors. Published as **version 33**. Frontend unchanged (live manifest `2c563c4`). |
+
+**Rollback:**
+- Tiers off, immediate: `node ops/opportunities/activate-fallback-tiers.cjs --deactivate --expected-code 59c4djbw… --approved`.
+- Code: version 31 (`EUPfg/Xy…`) with `.cache/prod-rollback/latest-config-before-v32.json`, or versions 30 and 28.
