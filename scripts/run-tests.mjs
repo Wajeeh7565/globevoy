@@ -13,6 +13,7 @@ const groups = {
   browser: [['node', '--test', 'tests/frontend/classic-save-browser.test.cjs'], ['node', '--test', 'tests/frontend/account-lifecycle-browser.test.cjs'], ['node', '--test', 'tests/frontend/booking-cost-browser.test.cjs'], ['node', '--test', 'tests/frontend/journey-price-consistency-browser.test.cjs']],
 
   backend: [
+    ['node', '--test', 'tests/opportunities/opportunity-engine.test.cjs'],
     ['node', '--test', 'tests/backend/search-activity.test.cjs'],
     ['python', '-B', 'tests/backend/search_activity_reporting_test.py'],
     ['node', '--test', 'tests/backend/trip-accuracy-005.test.cjs'],
