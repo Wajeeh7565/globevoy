@@ -63,7 +63,7 @@ check('saved selection and legacy compatibility contracts are preserved', () => 
   assert.match(selection, /backendLegs/);
   assert.match(selection, /estimatedCoreTotal/);
   assert.match(selection, /legacyMultiSelectionPayload/);
-  assert.match(openTrip, /globevoy\.multi\.selected\.v1/);
+  assert.ok(openTrip.includes('globevoy.multi.route.v2'));
   assert.match(openTrip, /multicity-visualizer\.html/);
 });
 

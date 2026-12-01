@@ -1,13 +1,13 @@
 'use client';
 
 import type { JsonObject, SavedTrip } from '@/lib/contracts';
-import { openSavedTrip as openSavedTrip707A } from '@/lib/saved-trip-handoff';
+import { openSavedTrip as openSavedTrip707A, routeOnly } from '@/lib/saved-trip-handoff';
 
 export const GV_WEB_707A_R2_VERSION = 'GV-WEB-707A-R2';
 
 const SAVED_TRIPS_VERSION = 'GV-ACCOUNT-705C';
-const MULTI_STORAGE = 'globevoy.multi.selected.v1';
-const MULTI_SNAPSHOT_PREFIX = 'globevoy.generated.snapshot.v1.';
+const MULTI_STORAGE = 'globevoy.multi.route.v2';
+const MULTI_SNAPSHOT_PREFIX = 'globevoy.generated.route.v2.';
 const ALLOWED_MULTI_ROUTES = new Set(['multicity-visualizer.html', 'multi-city-trip.html']);
 
 function clean(value: unknown): string {
@@ -55,12 +55,12 @@ export function openSavedTripPreservingOrigin(trip: SavedTrip): boolean {
     if (!savedOrigin) return false;
 
     // Seed the exact saved account route before leaving React.
-    window.sessionStorage.setItem(MULTI_STORAGE, JSON.stringify(snapshot.tour));
+    window.sessionStorage.setItem(MULTI_STORAGE, JSON.stringify(routeOnly(snapshot.tour)));
     if (snapshot.snapshotId) {
       window.localStorage.setItem(`${MULTI_SNAPSHOT_PREFIX}${snapshot.snapshotId}`, JSON.stringify({
         version: SAVED_TRIPS_VERSION,
         savedAt: new Date().toISOString(),
-        tour: snapshot.tour
+        tour: routeOnly(snapshot.tour)
       }));
     }
 

@@ -72,26 +72,17 @@ function travellers(q = {}) {
 const num = v => Number.isFinite(Number(v)) ? Math.round(Number(v) * 100) / 100 : null;
 const str = (v, n = 80) => v == null ? null : String(v).replace(/[\u0000-\u001f]/g, '').slice(0, n);
 
-/** One entry per trip returned: the planner's estimate AND the live-verified quote the page
- *  shows (same response; nothing is re-requested). Prices in the display currency are the
- *  exact amounts on screen. Per-leg and per-hotel planner estimates are overwritten by the
- *  live quote in the response, so the planner estimate is kept for the whole trip
- *  (fareMap.scoreEvidence.costUsd) and per candidate in `candidates`. */
 function recommendation(tour, searchId, position) {
   const role = ROLES.test(String(tour.tourRole || '')) ? tour.tourRole : 'none';
   const cities = (tour.cities && tour.cities.length ? tour.cities : tour.stops || []).slice(0, 9);
   const legs = (tour.legs || []).slice(0, 10);
   const db = tour.displayBudget || {}, li = db.lineItems || {};
-  const budget = Number(tour.totalBudgetUsd);
-  const plannedUsd = num(tour.fareMap?.scoreEvidence?.costUsd);
-  const verifiedUsd = num(tour.estimatedTotalUsd);
   const rating = h => { const r = Number(h?.rating ?? h?.reviewScore ?? h?.costEvidence?.quality?.reviewScore); return r > 0 ? num(r) : null; };
   const stays = cities.map((c, i) => {
-    const h = c.hotel || {}, live = h.nuiteeLiveRate || {}, line = Array.isArray(li.stays) ? li.stays[i] : null;
+    const h = c.hotel || {}, live = h.nuiteeLiveRate || {};
     return {
       stop: i + 1, city: str(c.cityId || c.id, 60), nights: num(c.nights), hotel: str(h.name || h.hotelName, 100), rating: rating(h),
-      verifiedUsd: num(live.totalUsd ?? h.totalStayUsd ?? h.estimatedStayUsd), live: h.livePriceVerified === true, source: str(live.sourceType || h.source || h.estimateSource, 30),
-      price: line ? num(Number(line.room) + Number(line.mandatoryFees || 0)) : num(live.amount), room: line ? num(line.room) : null, fees: line ? num(line.mandatoryFees) : num(live.payAtHotelAmount),
+      live: h.livePriceVerified === true, source: str(live.sourceType || h.source || h.estimateSource, 30),
       board: str(live.boardName, 40), refundable: live.refundableTag ? live.refundableTag !== 'NRFN' : null, provider: str(h.provider, 20)
     };
   });
@@ -109,14 +100,12 @@ function recommendation(tour, searchId, position) {
   return {
     recId: searchId + '-' + role, role, position,
     cities: cities.map(c => str(c.cityId || c.id, 60)).filter(Boolean), nights: num(tour.totalNights),
-    poolRank: num(tour.poolRank), poolScore: num(tour.poolScore), budgetUsedPct: budget > 0 && verifiedUsd > 0 ? Math.round(verifiedUsd / budget * 1000) / 10 : null,
-    planned: { totalUsd: plannedUsd },
+    poolRank: num(tour.poolRank), poolScore: num(tour.poolScore),
     verified: {
-      totalUsd: verifiedUsd, flightsUsd: num(tour.totalFlightEstimateUsd), hotelsUsd: num(tour.totalHotelEstimateUsd),
-      currency: str(db.currency, 3), total: num(li.exactTotal ?? db.tripEstimate), flights: num(db.flightEstimate), stays: num(db.accommodationEstimate),
+      flightsUsd: num(tour.totalFlightEstimateUsd),
+      currency: str(db.currency, 3), flights: num(db.flightEstimate),
       allLive, liveFlightLegs: num(tour.ignavLiveFares?.liveFlightLegCount), flightLegs: num(tour.ignavLiveFares?.flightLegCount)
     },
-    priceChangePct: plannedUsd > 0 && verifiedUsd > 0 ? Math.round((verifiedUsd - plannedUsd) / plannedUsd * 1000) / 10 : null,
     flights, stays, shown: allLive, propensity: 1
   };
 }
@@ -167,11 +156,11 @@ function candidates(body, searchId) {
   const d = body.diagnostics || {};
   const key = t => (t.stops || t.cities || []).map(s => String(s.cityId || s.id || '').toLowerCase()).join('>');
   const returned = new Set([body.tour, ...(body.tours || [])].filter(Boolean).map(key));
-  const list = Array.isArray(d.poolCandidates) ? d.poolCandidates : (Array.isArray(body.pool) ? body.pool.map(t => ({ poolRank: t.poolRank, route: key(t), nights: t.totalNights, plannedUsd: t.fareMap?.scoreEvidence?.costUsd ?? t.estimatedTotalUsd, poolScore: t.poolScore ?? t.fareMap?.score, budgetUse: t.budgetUse })) : []);
+  const list = Array.isArray(d.poolCandidates) ? d.poolCandidates : (Array.isArray(body.pool) ? body.pool.map(t => ({ poolRank: t.poolRank, route: key(t), nights: t.totalNights, poolScore: t.poolScore ?? t.fareMap?.score })) : []);
   return list.slice(0, 20).map((c, i) => ({
     candId: searchId + '-c' + (Number(c.poolRank) || i + 1), poolRank: Number(c.poolRank) || i + 1,
     cities: String(c.route || '').split('>').filter(Boolean).slice(0, 9).map(x => str(x, 60)),
-    nights: num(c.nights), plannedUsd: num(c.plannedUsd), poolScore: num(c.poolScore), budgetUse: num(c.budgetUse),
+    nights: num(c.nights), poolScore: num(c.poolScore),
     liveCheck: c.checked ? str(c.checked, 60) : 'not-checked', returned: returned.has(String(c.route || '')), propensity: null
   }));
 }
@@ -249,13 +238,12 @@ function parseFeedback(raw) {
   const ev = { type: action, recId: searchId + '-' + role, role, position: Number.isInteger(Number(v.rank)) && v.rank >= 1 && v.rank <= 9 ? Number(v.rank) : null };
   if (action === 'impression') {
     ev.live = ['live', 'estimate'].includes(v.live) ? v.live : null;
-    ev.value = num(v.value) != null && v.value > 0 && v.value < 1e6 ? num(v.value) : null;
     ev.currency = /^[A-Z]{3}$/.test(String(v.currency || '')) ? v.currency : null;
   }
   if (action === 'partner_click') {
     ev.kind = ['flight', 'hotel'].includes(v.kind) ? v.kind : 'other';
     ev.provider = str(v.provider, 40) || 'unknown';
-    ev.value = num(v.value) != null && v.value > 0 && v.value < 1e6 ? num(v.value) : null;
+    if (ev.kind === 'flight') ev.value = num(v.value) != null && v.value > 0 && v.value < 1e6 ? num(v.value) : null;
     ev.currency = /^[A-Z]{3}$/.test(String(v.currency || '')) ? v.currency : null;
     ev.stop = Number.isInteger(Number(v.stop)) && v.stop >= 1 && v.stop <= 9 ? Number(v.stop) : null;
     ev.clickId = /^[a-z0-9]{8,40}$/.test(String(v.clickId || '')) ? v.clickId : null;

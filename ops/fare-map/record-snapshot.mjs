@@ -25,8 +25,6 @@ const require = createRequire(import.meta.url);
 const opt = require('../../backend/services/domain/fare-map/fare-map-optimizer.js');
 const store = require('../../backend/services/domain/fare-map/fare-map-store.js');
 const dates = require('../../backend/services/domain/fare-map/fare-map-dates.js');
-const hotelMemory = require('../../backend/services/domain/live-fares/hotel-price-memory.js');
-const priceIndexStore = require('../../backend/services/domain/pricing/hotel-price-index/store.js');
 const settings = JSON.parse(fs.readFileSync(new URL('./replay-settings.json', import.meta.url), 'utf8'));
 
 const argv = process.argv.slice(2), arg = (n, d) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : d; };
@@ -76,11 +74,7 @@ const monthsFor = after => { const a = String(after || '').slice(0, 10); if (!/^
 
 async function main() {
   if (prior) { for (const [k, v] of Object.entries(prior.partitions || {})) parts.set(k, v); for (const [k, v] of Object.entries(prior.dates || {})) dateRows.set(k, v); for (const k of prior.dateKeysEmpty || []) dateRows.set(k, []); console.log(`resumed ${parts.size} partitions, ${dateRows.size} date rows from ${resumeFile}`); }
-  // Warm the connection and credentials first: the memory and index loaders wait at most 1 s.
-  if (!prior && !dryRun) await readOnly.send(store._internal.cmd('GetItemCommand', { TableName: table, Key: { pk: { S: 'MEM#hotel' }, sk: { S: 'ratios' } }, ProjectionExpression: 'pk' }));
-  const memory = prior ? new Map(prior.memory) : dryRun ? new Map() : await hotelMemory.load({ env: env0, dynamo: readOnly, fresh: true });
-  const priceIndex = prior ? new Map(prior.priceIndex.map(x => [x.cityId, x])) : dryRun ? new Map() : await priceIndexStore.loadAll({ env: env0, dynamo: readOnly, fresh: true });
-  console.log(`hotel memory ${memory.size} cities, price index ${priceIndex.size} cities`);
+  const memory = new Map(), priceIndex = new Map();
   const cases = [];
   for (const origin of origins) for (const budget of budgets) for (const adults of travellers) for (const v of variantNames) cases.push({ origin, budget, adults, v, env: { ...env0, ...(settings.variants[v] || {}) } });
   let round = 0;

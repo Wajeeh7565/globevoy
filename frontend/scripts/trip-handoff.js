@@ -5,9 +5,9 @@
 // stops. Signed quote checks stay in GlobevoyJourneyQuote; nothing here prices a trip.
 (function (root) {
   'use strict';
-  const SNAPSHOT_PREFIX = 'globevoy.generated.snapshot.v1.';
-  const SESSION_KEY = 'globevoy.multi.selected.v1';
-  const WINDOW_PREFIX = 'globevoy.trip.handoff.v1:';
+  const SNAPSHOT_PREFIX = 'globevoy.generated.route.v2.';
+  const SESSION_KEY = 'globevoy.multi.route.v2';
+  const WINDOW_PREFIX = 'globevoy.trip.route.v2:';
 
   const params = () => new URLSearchParams(root.location?.search || '');
   const hasCities = t => Boolean(t && Array.isArray(t.cities) && t.cities.length);
@@ -33,7 +33,7 @@
 
   function readTour(q = params()) {
     const id = String(q.get('snapshot') || '').trim();
-    return fromWindow(id) || fromSnapshot(id) || fromSession();
+    return fromWindow(id) || fromSnapshot(id) || (!id ? fromSession() : null);
   }
 
   async function restoreTour(q = params()) {
@@ -55,7 +55,9 @@
   }
 
   function remember(tour) {
-    try { root.sessionStorage.setItem(SESSION_KEY, JSON.stringify(tour)); } catch (_) { /* storage full or blocked */ }
+    const project = root.GlobevoyTripSearch?.routeOnly;
+    if (!project) return;
+    try { root.sessionStorage.setItem(SESSION_KEY, JSON.stringify(project(tour))); } catch (_) { /* storage full or blocked */ }
   }
 
   async function load(q = params()) {

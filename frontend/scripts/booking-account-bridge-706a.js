@@ -3,8 +3,8 @@
   'use strict';
 
   const VERSION = 'GV-BOOK-706A';
-  const HANDOFF_PREFIX = 'gv.account.booking.handoff.706a.';
-  const MULTI_STORAGE = 'globevoy.multi.selected.v1';
+  const HANDOFF_PREFIX = 'gv.account.booking.route.706a.';
+  const MULTI_STORAGE = 'globevoy.multi.route.v2';
   const SINGLE_STORAGE = 'gv-selected-offer';
   const q = new URLSearchParams(location.search);
   const tripId = String(q.get('accountTrip') || '').trim();

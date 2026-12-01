@@ -247,14 +247,7 @@ async function priceStop(stop, index, tour, query, env, options, apiKey, currenc
   // 20 still leaves a well-rated, cheap choice and returns faster.
   body.limit = HOTEL_LIMIT;
   body.maxRatesPerHotel = 1;
-  // rateCache (GV-HOTEL-UPGRADE-002): one search may price the same stay twice (first
-  // without upgrades, then with its role's upgrade limit); the second pass reuses the reply.
-  const cacheKey = options.rateCache ? JSON.stringify(body) : null;
-  const hit = Boolean(cacheKey && options.rateCache.has(cacheKey));
-  if (hit) options.verification?.cache('nuitee', 'request');
-  if (cacheKey && !hit) options.rateCache.set(cacheKey, nuitee.postJson(RATE_URL, body, apiKey, options).catch(e => { options.rateCache.delete(cacheKey); throw e; }));
-  const result = cacheKey ? await options.rateCache.get(cacheKey) : await nuitee.postJson(RATE_URL, body, apiKey, options);
-  if (cacheKey && result.status !== 200) options.rateCache.delete(cacheKey);
+  const result = await nuitee.postJson(RATE_URL, body, apiKey, options);
   const { rateFailure } = result;
   if (rateFailure) return { index, applied: false, reason: 'rates-' + rateFailure.category, rateFailure };
   if (result.payload?.sandbox === true) return { index, applied: false, reason: 'sandbox-response' };

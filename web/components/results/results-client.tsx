@@ -13,6 +13,7 @@ import {
   type AutomaticDatesResponse
 } from '@/lib/api';
 import type { JsonObject } from '@/lib/contracts';
+import { routeOnly } from '@/lib/saved-trip-handoff';
 import {
   adaptMultiCityTours,
   multiCityApiParams,
@@ -174,7 +175,6 @@ function materializedTour(item: RecommendationCardModel, dates: AutomaticDatesRe
 
 function savedTripPayload(item: RecommendationCardModel, search: ResultsSearch, dates: AutomaticDatesResponse | null): Record<string, unknown> {
   const now = new Date().toISOString();
-  const displayBudget = record(item.raw.displayBudget);
   return {
     name: routeTitle(item),
     status: 'planned',
@@ -189,7 +189,7 @@ function savedTripPayload(item: RecommendationCardModel, search: ResultsSearch, 
       currency: search.currency,
       label: item.label || 'Curated route',
       cities: savedCities(item),
-      tour: materializedTour(item, dates),
+      tour: routeOnly(materializedTour(item, dates)),
       routeId: item.routeId || null,
       snapshotMode: dates?.complete ? 'auto-dates-materialized' : 'planning-estimate',
       savedByVersion: 'GV-WEB-710G-R2'
@@ -197,11 +197,6 @@ function savedTripPayload(item: RecommendationCardModel, search: ResultsSearch, 
     priceSnapshot: {
       currency: search.currency,
       totalBudget: search.budget,
-      reserve: item.reserveAmount,
-      flightEstimate: positive(displayBudget.flightEstimate ?? displayBudget.transportEstimate),
-      stayEstimate: positive(displayBudget.accommodationEstimate ?? displayBudget.stayEstimate),
-      tripEstimate: item.total,
-      remaining: item.remaining,
       capturedAt: now
     },
     providerRefs: item.routeId ? { routeId: item.routeId } : {}

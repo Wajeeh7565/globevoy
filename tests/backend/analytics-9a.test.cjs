@@ -25,7 +25,7 @@ test('search event detail: coarse fields only, no exact budget, dates or raw tok
   const e = activity.sanitize({ category: 'generated_tour', response: RESPONSE, durationMs: 15000, requestId: 'r1', query: QUERY, now: Date.parse('2026-11-29T15:00:00Z') }, V2);
   assert.equal(e.schemaVersion, 2);
   assert.deepEqual([e.budgetBand, e.originCode, e.travellersBand], ['4000_6999', 'YYZ', '1']);
-  assert.deepEqual([e.tripsShown, e.cityCountShown, e.citiesShown, e.roles, e.bestUseBand], [2, 3, 'barcelona-es,lisbon-pt,halifax-ca', 'best-balance,lowest-cost', '85_100']);
+  assert.deepEqual([e.tripsShown, e.cityCountShown, e.citiesShown, e.roles, e.bestUseBand], [2, 3, 'barcelona-es,lisbon-pt,halifax-ca', 'best-balance,lowest-cost', undefined]);
   assert.deepEqual([e.poolSize, e.liveChecks, e.failedChecks], [12, 5, 1]);
   assert.match(e.searchRef, /^[a-f0-9]{24}$/);
   const text = JSON.stringify(e);

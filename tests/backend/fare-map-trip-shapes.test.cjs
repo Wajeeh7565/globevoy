@@ -175,7 +175,7 @@ test('no cached fare home: the outbound fare stands in, and the trip is shown on
   } finally { if (old === undefined) delete process.env.ENABLE_GENERATED_TOUR_651A; else process.env.ENABLE_GENERATED_TOUR_651A = old; }
 });
 
-test('real hotels over budget: cheapest real rooms tried once, else the trip is dropped and the page says live prices are higher', async () => {
+test('real hotels over budget are dropped without repricing and show the live price notice', async () => {
   const f = fixture(), old = process.env.ENABLE_GENERATED_TOUR_651A; process.env.ENABLE_GENERATED_TOUR_651A = 'true';
   const env = { ...f.options.env, FARE_MAP_REQUIRE_LIVE: 'true', ENABLE_IGNAV_FLIGHTS: 'true', IGNAV_API_KEY: 'offline', ENABLE_NUITEE_LIVE_STAYS: 'true', NUITEE_SECRET_ID: 'offline-reference' };
   const flights = async t => { const tour = structuredClone(t); tour.legs.forEach(l => { l.liveFareVerified = true; l.providerDateEvidence = { ...l.providerDateEvidence, provider: 'ignav', sourceType: 'LIVE', productionEligible: true, segments: [{ arriveLocal: plus(l.departureDate, 0) + 'T15:00:00' }] }; }); return { tour, summary: { applied: true, providerRequests: tour.legs.length } }; };
@@ -184,7 +184,7 @@ test('real hotels over budget: cheapest real rooms tried once, else the trip is 
   try {
     const r = await require('../../backend/services/domain/tours/generated-tour').getGeneratedTour({ ...f.query, routeRole: 'best-balance' }, { env, fareMap: { ...f.options, rows: f.rows }, applyIgnavLiveFares: flights, applyNuiteeLiveStays: pricey });
     assert.equal(r.tour, null, 'never shown with the cheaper estimate');
-    assert.ok(choices.includes('cheapest'), 'cheapest real rooms were tried');
+    assert.ok(choices.length && choices.every(choice => choice !== 'cheapest'), 'no candidate is repriced');
     assert.match(r.noTrip.title, /Live prices came in just above your budget/);
     assert.equal(r.noTrip.suggestedBudget, Math.ceil(5000 * 1.15 / 50) * 50);
   } finally { if (old === undefined) delete process.env.ENABLE_GENERATED_TOUR_651A; else process.env.ENABLE_GENERATED_TOUR_651A = old; }

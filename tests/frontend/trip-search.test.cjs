@@ -209,7 +209,7 @@ test('pool API: failed live checks are skipped for this search until they expire
   assert.equal(ctx.calls.at(-1).failedRoutes, undefined, 'nothing is excluded permanently');
 });
 
-test('an empty Shuffle retains the verified route, preserves cache and links to the previous page', async () => {
+test('a reloaded Shuffle retains lineage and route history without retaining the previous quote', async () => {
   const first = loadPool(false);
   const original = await first.S.findTrips(SEARCH, { member: false });
   first.S.rememberShuffleParent(SEARCH, false);
@@ -217,22 +217,38 @@ test('an empty Shuffle retains the verified route, preserves cache and links to 
     diagnostics: { verification: {} }, poolFailedRoutes: [{ route: 'lisbon-pt', retryAfterMs: 1800000 }] };
   const next = load({ responses: { 'best-balance': empty }, shared: first.context });
   const retained = await next.S.findTrips(SEARCH, { refresh: true });
-  assert.equal(retained.keptPrevious, true);
-  assert.equal(retained.trips[0].tour.routeId, original.trips[0].tour.routeId);
+  assert.ok(original.trips.length);
+  assert.equal(retained.keptPrevious, undefined);
+  assert.deepEqual(clone(retained.trips), []);
   assert.equal(next.calls.length, 1);
   assert.equal(next.calls[0].parentSid, first.S.pageSid);
   assert.equal(next.calls[0].shuffle, '1');
   assert.notEqual(next.calls[0].sid, first.S.pageSid);
   assert.equal(JSON.parse(next.calls[0].seenRoutes).length, 1);
   assert.equal(next.outcomes[0].outcome, 'empty');
-  assert.equal(next.outcomes[0].keptPrevious, true);
+  assert.equal(next.outcomes[0].keptPrevious, false);
   const revisit = load({ responses: { 'best-balance': empty }, shared: next.context });
-  assert.equal((await revisit.S.findTrips(SEARCH)).trips.length, 1);
-  assert.equal(revisit.calls.length, 0);
-  assert.equal(revisit.outcomes[0].outcome, 'cache_hit');
-  await revisit.S.findTrips(SEARCH, { force: true });
+  assert.equal((await revisit.S.findTrips(SEARCH)).trips.length, 0);
   assert.equal(revisit.calls.length, 1);
-  assert.deepEqual(JSON.parse(revisit.calls[0].failedRoutes), ['lisbon-pt']);
+  assert.equal(revisit.outcomes[0].outcome, 'empty');
+  await revisit.S.findTrips(SEARCH, { force: true });
+  assert.equal(revisit.calls.length, 2);
+  assert.deepEqual(JSON.parse(revisit.calls[1].failedRoutes), ['lisbon-pt']);
+});
+
+test('a successful search and details handoff never persist supplier rates or combined totals', async () => {
+  const first = loadPool(false);
+  const result = await first.S.findTrips(SEARCH);
+  const quoted = clone(result.trips[0].tour);
+  quoted.displayBudget = { tripEstimate: 935907 };
+  quoted.cities[0].hotel = { nuiteeLiveRate: { totalUsd: 935907, offerId: 'restricted-fixture-offer' } };
+  const url = new URL(first.S.tripDetailsUrl(quoted, SEARCH), 'https://globevoy.com');
+  const saved = first.context.localStorage.getItem('globevoy.generated.route.v2.' + url.searchParams.get('snapshot'));
+  assert.equal(JSON.parse(saved).tour.cities.length, quoted.cities.length);
+  const session = first.context.sessionStorage.getItem('globevoy.multi.route.v2');
+  assert.equal(JSON.parse(session).cities.length, quoted.cities.length);
+  assert.doesNotMatch([saved, session, first.context.window.name].join(' '), /935907|restricted-fixture-offer|nuiteeLiveRate|displayBudget/);
+  assert.equal(first.context.sessionStorage.getItem('globevoy.results.v2:' + JSON.stringify([SEARCH, false])), null);
 });
 
 test('empty results are retried and a Shuffle timeout records its outcome without launching a second request', async () => {
@@ -257,9 +273,9 @@ test('Shuffle ignores a repeated destination group even when the server reverses
   repeated.cities.reverse();
   const next = load({ responses: { 'best-balance': { poolMode: true, poolRemaining: 0, tours: [repeated] } }, shared: first.context });
   const result = await next.S.findTrips(search, { refresh: true });
-  assert.equal(result.keptPrevious, true);
+  assert.equal(result.keptPrevious, undefined);
   assert.equal(next.calls.length, 1);
-  assert.deepEqual(clone(result.trips[0].tour.cities), clone(original.trips[0].tour.cities));
+  assert.deepEqual(clone(result.trips), []);
 });
 
 test('an unacknowledged browser timeout outcome retries independently of the planner', async () => {

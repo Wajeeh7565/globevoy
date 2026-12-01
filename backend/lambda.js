@@ -529,16 +529,28 @@ exports.handler = async function handler(event, context = {}) {
     if (method !== 'POST') return response(405, { ok: false });
     if (typeof event.body !== 'string' || event.body.length > bookingEvidence.MAX_TOKEN * 2) return response(400, { ok: false });
     try {
-      const validated = bookingEvidence.verify(parseJsonBody(event).token);
+      const payload = parseJsonBody(event);
+      if (process.env.GV_REQUIRE_TRANSIENT_QUOTE_CLIENT === 'on' && payload.quotePolicy !== 'transient-v1') {
+        return response(409, { ok: false, reason: 'refresh-site-for-current-quote' });
+      }
+      const validated = bookingEvidence.verify(payload.token);
       return validated ? response(200, { ok: true, ...validated }) : response(400, { ok: false });
     } catch (_) { return response(400, { ok: false }); }
   }
 
   if (path === '/api/generated-tour') {
+    if (process.env.GV_HOTEL_RECOMMENDATIONS_PAUSED === 'on') {
+      return { statusCode: 503, headers: { ...corsHeaders(), 'Cache-Control': 'no-store' },
+        body: JSON.stringify({ ok: false, reason: 'hotel-verification-temporarily-unavailable', tour: null, tours: [] }) };
+    }
+    if (process.env.GV_REQUIRE_TRANSIENT_QUOTE_CLIENT === 'on' && query.quotePolicy !== 'transient-v1') {
+      return { statusCode: 409, headers: { ...corsHeaders(), 'Cache-Control': 'no-store' },
+        body: JSON.stringify({ ok: false, reason: 'refresh-site-for-current-quote', tour: null, tours: [] }) };
+    }
     try {
       const canary683K = generatedTourQuery683K(query, event.headers || {});
       if (canary683K.denied) {
-        return { statusCode: 403, headers: corsHeaders(), body: JSON.stringify({ ok: false, error: '683k-production-canary-admin-authorization-required' }) };
+        return { statusCode: 403, headers: { ...corsHeaders(), 'Cache-Control': 'no-store' }, body: JSON.stringify({ ok: false, error: '683k-production-canary-admin-authorization-required' }) };
       }
       const { CAPTURE_VERIFICATION } = require('./services/analytics/verification-analytics');
       const result = await getGeneratedTour(generatedTourQuery687BP1(canary683K.query, event.headers || {}), {
@@ -548,15 +560,15 @@ exports.handler = async function handler(event, context = {}) {
         const token = bookingEvidence.issue(tour);
         if (token) tour.bookingEvidence = token;
       }
-      return { statusCode: 200, headers: corsHeaders(), body: JSON.stringify(result) };
+      return { statusCode: 200, headers: { ...corsHeaders(), 'Cache-Control': 'no-store' }, body: JSON.stringify(result) };
     } catch (error) {
       if (isMultiCityValidationError(error)) {
-        return { statusCode: 400, headers: corsHeaders(), body: JSON.stringify(buildMultiCityValidationErrorResponse(error)) };
+        return { statusCode: 400, headers: { ...corsHeaders(), 'Cache-Control': 'no-store' }, body: JSON.stringify(buildMultiCityValidationErrorResponse(error)) };
       }
       if (isInvalidOriginError(error)) {
-        return { statusCode: 400, headers: corsHeaders(), body: JSON.stringify(buildInvalidOriginResponse()) };
+        return { statusCode: 400, headers: { ...corsHeaders(), 'Cache-Control': 'no-store' }, body: JSON.stringify(buildInvalidOriginResponse()) };
       }
-      return { statusCode: 500, headers: corsHeaders(), body: JSON.stringify({ ok: false, error: error.message || 'Generated tour failed', tour: null, tours: [] }) };
+      return { statusCode: 500, headers: { ...corsHeaders(), 'Cache-Control': 'no-store' }, body: JSON.stringify({ ok: false, error: error.message || 'Generated tour failed', tour: null, tours: [] }) };
     }
   }
 
@@ -578,30 +590,38 @@ exports.handler = async function handler(event, context = {}) {
   }
 
   if (path === '/api/generated-tour-date') {
+    if (process.env.GV_HOTEL_RECOMMENDATIONS_PAUSED === 'on') {
+      return { statusCode: 503, headers: { ...corsHeaders(), 'Cache-Control': 'no-store' },
+        body: JSON.stringify({ ok: false, reason: 'hotel-verification-temporarily-unavailable', tour: null, tours: [] }) };
+    }
     if (method !== 'POST') {
-      return { statusCode: 405, headers: corsHeaders(), body: JSON.stringify({ ok: false, error: 'POST required' }) };
+      return { statusCode: 405, headers: { ...corsHeaders(), 'Cache-Control': 'no-store' }, body: JSON.stringify({ ok: false, error: 'POST required' }) };
     }
     try {
       const payload = parseJsonBody(event);
       const result = await recalculateGeneratedTourDate(payload);
-      return { statusCode: 200, headers: corsHeaders(), body: JSON.stringify(result) };
+      return { statusCode: 200, headers: { ...corsHeaders(), 'Cache-Control': 'no-store' }, body: JSON.stringify(result) };
     } catch (error) {
-      return { statusCode: 400, headers: corsHeaders(), body: JSON.stringify({ ok: false, error: error.message || 'Generated tour date recalculation failed' }) };
+      return { statusCode: 400, headers: { ...corsHeaders(), 'Cache-Control': 'no-store' }, body: JSON.stringify({ ok: false, error: error.message || 'Generated tour date recalculation failed' }) };
     }
   }
 
   if (path === '/api/generated-tour-control') {
+    if (process.env.GV_HOTEL_RECOMMENDATIONS_PAUSED === 'on') {
+      return { statusCode: 503, headers: { ...corsHeaders(), 'Cache-Control': 'no-store' },
+        body: JSON.stringify({ ok: false, reason: 'hotel-verification-temporarily-unavailable', tour: null, tours: [] }) };
+    }
     try {
       const result = await getGeneratedTourControl(query);
-      return { statusCode: 200, headers: corsHeaders(), body: JSON.stringify(result) };
+      return { statusCode: 200, headers: { ...corsHeaders(), 'Cache-Control': 'no-store' }, body: JSON.stringify(result) };
     } catch (error) {
       if (isMultiCityValidationError(error)) {
-        return { statusCode: 400, headers: corsHeaders(), body: JSON.stringify(buildMultiCityValidationErrorResponse(error)) };
+        return { statusCode: 400, headers: { ...corsHeaders(), 'Cache-Control': 'no-store' }, body: JSON.stringify(buildMultiCityValidationErrorResponse(error)) };
       }
       if (isInvalidOriginError(error)) {
-        return { statusCode: 400, headers: corsHeaders(), body: JSON.stringify(buildInvalidOriginResponse()) };
+        return { statusCode: 400, headers: { ...corsHeaders(), 'Cache-Control': 'no-store' }, body: JSON.stringify(buildInvalidOriginResponse()) };
       }
-      return { statusCode: 500, headers: corsHeaders(), body: JSON.stringify({ ok: false, error: error.message || 'Generated tour control failed', tour: null, tours: [] }) };
+      return { statusCode: 500, headers: { ...corsHeaders(), 'Cache-Control': 'no-store' }, body: JSON.stringify({ ok: false, error: error.message || 'Generated tour control failed', tour: null, tours: [] }) };
     }
   }
 
