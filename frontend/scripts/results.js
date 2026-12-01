@@ -193,7 +193,26 @@
   }
 
   // ---------- trip details ----------
+  function clearBookingOptions() {
+    const host = $('#gv-live-booking');
+    host.hidden = true;
+    host.replaceChildren();
+  }
+
+  function openBookingOptions() {
+    const current = trips[active];
+    if (!current?.bookingQuote || current.verifiedUntil <= Date.now()) return;
+    const host = $('#gv-live-booking');
+    const content = document.createElement('div');
+    if (!window.GlobevoyBookingV2?.render(document, current.bookingQuote, { host: content })) return;
+    host.replaceChildren(content);
+    host.hidden = false;
+    host.focus();
+    feedback('book_click');
+  }
+
   function renderTrip(t) {
+    clearBookingOptions();
     const v = t.view, tour = t.tour, b = tour.displayBudget || {};
     $('#trip-title').innerHTML = v.cities.map(c => `<span class="title-stop">${flag(c.cc)}${esc(c.name)}</span>`).join(' â†’ ');
     $('#trip-meta').innerHTML = [plural(v.nights, 'night', 'nights'), dateRange(v.start, v.end), plural(search.adults, 'traveller', 'travellers')]
@@ -217,7 +236,8 @@
     $('#summary-note').textContent = 'You confirm the final price when you book with the airline and hotel.';
     $('#summary-origin').textContent = [v.origin.name, v.origin.country].filter(Boolean).join(', ');
     $('#book').href = S.tripDetailsUrl(tour, search);
-    $('#book').onclick = () => feedback('book_click');
+    $('#live-book').hidden = !verified;
+    $('#live-book').onclick = openBookingOptions;
     window.__gvGeneratedTour = tour;
 
     renderJourneyCards(v);
@@ -227,7 +247,15 @@
     $('.mobile-breakdown')?.remove();
     const d = document.createElement('details');
     d.className = 'mobile-breakdown';
-    d.innerHTML = '<summary>Price breakdown</summary>' + $('#summary-list').outerHTML.replace('id="summary-list"', '') + `<p>Budget ${esc($('#summary-budget').textContent)}. ${esc($('#summary-note').textContent)}</p><a class="btn primary" href="${esc($('#book').href)}">View trip &amp; book</a>`;
+    d.innerHTML = '<summary>Price breakdown</summary>' + $('#summary-list').outerHTML.replace('id="summary-list"', '') + `<p>Budget ${esc($('#summary-budget').textContent)}. ${esc($('#summary-note').textContent)}</p><a class="btn" href="${esc($('#book').href)}">View itinerary</a>`;
+    if (verified) {
+      const button = document.createElement('button');
+      button.className = 'btn primary live-book-mobile';
+      button.type = 'button';
+      button.textContent = 'Booking options';
+      button.onclick = openBookingOptions;
+      d.append(button);
+    }
     $('.dest-section').before(d);
   }
   const VIBES = { beach: 'beaches', relaxation: 'slow days', culture: 'culture', nightlife: 'nightlife', food: 'food', nature: 'nature', history: 'history', architecture: 'architecture', adventure: 'adventure', shopping: 'shopping', family: 'family time', romance: 'romance', art: 'art', music: 'music' };
@@ -763,9 +791,13 @@
     trips = await Promise.all(list.map(async t => {
       const evidence = await window.GlobevoyJourneyQuote?.readVerifiedQuote(t.tour);
       const tour = evidence ? { ...t.tour, displayBudget: evidence.quote.displayBudget } : t.tour;
-      const entry = { ...t, tour, view: buildView(tour), verifiedUntil: Number(evidence?.expiresAt) || 0 };
+      const entry = { ...t, tour, view: buildView(tour), verifiedUntil: Number(evidence?.expiresAt) || 0, bookingQuote: evidence?.quote };
       if (entry.verifiedUntil) setTimeout(() => {
+        entry.bookingQuote = null;
         if (trips[active] !== entry) return;
+        clearBookingOptions();
+        $('#live-book').hidden = true;
+        $('.live-book-mobile')?.remove();
         $('#live-note').textContent = 'Previous prices Â· verification required';
         $$('#summary-list .tag, .mobile-breakdown .tag, #destinations .jprice em').forEach(label => {
           label.textContent = 'Estimate';

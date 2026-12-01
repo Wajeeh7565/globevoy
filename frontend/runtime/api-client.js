@@ -89,7 +89,7 @@
   async function getGeneratedTourControl(params) {
     if (!isConfigured()) throw new Error('Live API is not configured.');
     const timeoutMs = Number(config().apiTimeoutMs || 12000);
-    return fetchJson(buildUrl('/api/generated-tour-control', params), timeoutMs);
+    return fetchJson(buildUrl('/api/generated-tour-control', { ...params, quotePolicy: 'transient-v1' }), timeoutMs);
   }
 
   // GV-DATA-701C — read-only worldwide-registry frontend contract.
@@ -121,8 +121,9 @@
     try {
       const response = await fetch(baseUrl() + '/api/generated-tour-date', {
         method: 'POST',
+        cache: 'no-store',
         headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload || {}),
+        body: JSON.stringify({ ...payload, quotePolicy: 'transient-v1' }),
         signal: controller.signal
       });
       const text = await response.text();

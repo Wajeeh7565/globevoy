@@ -255,3 +255,9 @@ main:focus{outline:none}
 .show-more-trips:focus-visible{outline:2px solid var(--teal);outline-offset:3px}
 .show-more-trips svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .jnote{display:block;margin-top:3px;font-size:12px;line-height:1.35;color:var(--muted);font-weight:400}
+#gv-live-booking{margin-top:24px;padding:20px;border:1px solid var(--line);border-radius:12px;background:#fff}
+#gv-live-booking .gvb2-wrap{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:24px}
+#gv-live-booking .gvb2-item{padding:12px 0;border-bottom:1px solid var(--line)}
+#gv-live-booking .step-photo,#gv-live-booking .mobile-total{display:none}
+#gv-live-booking .gvb2-main,#gv-live-booking .gvb2-compare{margin-inline:8px;text-decoration:underline}
+@media(max-width:760px){#gv-live-booking .gvb2-wrap{grid-template-columns:1fr}}

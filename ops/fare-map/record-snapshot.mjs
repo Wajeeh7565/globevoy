@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // GV-RECS-SNAPSHOT-003: read-only recording of everything the recommendation search reads, for
-// offline replay with REAL data: monthly fares (F#), daily dates (D#, flights home and between
-// cities), the hotel Price Index (PI#city) and hotel price memory (MEM#hotel).
+// offline replay with monthly fares (F#) and daily dates (D#, flights home and between cities).
 //
 // The real optimizer runs on this computer for origins x budgets x the settings in
 // ops/fare-map/replay-settings.json (production plus variants). Each round runs every search

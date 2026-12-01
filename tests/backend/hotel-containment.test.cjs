@@ -41,6 +41,19 @@ test('retired tools stop before missing files, credentials or force settings can
   assert.equal(JSON.parse(child.stdout).reason, 'hotel-compliance-containment');
 });
 
+test('legacy live diagnostic entry points cannot send or persist a quote', async () => {
+  const tools = ['ops/opportunities/live-comparison.mjs', 'ops/opportunities/pilot/fee-evidence-diagnostic.cjs',
+    'ops/Run-GV-HOTEL-708B-Nuitee-Sandbox.mjs'];
+  for (const file of tools) {
+    const child = spawnSync(process.execPath, [file, '--execute', '--preflight'], { encoding: 'utf8',
+      env: { ...process.env, GV_NUITEE_FEE_DIAGNOSTIC: 'approved', NUITEE_SANDBOX_API_KEY: '' } });
+    assert.notEqual(child.status, 0);
+    assert.match(child.stderr, /disabled by GV-HOTEL-COMPLIANCE-002/);
+  }
+  const pilot = require('../../ops/opportunities/pilot/pilot.cjs');
+  await assert.rejects(pilot.handler({ preflight: true }), /disabled by GV-HOTEL-COMPLIANCE-002/);
+});
+
 test('verification logs retain flight, timing and outcome diagnostics but no stay or mixed totals', () => {
   const entry = verification.invocation({ event: {}, context: {}, query: {}, env: { GV_ANALYTICS_VERIFICATION_STAY_COSTS: 'on' },
     telemetry: { attempts: [{ cities: [], legs: [], planned: { flightsUsd: 50, hotelsUsd: 987654, totalUsd: 987704 },
@@ -82,6 +95,10 @@ test('production containment rejects legacy quote clients and supports a provide
     assert.equal(stale.headers['Cache-Control'], 'no-store');
     const booking = await handler({ rawPath: '/api/booking-evidence', httpMethod: 'POST', body: '{"token":"old"}' });
     assert.equal(booking.statusCode, 409);
+    const control = await handler({ rawPath: '/api/generated-tour-control', httpMethod: 'GET' });
+    assert.equal(control.statusCode, 409);
+    const date = await handler({ rawPath: '/api/generated-tour-date', httpMethod: 'POST', body: '{}' });
+    assert.equal(date.statusCode, 409);
     process.env.GV_HOTEL_RECOMMENDATIONS_PAUSED = 'on';
     const paused = await handler({ rawPath: '/api/generated-tour', httpMethod: 'GET', queryStringParameters: { quotePolicy: 'transient-v1' } });
     assert.equal(paused.statusCode, 503);

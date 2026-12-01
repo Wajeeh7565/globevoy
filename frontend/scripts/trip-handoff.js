@@ -33,7 +33,8 @@
 
   function readTour(q = params()) {
     const id = String(q.get('snapshot') || '').trim();
-    return fromWindow(id) || fromSnapshot(id) || (!id ? fromSession() : null);
+    const route = fromWindow(id) || fromSnapshot(id) || (!id ? fromSession() : null);
+    return route ? { ...route, routeSnapshotOnly: true } : null;
   }
 
   async function restoreTour(q = params()) {
