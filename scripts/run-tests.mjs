@@ -39,6 +39,8 @@ const groups = {
     ['node', '--test', 'tests/backend/hotel-planning.test.cjs'],
     ['node', '--test', 'tests/backend/analytics-9a.test.cjs'],
     ['node', '--test', 'tests/backend/analytics-v1.test.cjs'],
+    ['node', '--test', 'tests/backend/analytics-email.test.cjs'],
+    ['node', '--test', 'tests/backend/ga4-report.test.mjs'],
     ['node', '--test', 'tests/backend/settings-file.test.cjs'],
     ['node', '--test', 'tests/backend/recs-v2-step1.test.cjs'],
     ['node', '--test', 'tests/backend/recs-v2-hotel-class.test.cjs'],

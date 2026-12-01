@@ -20,3 +20,11 @@ amplify-publish/
 # Local investigation data (never commit)
 *fare-snapshot*.json*
 *hotel-memory*.json
+
+# GA4 / Google Cloud credentials (never commit)
+*service-account*.json
+*-sa-key*.json
+application_default_credentials.json
+ga4-credentials*.json
+ops/analytics/ga4/node_modules/
+ops/analytics/ga4/package-lock.json
