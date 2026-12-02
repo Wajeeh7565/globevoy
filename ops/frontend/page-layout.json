@@ -377,34 +377,6 @@
   ],
   "approvedContentEdits": [
     {
-      "page": "frontend/pages/index.html",
-      "sha256": "30b1ee194c35beda504030c18a625557416e6319e993afc64528bd416423b897",
-      "date": "2026-12-01",
-      "reason": "Publish quote-free handoff and transient recommendation assets with a fresh script cache key",
-      "approvedBy": "GV-HOTEL-COMPLIANCE-002 containment request"
-    },
-    {
-      "page": "frontend/pages/results.html",
-      "sha256": "9b48856dbf20bac4ebbfda80ac8481c9002d439b22030effcb0b8162b3749e50",
-      "date": "2026-12-01",
-      "reason": "Publish quote-free handoff and transient recommendation assets with a fresh script cache key",
-      "approvedBy": "GV-HOTEL-COMPLIANCE-002 containment request"
-    },
-    {
-      "page": "frontend/pages/booking.html",
-      "sha256": "714b5850b9ce214632420100c20d1602a95fb05347d48f8bdfd39580feacc60b",
-      "date": "2026-12-01",
-      "reason": "Publish quote-free handoff and transient recommendation assets with a fresh script cache key",
-      "approvedBy": "GV-HOTEL-COMPLIANCE-002 containment request"
-    },
-    {
-      "page": "frontend/pages/multi-city-trip.html",
-      "sha256": "510c26163bdc762069661454d902b84ceddd42a5d990e55265ee6542eab03e20",
-      "date": "2026-12-01",
-      "reason": "Publish quote-free handoff and transient recommendation assets with a fresh script cache key",
-      "approvedBy": "GV-HOTEL-COMPLIANCE-002 containment request"
-    },
-    {
       "page": "frontend/pages/results.html",
       "sha256": "ccfd127e377e22873e901bc4dce398b7938addb87875488e9203302fa35d5018",
       "date": "2026-11-30",

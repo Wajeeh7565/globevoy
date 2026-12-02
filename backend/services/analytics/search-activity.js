@@ -55,7 +55,7 @@ function detail(query,data){
  const d=data.diagnostics||{},att=Array.isArray(d.fareMapLiveAttempts)?d.fareMapLiveAttempts:[];
  const cities=[...new Set(tours.flatMap(t=>(t.cities||t.stops||[]).map(c=>String(c.cityId||c.id||'').toLowerCase()).filter(x=>/^[a-z0-9-]{2,60}$/.test(x))))].slice(0,9);
  const out={budgetBand:budgetBand(query),originCode:originCode(query),travellersBand:travellersBand(query),tripsShown:tours.length,cityCountShown:cities.length,
-  citiesShown:cities.join(',')||'none',roles:tours.map(t=>String(t.tourRole||'').replace(/[^a-z-]/g,'')).filter(Boolean).join(',')||'none',
+  citiesShown:cities.join(',')||'none',roles:tours.map(t=>String(t.tourRole||'').replace(/[^a-z-]/g,'')).filter(Boolean).join(',')||'none',bestUseBand:useBand(tours[0]),
   poolSize:Math.min(99,Number(data.poolSize)||0),liveChecks:Math.min(99,Number(d.poolChecks)||att.length||0),failedChecks:Math.min(99,att.filter(a=>a!=='ok'&&!/stopped/.test(String(a))).length)};
  const r=ref(query.sid);if(r)out.searchRef=r;
  return out;

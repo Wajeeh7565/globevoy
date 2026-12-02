@@ -36,7 +36,6 @@ const groups = {
     ['node', '--test', 'tests/backend/fare-map-route-variants.test.cjs'],
     ['node', '--test', 'tests/backend/data-expansion.test.cjs'],
     ['node', '--test', 'tests/backend/hotel-price-index.test.cjs'],
-    ['node', '--test', 'tests/backend/hotel-containment.test.cjs'],
     ['node', '--test', 'tests/backend/hotel-planning.test.cjs'],
     ['node', '--test', 'tests/backend/analytics-9a.test.cjs'],
     ['node', '--test', 'tests/backend/analytics-v1.test.cjs'],

@@ -45,6 +45,7 @@ function configurationFingerprint(env, algorithmVersion, telemetry) {
 
 function invocation({ event, context, query, env, algorithmVersion, searchId, status, latencyMs, tripBudgetBand, telemetry }) {
   const exact = env.GV_ANALYTICS_EXACT_VERIFICATION_INPUTS === 'on';
+  const stays = env.GV_ANALYTICS_VERIFICATION_STAY_COSTS === 'on';
   const { adults, children, infants, rooms } = normalizeParty(query);
   return {
     event: 'gv-verification-invocation', schemaVersion: 1,
@@ -68,14 +69,15 @@ function invocation({ event, context, query, env, algorithmVersion, searchId, st
       attempts: telemetry.attempts.slice(0, 10).map(row => ({
         attempt: row.attempt, poolRank: row.poolRank, cities: row.cities.map(code).filter(Boolean),
         legs: row.legs.map(leg => ({ from: code(leg.from), to: code(leg.to), ...(exact ? { date: date(leg.date) } : {}) })),
-        planned: { flightsUsd: row.planned?.flightsUsd, protectedUsd: row.planned?.protectedUsd }, stage: code(row.stage), reason: code(row.reason),
+        planned: row.planned, stage: code(row.stage), reason: code(row.reason),
         projectedOver: row.projectedOver, flightOutcome: code(row.flightOutcome), flightOutcomes: row.flightOutcomes?.map(code),
         stayOutcomes: row.stayOutcomes?.map(code), privateRoomRejections: privateRoomRejections(row.privateRoomRejections),
         stayRateFailures: stayRateFailures(row.stayRateFailures), timing: row.timing,
         providerRequests: row.providerRequests?.map(request => ({ ...request, rateFailure: safeRateOutcome(request.rateFailure) })),
         sends: row.sends, shown: row.shown,
         live: { currency: row.live.currency, confirmedFlightMinor: row.live.confirmedFlightMinor,
-          allStaysQuoted: row.live.allStaysQuoted }
+          allStaysQuoted: row.live.allStaysQuoted, ...(stays ? { hotelsUsd: row.live.hotelsUsd, totalMinor: row.live.totalMinor } : {}) },
+        ...(stays ? { firstLiveHotelsUsd: row.firstLiveHotelsUsd, finalLive: row.finalLive } : {})
       }))
     }
   };

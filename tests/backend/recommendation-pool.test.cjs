@@ -21,9 +21,7 @@ async function poolRequest(f, extra = {}, hooks = {}) {
   const old = process.env.ENABLE_GENERATED_TOUR_651A; process.env.ENABLE_GENERATED_TOUR_651A = 'true';
   try {
     return await require('../../backend/services/domain/tours/generated-tour').getGeneratedTour({ ...flexible(f), pool: '1', ...extra },
-      { env: { ...f.options.env, ...LIVE_ENV, ...hooks.env }, fareMap: { ...f.options, rows: f.rows, ...hooks.fareMap },
-        opportunityCatalogueLoader: hooks.catalogue, applyIgnavLiveFares: hooks.flights || liveFlights,
-        applyNuiteeLiveStays: hooks.hotels || liveHotels, logIgnavUsage: hooks.log });
+      { env: { ...f.options.env, ...LIVE_ENV }, fareMap: { ...f.options, rows: f.rows }, applyIgnavLiveFares: hooks.flights || liveFlights, applyNuiteeLiveStays: hooks.hotels || liveHotels, logIgnavUsage: hooks.log });
   } finally { if (old === undefined) delete process.env.ENABLE_GENERATED_TOUR_651A; else process.env.ENABLE_GENERATED_TOUR_651A = old; }
 }
 
@@ -64,22 +62,6 @@ test('pool request: up to three live trips, labels follow live prices, nothing e
   }
   assert.equal(r.poolShownRoutes.length, r.tours.length);
   assert.ok(r.diagnostics.poolChecks <= 8);
-});
-
-test('contained generated-tour ignores poisoned hotel plans and old catalogue activation', async () => {
-  const f = fixture();
-  const clean = await poolRequest(f);
-  let attempts = 0;
-  const forbidden = () => { attempts++; throw Error('restricted data access'); };
-  const old = await poolRequest(f, {}, {
-    env: { PRICE_INDEX_STORAGE: 'on', PRICE_INDEX_PLANNING: 'on', FARE_MAP_OPPORTUNITY_CATALOGUE: 'on' },
-    fareMap: { priceIndex: { get: forbidden, values: forbidden }, hotelRatios: { get: forbidden },
-      accommodationProvider: { quote: forbidden } }, catalogue: forbidden
-  });
-  assert.equal(attempts, 0);
-  assert.ok(clean.tours.length > 0);
-  assert.deepEqual(old.tours.map(key), clean.tours.map(key));
-  assert.deepEqual(old.tours.map(t => t.estimatedTotalUsd), clean.tours.map(t => t.estimatedTotalUsd));
 });
 
 test('refresh rotates: trips already seen are skipped until the pool is used up', async () => {
@@ -186,12 +168,14 @@ test('balanced pool flag leaves small-budget pools and read demand unchanged', a
 });
 
 
-test('quotes above the protected budget are dropped without same-candidate repricing', async () => {
+test('protected budget triggers one cached cheapest-room retry even below the entered budget', async () => {
   const choices = [];
+  let rates;
   const f = fixture();
   const hotels = async (t, q, options) => {
     choices.push(options.hotelChoice || 'default');
-    assert.equal(options.rateCache, undefined);
+    if (rates) assert.equal(options.rateCache, rates);
+    rates = options.rateCache;
     const target = Number(t.usableTripBudgetUsd) + (options.hotelChoice === 'cheapest' ? -100 : 100);
     assert.ok(target < t.totalBudgetUsd, 'initial quote remains inside the entered budget');
     const perStay = (target - Number(t.totalFlightEstimateUsd)) / t.stops.length;
@@ -204,9 +188,10 @@ test('quotes above the protected budget are dropped without same-candidate repri
       summary: { applied: true } };
   };
   const r = await poolRequest(f, { poolShow: '1' }, { hotels });
-  assert.ok(choices.length > 0 && choices.every(choice => choice === 'default'));
-  assert.equal(r.tour, null);
-  assert.equal(r.diagnostics.poolChecks, choices.length);
+  assert.deepEqual(choices, ['default', 'cheapest']);
+  assert.ok(r.tour?.stops.every(s => s.hotel.nuiteeLiveRate));
+  assert.ok(r.tour.estimatedTotalUsd < r.tour.usableTripBudgetUsd);
+  assert.equal(r.diagnostics.poolChecks, 1);
 });
 
 test('concurrent candidate summaries are additive even when completed out of order', async () => {

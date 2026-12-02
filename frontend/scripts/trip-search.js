@@ -49,11 +49,10 @@
 
   // GV-ANALYTICS-9A: a random reference for this page view only (not stored anywhere in
   // the browser), sent with the search and with feedback clicks so the two can be linked.
-  function newPageSid() {
+  const PAGE_SID = (() => {
     try { if (crypto.randomUUID) return crypto.randomUUID(); } catch (_) {}
     return Array.from({ length: 4 }, () => Math.random().toString(36).slice(2, 10)).join('-');
-  }
-  let PAGE_SID = newPageSid();
+  })();
 
   // GV-ANALYTICS-V1: a random guest ID kept in this browser (local storage only), so one
   // person's searches can be counted together. Cleared with the browser's site data.
@@ -189,27 +188,16 @@
   function cacheKey(search, member) {
     return 'globevoy.results.v2:' + JSON.stringify([search, member]);
   }
-  const pageResults = new Map();
   function savedResults(key) {
     try {
-      const saved = pageResults.get(key);
-      if (!saved || Date.now() - saved.at >= CACHE_MS) return null;
-      const now = Date.now();
-      const trips = saved.trips.filter(({ tour }) => isFullyLive(tour) &&
-        [...tour.legs.map(l => l.providerDateEvidence?.expiresAt),
-          ...tour.cities.map(c => c.hotel?.nuiteeLiveRate?.expiresAt)]
-          .every(expiry => !expiry || Date.parse(expiry) > now));
-      if (trips.length) return { ...saved, trips };
+      const saved = JSON.parse(sessionStorage.getItem(key) || 'null');
+      if (saved?.trips?.some(trip => isFullyLive(trip.tour))) return saved;
     } catch (_) {}
     return null;
   }
   function shuffleParentKey(search, member) { return cacheKey(search, member) + ':shuffle-parent'; }
   function rememberShuffleParent(search, member) {
     try { sessionStorage.setItem(shuffleParentKey(search, member), PAGE_SID); } catch (_) {}
-  }
-  function beginShuffle() {
-    PAGE_SID = newPageSid();
-    identified = false;
   }
 
   // Trips this tab has already shown for a search, so "Show other trips" rotates
@@ -258,7 +246,15 @@
       } catch (_) {}
       return { ...result, ...overrides };
     };
-    if (!refresh && !force && saved) return report('cache_hit', saved);
+    if (!refresh && !force && saved) {
+      try {
+        if (Date.now() - saved.at < CACHE_MS) return report('cache_hit', saved);
+        if (Date.now() - saved.at < 15 * 60000 && window.GlobevoyJourneyQuote) {
+          const quotes = await Promise.all(saved.trips.map(trip => window.GlobevoyJourneyQuote.readVerifiedQuote(trip.tour)));
+          if (quotes.some(Boolean)) return report('cache_hit', saved);
+        }
+      } catch (_) { /* no cache */ }
+    }
     const complete = (result, outcome) => {
       if (refresh && !result.trips.length && saved) {
         return report(outcome, result, { trips: saved.trips.filter(trip => isFullyLive(trip.tour)), keptPrevious: true });
@@ -306,7 +302,7 @@
         poolSize: Number(payload.poolSize) || 0, poolRemaining: Number(payload.poolRemaining) || 0,
         multiCityHint: labelled.length && payload.multiCityHint ? payload.multiCityHint : null };
       if (labelled.length) {
-        pageResults.set(key, result);
+        try { sessionStorage.setItem(key, JSON.stringify(result)); } catch (_) { /* storage full */ }
       }
       return complete(result, labelled.length ? 'results' : 'empty');
     }
@@ -377,28 +373,18 @@
     const result = { at: Date.now(), trips: labelled, noTrip: labelled.length ? null : noTrip, failed: !labelled.length && failures === roles.length,
       timedOut: settled.some(row => row.status === 'rejected' && row.reason?.code === 'timeout') };
     if (labelled.length) {
-      pageResults.set(key, result);
+      try { sessionStorage.setItem(key, JSON.stringify(result)); } catch (_) { /* storage full */ }
     }
     return result;
-  }
-
-  const routeFields = new Set(['tourId','city','cityId','id','name','code','airportCode','country','countryCode','latitude','longitude','lat','lon',
-    'nights','totalNights','checkIn','checkOut','arrivalDate','departureDate','returnDate','canonicalDepartureDate','canonicalReturnDate',
-    'from','to','origin','cities','stops','legs','backendLegs','itineraryDatePlan','mode','transportType','tourRole','fareMapRole',
-    'savedAccountContext706A','tripId','capturedAt','version','requiresRevalidation','snapshotOnly']);
-  function routeOnly(value) {
-    if (Array.isArray(value)) return value.map(routeOnly);
-    if (!value || typeof value !== 'object') return value;
-    return Object.fromEntries(Object.entries(value).filter(([key]) => routeFields.has(key)).map(([key, child]) => [key, routeOnly(child)]));
   }
 
   // Hand a trip to the existing trip-details and booking pages.
   function tripDetailsUrl(tour, search) {
     const id = 'gv2-' + Math.abs(hash(routeKey(tour) + '|' + (tour.itineraryDatePlan?.canonicalDepartureDate || '') + '|' + search.budget)).toString(36);
-    const clone = routeOnly(tour);
-    try { localStorage.setItem('globevoy.generated.route.v2.' + id, JSON.stringify({ version: 'GV-WEB-2', savedAt: new Date().toISOString(), tour: clone })); } catch (_) { /* private mode */ }
-    try { sessionStorage.setItem('globevoy.multi.route.v2', JSON.stringify(clone)); } catch (_) { /* private mode */ }
-    try { window.name = 'globevoy.trip.route.v2:' + JSON.stringify({ id, tour: clone }); } catch (_) { /* too large */ }
+    const clone = JSON.parse(JSON.stringify(tour));
+    try { localStorage.setItem('globevoy.generated.snapshot.v1.' + id, JSON.stringify({ version: 'GV-WEB-2', savedAt: new Date().toISOString(), tour: clone })); } catch (_) { /* private mode */ }
+    try { sessionStorage.setItem('globevoy.multi.selected.v1', JSON.stringify(clone)); } catch (_) { /* private mode */ }
+    try { window.name = 'globevoy.trip.handoff.v1:' + JSON.stringify({ id, tour: clone }); } catch (_) { /* too large */ }
     const p = new URLSearchParams();
     p.set('generated', 'true');
     p.set('saved', 'true');
@@ -432,7 +418,20 @@
     return p.get('snapshot');
   }
 
-  function savedTrip() { return null; }
+  function savedTrip(query) {
+    const q = query || new URLSearchParams(location.search);
+    if (q.get('saved') !== 'true') return null;
+    const id = q.get('snapshot');
+    try {
+      const env = id ? JSON.parse(localStorage.getItem('globevoy.generated.snapshot.v1.' + id) || 'null') : null;
+      if (env?.tour?.cities?.length) return env.tour;
+    } catch (_) { /* fall through */ }
+    try {
+      const tour = JSON.parse(sessionStorage.getItem('globevoy.multi.selected.v1') || 'null');
+      if (tour?.cities?.length) return tour;
+    } catch (_) { /* none */ }
+    return null;
+  }
 
   function hash(s) {
     let h = 0;
@@ -441,8 +440,8 @@
   }
 
   window.GlobevoyTripSearch = Object.freeze({
-    get pageSid() { return PAGE_SID; },
+    pageSid: PAGE_SID,
     guestId: GUEST_ID,
-    ROLES, CURRENCIES, PACES, resultsUrl, readSearch, apiParams, isMember, signIn, isFullyLive, findTrips, rememberShuffleParent, beginShuffle, tripDetailsUrl, tripTotal, saveInBrowser, savedTrip, routeOnly
+    ROLES, CURRENCIES, PACES, resultsUrl, readSearch, apiParams, isMember, signIn, isFullyLive, findTrips, rememberShuffleParent, tripDetailsUrl, tripTotal, saveInBrowser, savedTrip
   });
 })();

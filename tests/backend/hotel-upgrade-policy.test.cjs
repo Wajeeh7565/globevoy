@@ -39,6 +39,37 @@ test('the whole-trip hotel budget still binds under a policy', () => {
   assert.equal(hotels.upgradeHotels(rows(), 650, 1, { perStayPct: 0.5 }).upgradedCount, 0, 'no money left: nothing changes');
 });
 
+test('rate cache: pricing the same stays twice sends each hotel search once', async () => {
+  const ENV = { ENABLE_NUITEE_LIVE_STAYS: 'true', NUITEE_SECRET_ID: 'globevoy/production/nuitee' };
+  const QUERY = { currency: 'USD', budget: '3000', adults: '1', rooms: '1', origin: 'YYZ' };
+  const tour = () => ({ legs: [
+    { mode: 'flight', from: { code: 'YYZ' }, to: { code: 'LIS' }, departureDate: '2027-03-12', estimatedTransportUsd: 600 },
+    { mode: 'flight', from: { code: 'LIS' }, to: { code: 'YYZ' }, departureDate: '2027-03-17', estimatedTransportUsd: 600 }],
+  stops: [{ city: 'Lisbon', countryCode: 'PT', nights: 5, hotel: { estimatedStayUsd: 400 } }] });
+  const rate = (id, rating, amount, fee = 0) => ({ hotel: { id, hotelId: id, name: id, rating }, rate: { hotelId: id, roomTypes: [{ offerId: 'o-' + id, offerRetailRate: { amount, currency: 'USD' }, rates: [{ name: 'Double', boardName: 'Room only', retailRate: { total: [{ amount, currency: 'USD' }], taxesAndFees: [{ included: true }, ...(fee ? [{ included: false, amount: fee, currency: 'USD', description: 'City tax' }] : [])] }, cancellationPolicies: { refundableTag: 'RFN', cancelPolicyInfos: [] } }] }] } });
+  const list = [rate('ok', 7.4, 360, 20), rate('great', 9.2, 520, 20),
+    rate('feeheavy', 9.5, 550, 35), rate('lux', 9.6, 900)];
+  let calls = 0;
+  const fetch = async () => { calls++; return { status: 200, text: async () => JSON.stringify({ data: list.map(r => r.rate), hotels: list.map(r => r.hotel) }) }; };
+  const prodSecret = async () => JSON.stringify({ apiKey: 'prod_test_not_real' });
+  const rateCache = new Map();
+  const plain = await applyNuiteeLiveStays(tour(), QUERY, { env: ENV, getSecretValue: prodSecret, fetch, rateCache });
+  const up = await applyNuiteeLiveStays(tour(), QUERY, { env: ENV, getSecretValue: prodSecret, fetch, rateCache, hotelBudgetUsd: 5000, upgradePolicy: { role: 'best-balance', perStayPct: 0.5, minGain: 0.5 } });
+  const tight = await applyNuiteeLiveStays(tour(), QUERY, { env: ENV, getSecretValue: prodSecret, fetch, rateCache,
+    hotelBudgetUsd: 530, upgradePolicy: { role: 'best-balance', perStayPct: 0.5, minGain: 0.5 } });
+  assert.equal(calls, 1, 'base, upgrades and budget re-selection reused the reply');
+  assert.equal(plain.tour.stops[0].hotel.nuiteeHotelId, 'ok');
+  const room = up.tour.stops[0].hotel;
+  assert.equal(room.nuiteeHotelId, 'great', 'feeheavy is over the per-stay allowance after its mandatory fee');
+  assert.equal(room.totalStayUsd, 540);
+  assert.equal(room.payAtHotel.usd, 20);
+  assert.equal(room.budgetUpgrade.extraUsd, 160);
+  assert.equal(tight.tour.stops[0].hotel.nuiteeHotelId, 'ok', 'all-in cost of great is over the budget');
+  assert.equal(tight.tour.stops[0].hotel.totalStayUsd, 380);
+  assert.equal(up.summary.providerRequests, 0);
+  assert.equal(up.tour.stops[0].hotel.budgetUpgrade.role, 'best-balance');
+});
+
 // Pool request with fake live checks: record every hotel pricing call.
 const LIVE_ENV = { FARE_MAP_REQUIRE_LIVE: 'true', ENABLE_IGNAV_FLIGHTS: 'true', IGNAV_API_KEY: 'offline', ENABLE_NUITEE_LIVE_STAYS: 'true', NUITEE_SECRET_ID: 'offline-reference' };
 const liveFlights = async t => { const tour = structuredClone(t); tour.legs.forEach(l => { l.liveFareVerified = true; l.providerDateEvidence = { ...l.providerDateEvidence, provider: 'ignav', sourceType: 'LIVE', productionEligible: true, segments: [{ arriveLocal: plus(l.departureDate, 0) + 'T15:00:00' }] }; }); return { tour, summary: { applied: true, providerRequests: tour.legs.length } }; };
@@ -66,6 +97,36 @@ async function poolRequest(f, env, calls) {
       { env: { ...f.options.env, ...LIVE_ENV, ...env }, fareMap: { ...f.options, rows: f.rows }, applyIgnavLiveFares: liveFlights, applyNuiteeLiveStays: hotelHook(calls) });
   } finally { if (old === undefined) delete process.env.ENABLE_GENERATED_TOUR_651A; else process.env.ENABLE_GENERATED_TOUR_651A = old; }
 }
+
+test('pool + roles policy: priced without upgrades first, then each role gets its own limit', async () => {
+  const f = fixture(), calls = [];
+  const r = await poolRequest(f, { HOTEL_UPGRADE_POLICY: 'roles' }, calls);
+  assert.ok(r.tours.length >= 2, String(r.tours.length));
+  const first = calls.filter(c => !c.policy);
+  assert.ok(first.length >= r.tours.length && first.every(c => c.budget === null), 'first pass: no hotel budget for any trip');
+  assert.ok(calls.every(c => c.cache), 'every pass shares the rate cache');
+  const byRole = Object.fromEntries(r.tours.map(t => [t.tourRole, t]));
+  const key = t => t.stops.map(s => s.cityId).join('>');
+  if (byRole['lowest-cost']) {
+    assert.ok(!calls.some(c => c.policy && c.key === key(byRole['lowest-cost'])), 'Lowest cost: never upgraded');
+    assert.ok(byRole['lowest-cost'].stops.every(s => !s.hotel.budgetUpgrade));
+  }
+  for (const c of calls.filter(c => c.policy)) {
+    assert.ok(['best-balance', 'most-memorable'].includes(c.policy.role));
+    assert.equal(c.policy.perStayPct, c.policy.role === 'best-balance' ? 0.5 : 0.25);
+  }
+  for (const t of r.tours) {
+    assert.ok(t.estimatedTotalUsd <= t.usableTripBudgetUsd, 'within 90% of the entered budget');
+    // The per-stay limit itself is checked on real offers above; here the hook only sees the policy.
+    if (t.tourRole === 'lowest-cost') assert.ok(t.stops.every(s => !s.hotel.budgetUpgrade));
+  }
+  const up = calls.find(c => c.policy?.role === 'best-balance');
+  if (up) {
+    const t = byRole['best-balance'];
+    const nonHotel = t.estimatedTotalUsd - t.stops.reduce((s, st) => s + st.hotel.totalStayUsd, 0);
+    assert.ok(Math.abs(up.budget - Math.floor(t.usableTripBudgetUsd - nonHotel)) <= 1, `hotel budget ${up.budget} = 90% of budget minus non-hotel ${nonHotel} (reserve once, no 3% cushion)`);
+  }
+});
 
 test('legacy (policy unset): unchanged, no second pricing pass', async () => {
   const f = fixture(), calls = [];
