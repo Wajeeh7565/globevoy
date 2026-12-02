@@ -71,6 +71,8 @@ img,video{width:100%;display:block;object-fit:cover}
 
 /* sticky total + book bar */
 .book-bar{position:fixed;inset:auto 0 0;z-index:800;background:var(--paper);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+/* Desktop browsers show a link-preview popup in the bottom-left corner; keep the total and Book button above it. */
+@media(hover:hover) and (pointer:fine){body.has-bar{--bar-size:102px}.book-bar{padding-bottom:calc(env(safe-area-inset-bottom) + 28px)}}
 .bar-inner{display:flex;justify-content:space-between;align-items:center;gap:12px;padding-block:9px}
 .total-link{display:grid;align-content:center;gap:2px;min-height:48px;text-decoration:none}
 .total-link span{font-size:12px;color:var(--muted)}
