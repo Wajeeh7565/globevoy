@@ -5,7 +5,7 @@
 *{box-sizing:border-box}
 html{scroll-behavior:smooth;scroll-padding-block:84px calc(var(--bar-size) + 16px)}
 body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 Archivo,Arial,sans-serif;-webkit-font-smoothing:antialiased}
-body.has-bar{--bar-size:74px;padding-bottom:var(--bar-size)}
+body.has-bar{--bar-size:0px}
 h1,h2,h3,p,figure,dl,dd,ol{margin:0}
 h1,h2,h3{line-height:1.1;letter-spacing:-.035em;text-wrap:balance}
 h1{font-size:clamp(38px,5vw,68px);font-weight:600}
@@ -70,8 +70,10 @@ img,video{width:100%;display:block;object-fit:cover}
 .footer nav a{min-height:44px;display:flex;align-items:center}
 
 /* sticky total + book bar */
-.book-bar{position:fixed;inset:auto 0 0;z-index:800;background:var(--paper);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
-.bar-inner{display:flex;justify-content:space-between;align-items:center;gap:12px;padding-block:9px}
+/* In page flow just above the footer links, so the browser link-status popup never covers the total. */
+.book-bar{margin-top:48px;border-block:1px solid var(--line)}
+.book-bar+.footer{margin-top:0;border-top:0}
+.bar-inner{display:flex;justify-content:space-between;align-items:center;gap:12px;padding-block:18px}
 .total-link{display:grid;align-content:center;gap:2px;min-height:48px;text-decoration:none}
 .total-link span{font-size:12px;color:var(--muted)}
 .total-link strong{font-size:26px;line-height:1;letter-spacing:-.035em;font-variant-numeric:tabular-nums}

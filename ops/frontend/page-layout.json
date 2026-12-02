@@ -550,6 +550,20 @@
       "date": "2026-12-02",
       "reason": "Combined GV-HOTEL-COMPLIANCE-002 containment page changes with the GA4 consent-gated loader line",
       "approvedBy": "Repository owner in chat, 2026-12-02 (combined containment + analytics release)"
+    },
+    {
+      "page": "frontend/pages/results.html",
+      "sha256": "2f38528b004803ed6c1341049dfe6cfed631df934cae33666bfd9c5bcce8cf4a",
+      "date": "2026-12-01",
+      "reason": "Restore UTF-8 text double-encoded as Windows-1252 by the containment commit and refresh the results.js cache key",
+      "approvedBy": "Repository owner in chat, 2026-12-01 (trip bar placement and mojibake fix)"
+    },
+    {
+      "page": "frontend/pages/multi-city-trip.html",
+      "sha256": "cbd0f12ae815b2e26081b51f71756fc4b416659bfeb97f1b5b647d47f08a47cf",
+      "date": "2026-12-01",
+      "reason": "Move the trip total and Book bar into page flow just above the footer links so the browser link-status popup cannot cover it; refresh the site.css cache key",
+      "approvedBy": "Repository owner in chat, 2026-12-01 (trip bar placement and mojibake fix)"
     }
   ]
 }
