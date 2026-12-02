@@ -61,9 +61,32 @@ test('consent defaults denied; ads stay denied; sanitised page_location; signals
   assert.equal(cfg.page_location, 'https://globevoy.com/results.html?utm_source=newsletter');
   assert.equal(cfg.page_referrer, 'https://www.google.com/');
   assert.equal(cfg.allow_google_signals, false);
-  assert.equal(cfg.send_page_view, false);
+  // The config's own page_view is the only initial one (no duplicate manual event).
+  assert.equal(calls.filter(c => c[0] === 'event' && c[1] === 'page_view').length, 0);
   const sent = JSON.stringify(calls);
   for (const bad of ['budget', '4000', 'sid', '7f3c2a10', '@', 'a%40b', 'YYZ', 'user_id', 'cheap']) assert.ok(!sent.includes(bad), bad);
+});
+
+test('every GA4 hit is scrubbed before it leaves the browser (Google sends its own page_view from location.href)', () => {
+  const raw = 'https://www.google-analytics.com/g/collect?v=2&tid=G-9S8FY4GKGD&en=page_view' +
+    '&dl=' + encodeURIComponent('https://globevoy.com/results.html?origin=Toronto%20(YYZ)&budget=4000&sid=7f3c2a10&utm_source=nl') +
+    '&dr=' + encodeURIComponent('https://www.google.com/search?q=budget+trip');
+  const clean = decodeURIComponent(ga.scrubHit(raw));
+  assert.ok(clean.includes('dl=https://globevoy.com/results.html?utm_source=nl'), clean);
+  assert.ok(clean.includes('dr=https://www.google.com/'), clean);
+  for (const bad of ['budget', '4000', 'YYZ', '7f3c2a10', 'q=budget']) assert.ok(!clean.includes(bad), bad);
+  assert.ok(clean.includes('tid=G-9S8FY4GKGD') && clean.includes('en=page_view'), 'other parameters kept');
+  const body = 'en=scroll&dl=' + encodeURIComponent('https://globevoy.com/trip.html?tripId=1') + '\nen=user_engagement&dr=' + encodeURIComponent('https://globevoy.com/results.html?budget=9');
+  assert.equal(decodeURIComponent(ga.scrubBody(body)), 'en=scroll&dl=https://globevoy.com/trip.html\nen=user_engagement&dr=https://globevoy.com/results.html');
+  assert.equal(ga.scrubHit('https://globevoy.com/api?dl=x&budget=1'), 'https://globevoy.com/api?dl=x&budget=1', 'non-GA requests untouched');
+
+  // The loader wraps sendBeacon before gtag.js can use it.
+  const b = fakeBrowser('https://globevoy.com/', { consent: 'granted' });
+  const sentBeacons = [];
+  b.w.navigator = { sendBeacon: (u, body) => { sentBeacons.push([u, body]); return true; } };
+  ga.start(b.w, b.d);
+  b.w.navigator.sendBeacon(raw, body);
+  assert.ok(!/budget|7f3c2a10/.test(decodeURIComponent(sentBeacons[0][0] + sentBeacons[0][1])));
 });
 
 test('never duplicated: second start, or a gtag.js already on the page', () => {

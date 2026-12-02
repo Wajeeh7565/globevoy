@@ -46,18 +46,49 @@
   function readConsent(w) { try { return w.localStorage.getItem(CONSENT_KEY); } catch (_) { return null; } }
   function writeConsent(w, v) { try { w.localStorage.setItem(CONSENT_KEY, v); } catch (_) {} }
 
+  // Google's tag also sends its own first page_view built from location.href, even with
+  // send_page_view:false (seen live on 2026-12-02). So every GA4 hit has its page URL (dl)
+  // and referrer (dr) cleaned here, before it leaves the browser.
+  const COLLECT = /^https:\/\/([a-z0-9-]+\.)?(google-analytics\.com|analytics\.google\.com)\/g\/collect/;
+  function scrubParams(text) {
+    return String(text).replace(/(^|[?&])(dl|dr)=([^&\r\n]*)/g, (m, sep, key, value) => {
+      let decoded = '';
+      try { decoded = decodeURIComponent(value.replace(/\+/g, ' ')); } catch (_) {}
+      return sep + key + '=' + encodeURIComponent(key === 'dl' ? cleanUrl(decoded) : cleanReferrer(decoded));
+    });
+  }
+  const scrubHit = url => COLLECT.test(String(url)) ? scrubParams(url) : url;
+  const scrubBody = body => typeof body === 'string' ? body.split('\n').map(scrubParams).join('\n') : body;
+  function guardBeacons(w) {
+    const nav = w.navigator;
+    if (nav && typeof nav.sendBeacon === 'function') {
+      const send = nav.sendBeacon.bind(nav);
+      nav.sendBeacon = (url, body) => COLLECT.test(String(url)) ? send(scrubHit(url), scrubBody(body)) : send(url, body);
+    }
+    if (typeof w.fetch === 'function') {
+      const get = w.fetch.bind(w);
+      w.fetch = (input, init) => (typeof input === 'string' && COLLECT.test(input))
+        ? get(scrubHit(input), init && typeof init.body === 'string' ? { ...init, body: scrubBody(init.body) } : init)
+        : get(input, init);
+    }
+    const proto = w.HTMLImageElement && w.HTMLImageElement.prototype;
+    const src = proto && Object.getOwnPropertyDescriptor(proto, 'src');
+    if (src && src.set) Object.defineProperty(proto, 'src', { configurable: true, enumerable: src.enumerable, get: src.get, set(v) { src.set.call(this, scrubHit(v)); } });
+  }
+
   function loadTag(w, d) {
     if (w.__gvGa4Loaded) return false;
     if (d.querySelector('script[src*="googletagmanager.com/gtag/js"]')) { w.__gvGa4Loaded = true; return false; }
     w.__gvGa4Loaded = true;
+    guardBeacons(w);
     w.dataLayer = w.dataLayer || [];
     const gtag = w.gtag = w.gtag || function () { w.dataLayer.push(arguments); };
     gtag('consent', 'default', { analytics_storage: 'denied', ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied' });
     gtag('consent', 'update', { analytics_storage: 'granted' });
     gtag('js', new Date());
     const page = () => ({ page_location: cleanUrl(w.location.href), page_referrer: cleanReferrer(d.referrer), page_title: String(d.title || '').slice(0, 100) });
-    gtag('config', MEASUREMENT_ID, { send_page_view: false, allow_google_signals: false, allow_ad_personalization_signals: false, ...page() });
-    gtag('event', 'page_view', page());
+    gtag('config', MEASUREMENT_ID, { allow_google_signals: false, allow_ad_personalization_signals: false, ...page() });
+    // The config sends the first page_view (page_location above; hits scrubbed by guardBeacons).
     // React (client-side) navigation: one sanitised page_view per new path.
     let last = w.location.pathname;
     const onNav = () => {
@@ -116,5 +147,5 @@
     return 'asking';
   }
 
-  return { start, cleanUrl, cleanReferrer, isProductionHost, MEASUREMENT_ID, CONSENT_KEY };
+  return { start, cleanUrl, cleanReferrer, scrubHit, scrubBody, isProductionHost, MEASUREMENT_ID, CONSENT_KEY };
 });
