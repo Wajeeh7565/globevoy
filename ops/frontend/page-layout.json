@@ -377,6 +377,34 @@
   ],
   "approvedContentEdits": [
     {
+      "page": "frontend/pages/index.html",
+      "sha256": "30b1ee194c35beda504030c18a625557416e6319e993afc64528bd416423b897",
+      "date": "2026-12-01",
+      "reason": "Publish quote-free handoff and transient recommendation assets with a fresh script cache key",
+      "approvedBy": "GV-HOTEL-COMPLIANCE-002 containment request"
+    },
+    {
+      "page": "frontend/pages/results.html",
+      "sha256": "c7cc7f267f149d10556d2b9c6506e973189b2808ea27e156bc6dfc6871985e67",
+      "date": "2026-12-01",
+      "reason": "Publish quote-free handoff and transient recommendation assets with a fresh script cache key",
+      "approvedBy": "GV-HOTEL-COMPLIANCE-002 containment request"
+    },
+    {
+      "page": "frontend/pages/booking.html",
+      "sha256": "f9fde1486d61078fa94a164b778283535d5ea41bb86695bed8d0e02317eb622e",
+      "date": "2026-12-01",
+      "reason": "Publish quote-free handoff and transient recommendation assets with a fresh script cache key",
+      "approvedBy": "GV-HOTEL-COMPLIANCE-002 containment request"
+    },
+    {
+      "page": "frontend/pages/multi-city-trip.html",
+      "sha256": "a797c9504ffd053fa865f065aade7f8cc479e9c8f652181f2554bbbd7e8ee187",
+      "date": "2026-12-01",
+      "reason": "Publish quote-free handoff and transient recommendation assets with a fresh script cache key",
+      "approvedBy": "GV-HOTEL-COMPLIANCE-002 containment request"
+    },
+    {
       "page": "frontend/pages/results.html",
       "sha256": "ccfd127e377e22873e901bc4dce398b7938addb87875488e9203302fa35d5018",
       "date": "2026-11-30",
@@ -389,6 +417,139 @@
       "date": "2026-11-27",
       "reason": "Analytics v1 privacy line: search and recommendation records, 13-month deletion, deleted with the account",
       "approvedBy": "Vamsi, Mehdi (Analytics Schema v1 review)"
+    },
+    {
+      "page": "frontend/pages/about.html",
+      "sha256": "10f25971d0cf0db2bfd7ce72db1d5603ad131f8b527b6b68683287671c3946de",
+      "date": "2026-12-01",
+      "reason": "GA4: one consent-gated Google Analytics loader script (runtime/ga4.js)",
+      "approvedBy": "Repository owner in chat, 2026-12-01 (GA4 property 566694199 integration)"
+    },
+    {
+      "page": "frontend/pages/account.html",
+      "sha256": "cb4d51ec08ba189024e564402f0974bc136317f2c7caa6a1ce399558e84700ad",
+      "date": "2026-12-01",
+      "reason": "GA4: one consent-gated Google Analytics loader script (runtime/ga4.js)",
+      "approvedBy": "Repository owner in chat, 2026-12-01 (GA4 property 566694199 integration)"
+    },
+    {
+      "page": "frontend/pages/affiliate.html",
+      "sha256": "e7d455ead0b2048fe863ee76e013faa352b8b08c66dd5e0e285b2e7770bf6308",
+      "date": "2026-12-01",
+      "reason": "GA4: one consent-gated Google Analytics loader script (runtime/ga4.js)",
+      "approvedBy": "Repository owner in chat, 2026-12-01 (GA4 property 566694199 integration)"
+    },
+    {
+      "page": "frontend/pages/booking.html",
+      "sha256": "d6d6c30e31550a94a3eb138ffd07a6cb7b6b0bfc83a9346a57e24bc46650ef57",
+      "date": "2026-12-01",
+      "reason": "GA4: one consent-gated Google Analytics loader script (runtime/ga4.js)",
+      "approvedBy": "Repository owner in chat, 2026-12-01 (GA4 property 566694199 integration)"
+    },
+    {
+      "page": "frontend/pages/create-account.html",
+      "sha256": "ad61191b65e2f4299b787b90641de9483694931b9369ea1e1986cbfe8406fdc0",
+      "date": "2026-12-01",
+      "reason": "GA4: one consent-gated Google Analytics loader script (runtime/ga4.js)",
+      "approvedBy": "Repository owner in chat, 2026-12-01 (GA4 property 566694199 integration)"
+    },
+    {
+      "page": "frontend/pages/how-it-works.html",
+      "sha256": "5518ef7b24064250f1f078256f74084ede1d29051e0827e0e4f6d3a5a032af2f",
+      "date": "2026-12-01",
+      "reason": "GA4: one consent-gated Google Analytics loader script (runtime/ga4.js)",
+      "approvedBy": "Repository owner in chat, 2026-12-01 (GA4 property 566694199 integration)"
+    },
+    {
+      "page": "frontend/pages/index.html",
+      "sha256": "e9286a6a49b046d99b043a58f9985216125d53ad278ab0ddc85c8db12035a06b",
+      "date": "2026-12-01",
+      "reason": "GA4: one consent-gated Google Analytics loader script (runtime/ga4.js)",
+      "approvedBy": "Repository owner in chat, 2026-12-01 (GA4 property 566694199 integration)"
+    },
+    {
+      "page": "frontend/pages/multi-city-trip.html",
+      "sha256": "73b3a91056da7c76ec4114d73ac45aafcf477a227472d7efd2d454cf6ab02421",
+      "date": "2026-12-01",
+      "reason": "GA4: one consent-gated Google Analytics loader script (runtime/ga4.js)",
+      "approvedBy": "Repository owner in chat, 2026-12-01 (GA4 property 566694199 integration)"
+    },
+    {
+      "page": "frontend/pages/privacy.html",
+      "sha256": "43342a52b49a3576291c6851c230f70c91a39fca08277540800b77d83f03c660",
+      "date": "2026-12-01",
+      "reason": "GA4: consent-gated Google Analytics loader plus privacy paragraph and change-choice button",
+      "approvedBy": "Repository owner in chat, 2026-12-01 (GA4 property 566694199 integration)"
+    },
+    {
+      "page": "frontend/pages/results.html",
+      "sha256": "71918df8ef132ea12f34c8b4502310cb8e68d5ea6da4cee955fc5e3cb8c04e9d",
+      "date": "2026-12-01",
+      "reason": "GA4: one consent-gated Google Analytics loader script (runtime/ga4.js)",
+      "approvedBy": "Repository owner in chat, 2026-12-01 (GA4 property 566694199 integration)"
+    },
+    {
+      "page": "frontend/pages/sign-in.html",
+      "sha256": "e6973e4e9323f9c4f1bce824612fa5aa5acaa46b6025a443d15e6a2783316ce1",
+      "date": "2026-12-01",
+      "reason": "GA4: one consent-gated Google Analytics loader script (runtime/ga4.js)",
+      "approvedBy": "Repository owner in chat, 2026-12-01 (GA4 property 566694199 integration)"
+    },
+    {
+      "page": "frontend/pages/stays.html",
+      "sha256": "ca3ab0981edee07533629f5f47efa6b5f1460ed5fb66fd6e91aed0f9272158d4",
+      "date": "2026-12-01",
+      "reason": "GA4: one consent-gated Google Analytics loader script (runtime/ga4.js)",
+      "approvedBy": "Repository owner in chat, 2026-12-01 (GA4 property 566694199 integration)"
+    },
+    {
+      "page": "frontend/pages/terms.html",
+      "sha256": "3055d86afe5908229a3d53abb97063aef7c153a6515f930cf5e7dc4c746f0a0e",
+      "date": "2026-12-01",
+      "reason": "GA4: one consent-gated Google Analytics loader script (runtime/ga4.js)",
+      "approvedBy": "Repository owner in chat, 2026-12-01 (GA4 property 566694199 integration)"
+    },
+    {
+      "page": "frontend/pages/trip.html",
+      "sha256": "0a8cbacab4c0540290d97714a4a738072469fa1fc47a8ea1e3c2585d84c81219",
+      "date": "2026-12-01",
+      "reason": "GA4: one consent-gated Google Analytics loader script (runtime/ga4.js)",
+      "approvedBy": "Repository owner in chat, 2026-12-01 (GA4 property 566694199 integration)"
+    },
+    {
+      "page": "frontend/pages/trust.html",
+      "sha256": "0324c000eab66787032d368c1c8f098a943a1401fe13d7a1207379f8305fd3b7",
+      "date": "2026-12-01",
+      "reason": "GA4: one consent-gated Google Analytics loader script (runtime/ga4.js)",
+      "approvedBy": "Repository owner in chat, 2026-12-01 (GA4 property 566694199 integration)"
+    },
+    {
+      "page": "frontend/pages/booking.html",
+      "sha256": "9b540b279cb9e40d0511de7b1b5a25a0f0f72159b17129ad710237c03c92ceca",
+      "date": "2026-12-02",
+      "reason": "Combined GV-HOTEL-COMPLIANCE-002 containment page changes with the GA4 consent-gated loader line",
+      "approvedBy": "Repository owner in chat, 2026-12-02 (combined containment + analytics release)"
+    },
+    {
+      "page": "frontend/pages/index.html",
+      "sha256": "e568d94f403d4e8eb61d5ee9bc10752f9ea2fa8e9c7b7182e83ca84da010d6a2",
+      "date": "2026-12-02",
+      "reason": "Combined GV-HOTEL-COMPLIANCE-002 containment page changes with the GA4 consent-gated loader line",
+      "approvedBy": "Repository owner in chat, 2026-12-02 (combined containment + analytics release)"
+    },
+    {
+      "page": "frontend/pages/multi-city-trip.html",
+      "sha256": "c564a3db2d68d4061f7c447d81762a99d3b1a3d8c0e8720bb43ddd6b8597304b",
+      "date": "2026-12-02",
+      "reason": "Combined GV-HOTEL-COMPLIANCE-002 containment page changes with the GA4 consent-gated loader line",
+      "approvedBy": "Repository owner in chat, 2026-12-02 (combined containment + analytics release)"
+    },
+    {
+      "page": "frontend/pages/results.html",
+      "sha256": "06c677fce0d81886b6ab64f89f422402ed43d45dcd953a9f40bb64166923812a",
+      "date": "2026-12-02",
+      "reason": "Combined GV-HOTEL-COMPLIANCE-002 containment page changes with the GA4 consent-gated loader line",
+      "approvedBy": "Repository owner in chat, 2026-12-02 (combined containment + analytics release)"
     }
   ]
 }

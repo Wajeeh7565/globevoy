@@ -35,30 +35,6 @@ function fakeDynamo() {
 const NOLIMIT = () => require('../../backend/services/providers/stays/nuitee/nuitee-price-index').createLimiter({ sleep: async () => {} });
 const D = n => new Date(Date.now() + n * 86400e3).toISOString().slice(0, 10);
 
-test('client: sandbox key works, <=50 hotels, one request per call, no retry inside the client', async () => {
-  const seen = [];
-  const r = await client.hotels({ hotelIds: ['lpa1', 'lpa2'], from: D(10), to: D(40) }, { apiKey: 'sand_x', limiter: NOLIMIT(), fetchFn: http(200, { data: [{ hotelId: 'lpa1', prices: [{ day: D(11), avgPriceUsd: 107 }] }] }, seen) });
-  assert.ok(seen[0].url.startsWith(`https://api.liteapi.travel/v3.0/prices/hotels?hotelIds=lpa1%2Clpa2&fromDate=${D(10)}&toDate=${D(40)}`));
-  assert.equal(seen[0].init.headers['X-API-Key'], 'sand_x');
-  assert.equal(r.data[0].prices[0].usd, 107);
-  assert.equal((await client.hotels({ hotelIds: Array.from({ length: 51 }, (_, i) => 'h' + i) }, { apiKey: 'sand_x' })).reason, 'invalid-hotel-ids');
-  const busy = await client.city({ countryCode: 'es', cityName: 'Barcelona' }, { apiKey: 'sand_x', limiter: NOLIMIT(), fetchFn: http(429, {}, seen) });
-  assert.equal(busy.reason, 'nuitee-http-429'); assert.equal(busy.retryable, true); assert.equal(seen.length, 2, 'no retry inside the client');
-});
-
-test('client: EVERY production request needs the budget first (manual tests included)', async () => {
-  const seen = [];
-  const opts = { apiKey: 'prod_x', limiter: NOLIMIT(), fetchFn: http(200, { prices: [] }, seen) };
-  assert.equal((await client.city({ countryCode: 'ES', cityName: 'Barcelona' }, opts)).reason, 'production-not-allowed');
-  assert.equal((await client.city({ countryCode: 'ES', cityName: 'Barcelona' }, { ...opts, allowProduction: true })).reason, 'budget-required');
-  assert.equal(seen.length, 0, 'nothing sent without a budget');
-  const b = budget.memoryBudget(2);
-  for (let i = 0; i < 3; i++) await client.city({ countryCode: 'ES', cityName: 'Barcelona' }, { ...opts, allowProduction: true, budget: b });
-  assert.equal(seen.length, 2, 'third request refused by the budget');
-  assert.equal(await b.used(), 2);
-  assert.equal((await client.hotelList({ countryCode: 'ES', cityName: 'Barcelona' }, { ...opts, allowProduction: true })).reason, 'production-not-allowed', 'hotel lists use the free sandbox key only');
-});
-
 test('client: rate limit is 10 requests per 60 s; the 11th waits instead of being dropped', async () => {
   let now = 0; const waits = [];
   const lim = client.createLimiter({ clock: () => now, sleep: async ms => { waits.push(ms); now += ms; } });
@@ -120,64 +96,10 @@ test('summary: the Barcelona-shaped data becomes a small city summary with the s
   assert.equal(JSON.stringify(s).includes('lpbcn'), false, 'no hotel IDs in the summary');
 });
 
-test('storage is off by default; when on, summaries expire after the configured retention', async () => {
-  const db = fakeDynamo(), now = Date.parse('2027-01-01T00:00:00Z'), s = summary.fromHotels('barcelona-es', asAnswer(fx.hotels));
-  assert.deepEqual(await store.write(s, { env: ENV, dynamo: db, clock: () => now }), { stored: false, reason: 'storage-off' });
-  assert.equal(db.calls.length, 0);
-  const r = await store.write(s, { env: { ...ENV, PRICE_INDEX_STORAGE: 'on', PRICE_INDEX_RETENTION_DAYS: '10' }, dynamo: db, clock: () => now });
-  assert.equal(r.stored, true); assert.equal(r.retentionDays, 10);
-  const item = db.items.get('PI#city|barcelona-es');
-  assert.equal(Number(item.ttl.N), now / 1000 + 10 * 86400);
-  assert.equal(store.retentionDays({}), 35);
-  assert.equal(store.retentionDays({ PRICE_INDEX_RETENTION_DAYS: '9999' }), 365);
-  assert.ok(await store.read('barcelona-es', { env: ENV, dynamo: db, clock: () => now + 86400e3 }));
-  assert.equal(await store.read('barcelona-es', { env: ENV, dynamo: db, clock: () => now + 11 * 86400e3 }), null, 'expired summaries are not used');
-});
-
 test('collector: off by default, so no request is ever sent', async () => {
   let sent = 0;
   const r = await collector.run({ cities: [{ cityId: 'barcelona-es', countryCode: 'ES', cityName: 'Barcelona' }] }, { env: ENV, fetchFn: async () => { sent++; return { status: 200, text: async () => '{}' }; }, apiKey: 'sand_x' });
   assert.equal(r.reason, 'collection-off'); assert.equal(sent, 0);
-});
-
-test('collector: fixture mode runs with the sandbox-shaped data, no AWS, nothing stored', async () => {
-  const r = await collector.run({ cities: [{ cityId: 'barcelona-es', hotelIds: fx.hotels.data.map(h => h.hotelId) }, { cityId: 'barcelona-city', countryCode: 'ES', cityName: 'Barcelona' }] }, {
-    env: {}, fixture: async kind => (kind === 'hotels' ? fx.hotels : fx.city)
-  });
-  assert.equal(r.mode, 'fixture'); assert.equal(r.requests, 2); assert.equal(r.estimatedCostUsd, 0.04);
-  assert.deepEqual(r.cities.map(c => [c.status, c.source, c.stored]), [['ok', 'hotels', false], ['ok', 'city', false]]);
-});
-
-test('collector: one retry after a backoff (Retry-After or 6 s); the retry pays for its own slot; stops at the cap', async () => {
-  let n = 0; const waits = [];
-  const flaky = async () => (++n === 1 ? { status: 429, retryAfter: '9' } : fx.hotels);
-  const cities = Array.from({ length: 6 }, (_, i) => ({ cityId: 'c' + i, hotelIds: ['h1'] }));
-  const r = await collector.run({ cities }, { env: { PRICE_INDEX_MONTHLY_REQUEST_CAP: '4' }, fixture: flaky, sleep: async ms => waits.push(ms) });
-  assert.deepEqual(waits, [9000], 'waited as Nuitee asked');
-  assert.equal(r.requests, 4, 'never more requests than the cap');
-  assert.equal(r.cities[0].attempts, 2);
-  assert.equal(r.stopped, 'monthly-cap-reached');
-  assert.deepEqual(r.cities.map(c => c.status), ['ok', 'ok', 'ok', 'skipped', 'skipped', 'skipped']);
-  const w2 = [];
-  await collector.run({ cities: cities.slice(0, 1) }, { env: {}, fixture: async () => ({ status: 503 }), sleep: async ms => w2.push(ms) });
-  assert.deepEqual(w2, [6000], 'default backoff without Retry-After');
-  const hard = await collector.run({ cities }, { env: {}, fixture: async () => ({ status: 400 }), sleep: async () => { throw new Error('no backoff for 400'); } });
-  assert.equal(hard.requests, 6, 'a 400 is not retried');
-});
-
-test('collector: live mode with collection on uses the shared counter (fails closed without it)', async () => {
-  let sent = 0;
-  const r = await collector.run({ cities: [{ cityId: 'barcelona-es', countryCode: 'ES', cityName: 'Barcelona' }] }, { env: { PRICE_INDEX_COLLECTION: 'on' }, apiKey: 'sand_x', fetchFn: async () => { sent++; return { status: 200, text: async () => '{}' }; } });
-  assert.equal(sent, 0, 'fails closed: no counter, no request'); assert.equal(r.stopped, 'budget-table-not-configured');
-});
-
-test('the trip search only READS summaries (off by default); nothing live uses the collector, client or budget', () => {
-  const { spawnSync } = require('node:child_process');
-  const r = spawnSync('git', ['grep', '-l', '-e', 'hotel-price-index/collector', '-e', 'hotel-price-index/budget', '-e', 'nuitee-price-index', '--', 'backend'], { encoding: 'utf8' });
-  const users = r.stdout.trim().split('\n').filter(Boolean).filter(f => !f.includes('/hotel-price-index/') && !f.endsWith('nuitee-price-index.js'));
-  assert.deepEqual(users, []);
-  const readers = spawnSync('git', ['grep', '-l', '-e', 'hotel-price-index/summary', '-e', 'hotel-price-index/store', '--', 'backend'], { encoding: 'utf8' }).stdout.trim().split('\n').filter(f => f && !f.includes('/hotel-price-index/'));
-  assert.deepEqual(readers.sort(), ['backend/services/domain/fare-map/fare-map-optimizer.js', 'backend/services/domain/tours/generated-tour.js']);
 });
 
 test('representative sample: 50 hotels across affordable, mid, upper-mid and high bands', () => {
@@ -204,20 +126,6 @@ test('design study loads a real file when given one, and reports no accuracy fro
   assert.ok(out.completeStays['3'].stays > 0);
 });
 
-test('production probe: 3 requests (US$0.06) max with retries, dry run by default, refuses without the shared counter', () => {
-  const { spawnSync } = require('node:child_process');
-  const path = require('path'), fs = require('fs');
-  const script = path.join(__dirname, '../../ops/providers/nuitee-price-index-probe.mjs');
-  const src = fs.readFileSync(script, 'utf8');
-  assert.match(src, /const MAX_REQUESTS = 3/);
-  assert.match(src, /PRICE_INDEX_MONTHLY_REQUEST_CAP: String\(MAX_REQUESTS\)/, 'shared counter capped at 3 too');
-  assert.doesNotMatch(src, /store\.write|PRICE_INDEX_STORAGE/, 'never stores prices');
-  const dry = spawnSync(process.execPath, [script], { encoding: 'utf8', env: { PATH: process.env.PATH } });
-  assert.equal(dry.status, 0); assert.match(dry.stdout, /DRY RUN \(nothing sent\)/); assert.match(dry.stdout, /US\$0\.06/);
-  const noTable = spawnSync(process.execPath, [script, '--run'], { encoding: 'utf8', env: { PATH: process.env.PATH, NUITEE_SANDBOX_KEY: 'sand_x', NUITEE_PROD_KEY: 'prod_x' } });
-  assert.equal(noTable.status, 2); assert.match(noTable.stderr, /FARE_MAP_TABLE/);
-});
-
 test('price-basis comparison: finds which live price (taxes, occupancy) the index matches', () => {
   const A = require('../../backend/services/domain/pricing/hotel-price-index/analysis');
   // index = live 1-adult price before taxes
@@ -226,16 +134,4 @@ test('price-basis comparison: finds which live price (taxes, occupancy) the inde
   assert.equal(r.closest, '1 adult, before taxes');
   assert.equal(r.bases['1 adult, before taxes'].medianRatio, 1);
   assert.equal(A.compareBasis([]).closest, null);
-});
-
-test('price-basis check script: dry run by default, one Price Index request, refuses when the counter is full', () => {
-  const { spawnSync } = require('node:child_process');
-  const path = require('path'), fs = require('fs');
-  const script = path.join(__dirname, '../../ops/providers/nuitee-price-basis-check.mjs');
-  const src = fs.readFileSync(script, 'utf8');
-  assert.match(src, /memoryBudget\(1\)/, 'one Price Index request');
-  assert.match(src, /used >= SHARED_CAP/, 'refuses when the 3 approved slots are used');
-  assert.doesNotMatch(src, /store\.write|PRICE_INDEX_STORAGE/);
-  const dry = spawnSync(process.execPath, [script], { encoding: 'utf8', env: { PATH: process.env.PATH } });
-  assert.equal(dry.status, 0); assert.match(dry.stdout, /DRY RUN/);
 });

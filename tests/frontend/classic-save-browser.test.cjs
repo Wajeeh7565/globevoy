@@ -44,7 +44,11 @@ async function site(tour, signedIn=true, {estimate=false}={}) {
       let status=200,data;
       try{
         if(method==='OPTIONS')return route.fulfill({status:204,headers});
-        if(u.pathname==='/api/generated-tour'){const shown=estimate?tour:liveCopy(tour);data={ok:true,supported:true,tour:shown,tours:[shown]};}
+        if(u.pathname==='/api/generated-tour'){const shown=estimate?tour:{...liveCopy(tour),bookingEvidence:'offline-quote'};data={ok:true,supported:true,tour:shown,tours:[shown]};}
+        else if(u.pathname==='/api/booking-evidence'){
+          assert.deepEqual(request.postDataJSON(),{token:'offline-quote',quotePolicy:'transient-v1'});
+          data={ok:true,expiresAt:Date.now()+60000,quote:liveCopy(tour)};
+        }
         else if(u.pathname==='/api/account/session')data={ok:true,authenticated:true,user:{sub:'synthetic-offline-owner'},capabilities:{bookingRevalidation:liveOptions.supported===true}};
         else if(u.pathname==='/api/saved-trips'){
           assert.equal(request.headers().authorization,'Bearer offline-browser-test-token');
@@ -105,8 +109,8 @@ test('booking hotel links use validated current context instead of the stale pro
     const s=await site(tour,false);
     try{
       await s.visualizer();
-      await s.page.locator('#book').click();await s.page.waitForURL('**/multi-city-trip.html?**');await s.page.locator('#gv-mtd-booking').click();await s.page.waitForURL('**/booking.html?**');await bookingList(s.page);
-      const items=await s.page.evaluate(()=>{const t=window.GlobevoyBooking673FR1?.tour;return window.GlobevoyBookingV2.buildItems(t).items.filter(i=>i.kind==='hotel').flatMap(i=>[i.mainUrl,i.compareUrl]).filter(Boolean)});
+      await bookingList(s.page);
+      const items=await s.page.evaluate(()=>window.GlobevoyBookingV2.buildItems(window.__gvGeneratedTour).items.filter(i=>i.kind==='hotel').flatMap(i=>[i.mainUrl,i.compareUrl]).filter(Boolean));
       const url=new URL(items.find(u=>/agoda/.test(u||''))||items[0]);
       assert.equal(url.searchParams.get('NumberofChildren')||'0','0');
       assert.notEqual(url.href,oldUrl);
@@ -138,29 +142,33 @@ test('public page organization preserves content, assets and packaged legacy URL
 
 
 async function bookingList(page){
- await page.locator('#gv-booking-v2 .gvb2-title').waitFor();
+ if (await page.locator('#live-book').isVisible()) await page.locator('#live-book').click();
+ else {
+  await page.locator('.mobile-breakdown summary').click();
+  await page.locator('.live-book-mobile').click();
+ }
+ await page.locator('#gv-live-booking .gvb2-title').waitFor();
  assert.equal(await page.locator('#gv-booking-workspace').count(),0,'the booking list is the only booking interface');
- assert.ok(await page.locator('#gv-booking-v2 .gvb2-item').count()>=3);
- assert.match(await page.locator('#gv-booking-v2').innerText(),/estimates|final price/i);
- for(const link of await page.locator('#gv-booking-v2 a[target]').all()){
+ assert.ok(await page.locator('#gv-live-booking .gvb2-item').count()>=3);
+ assert.match(await page.locator('#gv-live-booking').innerText(),/estimates|final price/i);
+ for(const link of await page.locator('#gv-live-booking a[target]').all()){
   assert.match(await link.getAttribute('href'),/^https:\/\//);
   assert.match(await link.getAttribute('rel'),/noopener/);
  }
 }
 
-for(const viewport of [{width:1440,height:1000},{width:390,height:844}])test(`Home -> itinerary -> booking list with honest referrals at ${viewport.width}px`,async()=>{
+for(const viewport of [{width:1440,height:1000},{width:390,height:844}])test(`Home -> results -> booking list with honest referrals at ${viewport.width}px`,async()=>{
  const s=await site(tours[0],false);
  try{
   await s.page.setViewportSize(viewport);await s.page.emulateMedia({reducedMotion:'reduce'});await s.page.goto(origin+'/');await s.page.locator('#from').fill('Toronto');await s.page.locator('#from-list li[data-i]').first().click();await s.page.locator('#budget').fill('2500');await s.page.locator('#search button[type=submit]').click();await s.page.locator('#results:visible').waitFor();
-  await s.page.locator('#book').click();await s.page.waitForURL('**/multi-city-trip.html?**');await s.page.locator('#gv-mtd-booking').click();await s.page.waitForURL('**/booking.html?**');
   await bookingList(s.page);
-  const model=await s.page.evaluate(()=>{const t=window.GlobevoyBooking673FR1?.tour,v=window.GlobevoyBookingV2.buildItems(t);return {...window.GlobevoyBookingV2.summaryOf(t,v.items,v.cur),items:v.items}});
+  const model=await s.page.evaluate(()=>{const t=window.__gvGeneratedTour,v=window.GlobevoyBookingV2.buildItems(t);return {...window.GlobevoyBookingV2.summaryOf(t,v.items,v.cur),items:v.items}});
   assert.ok(model.flightCount>=2);assert.ok(model.hotelCount>=1);assert.ok(model.items.filter(i=>i.kind==='flight').every(i=>i.compareLabel==='Compare on Aviasales'));
-  assert.doesNotMatch(await s.page.locator('#gv-booking-v2').innerText(),/Book this room/,'no exact-room checkout without a live, matching offer');
-  const flightLink=s.page.locator('#gv-booking-v2 .booking-step.flight a.gvb2-main').first();await flightLink.waitFor();assert.match(await flightLink.innerText(),/Compare flights/);assert.match(await flightLink.getAttribute('href'),/^https:\/\/(www\.aviasales\.com\/search\/|tp\.media\/r\?[^#]*u=https%3A%2F%2Fwww\.aviasales\.com%2Fsearch%2F)/);
+  assert.doesNotMatch(await s.page.locator('#gv-live-booking').innerText(),/Book this room/,'no exact-room checkout without a live, matching offer');
+  const flightLink=s.page.locator('#gv-live-booking .booking-step.flight a.gvb2-main').first();await flightLink.waitFor();assert.match(await flightLink.innerText(),/Compare flights/);assert.match(await flightLink.getAttribute('href'),/^https:\/\/(www\.aviasales\.com\/search\/|tp\.media\/r\?[^#]*u=https%3A%2F%2Fwww\.aviasales\.com%2Fsearch%2F)/);
   assert.equal(await s.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),true);
-  await s.page.evaluate(()=>document.addEventListener('click',e=>{if(e.target.closest('#gv-booking-v2 a[target]'))e.preventDefault();},true));await flightLink.click();assert.doesNotMatch(await s.page.locator('#gv-booking-v2').innerText(),/Booking confirmed|Payment successful/);
-  await s.page.locator('#gv-booking-v2 .gvb2-tick input').first().check();assert.match(await s.page.locator('#progress-text').innerText(),/^1 of /);
+  await s.page.evaluate(()=>document.addEventListener('click',e=>{if(e.target.closest('#gv-live-booking a[target]'))e.preventDefault();},true));await flightLink.click();assert.doesNotMatch(await s.page.locator('#gv-live-booking').innerText(),/Booking confirmed|Payment successful/);
+  await s.page.locator('#gv-live-booking .gvb2-tick input').first().check();assert.match(await s.page.locator('#progress-text').innerText(),/^1 of /);
   assert.equal(s.postBodies.length,0,'reviewing referrals does not create an account save, reservation or payment');assert.deepEqual(s.missing,[]);
  }finally{await s.context.close()}
 });

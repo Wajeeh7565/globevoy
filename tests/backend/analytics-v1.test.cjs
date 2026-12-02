@@ -51,11 +51,13 @@ test('search row: one order-independent update with recommendations, no exact bu
   assert.equal(v[':recs'].length, 2);
   const r = v[':recs'][0];
   assert.equal(r.recId, u.searchId + '-best-balance');
-  assert.deepEqual([r.position, r.nights, r.budgetUsedPct, r.cities.join()], [1, 9, 85, 'barcelona-es,lisbon-pt']);
-  // planner estimate and live-verified quote are both kept
-  assert.deepEqual([r.planned.totalUsd, r.verified.totalUsd, r.priceChangePct, r.verified.total, r.verified.currency, r.verified.allLive], [2000, 2500, 25, 3401.2, 'CAD', true]);
+  assert.deepEqual([r.position, r.nights, r.cities.join()], [1, 9, 'barcelona-es,lisbon-pt']);
+  assert.deepEqual([r.verified.currency, r.verified.allLive], ['CAD', true]);
   assert.deepEqual([r.flights[0].carrier, r.flights[0].stops, r.flights[0].durationMin, r.flights[0].price, r.flights[0].verifiedUsd, r.flights[0].live], ['Air Canada', 0, 455, 544, 400, true]);
-  assert.deepEqual([r.stays[0].hotel, r.stays[0].rating, r.stays[0].price, r.stays[0].fees, r.stays[0].live, r.stays[0].refundable, r.stays[1].rating], ['Hotel Uno', 9.4, 1224, 24, true, false, null]);
+  assert.deepEqual([r.stays[0].hotel, r.stays[0].rating, r.stays[0].live, r.stays[0].refundable], ['Hotel Uno', 9.4, true, false]);
+  for (const k of ['planned','budgetUsedPct','priceChangePct']) assert.ok(!(k in r));
+  for (const k of ['hotelsUsd','total','totalUsd','stays']) assert.ok(!(k in r.verified));
+  for (const stay of r.stays) for (const k of ['verifiedUsd','price','room','fees']) assert.ok(!(k in stay));
   assert.equal(v[':fail'], 1);
   assert.deepEqual(v[':lc'], { ok: 2, 'fare-map-hotels-not-all-live': 1, 'stopped-live-check-time-limit': 1 });
   assert.deepEqual(v[':pe'], { live: 2, estimated: 0 });
@@ -178,10 +180,10 @@ test('v1.1: candidate pool logged compactly; impressions carry the live check; v
   const c = I.fromAttr(u.input.ExpressionAttributeValues[':cands']);
   assert.equal(c.length, 3);
   assert.deepEqual(c.map(x => [x.poolRank, x.liveCheck, x.returned]), [[1, 'fare-map-hotels-not-all-live', false], [2, 'ok', true], [3, 'not-checked', false]]);
-  assert.deepEqual([c[1].cities.join(), c[1].plannedUsd, c[1].poolScore], ['barcelona-es,lisbon-pt', 2000, 0.8]);
+  assert.deepEqual([c[1].cities.join(), c[1].plannedUsd, c[1].poolScore], ['barcelona-es,lisbon-pt', undefined, 0.8]);
   assert.match(u.input.UpdateExpression, /candidates = if_not_exists\(candidates, :cands\)/);
   const imp = I.parseFeedback(JSON.stringify({ sid: SID, action: 'impression', role: 'best-balance', rank: 1, live: 'live', value: 3120, currency: 'CAD' }));
-  assert.deepEqual([imp.ev.live, imp.ev.value, imp.ev.currency], ['live', 3120, 'CAD']);
+  assert.deepEqual([imp.ev.live, imp.ev.value, imp.ev.currency], ['live', undefined, 'CAD']);
   assert.equal(I.algorithmVersion({ GV_ALGORITHM_VERSION: 'x1' }), 'x1');
   assert.match(I.algorithmVersion({}), /^(main-[0-9a-f]{7}|unknown|\$LATEST)$/);
 });

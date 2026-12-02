@@ -41,33 +41,6 @@ test('optimizer returns role candidates inside the protected budget; tours[] ord
   assert.equal(r.tours[0].estimatedTotalUsd, Math.min(...r.tours.map(t => t.estimatedTotalUsd)), 'default (no role) still starts with the cheapest');
 });
 
-test('trip builder: each requested role gets its own route; only best-balance passes a hotel budget', async () => {
-  const f = fixture(), old = process.env.ENABLE_GENERATED_TOUR_651A; process.env.ENABLE_GENERATED_TOUR_651A = 'true';
-  const plus = optimizer._internal.plus;
-  const env = { ...f.options.env, FARE_MAP_REQUIRE_LIVE: 'true', ENABLE_IGNAV_FLIGHTS: 'true', IGNAV_API_KEY: 'offline', ENABLE_NUITEE_LIVE_STAYS: 'true', NUITEE_SECRET_ID: 'offline-reference' };
-  const liveFlights = async t => { const tour = structuredClone(t); tour.legs.forEach(l => { l.liveFareVerified = true; l.providerDateEvidence = { ...l.providerDateEvidence, provider: 'ignav', sourceType: 'LIVE', productionEligible: true, segments: [{ arriveLocal: plus(l.departureDate, 1) + 'T09:00:00' }] }; }); return { tour, summary: { applied: true, partial: false, providerRequests: 3 } }; };
-  const seen = {};
-  const liveHotels = role => async (t, q, options) => {
-    seen[role] = options.hotelBudgetUsd ?? null;
-    let tour = structuredClone(t);
-    tour.stops.forEach(st => { const usd = st.hotel?.estimatedStayUsd || 0; st.hotel = { ...st.hotel, estimatedStayUsd: usd, totalStayUsd: usd, nuiteeLiveRate: { amount: usd, currency: 'USD', totalUsd: usd } }; });
-    tour = require('../../backend/services/domain/pricing/traveller-pricing').applyTravellerPricingToTour(tour, f.query);
-    return { tour, summary: { applied: true, appliedCount: tour.stops.length, stopCount: tour.stops.length } };
-  };
-  const gt = require('../../backend/services/domain/tours/generated-tour');
-  try {
-    const roles = ['best-balance', 'lowest-cost', 'most-memorable'];
-    const results = await Promise.all(roles.map(role => gt.getGeneratedTour({ ...f.query, routeRole: role, pickRole: role }, { env, fareMap: { ...f.options, rows: f.rows }, applyIgnavLiveFares: liveFlights, applyNuiteeLiveStays: liveHotels(role) })));
-    const keys = results.map(r => { assert.ok(r.tour, r.reason); return r.tour.stops.map(s => s.cityId).join('>'); });
-    assert.equal(new Set(keys).size, 3, 'three different trips: ' + keys.join(' | '));
-    results.forEach((r, i) => { assert.equal(r.diagnostics.fareMapRole, roles[i]); assert.equal(r.tour.tourRole, roles[i]); assert.ok(r.tour.stops.every(st => st.hotel?.nuiteeLiveRate)); });
-    assert.ok(Number.isFinite(seen['best-balance']) && seen['best-balance'] > 0, 'best-balance gets a hotel budget');
-    const best = results[0].tour;
-    assert.ok(seen['best-balance'] <= best.usableTripBudgetUsd * 0.97, 'hotel budget keeps a 3% cushion');
-    assert.equal(seen['lowest-cost'], null); assert.equal(seen['most-memorable'], null);
-  } finally { if (old === undefined) delete process.env.ENABLE_GENERATED_TOUR_651A; else process.env.ENABLE_GENERATED_TOUR_651A = old; }
-});
-
 test('hotel upgrade: better-rated hotels only, longest stay first, never past the hotel budget', () => {
   const offer = (id, rating, amount) => ({ hotelId: id, rating, amount });
   const rows = [

@@ -310,8 +310,19 @@
   }
 
   function render(doc, tour, opts) {
-    const host = doc.getElementById('gv-booking-v2');
+    const host = opts?.host || doc.getElementById('gv-booking-v2');
     if (!host) return false;
+    if (tour?.routeSnapshotOnly) {
+      const query = new URLSearchParams(root.location?.search || '');
+      const params = new URLSearchParams();
+      for (const key of ['origin', 'budget', 'currency', 'adults', 'passengers', 'month', 'pace']) {
+        if (query.has(key)) params.set(key, query.get(key));
+      }
+      host.replaceChildren(el(doc, 'h2', { text: 'Verify current prices before booking' }),
+        el(doc, 'p', { text: 'This saved itinerary has no current quote. Search again to see live trip options.' }),
+        el(doc, 'a', { href: './results.html?' + params, text: 'Search again for live prices' }));
+      return true;
+    }
     const { items, cur } = buildItems(tour, opts?.now);
     if (!items.length) return false;
     if (opts?.historical) {
@@ -530,7 +541,7 @@
   const api = { VERSION, bestLink, buildItems, summaryOf, render, safeUrl, ageLabel, readVerifiedQuote, start };
   root.GlobevoyBookingV2 = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
-  else if (root.document) {
+  else if (root.document && !root.document.currentScript?.hasAttribute('data-render-only')) {
     if (root.document.readyState === 'loading') root.document.addEventListener('DOMContentLoaded', start);
     else start();
   }

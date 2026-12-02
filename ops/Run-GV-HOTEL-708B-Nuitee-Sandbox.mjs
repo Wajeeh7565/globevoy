@@ -271,6 +271,7 @@ function prebookEvidence(payload) {
 
 async function main() {
   const dryRun = hasFlag('dry-run');
+  if (!dryRun) throw new Error('Live evaluation and quote reports are disabled by GV-HOTEL-COMPLIANCE-002');
   const doPrebook = hasFlag('prebook');
   const options = {
     checkin: isoDate(argValue('checkin', DEFAULTS.checkin), 'checkin'),

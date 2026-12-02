@@ -29,6 +29,7 @@
     try {
       const response = await fetch(url, {
         method: 'GET',
+        cache: 'no-store',
         headers: { Accept: 'application/json' },
         signal: controller.signal
       });
@@ -82,13 +83,13 @@
     // Trip searches price flights and hotels live and can take 20-50 s; the general
     // API timeout (20 s) cut them off and the page showed no trips.
     const timeoutMs = Number(config().generatedTourTimeoutMs || 55000);
-    return fetchJson(buildUrl('/api/generated-tour', withFarePreview(params)), timeoutMs);
+    return fetchJson(buildUrl('/api/generated-tour', { ...withFarePreview(params), quotePolicy: 'transient-v1' }), timeoutMs);
   }
 
   async function getGeneratedTourControl(params) {
     if (!isConfigured()) throw new Error('Live API is not configured.');
     const timeoutMs = Number(config().apiTimeoutMs || 12000);
-    return fetchJson(buildUrl('/api/generated-tour-control', params), timeoutMs);
+    return fetchJson(buildUrl('/api/generated-tour-control', { ...params, quotePolicy: 'transient-v1' }), timeoutMs);
   }
 
   // GV-DATA-701C — read-only worldwide-registry frontend contract.
@@ -120,8 +121,9 @@
     try {
       const response = await fetch(baseUrl() + '/api/generated-tour-date', {
         method: 'POST',
+        cache: 'no-store',
         headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload || {}),
+        body: JSON.stringify({ ...payload, quotePolicy: 'transient-v1' }),
         signal: controller.signal
       });
       const text = await response.text();
@@ -318,7 +320,7 @@
       // Signature, expiry and selection checks only. This endpoint never prices a trip.
       const response = await fetchFn(base + '/api/booking-evidence', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store',
-        body: JSON.stringify({ token: tour.bookingEvidence }), signal: controller.signal
+        body: JSON.stringify({ token: tour.bookingEvidence, quotePolicy: 'transient-v1' }), signal: controller.signal
       });
       if (!response.ok) return null;
       const data = await response.json();

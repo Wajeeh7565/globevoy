@@ -153,6 +153,14 @@
   }
   function renderPrices() {
     const v = view, b = v.b;
+    if (tour.routeSnapshotOnly) {
+      for (const field of ['flights', 'stays', 'reserve', 'remaining', 'total']) $('#gv-mtd-' + field).textContent = '—';
+      const enteredBudget = num(q.get('budget'));
+      $('#gv-mtd-budget-total').textContent = enteredBudget > 0 ? money(enteredBudget) : '—';
+      $('#gv-mtd-total-label').textContent = 'Current price unavailable';
+      $('#gv-mtd-live').textContent = 'Saved itinerary · live price verification required';
+      return;
+    }
     const flights = num(b.flightEstimate, v.flights.reduce((s, f) => s + (num(f.price, 0)), 0));
     const stays = num(b.accommodationEstimate, v.stays.reduce((s, x) => s + num(x.price, 0), 0));
     const total = num(b.tripEstimate, flights + stays);
@@ -309,7 +317,9 @@
     $('#gv-mtd-error-back').href = resultsUrl();
     $('#new-search').href = homeUrl();
     $('#gv-mtd-adjust').href = homeUrl();
-    $('#gv-mtd-booking').href = bookingUrl();
+    const booking = $('#gv-mtd-booking');
+    booking.href = tour.routeSnapshotOnly ? resultsUrl() : bookingUrl();
+    if (tour.routeSnapshotOnly) booking.textContent = 'Search again for live prices';
   }
 
   function showError(message) {

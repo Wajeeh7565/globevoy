@@ -11,7 +11,10 @@
 //   userId    g_<guest id> until a verified signed-in identify call sets u_<HMAC(sub)>.
 //   recommendations[], events[], bookingClicks[] appended; budget stored as a range only.
 // Users row (globevoy-analytics-users, key userId): totals only, signed-in users only.
-// Never stored: names, emails, raw Cognito sub, exact budget, IP, headers.
+// Never stored: names, raw Cognito sub, exact budget, IP, headers, tokens, passwords.
+// Email (GV-ANALYTICS-EMAIL, off unless GV_ANALYTICS_STORE_EMAIL=on): the Users row may hold the
+// account's email, read server-side from Cognito for the verified token's user and only when
+// Cognito marks it email_verified. Never taken from the request body. Not marketing consent.
 
 const crypto = require('node:crypto');
 
@@ -39,6 +42,7 @@ function config(env = process.env) {
     searches: env.GV_ANALYTICS_SEARCHES_TABLE || 'globevoy-analytics-searches',
     users: env.GV_ANALYTICS_USERS_TABLE || 'globevoy-analytics-users',
     secretId: env.GV_ANALYTICS_SECRET_ID || 'globevoy/analytics-hash-key',
+    storeEmail: String(env.GV_ANALYTICS_STORE_EMAIL || '').toLowerCase() === 'on',
     retentionDays: Math.min(400, Math.max(1, Number(env.GV_ANALYTICS_RETENTION_DAYS) || 396)),
     algorithmVersion: algorithmVersion(env),
     region: env.AWS_REGION || 'us-east-2'
@@ -72,26 +76,17 @@ function travellers(q = {}) {
 const num = v => Number.isFinite(Number(v)) ? Math.round(Number(v) * 100) / 100 : null;
 const str = (v, n = 80) => v == null ? null : String(v).replace(/[\u0000-\u001f]/g, '').slice(0, n);
 
-/** One entry per trip returned: the planner's estimate AND the live-verified quote the page
- *  shows (same response; nothing is re-requested). Prices in the display currency are the
- *  exact amounts on screen. Per-leg and per-hotel planner estimates are overwritten by the
- *  live quote in the response, so the planner estimate is kept for the whole trip
- *  (fareMap.scoreEvidence.costUsd) and per candidate in `candidates`. */
 function recommendation(tour, searchId, position) {
   const role = ROLES.test(String(tour.tourRole || '')) ? tour.tourRole : 'none';
   const cities = (tour.cities && tour.cities.length ? tour.cities : tour.stops || []).slice(0, 9);
   const legs = (tour.legs || []).slice(0, 10);
   const db = tour.displayBudget || {}, li = db.lineItems || {};
-  const budget = Number(tour.totalBudgetUsd);
-  const plannedUsd = num(tour.fareMap?.scoreEvidence?.costUsd);
-  const verifiedUsd = num(tour.estimatedTotalUsd);
   const rating = h => { const r = Number(h?.rating ?? h?.reviewScore ?? h?.costEvidence?.quality?.reviewScore); return r > 0 ? num(r) : null; };
   const stays = cities.map((c, i) => {
-    const h = c.hotel || {}, live = h.nuiteeLiveRate || {}, line = Array.isArray(li.stays) ? li.stays[i] : null;
+    const h = c.hotel || {}, live = h.nuiteeLiveRate || {};
     return {
       stop: i + 1, city: str(c.cityId || c.id, 60), nights: num(c.nights), hotel: str(h.name || h.hotelName, 100), rating: rating(h),
-      verifiedUsd: num(live.totalUsd ?? h.totalStayUsd ?? h.estimatedStayUsd), live: h.livePriceVerified === true, source: str(live.sourceType || h.source || h.estimateSource, 30),
-      price: line ? num(Number(line.room) + Number(line.mandatoryFees || 0)) : num(live.amount), room: line ? num(line.room) : null, fees: line ? num(line.mandatoryFees) : num(live.payAtHotelAmount),
+      live: h.livePriceVerified === true, source: str(live.sourceType || h.source || h.estimateSource, 30),
       board: str(live.boardName, 40), refundable: live.refundableTag ? live.refundableTag !== 'NRFN' : null, provider: str(h.provider, 20)
     };
   });
@@ -109,14 +104,12 @@ function recommendation(tour, searchId, position) {
   return {
     recId: searchId + '-' + role, role, position,
     cities: cities.map(c => str(c.cityId || c.id, 60)).filter(Boolean), nights: num(tour.totalNights),
-    poolRank: num(tour.poolRank), poolScore: num(tour.poolScore), budgetUsedPct: budget > 0 && verifiedUsd > 0 ? Math.round(verifiedUsd / budget * 1000) / 10 : null,
-    planned: { totalUsd: plannedUsd },
+    poolRank: num(tour.poolRank), poolScore: num(tour.poolScore),
     verified: {
-      totalUsd: verifiedUsd, flightsUsd: num(tour.totalFlightEstimateUsd), hotelsUsd: num(tour.totalHotelEstimateUsd),
-      currency: str(db.currency, 3), total: num(li.exactTotal ?? db.tripEstimate), flights: num(db.flightEstimate), stays: num(db.accommodationEstimate),
+      flightsUsd: num(tour.totalFlightEstimateUsd),
+      currency: str(db.currency, 3), flights: num(db.flightEstimate),
       allLive, liveFlightLegs: num(tour.ignavLiveFares?.liveFlightLegCount), flightLegs: num(tour.ignavLiveFares?.flightLegCount)
     },
-    priceChangePct: plannedUsd > 0 && verifiedUsd > 0 ? Math.round((verifiedUsd - plannedUsd) / plannedUsd * 1000) / 10 : null,
     flights, stays, shown: allLive, propensity: 1
   };
 }
@@ -167,11 +160,11 @@ function candidates(body, searchId) {
   const d = body.diagnostics || {};
   const key = t => (t.stops || t.cities || []).map(s => String(s.cityId || s.id || '').toLowerCase()).join('>');
   const returned = new Set([body.tour, ...(body.tours || [])].filter(Boolean).map(key));
-  const list = Array.isArray(d.poolCandidates) ? d.poolCandidates : (Array.isArray(body.pool) ? body.pool.map(t => ({ poolRank: t.poolRank, route: key(t), nights: t.totalNights, plannedUsd: t.fareMap?.scoreEvidence?.costUsd ?? t.estimatedTotalUsd, poolScore: t.poolScore ?? t.fareMap?.score, budgetUse: t.budgetUse })) : []);
+  const list = Array.isArray(d.poolCandidates) ? d.poolCandidates : (Array.isArray(body.pool) ? body.pool.map(t => ({ poolRank: t.poolRank, route: key(t), nights: t.totalNights, poolScore: t.poolScore ?? t.fareMap?.score })) : []);
   return list.slice(0, 20).map((c, i) => ({
     candId: searchId + '-c' + (Number(c.poolRank) || i + 1), poolRank: Number(c.poolRank) || i + 1,
     cities: String(c.route || '').split('>').filter(Boolean).slice(0, 9).map(x => str(x, 60)),
-    nights: num(c.nights), plannedUsd: num(c.plannedUsd), poolScore: num(c.poolScore), budgetUse: num(c.budgetUse),
+    nights: num(c.nights), poolScore: num(c.poolScore),
     liveCheck: c.checked ? str(c.checked, 60) : 'not-checked', returned: returned.has(String(c.route || '')), propensity: null
   }));
 }
@@ -249,13 +242,12 @@ function parseFeedback(raw) {
   const ev = { type: action, recId: searchId + '-' + role, role, position: Number.isInteger(Number(v.rank)) && v.rank >= 1 && v.rank <= 9 ? Number(v.rank) : null };
   if (action === 'impression') {
     ev.live = ['live', 'estimate'].includes(v.live) ? v.live : null;
-    ev.value = num(v.value) != null && v.value > 0 && v.value < 1e6 ? num(v.value) : null;
     ev.currency = /^[A-Z]{3}$/.test(String(v.currency || '')) ? v.currency : null;
   }
   if (action === 'partner_click') {
     ev.kind = ['flight', 'hotel'].includes(v.kind) ? v.kind : 'other';
     ev.provider = str(v.provider, 40) || 'unknown';
-    ev.value = num(v.value) != null && v.value > 0 && v.value < 1e6 ? num(v.value) : null;
+    if (ev.kind === 'flight') ev.value = num(v.value) != null && v.value > 0 && v.value < 1e6 ? num(v.value) : null;
     ev.currency = /^[A-Z]{3}$/.test(String(v.currency || '')) ? v.currency : null;
     ev.stop = Number.isInteger(Number(v.stop)) && v.stop >= 1 && v.stop <= 9 ? Number(v.stop) : null;
     ev.clickId = /^[a-z0-9]{8,40}$/.test(String(v.clickId || '')) ? v.clickId : null;
@@ -285,7 +277,14 @@ function feedbackUpdate(cfg, { searchId, ev, browserSearch }, now = Date.now()) 
 }
 
 /** Users row: read, merge, write (low traffic; one row per signed-in user). */
-function mergeUser(old = {}, { userId, guestId, tokenIat, origin, band, currency, adults, hasSearch }, now = Date.now()) {
+const EMAIL = /^[^\s@<>",;:]{1,64}@[a-z0-9.-]{1,190}\.[a-z]{2,24}$/;
+/** Only a Cognito-verified email is accepted; anything else is dropped. */
+function verifiedEmail(r) {
+  if (!r || r.emailVerified !== true) return null;
+  const e = String(r.email || '').trim().toLowerCase();
+  return e.length <= 254 && EMAIL.test(e) ? e : null;
+}
+function mergeUser(old = {}, { userId, guestId, tokenIat, origin, band, currency, adults, hasSearch, email }, now = Date.now()) {
   const iso = new Date(now).toISOString(), month = iso.slice(0, 7);
   const set = (s, x) => { const out = new Set(s instanceof Set ? s : []); if (x && x !== 'unknown') out.add(x); return out; };
   const newLogin = !old.userId || Number(tokenIat) > Number(old.lastTokenIat || 0);
@@ -298,6 +297,9 @@ function mergeUser(old = {}, { userId, guestId, tokenIat, origin, band, currency
     maxTravellers: Math.max(old.maxTravellers || 0, adults || 0),
     minBudgetBand: minB[0] || old.minBudgetBand || 'unknown', maxBudgetBand: minB.at(-1) || old.maxBudgetBand || 'unknown'
   };
+  // PutItem replaces the row: carry the stored email forward; set it from a verified lookup only.
+  if (email) { u.email = email; u.emailSource = 'cognito-verified'; u.emailUpdatedAt = old.email === email ? (old.emailUpdatedAt || iso) : iso; }
+  else if (old.email) { u.email = old.email; u.emailSource = old.emailSource || 'cognito-verified'; if (old.emailUpdatedAt) u.emailUpdatedAt = old.emailUpdatedAt; }
   // DynamoDB string sets cannot be empty: include only non-empty ones.
   for (const [k, s] of Object.entries({ uniqueOrigins: set(old.uniqueOrigins, origin), currencies: set(old.currencies, currency), activeMonths: set(old.activeMonths, month), linkedGuestIds: set(old.linkedGuestIds, guestId !== 'g_unknown' ? guestId : null) })) if (s.size) u[k] = s;
   return u;
@@ -321,16 +323,21 @@ async function recordFeedback(cfg, raw, now = Date.now()) {
   return 'recorded';
 }
 
-async function identify(cfg, event, raw, { verify, now = Date.now() } = {}) {
+async function identify(cfg, event, raw, { verify, lookupEmail, now = Date.now() } = {}) {
   let body = {}; try { body = JSON.parse(raw || '{}') || {}; } catch (_) { return 'invalid'; }
   const token = await verify(event); // throws when not a valid production access token
   const key = await hashKey(cfg);
   const userId = userIdFor(token.sub, key), guestId = guestIdFor(body.gid), searchId = searchIdFor(body.sid);
   const got = await send(cfg, 'GetItemCommand', { TableName: cfg.users, Key: { userId: { S: userId } }, ConsistentRead: true });
   const old = got?.Item ? fromAttr({ M: got.Item }) : {};
+  // Backfill: look the email up only while the row has none (one Cognito read per user).
+  let email = null;
+  if (cfg.storeEmail && !old.email && typeof lookupEmail === 'function') {
+    try { email = verifiedEmail(await lookupEmail(token)); } catch (e) { log({ route: 'identify', email: 'lookup-failed', error: String(e?.name || 'error').slice(0, 60) }); }
+  }
   // A new access token (sign-in or hourly refresh) has a later expiry: counted as a sign-in session.
   const iat = Number(token.expiresAt || token.iat) || Math.floor(now / 1000);
-  const merged = mergeUser(old, { userId, guestId, tokenIat: iat, origin: originCode(body), band: budgetBand(body.budget, body.currency), currency: str(String(body.currency || '').toUpperCase(), 3), adults: travellers(body).adults, hasSearch: !!searchId }, now);
+  const merged = mergeUser(old, { userId, guestId, tokenIat: iat, origin: originCode(body), band: budgetBand(body.budget, body.currency), currency: str(String(body.currency || '').toUpperCase(), 3), adults: travellers(body).adults, hasSearch: !!searchId, email }, now);
   await send(cfg, 'PutItemCommand', { TableName: cfg.users, Item: toAttr(merged).M });
   if (searchId) {
     await send(cfg, 'UpdateItemCommand', {
@@ -349,7 +356,7 @@ const bodyOf = event => event.isBase64Encoded ? Buffer.from(String(event.body ||
 const log = (o) => { try { console.log(JSON.stringify({ component: 'analytics_v1', ...o })); } catch (_) {} };
 
 /** Routes for the Lambda: POST /api/trip-feedback and POST /api/analytics/identify. Always 204. */
-async function handleRoute(path, event, { corsHeaders = {}, verify, env } = {}) {
+async function handleRoute(path, event, { corsHeaders = {}, verify, lookupEmail, env } = {}) {
   const headers = { ...corsHeaders, 'Cache-Control': 'no-store', 'Access-Control-Expose-Headers': 'X-GV-Analytics' };
   const done = s => ({ statusCode: 204, headers: { ...headers, 'X-GV-Analytics': s }, body: '' });
   const method = String(event.requestContext?.http?.method || event.httpMethod || 'GET').toUpperCase();
@@ -358,7 +365,7 @@ async function handleRoute(path, event, { corsHeaders = {}, verify, env } = {}) 
   const cfg = config(env);
   if (!cfg) return done('off');
   try {
-    const s = path === '/api/analytics/identify' ? await identify(cfg, event, bodyOf(event), { verify }) : await recordFeedback(cfg, bodyOf(event));
+    const s = path === '/api/analytics/identify' ? await identify(cfg, event, bodyOf(event), { verify, lookupEmail }) : await recordFeedback(cfg, bodyOf(event));
     return done(s);
   } catch (e) {
     log({ route: path, status: 'failed', error: String(e?.name || e?.code || 'error').slice(0, 60) });
@@ -403,4 +410,4 @@ function wrap(handler, { env } = {}) {
   };
 }
 
-module.exports = { config, wrap, handleRoute, _internal: { liveChecks, candidates, algorithmVersion, budgetBand, originCode, travellers, searchIdFor, guestIdFor, userIdFor, recommendation, searchUpdate, parseFeedback, feedbackUpdate, mergeUser, toAttr, fromAttr, settingsSnapshot, resetForTests() { ddb = sm = secretCache = undefined; }, setClientForTests(x) { ddb = x; }, setKeyForTests(k) { secretCache = k; } } };
+module.exports = { config, wrap, handleRoute, _internal: { liveChecks, candidates, algorithmVersion, budgetBand, originCode, travellers, searchIdFor, guestIdFor, userIdFor, recommendation, searchUpdate, parseFeedback, feedbackUpdate, mergeUser, verifiedEmail, toAttr, fromAttr, settingsSnapshot, resetForTests() { ddb = sm = secretCache = undefined; }, setClientForTests(x) { ddb = x; }, setKeyForTests(k) { secretCache = k; } } };
