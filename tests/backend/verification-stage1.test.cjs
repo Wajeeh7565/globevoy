@@ -537,3 +537,70 @@ test('availability first: when every live total is over the gate, the page names
   assert.equal(nt.currency, 'CAD');
   if (process.env.GV_SHOW_NT) console.log(JSON.stringify(nt, null, 1));
 });
+
+// GV-REC-AVAILABILITY-004: FARE_MAP_MEMBER_FILL (off by default; member pages only).
+const MEMBER_ENV = { FARE_MAP_FALLBACK_TIERS: 'on', FARE_MAP_AVAILABILITY_FIRST: 'on', FARE_MAP_VERIFICATION_BUDGET: '20' };
+const memberFill = mode => ({ env: { ...MEMBER_ENV, ...(mode ? { FARE_MAP_MEMBER_FILL: mode } : {}) }, fixture: torontoDomesticFixture });
+const sendsOf = t => t.usage.ignav.sends + t.usage.nuitee.sends;
+const routeOf = r => (r.result.tours || []).map(t => t.stops.map(s => s.cityId).join('>'));
+
+test('member fill: off by default, and guests are unchanged when it is on', async () => {
+  for (const budget of [1500, 2000, 3000]) {
+    const unset = await page({ budget, poolShow: '3' }, memberFill());
+    const off = await page({ budget, poolShow: '3' }, memberFill('off'));
+    assert.deepEqual(routeOf(off), routeOf(unset));
+    assert.equal(unset.result.diagnostics.memberFill, undefined);
+    for (const adults of [1, 2]) {
+      const g0 = await page({ budget, adults }, memberFill());
+      const g1 = await page({ budget, adults }, memberFill('on'));
+      assert.deepEqual(routeOf(g1), routeOf(g0), 'guest routes at C$' + budget);
+      assert.deepEqual(g1.telemetry.attempts.map(a => a.cities), g0.telemetry.attempts.map(a => a.cities), 'guest checks at C$' + budget);
+      assert.equal(g1.result.diagnostics.memberFill, undefined);
+    }
+  }
+});
+
+test('member fill (initial): a Toronto member page checks 4-5 trips first, within the request cap', async () => {
+  const base = await page({ budget: 2000, poolShow: '3' }, memberFill());
+  assert.ok(base.result.diagnostics.firstRoundWidth <= 3, 'baseline lead round ' + base.result.diagnostics.firstRoundWidth);
+  const firstRound = r => r.telemetry.attempts.filter(a => a.timing.startedMs < 5);
+  const maxCost = a => a.legs.length + 2 * a.cities.length;
+  // Room for five: the first round is want + 2 spares.
+  const roomy = await page({ budget: 2000, poolShow: '3' }, { ...memberFill('initial'), env: { ...MEMBER_ENV, FARE_MAP_MEMBER_FILL: 'initial', FARE_MAP_VERIFICATION_BUDGET: '40' } });
+  assert.equal(firstRound(roomy).length, 5);
+  // At the production cap the first round takes only trips whose maximum cost fits.
+  const wide = await page({ budget: 2000, poolShow: '3' }, memberFill('initial'));
+  assert.ok(firstRound(wide).length >= 3, 'first round ' + firstRound(wide).length);
+  assert.ok(firstRound(wide).reduce((n, a) => n + maxCost(a), 0) <= 20, 'maximum cost of the first round fits the cap');
+  assert.ok(sendsOf(wide.telemetry) <= 20);
+});
+
+test('member fill (refill): an early pass no longer stops refilling a member page', async () => {
+  // Production s_478160fc: one trip passed at once, another failed early, the third was slow.
+  const run = async mode => {
+    let n = 0;
+    const flights = (tour, query) => (n++ === 1 ? { tour, summary: { applied: false, reason: 'provider-unavailable' } } : quoteFlights(tour, query, 250));
+    const hotels = async (tour, query) => { await new Promise(r => setTimeout(r, 40)); return quoteHotels(tour, query, 120); };
+    return page({ budget: 2500, poolShow: '3' }, { ...memberFill(mode), flights, hotels });
+  };
+  const off = await run();
+  const on = await run('refill');
+  assert.ok((on.result.diagnostics.verificationRefills || 0) >= 1, 'refills ' + on.result.diagnostics.verificationRefills);
+  assert.ok(on.result.tours.length >= off.result.tours.length);
+  assert.equal(new Set(routeOf(on)).size, routeOf(on).length, 'distinct trips');
+  assert.ok(on.result.tours.length <= 3 && on.telemetry.attempts.length <= 8 && sendsOf(on.telemetry) <= 20);
+});
+
+test('member fill (on): never forces trips over the 90% gate and respects a small request cap', async () => {
+  const over = await page({ budget: 2500, poolShow: '3' }, { ...memberFill('on'), hotels: (tour, query) => quoteHotels(tour, query, 2400) });
+  assert.equal((over.result.tours || []).length, 0);
+  const base = await page({ budget: 2000, poolShow: '3' }, memberFill());
+  const on = await page({ budget: 2000, poolShow: '3' }, memberFill('on'));
+  const exact = t => Number(t.displayBudget?.lineItems?.exactTotal);
+  for (const t of on.result.tours) assert.ok(Number.isFinite(exact(t)) && exact(t) <= 1800, 'within 90% of C$2,000: ' + exact(t));
+  // Every trip passes here, so the page needs no refill: no extra checks beyond the first round.
+  assert.ok(on.telemetry.attempts.length <= Math.max(5, base.telemetry.attempts.length), 'checks ' + on.telemetry.attempts.length);
+  const tight = await page({ budget: 2000, poolShow: '3' }, { ...memberFill('on'), env: { ...MEMBER_ENV, FARE_MAP_MEMBER_FILL: 'on', FARE_MAP_VERIFICATION_BUDGET: '9' } });
+  assert.ok(sendsOf(tight.telemetry) <= 9, 'sends ' + sendsOf(tight.telemetry));
+  assert.ok(tight.telemetry.usage.ignav.cancelled + tight.telemetry.usage.nuitee.cancelled === 0, 'no check is cut off mid-way');
+});

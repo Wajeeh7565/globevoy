@@ -3895,12 +3895,31 @@ async function getFareMapGeneratedTourCore(query,options) {
   try {
   if(poolRequested){
     const strategy=env.FARE_MAP_POOL_SPARE_STRATEGY||(query.poolSpare??2);
+    // GV-REC-AVAILABILITY-004 (FARE_MAP_MEMBER_FILL, off by default; member pages only, guests unchanged):
+    //   initial: the Toronto policy's lead round (head, most confident affordable trip, third pick; no
+    //            spares) is widened on member pages to want + 2 with the next most confident trips
+    //            projected to fit. (Plain tier order was measured worse: GV_REC_AVAILABILITY_004.md.)
+    //   refill:  when a member check finishes, the next trip starts while the trips passed so far plus
+    //            the checks still running are fewer than want (guests still stop at the first pass).
+    //   on:      both. The request cap, deadline, late-start guard, 8-check limit and 90% gate are
+    //            unchanged. Checks member fill adds (the extra first-round trips, refills) start only when
+    //            every trip in flight still fits at its maximum sends (each flight leg plus two hotel quotes
+    //            per stay: the strict pass and its cheapest-room retry); the original picks are admitted
+    //            exactly as before.
+    const memberFill=String(env.FARE_MAP_MEMBER_FILL||'').trim().toLowerCase();
+    const memberWide=want>1&&tiersOn&&!!session&&(memberFill==='on'||memberFill==='initial');
+    const memberRefill=want>1&&availOn&&!!session&&(memberFill==='on'||memberFill==='refill');
+    const maxSendsOf=t=>(t?.legs||[]).length+2*(t?.stops||[]).length;
+    if(memberWide||memberRefill)diagnostics.memberFill=memberFill;
     // GV-RECS-ROTATE-001: with FARE_MAP_REFRESH_ROTATION=on, the unseen trips are ordered to
     // repeat the fewest cities, countries and months already shown on this page.
     const estimatedPool=[...(result.pool||[]),...singleCityBackups.filter(t=>!(result.pool||[]).some(c=>tripKey(c)===tripKey(t)))].filter(eligibleShape);
     estimatedPoolSize=estimatedPool.length;
     const queue=String(env.FARE_MAP_REFRESH_ROTATION||'').trim().toLowerCase()==='on'&&excluded.size?optimizer.rotateQueue(estimatedPool,excluded):estimatedPool.filter(t=>!excluded.has(tripKey(t)));
     for(let i=queue.length-1;i>=0;i--)if(!notFailed(queue[i]))queue.splice(i,1);
+    // Member fill: the pool can hold the same route twice (same cities and dates, e.g. a single-city trip that is
+    // also the Lowest Cost slot); a member page checks and shows each route once.
+    if(memberWide||memberRefill){const seen=new Set();for(let i=0;i<queue.length;){const k=tripKey(queue[i]);if(seen.has(k)){queue.splice(i,1);diagnostics.memberFillDuplicates=(diagnostics.memberFillDuplicates||0)+1;}else{seen.add(k);i++;}}}
     const intelligence=env.FARE_MAP_DESTINATION_DISCOVERY==='on';
     if(intelligence&&excluded.size){
       const unordered=k=>k.split('>').sort().join('>');
@@ -4004,6 +4023,17 @@ async function getFareMapGeneratedTourCore(query,options) {
               :queue.filter(t=>!picks.includes(t)&&tierOf(t)===ht&&realisticFit(t)).slice(0,3).sort((a,b)=>Number(b.budgetUse)-Number(a.budgetUse)||a.poolRank-b.poolRank)[0];
             if(fits(third)){picks.push(third);left-=sendsOf(third);diagnostics.firstRoundWeakMulti=weak;}
           }
+          // Member fill (initial): after the lead's own picks, a member page adds the most confident trips
+          // projected to fit (then realistic fits), up to want + 2 in the first round, while their maximum
+          // sends still fit.
+          if(memberWide){
+            const extra=queue.filter(t=>!picks.includes(t)&&(projectedFit(t)||realisticFit(t)))
+              .sort((a,b)=>Number(!projectedFit(a))-Number(!projectedFit(b))||confidenceOf(b)-confidenceOf(a)||a.poolRank-b.poolRank);
+            // The added trips count at their maximum sends, and so do the picks before them.
+            let maxLeft=(session?session.remainingSends():Infinity)-picks.reduce((n,x)=>n+maxSendsOf(x),0);
+            for(const t of extra){if(picks.length>=want+2)break;if(maxSendsOf(t)<=maxLeft){picks.push(t);maxLeft-=maxSendsOf(t);left-=sendsOf(t);}}
+            diagnostics.memberFirstRound=picks.length;
+          }
           queue.splice(0,queue.length,...picks,...queue.filter(t=>!picks.includes(t)));planned=picks.length;
         }
       }
@@ -4041,14 +4071,14 @@ async function getFareMapGeneratedTourCore(query,options) {
       const results=[];
       if(availOn&&session){
         const minMs=Math.max(2000,Number(env.FARE_MAP_MIN_CHECK_MS)||6000);
-        let passed=false;
+        let passed=false,passedCount=0;
         const inFlight=new Set();
         await new Promise(resolve=>{let active=0;
           const launch=(t,i)=>{active++;inFlight.add(t);shareVerification(t,reserve).then(r=>r,e=>({reason:'verification-error',error:e})).then(r=>{results[i]=r;active--;inFlight.delete(t);
-            if(!r.reason&&r.tour)passed=true;
-            else if(!passed&&active>0&&checks<8&&session.remainingMs()>=minMs){
-              const left=session.remainingSends()-[...inFlight].reduce((n,x)=>n+sendsFor(x),0);
-              const fit=queue.filter(x=>projectedFit(x)&&sendsFor(x)<=left).sort((x,y)=>confidenceOf(y)-confidenceOf(x)||tierOf(x)-tierOf(y));
+            if(!r.reason&&r.tour){passed=true;passedCount++;}
+            if((memberRefill?shown.length+passedCount+active<want:!passed&&(r.reason||!r.tour))&&active>0&&checks<8&&session.remainingMs()>=minMs){
+              const cost=memberRefill?maxSendsOf:sendsFor,left=session.remainingSends()-[...inFlight].reduce((n,x)=>n+cost(x),0);
+              const fit=queue.filter(x=>(projectedFit(x)||memberRefill&&realisticFit(x))&&cost(x)<=left).sort((x,y)=>(memberRefill?Number(!projectedFit(x))-Number(!projectedFit(y)):0)||confidenceOf(y)-confidenceOf(x)||tierOf(x)-tierOf(y));
               // As in the main loop, the last two of the 8 checks go to tiers not tried yet.
               const next=(8-checks<=2&&!shown.length&&fit.find(x=>!triedTiers.has(tierOf(x))))||fit[0];
               if(next){queue.splice(queue.indexOf(next),1);checks++;triedTiers.add(tierOf(next));batch.push(next);

@@ -119,7 +119,8 @@ async function mockPage(query, options, want, { cold = true, seen = [], failed =
           }
           const leg = t.legs.find(l => l.departureDate === body.departure_date);
           if (!leg) throw Error('Unexpected offline flight date');
-          if (PROFILE) await sleepMs(2600 + 800 * seededRng('lat|' + body.origin + body.destination + body.departure_date)());
+          if (PROFILE && timesOut('f|' + body.origin + body.destination + body.departure_date)) { await sleepMs(8000); return { ok: true, status: 200, text: async () => JSON.stringify({ observed_at: new Date().toISOString(), itineraries: [] }) }; }
+          if (PROFILE) await sleepMs(SLOW * (2600 + 800 * seededRng('lat|' + body.origin + body.destination + body.departure_date)()));
           const arrival = opt._internal.plus(body.departure_date, leg.distanceKm >= 5500 ? 1 : 0);
           const amount = (PROFILE ? leg.estimatedTransportUsd * profileFactor('f|' + body.origin + '>' + body.destination + '|' + body.departure_date, 1.5, 0.22)
             : FLIGHT_TRUTH ? legTruthUsd(leg, t.legs.indexOf(leg), t.legs.length) : leg.estimatedTransportUsd * factor) / currencyToUsdRate(q.currency);
@@ -133,16 +134,18 @@ async function mockPage(query, options, want, { cold = true, seen = [], failed =
     },
     async applyNuiteeLiveStays(t, q, hotelOptions) {
       if (stress) await new Promise(resolve => setTimeout(resolve, 9));
-      if (PROFILE) await sleepMs(Math.max(...t.stops.map(s => NUITEE_MS[Math.floor(seededRng('nlat|' + s.cityId + s.arrivalDate)() * NUITEE_MS.length)])));
+      if (PROFILE) await sleepMs(SLOW * Math.max(...t.stops.map(s => timesOut('h|' + s.cityId + s.arrivalDate) ? 8000 : NUITEE_MS[Math.floor(seededRng('nlat|' + s.cityId + s.arrivalDate)() * NUITEE_MS.length)])));
       // Rates are cached per stay (rateCache): a second pass for the same stay is no new request.
       const base = t.stops.map(s => {
         const key = [s.cityId, s.arrivalDate, s.departureDate, q.adults, q.rooms, q.currency].join('|');
-        if (hotelKeys.has(key)) hotelOptions.verification?.cache('nuitee', 'request');
+        const sendKey = RETRY_SENDS ? key + '|' + (hotelOptions.hotelChoice || 'rated') + '|' + (hotelOptions.hotelBudgetUsd || '') : key;
+        if (PROFILE && timesOut('h|' + s.cityId + s.arrivalDate)) { const send = hotelOptions.verification?.beginSend('nuitee'); send?.finish?.('timeout'); hotelRequests++; return null; }
+        if (hotelKeys.has(sendKey)) hotelOptions.verification?.cache('nuitee', 'request');
         else {
           const send = hotelOptions.verification?.beginSend('nuitee');
           if (send?.blocked) return null;
           send?.headers(200);
-          hotelKeys.add(key);
+          hotelKeys.add(sendKey);
           hotelRequests++;
         }
         // The live check re-prices each stay at its base (cheap-but-good) level before this step.
@@ -427,6 +430,14 @@ const PROFILE_SEED = String(process.env.BENCH_PROFILE_SEED || '');
 function profileFactor(tag, median, sigma) { const r = seededRng(PROFILE_SEED + 'profile|' + tag); r(); return median * Math.exp(sigma * normalDraw(r(), r())); }
 function profileGuardFails(t) { const r = seededRng(PROFILE_SEED + 'guard|' + (t.stops || []).map(s => s.cityId).join('>') + '|' + (t.legs || []).map(l => l.departureDate).join('|')); r(); return r() < 0.24; }
 const sleepMs = ms => new Promise(resolve => setTimeout(resolve, Math.round(ms * TIME_SCALE)));
+// GV-REC-AVAILABILITY-004 stress knobs (profile runs only; all off by default):
+//   BENCH_SUPPLIER_SLOW=x     supplier latency x times the measured profile (deadline unchanged).
+//   BENCH_TIMEOUT_PCT=p       p% of flight legs and stays (seeded) hang ~8 s and then return nothing.
+//   BENCH_HOTEL_RETRY_SENDS=1 the cheapest-room retry is a new Nuitee send, as in production (no rate cache).
+const SLOW = Math.max(0.1, Number(process.env.BENCH_SUPPLIER_SLOW) || 1);
+const TIMEOUT_PCT = Math.max(0, Math.min(100, Number(process.env.BENCH_TIMEOUT_PCT) || 0));
+const timesOut = tag => TIMEOUT_PCT > 0 && seededRng(PROFILE_SEED + 'timeout|' + tag)() * 100 < TIMEOUT_PCT;
+const RETRY_SENDS = process.env.BENCH_HOTEL_RETRY_SENDS === '1';
 function seededRng(str) { let x = [...str].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) || 1; return () => (x = (x * 16807) % 2147483647) / 2147483647; }
 // Snapshot v3 (ops/fare-map/record-snapshot.mjs): real D# rows per route and month, read for the
 // two months after a reference date, as fare-map-dates.readRouteDates does live.
