@@ -296,15 +296,21 @@ function verifiedEmail(r) {
   const e = String(r.email || '').trim().toLowerCase();
   return e.length <= 254 && EMAIL.test(e) ? e : null;
 }
-function mergeUser(old = {}, { userId, guestId, tokenIat, origin, band, currency, adults, hasSearch, email }, now = Date.now()) {
+function mergeUser(old = {}, { userId, guestId, tokenIat, authTime, origin, band, currency, adults, hasSearch, email }, now = Date.now()) {
   const iso = new Date(now).toISOString(), month = iso.slice(0, 7);
   const set = (s, x) => { const out = new Set(s instanceof Set ? s : []); if (x && x !== 'unknown') out.add(x); return out; };
-  const newLogin = !old.userId || Number(tokenIat) > Number(old.lastTokenIat || 0);
+  // A sign-in is a new Cognito auth_time. Reloads and re-sent tokens repeat the same auth_time,
+  // so they are not counted. Rows written before auth_time was stored fall back to the token rule once.
+  const at = Number(authTime) || 0;
+  const newLogin = !old.userId || (at && old.lastAuthTime != null ? at > Number(old.lastAuthTime)
+    : Number(tokenIat) > Number(old.lastTokenIat || 0));
   const minB = [old.minBudgetBand, band].filter(b => bandIndex(b) >= 0).sort((a, b) => bandIndex(a) - bandIndex(b));
   const u = {
     userId, firstSeenAt: old.firstSeenAt || iso, lastSeenAt: iso,
     lastLoginAt: newLogin ? iso : old.lastLoginAt, loginCount: (old.loginCount || 0) + (newLogin ? 1 : 0),
     lastTokenIat: Math.max(Number(old.lastTokenIat) || 0, Number(tokenIat) || 0),
+    ...((at || old.lastAuthTime != null) ? { lastAuthTime: Math.max(Number(old.lastAuthTime) || 0, at) } : {}),
+    rev: (Number(old.rev) || 0) + 1,
     searchCount: (old.searchCount || 0) + (hasSearch ? 1 : 0), bookingClicks: old.bookingClicks || 0,
     maxTravellers: Math.max(old.maxTravellers || 0, adults || 0),
     minBudgetBand: minB[0] || old.minBudgetBand || 'unknown', maxBudgetBand: minB.at(-1) || old.maxBudgetBand || 'unknown'
@@ -340,17 +346,26 @@ async function identify(cfg, event, raw, { verify, lookupEmail, now = Date.now()
   const token = await verify(event); // throws when not a valid production access token
   const key = await hashKey(cfg);
   const userId = userIdFor(token.sub, key), guestId = guestIdFor(body.gid), searchId = searchIdFor(body.sid);
-  const got = await send(cfg, 'GetItemCommand', { TableName: cfg.users, Key: { userId: { S: userId } }, ConsistentRead: true });
-  const old = got?.Item ? fromAttr({ M: got.Item }) : {};
-  // Backfill: look the email up only while the row has none (one Cognito read per user).
-  let email = null;
-  if (cfg.storeEmail && !old.email && typeof lookupEmail === 'function') {
-    try { email = verifiedEmail(await lookupEmail(token)); } catch (e) { log({ route: 'identify', email: 'lookup-failed', error: String(e?.name || 'error').slice(0, 60) }); }
+  // Read-merge-write with optimistic locking on `rev`: a concurrent identify for the same user
+  // fails the condition and is retried on the fresh row, so no counter update is lost and the
+  // keyed userId means one row per account.
+  let email = null, lookedUp = false;
+  for (let attempt = 0; ; attempt++) {
+    const got = await send(cfg, 'GetItemCommand', { TableName: cfg.users, Key: { userId: { S: userId } }, ConsistentRead: true });
+    const old = got?.Item ? fromAttr({ M: got.Item }) : {};
+    // Backfill: look the email up only while the row has none (one Cognito read per user).
+    if (cfg.storeEmail && !old.email && !lookedUp && typeof lookupEmail === 'function') {
+      lookedUp = true;
+      try { email = verifiedEmail(await lookupEmail(token)); } catch (e) { log({ route: 'identify', email: 'lookup-failed', error: String(e?.name || 'error').slice(0, 60) }); }
+    }
+    const iat = Number(token.expiresAt || token.iat) || Math.floor(now / 1000);
+    const merged = mergeUser(old, { userId, guestId, tokenIat: iat, authTime: token.authTime, origin: originCode(body), band: budgetBand(body.budget, body.currency), currency: str(String(body.currency || '').toUpperCase(), 3), adults: travellers(body).adults, hasSearch: !!searchId, email }, now);
+    const cond = !got?.Item ? { ConditionExpression: 'attribute_not_exists(userId)' }
+      : old.rev != null ? { ConditionExpression: '#rev = :rev', ExpressionAttributeNames: { '#rev': 'rev' }, ExpressionAttributeValues: { ':rev': { N: String(old.rev) } } }
+      : { ConditionExpression: 'attribute_exists(userId) AND attribute_not_exists(#rev)', ExpressionAttributeNames: { '#rev': 'rev' } };
+    try { await send(cfg, 'PutItemCommand', { TableName: cfg.users, Item: toAttr(merged).M, ...cond }); break; }
+    catch (e) { if (e?.name !== 'ConditionalCheckFailedException' || attempt >= 3) throw e; }
   }
-  // A new access token (sign-in or hourly refresh) has a later expiry: counted as a sign-in session.
-  const iat = Number(token.expiresAt || token.iat) || Math.floor(now / 1000);
-  const merged = mergeUser(old, { userId, guestId, tokenIat: iat, origin: originCode(body), band: budgetBand(body.budget, body.currency), currency: str(String(body.currency || '').toUpperCase(), 3), adults: travellers(body).adults, hasSearch: !!searchId, email }, now);
-  await send(cfg, 'PutItemCommand', { TableName: cfg.users, Item: toAttr(merged).M });
   if (searchId) {
     await send(cfg, 'UpdateItemCommand', {
       TableName: cfg.searches, Key: { searchId: { S: searchId } },
