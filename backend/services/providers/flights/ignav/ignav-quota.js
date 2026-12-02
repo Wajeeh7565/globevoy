@@ -43,7 +43,17 @@ function config(env) {
   const limits = { account, period, start, daily: Number(daily), billing: Number(billing),
     fare: Number(fare), link: Number(link) };
   const fingerprint = createHash('sha256').update(JSON.stringify(limits)).digest('hex');
-  return { ...limits, table, fingerprint, thresholds: [...new Set(thresholds.map(Number))].sort((a,b) => a-b) };
+  // GV-REC-WEEK1: optional per-purpose shares of the billing period, e.g.
+  // IGNAV_QUOTA_PURPOSE_CAPS="calendar:3500,booking-link:500" (request units). A purpose with a cap
+  // gets its own counter beside the daily and billing ones, so background calendar collection can never
+  // use the units live checks need. Unset: no change. Malformed: quota fails closed (unconfigured).
+  const purposeCaps = {};
+  for (const part of String(env.IGNAV_QUOTA_PURPOSE_CAPS || '').split(',').map(v => v.trim()).filter(Boolean)) {
+    const m = /^(live|calendar|booking-link):(\d+)$/.exec(part);
+    if (!m || !positive(m[2]) || Number(m[2]) > Number(billing)) return null;
+    purposeCaps[m[1]] = Number(m[2]);
+  }
+  return { ...limits, table, fingerprint, purposeCaps, thresholds: [...new Set(thresholds.map(Number))].sort((a,b) => a-b) };
 }
 
 const CONTROL_TIMEOUT_MS = 1250;
@@ -117,6 +127,11 @@ async function reserve(endpoint, options = {}) {
   const day = Math.floor(now / DAY) * DAY;
   const dailyKey = key(cfg.account, 'daily#' + iso(day));
   const billingKey = key(cfg.account, 'billing#' + iso(period.start));
+  // Fare requests are live checks unless the caller says otherwise (options.quotaPurpose = 'calendar').
+  const purpose = endpoint === 'booking-link' ? 'booking-link' : options.quotaPurpose === 'calendar' ? 'calendar' : 'live';
+  const purposeCap = cfg.purposeCaps[purpose];
+  if (purposeCap != null && units > purposeCap) return { ok: false, reason: 'ignav-quota-purpose-exhausted' };
+  const purposeKey = purposeCap != null ? key(cfg.account, `purpose#${purpose}#` + iso(period.start)) : null;
   try {
     const db = getStore(options);
     const command = cmd('TransactWriteItemsCommand', {
@@ -127,7 +142,8 @@ async function reserve(endpoint, options = {}) {
           ExpressionAttributeNames: { '#open': 'enabled', '#config': 'configuration' },
           ExpressionAttributeValues: { ':yes': { BOOL: true }, ':config': { S: cfg.fingerprint } } } },
         counter(cfg.table, dailyKey, cfg.daily, units, day + DAY),
-        counter(cfg.table, billingKey, cfg.billing, units, period.end)
+        counter(cfg.table, billingKey, cfg.billing, units, period.end),
+        ...(purposeKey ? [counter(cfg.table, purposeKey, purposeCap, units, period.end)] : [])
       ]
     });
     try {
@@ -138,7 +154,8 @@ async function reserve(endpoint, options = {}) {
       // A late acknowledgement at a window boundary must not authorize a send in the next window.
       await boundedSend(db, command);
     }
-    await reportWarnings(db, cfg, [['daily', dailyKey, cfg.daily], ['billing', billingKey, cfg.billing]], options, endpoint);
+    await reportWarnings(db, cfg, [['daily', dailyKey, cfg.daily], ['billing', billingKey, cfg.billing],
+      ...(purposeKey ? [[purpose, purposeKey, purposeCap]] : [])], options, endpoint);
     // A late acknowledgement at a window boundary must not authorize a send in the next window.
     const finished = (options.quotaClock || Date.now)();
     if (finished >= Math.min(day + DAY, period.end)) return { ok: false, reason: 'ignav-quota-window-changed' };
@@ -147,6 +164,8 @@ async function reserve(endpoint, options = {}) {
     if (error?.name === 'TransactionCanceledException') {
       const reasons = error.CancellationReasons || [];
       if (reasons[0]?.Code === 'ConditionalCheckFailed') return { ok: false, reason: 'ignav-quota-stopped' };
+      if (purposeKey && reasons[3]?.Code === 'ConditionalCheckFailed' && !reasons.slice(1, 3).some(r => r.Code === 'ConditionalCheckFailed'))
+        return { ok: false, reason: 'ignav-quota-purpose-exhausted' };
       if (reasons.some(r => r.Code === 'ConditionalCheckFailed')) return { ok: false, reason: 'ignav-quota-exhausted' };
     }
     return { ok: false, reason: 'ignav-quota-unavailable' };

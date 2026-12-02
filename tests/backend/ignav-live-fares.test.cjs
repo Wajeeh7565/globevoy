@@ -180,3 +180,45 @@ test('five flight legs are checked only for an opted-in four-city fare-map loop'
   assert.ok(priced.tour.legs.every(l => l.liveFareVerified));
   assert.deepEqual(calls.map(c => c.destination), chain.slice(1));
 });
+
+test('layover rule (GV-REC-WEEK1): a cheaper 11-hour-layover fare is skipped for a dearer one-stop fare with a short connection, at no extra request', async () => {
+  const calls = [];
+  const it = (id, amount, segs) => ({ ignav_id: id, price: { amount, currency: 'CAD', status: 'verified' }, outbound: { carrier: 'X', segments: segs } });
+  const s = (from, to, date, dep, arr) => ({ marketing_carrier_code: 'XX', flight_number: '1', departure: { airport: from, local_time: `${date}T${dep}:00` }, arrival: { airport: to, local_time: `${date}T${arr}:00` } });
+  const fetchFn = async (url, init) => {
+    const b = JSON.parse(init.body); calls.push(b);
+    const d = b.departure_date, o = b.origin, t = b.destination;
+    return { ok: true, status: 200, text: async () => JSON.stringify({ observed_at: new Date().toISOString(), itineraries: [
+      it(`long${o}${t}`, 300, [s(o, 'HUB', d, '06:00', '08:00'), s('HUB', t, d, '19:00', '23:00')]),
+      it(`short${o}${t}`, 360, [s(o, 'HUB', d, '06:00', '08:00'), s('HUB', t, d, '09:30', '13:00')])
+    ] }) };
+  };
+  const off = await applyIgnavLiveFares(tour(), QUERY, { env: ENV, fetchFn });
+  assert.equal(off.tour.legs[0].providerDateEvidence.providerPartyTotalAmount, 300);
+  calls.length = 0;
+  const on = await applyIgnavLiveFares(tour(), QUERY, { env: { ...ENV, FARE_MAP_LAYOVER_RULE: 'on' }, fetchFn });
+  assert.equal(on.summary.applied, true, JSON.stringify(on.summary));
+  assert.equal(calls.length, 3, 'one request per leg, as before');
+  assert.equal(on.tour.legs[0].providerDateEvidence.providerPartyTotalAmount, 360);
+  const nonstop = await applyIgnavLiveFares(tour(), QUERY, { env: { ...ENV, FARE_MAP_LAYOVER_RULE: 'on', FARE_MAP_MAX_STOPS: '0' }, fetchFn });
+  assert.equal(nonstop.summary.applied, false);
+  assert.ok(nonstop.summary.failedLegs.every(l => l.reason === 'no-fare-within-layover-rule'), JSON.stringify(nonstop.summary.failedLegs));
+});
+
+test('layover rule (GV-REC-WEEK1): a 24-hour-plus connection is reported as a stopover opportunity, never used as the flight', async () => {
+  const it = (id, amount, segs) => ({ ignav_id: id, price: { amount, currency: 'CAD', status: 'verified' }, outbound: { carrier: 'X', segments: segs } });
+  const s = (from, to, dep, arr) => ({ marketing_carrier_code: 'XX', flight_number: '1', departure: { airport: from, local_time: `${dep}:00` }, arrival: { airport: to, local_time: `${arr}:00` } });
+  const fetchFn = async (url, init) => {
+    const b = JSON.parse(init.body), d = b.departure_date, o = b.origin, t = b.destination;
+    const next = new Date(Date.parse(d) + 2 * 86400000).toISOString().slice(0, 10);
+    return { ok: true, status: 200, text: async () => JSON.stringify({ observed_at: new Date().toISOString(), itineraries: [
+      it(`stop${o}${t}`, 250, [s(o, 'KEF', `${d}T06:00`, `${d}T12:00`), s('KEF', t, `${next}T09:00`, `${next}T13:00`)]),
+      it(`direct${o}${t}`, 400, [s(o, t, `${d}T10:00`, `${d}T20:00`)])
+    ] }) };
+  };
+  const r = await applyIgnavLiveFares(tour(), QUERY, { env: { ...ENV, FARE_MAP_LAYOVER_RULE: 'on' }, fetchFn });
+  assert.equal(r.summary.applied, true, JSON.stringify(r.summary));
+  assert.equal(r.tour.legs[0].providerDateEvidence.providerPartyTotalAmount, 400, 'the direct flight is used');
+  assert.equal(r.summary.stopoverOpportunities.length, 3);
+  assert.deepEqual({ ...r.summary.stopoverOpportunities[0], departureDate: undefined }, { airport: 'KEF', hours: 45, price: 250, currency: 'CAD', sameTicket: true, origin: 'YYZ', destination: 'LIS', departureDate: undefined });
+});

@@ -4005,7 +4005,9 @@ async function getFareMapGeneratedTourCore(query,options) {
     for(let i=queue.length-1;i>=0;i--)if(!notFailed(queue[i]))queue.splice(i,1);
     // Member fill: the pool can hold the same route twice (same cities and dates, e.g. a single-city trip that is
     // also the Lowest Cost slot); a member page checks and shows each route once.
-    if(memberWide||memberRefill){const seen=new Set();for(let i=0;i<queue.length;){const k=tripKey(queue[i]);if(seen.has(k)){queue.splice(i,1);diagnostics.memberFillDuplicates=(diagnostics.memberFillDuplicates||0)+1;}else{seen.add(k);i++;}}}
+    // GV-REC-WEEK1 (FARE_MAP_DEDUPE_ROUTES=on, off by default): the same for every page, guests included.
+    const dedupeRoutes=memberWide||memberRefill||String(env.FARE_MAP_DEDUPE_ROUTES||'').trim().toLowerCase()==='on';
+    if(dedupeRoutes){const seen=new Set();for(let i=0;i<queue.length;){const k=tripKey(queue[i]);if(seen.has(k)){queue.splice(i,1);diagnostics.routeDuplicatesRemoved=(diagnostics.routeDuplicatesRemoved||0)+1;}else{seen.add(k);i++;}}}
     const intelligence=env.FARE_MAP_DESTINATION_DISCOVERY==='on';
     if(intelligence&&excluded.size){
       const unordered=k=>k.split('>').sort().join('>');

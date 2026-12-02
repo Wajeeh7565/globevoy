@@ -604,3 +604,30 @@ test('member fill (on): never forces trips over the 90% gate and respects a smal
   assert.ok(sendsOf(tight.telemetry) <= 9, 'sends ' + sendsOf(tight.telemetry));
   assert.ok(tight.telemetry.usage.ignav.cancelled + tight.telemetry.usage.nuitee.cancelled === 0, 'no check is cut off mid-way');
 });
+
+// GV-REC-WEEK1 quick fixes (all off by default).
+test('stable results: the same search on the same day gives the same pool for every visitor', async () => {
+  const optimizer = require('../../backend/services/domain/fare-map/fare-map-optimizer');
+  const { stableSearchSeed } = require('../../backend/services/domain/live-fares/verification-session');
+  const q = { origin: 'Toronto (YYZ)', currency: 'CAD', budget: 5000, adults: 1 };
+  assert.equal(stableSearchSeed({ ...q, gid: 'a' }, Date.parse('2027-01-05T10:00:00Z')), stableSearchSeed({ ...q, gid: 'b' }, Date.parse('2027-01-05T23:00:00Z')));
+  assert.notEqual(stableSearchSeed(q, Date.parse('2027-01-05T10:00:00Z')), stableSearchSeed(q, Date.parse('2027-01-06T10:00:00Z')));
+  const keys = r => (r.pool || r.tours || []).map(t => t.stops.map(s => s.cityId).join('>')).join('|');
+  const run = async (extra, visitor) => { const fx = torontoDomesticFixture(); const e = { ...env, ...extra, FARE_MAP_VISITOR_VARIETY: 'on', FARE_MAP_EXPERIENCE: 'on' };
+    return optimizer.search({ ...q, month: '2027-03', visitorId: visitor }, { ...fx, env: e, now: Date.parse('2027-01-05T10:00:00Z') }); };
+  const a = await run({ FARE_MAP_STABLE_RESULTS: 'on' }, 'visitor-1'), b = await run({ FARE_MAP_STABLE_RESULTS: 'on' }, 'visitor-2');
+  assert.equal(keys(a), keys(b));
+  assert.equal(a.diagnostics.stableResults, true);
+});
+
+test('short trips: under about C$1,000 the search may offer 2-3 night trips; above it, unchanged', async () => {
+  const optimizer = require('../../backend/services/domain/fare-map/fare-map-optimizer');
+  const nights = r => (r.pool || r.tours || []).map(t => t.totalNights);
+  const run = async (budget, extra) => { const fx = torontoDomesticFixture(); return optimizer.search({ origin: 'Toronto (YYZ)', currency: 'CAD', budget, adults: 1, month: '2027-03' }, { ...fx, env: { ...env, ...extra } }); };
+  const on = await run(900, { FARE_MAP_SHORT_TRIPS: 'on' });
+  assert.ok(nights(on).some(n => n <= 3), 'short trips offered: ' + nights(on));
+  const off = await run(900, {});
+  assert.ok(nights(off).every(n => n >= 4) || nights(off).length === 0, 'unchanged when off: ' + nights(off));
+  const high = await run(3000, { FARE_MAP_SHORT_TRIPS: 'on' }), highOff = await run(3000, {});
+  assert.deepEqual(nights(high), nights(highOff));
+});
