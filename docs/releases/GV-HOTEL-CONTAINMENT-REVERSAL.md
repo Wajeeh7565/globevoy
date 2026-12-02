@@ -27,10 +27,10 @@ Requested by the repository owner on 2026-12-02: restore GlobeVoy to how it work
 
 ## Additional changes on this branch
 
-1. `frontend/styles/site.css`: on desktop (pointer devices) the fixed trip total and Book bar gets 28px of space below it, so Chrome's link-status popup sits in that space instead of over the total. The bar stays fixed to the bottom. Touch devices are unchanged.
+1. `frontend/pages/multi-city-trip.html` and `frontend/styles/site.css`: on screens wider than 600px, the trip total and Book bar sit in the page just above the footer (GlobeVoy logo, About, Privacy, Terms), as Mehdi asked. Chrome's link preview appears in the bottom-left of the window, over the footer, so it cannot cover the total. At 600px and below the original fixed bottom bar is kept. Colours, type and footer links are unchanged. The page-layout hash entry is recorded as owner-approved.
 2. `tests/frontend/classic-save-browser.test.cjs`: the restored itinerary journey test predates the GA4 consent banner, which covered the Book button at 390px. The test now starts as a visitor who has already declined analytics. No assertion changed.
 
-Not done: "remove the cross button". The only cross on these pages is the × that closes the destination preview on the results page; this waits for the owner to confirm which cross is meant.
+The red crosses in Mehdi's screenshot are annotations. No button is removed, and the destination preview close button stays.
 
 ## Compliance protections this reverses (for Mehdi)
 
