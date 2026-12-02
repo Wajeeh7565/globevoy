@@ -385,21 +385,21 @@
     },
     {
       "page": "frontend/pages/results.html",
-      "sha256": "c7cc7f267f149d10556d2b9c6506e973189b2808ea27e156bc6dfc6871985e67",
+      "sha256": "9b48856dbf20bac4ebbfda80ac8481c9002d439b22030effcb0b8162b3749e50",
       "date": "2026-12-01",
       "reason": "Publish quote-free handoff and transient recommendation assets with a fresh script cache key",
       "approvedBy": "GV-HOTEL-COMPLIANCE-002 containment request"
     },
     {
       "page": "frontend/pages/booking.html",
-      "sha256": "f9fde1486d61078fa94a164b778283535d5ea41bb86695bed8d0e02317eb622e",
+      "sha256": "714b5850b9ce214632420100c20d1602a95fb05347d48f8bdfd39580feacc60b",
       "date": "2026-12-01",
       "reason": "Publish quote-free handoff and transient recommendation assets with a fresh script cache key",
       "approvedBy": "GV-HOTEL-COMPLIANCE-002 containment request"
     },
     {
       "page": "frontend/pages/multi-city-trip.html",
-      "sha256": "a797c9504ffd053fa865f065aade7f8cc479e9c8f652181f2554bbbd7e8ee187",
+      "sha256": "510c26163bdc762069661454d902b84ceddd42a5d990e55265ee6542eab03e20",
       "date": "2026-12-01",
       "reason": "Publish quote-free handoff and transient recommendation assets with a fresh script cache key",
       "approvedBy": "GV-HOTEL-COMPLIANCE-002 containment request"

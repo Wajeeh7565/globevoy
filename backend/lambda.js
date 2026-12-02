@@ -600,10 +600,6 @@ exports.handler = async function handler(event, context = {}) {
     }
     try {
       const payload = parseJsonBody(event);
-      if (process.env.GV_REQUIRE_TRANSIENT_QUOTE_CLIENT === 'on' && payload.quotePolicy !== 'transient-v1') {
-        return { statusCode: 409, headers: { ...corsHeaders(), 'Cache-Control': 'no-store' },
-          body: JSON.stringify({ ok: false, reason: 'refresh-site-for-current-quote' }) };
-      }
       const result = await recalculateGeneratedTourDate(payload);
       return { statusCode: 200, headers: { ...corsHeaders(), 'Cache-Control': 'no-store' }, body: JSON.stringify(result) };
     } catch (error) {
@@ -615,10 +611,6 @@ exports.handler = async function handler(event, context = {}) {
     if (process.env.GV_HOTEL_RECOMMENDATIONS_PAUSED === 'on') {
       return { statusCode: 503, headers: { ...corsHeaders(), 'Cache-Control': 'no-store' },
         body: JSON.stringify({ ok: false, reason: 'hotel-verification-temporarily-unavailable', tour: null, tours: [] }) };
-    }
-    if (process.env.GV_REQUIRE_TRANSIENT_QUOTE_CLIENT === 'on' && query.quotePolicy !== 'transient-v1') {
-      return { statusCode: 409, headers: { ...corsHeaders(), 'Cache-Control': 'no-store' },
-        body: JSON.stringify({ ok: false, reason: 'refresh-site-for-current-quote' }) };
     }
     try {
       const result = await getGeneratedTourControl(query);

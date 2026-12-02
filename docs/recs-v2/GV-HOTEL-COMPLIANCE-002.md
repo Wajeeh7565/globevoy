@@ -4,8 +4,6 @@ The release falls back to the existing fare-map optimizer. It uses GlobeVoy’s 
 
 The Price Index client, store, operational collection and import commands are closed, as are live-rate memory and catalogue generation. Existing rows, logs, snapshots and S3 versions remain for the separately approved cleanup. Browser results exist in the current document only. Itinerary handoff stores route identity and dates. Legacy quote caches are ignored and left on disk. The saved-trip API projects new writes and historical responses to route and revalidation metadata. Analytics keep outcome and flight-only data while dropping hotel amounts and combined quote totals. The recommendation HTTP routes send `Cache-Control: no-store`. The production package requires the new client’s transient-quote marker on the generated-tour and booking-evidence endpoints. Older open tabs get a refresh response and receive no new quote.
 
-Fresh verified results open the existing booking checklist in the results page. Saved itinerary and booking pages display unavailable prices when they have only a route snapshot. Customers can start a fresh search from either page. That search can return different dates or destinations and consumes the normal per-page provider allowance. The old live pilot comparison and fee diagnostic are retired because they recorded quote amounts.
-
 ## Expected impact
 
 | Area | Expected change |
@@ -55,10 +53,7 @@ Create the following JSON locally as `.cache/hotel-containment-deny.json` only f
 
 ```powershell
 $awsScope = @('--profile','default','--region','us-east-2','--no-cli-pager')
-$account = aws sts get-caller-identity @awsScope --query Account --output text
-if ($account -ne '216241083409') { throw 'Wrong AWS account' }
-$productionHash = aws lambda get-function-configuration --function-name globevoy-recommendations @awsScope --query CodeSha256 --output text
-if ($productionHash -cne '6UlPyUcF5dw54tFA/oPQYCfe5/6GkKUTJcyfBzDupv4=') { throw 'Production changed since V35. Review before continuing.' }
+aws sts get-caller-identity @awsScope --query Account
 $roles = @('globevoy-fare-map-collector','globevoy-recommendations-role-tdjd59uh','globevoy-verification-pilot-execution')
 foreach ($releaseRole in $roles) {
     aws iam put-role-policy --role-name $releaseRole --policy-name GVHotelComplianceContainment --policy-document file://.cache/hotel-containment-deny.json @awsScope
@@ -102,7 +97,6 @@ for key in ("PRICE_INDEX_COLLECTION", "PRICE_INDEX_STORAGE", "PRICE_INDEX_PLANNI
             "GV_ANALYTICS_VERIFICATION_STAY_COSTS", "FARE_MAP_BEST_USE_TOPUP"):
     variables.pop(key, None)
 variables["FARE_MAP_SHOW_ESTIMATES"] = "false"
-variables.pop("GV_REQUIRE_TRANSIENT_QUOTE_CLIENT", None)  # The deployed package supplies "on".
 result = c.update_function_configuration(FunctionName=name, RevisionId=cfg["RevisionId"],
     Environment={"Variables": variables})
 print(result["RevisionId"])

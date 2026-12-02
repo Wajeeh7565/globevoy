@@ -193,26 +193,7 @@
   }
 
   // ---------- trip details ----------
-  function clearBookingOptions() {
-    const host = $('#gv-live-booking');
-    host.hidden = true;
-    host.replaceChildren();
-  }
-
-  function openBookingOptions() {
-    const current = trips[active];
-    if (!current?.bookingQuote || current.verifiedUntil <= Date.now()) return;
-    const host = $('#gv-live-booking');
-    const content = document.createElement('div');
-    if (!window.GlobevoyBookingV2?.render(document, current.bookingQuote, { host: content })) return;
-    host.replaceChildren(content);
-    host.hidden = false;
-    host.focus();
-    feedback('book_click');
-  }
-
   function renderTrip(t) {
-    clearBookingOptions();
     const v = t.view, tour = t.tour, b = tour.displayBudget || {};
     $('#trip-title').innerHTML = v.cities.map(c => `<span class="title-stop">${flag(c.cc)}${esc(c.name)}</span>`).join(' → ');
     $('#trip-meta').innerHTML = [plural(v.nights, 'night', 'nights'), dateRange(v.start, v.end), plural(search.adults, 'traveller', 'travellers')]
@@ -236,8 +217,7 @@
     $('#summary-note').textContent = 'You confirm the final price when you book with the airline and hotel.';
     $('#summary-origin').textContent = [v.origin.name, v.origin.country].filter(Boolean).join(', ');
     $('#book').href = S.tripDetailsUrl(tour, search);
-    $('#live-book').hidden = !verified;
-    $('#live-book').onclick = openBookingOptions;
+    $('#book').onclick = () => feedback('book_click');
     window.__gvGeneratedTour = tour;
 
     renderJourneyCards(v);
@@ -247,15 +227,7 @@
     $('.mobile-breakdown')?.remove();
     const d = document.createElement('details');
     d.className = 'mobile-breakdown';
-    d.innerHTML = '<summary>Price breakdown</summary>' + $('#summary-list').outerHTML.replace('id="summary-list"', '') + `<p>Budget ${esc($('#summary-budget').textContent)}. ${esc($('#summary-note').textContent)}</p><a class="btn" href="${esc($('#book').href)}">View itinerary</a>`;
-    if (verified) {
-      const button = document.createElement('button');
-      button.className = 'btn primary live-book-mobile';
-      button.type = 'button';
-      button.textContent = 'Booking options';
-      button.onclick = openBookingOptions;
-      d.append(button);
-    }
+    d.innerHTML = '<summary>Price breakdown</summary>' + $('#summary-list').outerHTML.replace('id="summary-list"', '') + `<p>Budget ${esc($('#summary-budget').textContent)}. ${esc($('#summary-note').textContent)}</p><a class="btn primary" href="${esc($('#book').href)}">View trip &amp; book</a>`;
     $('.dest-section').before(d);
   }
   const VIBES = { beach: 'beaches', relaxation: 'slow days', culture: 'culture', nightlife: 'nightlife', food: 'food', nature: 'nature', history: 'history', architecture: 'architecture', adventure: 'adventure', shopping: 'shopping', family: 'family time', romance: 'romance', art: 'art', music: 'music' };
@@ -683,8 +655,8 @@
     document.addEventListener('visibilitychange', () => { if (document.hidden) { manualPreview = false; stopFrame(); $$('video').forEach(v => { if (!v.classList.contains('loading-film')) v.pause(); }); } });
   }
 
-  async function run(bindControls = true) {
-    if (bindControls) bind();
+  async function run() {
+    bind();
     if (!search.budget) {
       showState('input', { kicker: 'Almost there', title: 'Tell us your budget first', copy: 'GlobeVoy plans the whole trip around one number: your total budget for flights and hotels.', primaryText: 'Enter a budget', primaryHref: homeUrl() });
       return;
@@ -760,7 +732,8 @@
     note.appendChild(p);
   }
 
-  // Keep Shuffle in this document so an unexpired previous result needs no stored quote.
+  // "Show other trips": the search found more trips than it showed; reloading with
+  // ?more= asks for the next ones from the same pool (GV-POOL-001).
   function offerMore(result) {
     if (savedView || !(result.poolRemaining > 0)) return;
     const note = $('#options-note');
@@ -770,34 +743,21 @@
     a.className = 'btn show-more-trips';
     a.href = url.toString();
     a.textContent = 'Show other trips';
-    a.addEventListener('click', event => {
+    a.addEventListener('click', () => {
       S.rememberShuffleParent(search, member);
       feedback('show_other', active);
-      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      event.preventDefault();
-      if (a.dataset.pending) return;
-      a.dataset.pending = '1';
-      history.pushState(null, '', url);
-      S.beginShuffle();
-      void run(false);
     });
     note.textContent = '';
     note.appendChild(a);
   }
 
   async function showTrips(list, note, keptPrevious = false) {
-    stopFrame();
-    elapsed = 0;
     trips = await Promise.all(list.map(async t => {
       const evidence = await window.GlobevoyJourneyQuote?.readVerifiedQuote(t.tour);
       const tour = evidence ? { ...t.tour, displayBudget: evidence.quote.displayBudget } : t.tour;
-      const entry = { ...t, tour, view: buildView(tour), verifiedUntil: Number(evidence?.expiresAt) || 0, bookingQuote: evidence?.quote };
+      const entry = { ...t, tour, view: buildView(tour), verifiedUntil: Number(evidence?.expiresAt) || 0 };
       if (entry.verifiedUntil) setTimeout(() => {
-        entry.bookingQuote = null;
         if (trips[active] !== entry) return;
-        clearBookingOptions();
-        $('#live-book').hidden = true;
-        $('.live-book-mobile')?.remove();
         $('#live-note').textContent = 'Previous prices · verification required';
         $$('#summary-list .tag, .mobile-breakdown .tag, #destinations .jprice em').forEach(label => {
           label.textContent = 'Estimate';
@@ -814,9 +774,9 @@
     if (!keptPrevious) trips.forEach((t, i) => {
       const verified = t.verifiedUntil > Date.now();
       const b = verified ? t.tour?.displayBudget : null;
-      feedback('impression', i, { live: verified ? 'live' : 'estimate', currency: b ? b.currency : undefined });
+      feedback('impression', i, { live: verified ? 'live' : 'estimate', value: b && Number(b.tripEstimate) > 0 ? Number(b.tripEstimate) : undefined, currency: b ? b.currency : undefined });
     });
-    if (!map) await initMap();
+    await initMap();
     drawRoute();
     controls();
     if (constrained()) setStatus('Motion is off. Select any destination to explore.');
