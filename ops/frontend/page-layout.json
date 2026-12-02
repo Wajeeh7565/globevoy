@@ -529,6 +529,13 @@
       "date": "2026-12-01",
       "reason": "Restore UTF-8 text double-encoded as Windows-1252 by the containment commit and refresh the results.js cache key",
       "approvedBy": "Repository owner in chat, 2026-12-01 (trip bar placement and mojibake fix)"
+    },
+    {
+      "page": "frontend/pages/multi-city-trip.html",
+      "sha256": "91c5f43e498dd2b2fe645f89f07d9bcdc0fc0472f13743aaad9f1fd7f3942834",
+      "date": "2026-12-02",
+      "reason": "Place the trip total and Book bar just above the footer on desktop so the browser link preview cannot cover the total; mobile keeps the fixed bar (PR #224)",
+      "approvedBy": "Repository owner in chat, 2026-12-02 (PR #224 itinerary layout correction)"
     }
   ]
 }
