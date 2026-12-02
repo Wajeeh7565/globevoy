@@ -41,7 +41,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (
     <html lang="en">
-      <head><Script src="/runtime/environment-policy.js" strategy="beforeInteractive" /></head>
+      <head><Script src="/runtime/environment-policy.js" strategy="beforeInteractive" /><Script src="/runtime/ga4.js?v=ga4-1" strategy="afterInteractive" /></head>
       <body>
         <ProductionBoundary><AppShell>{children}</AppShell></ProductionBoundary>
       </body>

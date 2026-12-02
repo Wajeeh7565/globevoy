@@ -7,7 +7,8 @@ test('arguments: numeric property id required; measurement id rejected; days ran
   assert.deepEqual(parseArgs(['--property', '123456789', '--days', '30'], {}).errors, []);
   assert.equal(parseArgs(['--property', 'properties/123456789'], {}).property, '123456789');
   assert.match(parseArgs(['--property', 'G-ABC123XYZ'], {}).errors[0], /measurement id/);
-  assert.equal(parseArgs([], {}).errors.length, 1);
+  assert.equal(parseArgs([], {}).property, '566694199', 'defaults to GlobeVoy Production');
+  assert.equal(parseArgs(['--property', 'abc'], {}).errors.length, 1);
   assert.equal(parseArgs(['--days', '0'], { GA4_PROPERTY_ID: '123456789' }).errors.length, 1);
 });
 

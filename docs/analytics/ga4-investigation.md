@@ -12,7 +12,9 @@ Status date: 2026-12-01. "Confirmed" means checked in this repo or on an officia
 
 **How to settle it (2 minutes, needs Mehdi's Google login):** open the GA4 property, go to Admin > Data streams > the web stream and check "Data collection active in the past 48 hours". Also open globevoy.com in Chrome DevTools > Network and filter on `collect?v=2`. No requests means no GA4 tag is running.
 
-Property and stream: **not accessible from here.** No Google credentials exist on this machine. We need the numeric property id from Admin > Property details.
+**Update 2026-12-01:** the owner created the property **GlobeVoy Production** (ID 566694199, measurement ID G-9S8FY4GKGD, stream 16459194188). The consent-gated loader is `frontend/runtime/ga4.js`, and the setup and deployment steps are in [ga4-setup.md](ga4-setup.md).
+
+Before this update the note said: property and stream **not accessible from here.** No Google credentials exist on this machine. We need the numeric property id from Admin > Property details.
 
 ## 2. What GA4 collects
 

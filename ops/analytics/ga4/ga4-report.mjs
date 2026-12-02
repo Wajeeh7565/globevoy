@@ -2,7 +2,7 @@
 // GV-ANALYTICS-GA4: read-only GA4 Data API test report (runReport, aggregated data only).
 //
 //   npm install --prefix ops/analytics/ga4
-//   node ops/analytics/ga4/ga4-report.mjs --property 123456789 --days 7     (or --days 30, --json)
+//   node ops/analytics/ga4/ga4-report.mjs --days 7     (property 566694199 by default; --days 30, --json)
 //
 // Auth: Application Default Credentials only. Either
 //   gcloud auth application-default login --scopes=https://www.googleapis.com/auth/analytics.readonly,https://www.googleapis.com/auth/cloud-platform
@@ -11,6 +11,9 @@
 // enabled in the Cloud project. See docs/analytics/ga4-setup.md. No credentials live here,
 // and this script never prints mock or sample data.
 import { pathToFileURL } from 'node:url';
+
+// GlobeVoy Production (stream 16459194188, G-9S8FY4GKGD). Override with --property or GA4_PROPERTY_ID.
+export const DEFAULT_PROPERTY_ID = '566694199';
 
 export const REPORTS = [
   { title: 'Totals', dimensions: [], metrics: ['activeUsers', 'newUsers', 'sessions', 'screenPageViews', 'eventCount', 'engagementRate', 'averageSessionDuration'] },
@@ -23,7 +26,7 @@ export const REPORTS = [
 
 export function parseArgs(argv, env = process.env) {
   const get = k => { const i = argv.indexOf('--' + k); return i >= 0 ? argv[i + 1] : undefined; };
-  const property = String(get('property') || env.GA4_PROPERTY_ID || '').replace(/^properties\//, '').trim();
+  const property = String(get('property') || env.GA4_PROPERTY_ID || DEFAULT_PROPERTY_ID).replace(/^properties\//, '').trim();
   const days = Number(get('days') || env.GA4_DAYS || 7);
   const errors = [];
   if (/^G-/i.test(property)) errors.push('That is a measurement id (G-...). Use the numeric property id from GA4 Admin > Property details.');
