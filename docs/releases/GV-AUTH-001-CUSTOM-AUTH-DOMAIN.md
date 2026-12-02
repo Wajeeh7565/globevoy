@@ -80,4 +80,4 @@ Note: the Hosted UI session cookie is per domain. Users signed in on the old dom
 | Live redirect | globevoy.com "Continue to sign in" → `auth.globevoy.com/login`, `response_type=code`, `code_challenge_method=S256`, challenge + state present, `redirect_uri=https://globevoy.com/auth-callback.html`, scopes unchanged |
 | Unchanged | Lambda `$LATEST` = version 37 code (`luP99+zh…`), `GV_ANALYTICS_STORE_EMAIL=on`, containment settings absent; GA4 loader unchanged |
 
-Still to do: the owner's account tests in section 5 (sign-in, sign-up + code, password recovery, logout, My Trips, `www`).
+Owner account tests (section 5): **passed**, reported by the owner 2026-12-02. Covered existing sign-in, sign-up with email code, password recovery, logout, My Trips/session and `www`.
