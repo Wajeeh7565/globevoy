@@ -235,7 +235,41 @@ function createPilot({ app, fetchImpl, probe, env }) {
   return { handler, fetch };
 }
 
+async function probe() {
+  const { DynamoDBClient, GetItemCommand, QueryCommand } = require('@aws-sdk/client-dynamodb');
+  const nuitee = require('./services/providers/stays/nuitee/nuitee-hotel-708c');
+  const db = new DynamoDBClient({ maxAttempts: 1 });
+  const month = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + 1, 1)).toISOString().slice(0, 7);
+  const fare = await db.send(new QueryCommand({ TableName: TABLE, Limit: 1, ProjectionExpression: 'pk',
+    KeyConditionExpression: 'pk = :pk', ExpressionAttributeValues: { ':pk': { S: 'F#YTO#' + month } } }));
+  const index = await db.send(new QueryCommand({ TableName: TABLE, Limit: 1, ProjectionExpression: 'pk',
+    KeyConditionExpression: 'pk = :pk', ExpressionAttributeValues: { ':pk': { S: 'PI#city' } } }));
+  const memory = await db.send(new GetItemCommand({ TableName: TABLE, ProjectionExpression: 'pk',
+    Key: { pk: { S: 'MEM#hotel' }, sk: { S: 'ratios' } } }));
+  await db.send(new GetItemCommand({ TableName: TABLE, ProjectionExpression: 'pk',
+    Key: { pk: { S: 'D#YTO#' + month }, sk: { S: 'LON' } } }));
+  let catalogueCurrent = null;
+  if (process.env.GV_PILOT_ARM === 'opportunity') {
+    const { S3Client, GetObjectCommand } = require('@aws-sdk/client-s3');
+    const prefix = process.env.FARE_MAP_OPPORTUNITY_PREFIX || 'opportunities';
+    catalogueCurrent = await new S3Client({ maxAttempts: 1 }).send(new GetObjectCommand({ Bucket: BUCKET, Key: prefix + '/YTO/CURRENT.json' }))
+      .then(() => 'present', e => e?.name === 'NoSuchKey' || e?.$metadata?.httpStatusCode === 404 ? 'absent' : 'error-' + (e?.$metadata?.httpStatusCode || e?.name));
+  }
+  const key = await nuitee.getApiKey(process.env);
+  return { fareMonth: month, farePresent: (fare.Count || 0) > 0, dailyReadAllowed: true,
+    priceIndexPresent: (index.Count || 0) > 0, hotelMemoryPresent: Boolean(memory.Item),
+    ignavConfigured: Boolean(process.env.IGNAV_API_KEY), catalogueCurrent, nuiteeProductionKeyPresent: nuitee._internal.keyMode(key) === 'production' };
+}
+
+let pilot;
 exports.createPilot = createPilot;
 exports.CASES = CASES;
 exports.combinedEvidenceViolations = combinedEvidenceViolations;
-exports.handler = async () => { throw new Error('Legacy opportunity pilot is disabled by GV-HOTEL-COMPLIANCE-002'); };
+exports.handler = (event, context) => {
+  if (!pilot) {
+    pilot = createPilot({ app: (...args) => require('./src/lambda').handler(...args),
+      fetchImpl: globalThis.fetch.bind(globalThis), probe, env: process.env });
+    globalThis.fetch = pilot.fetch;
+  }
+  return pilot.handler(event, context);
+};

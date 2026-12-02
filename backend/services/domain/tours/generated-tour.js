@@ -3,6 +3,7 @@
 // Uses the existing route planner, then optionally enriches flight legs with cheap
 // one-way date observations from Travelpayouts/Aviasales.
 
+const priceIndexStore = require('../pricing/hotel-price-index/store');
 const { getMultiCityTours } = require('../routing/multicity-routes');
 const { selectBestUsableObservation, smartFlightDateSelection677BEnabled, SMART_FLIGHT_DATE_SELECTION_VERSION_677B, smartFlightQualityGuardrails677BR2Enabled, SMART_FLIGHT_QUALITY_GUARDRAIL_VERSION_677B_R2, smartRouteRelativeFlightQuality677BR3Enabled, SMART_FLIGHT_ROUTE_RELATIVE_QUALITY_VERSION_677B_R3 } = require('../../providers/flights/cheap-one-way-flights');
 const { FLIGHT_PROVIDER_CONTRACT_VERSION_683C, fetchFlightDates683C, fetchFlightAcrossMonths683C, adapterSummary683C } = require('../../providers/flights/flight-provider-router-683c');
@@ -3513,6 +3514,7 @@ async function priceFinalTourWithNuitee(result, query = {}, options = {}) {
   // Hotel memory learns the all-in (taxes and fees paid at the hotel included) price of the
   // cheap-but-good room: a budget upgrade's extra is taken off, or big-budget searches
   // would teach the city a higher price than most trips can expect.
+  diagnostics.nuiteeHotelObservations = (live.tour.stops || []).map((stop, i) => ({ cityId: stop?.cityId, estimateUsd: Number(result.tour.stops?.[i]?.hotel?.estimatedStayUsd) || 0, liveUsd: stop?.hotel?.nuiteeLiveRate ? (Number(stop.hotel.nuiteeLiveRate.totalUsd) || Number(stop.hotel.estimatedStayUsd ?? stop.hotel.totalStayUsd) || 0) - (Number(stop.hotel.budgetUpgrade?.extraUsd) || 0) : 0 })).filter(o => o.cityId && o.estimateUsd > 0 && o.liveUsd > 0);
   const liveHotelsNotPricier = hotelUsd(live.tour) <= hotelUsd(result.tour) + 1;
   if (!options.verification && isOverUserBudgetStrict684BR3(live.tour, query) && !liveHotelsNotPricier) {
     diagnostics.nuiteeLiveStays = { ...summary, applied: false, appliedCount: 0, reason: 'nuitee-final-tour-over-budget-kept-estimate' };
@@ -3607,16 +3609,28 @@ async function getFareMapGeneratedTour(query,options) {
 async function getFareMapGeneratedTourCore(query,options) {
   const optimizer=require('../fare-map/fare-map-optimizer');
   if(!generatedTourEnabled())return {ok:true,supported:false,reason:'feature-disabled',tour:null,tours:[]};
+  // Learned real-vs-model hotel prices per city (GV-HOTEL-MEMORY-001); empty on any error.
+  const hotelMemory=require('../live-fares/hotel-price-memory');
   const searchOptions=options.fareMap||options;
-  const flightEnv=searchOptions.env||options.env||process.env;
+  const memEnv=searchOptions.env||options.env;
+  // Price Index summaries (GV-HOTEL-PLAN-002) load in parallel with hotel memory; both
+  // are off or empty unless configured, and neither can delay the search past ~1 s.
   const flightMemory=require('../live-fares/flight-price-memory');
-  const flightRatios=flightMemory.mode(flightEnv)==='on'?await flightMemory.load({...searchOptions,env:flightEnv}).catch(()=>new Map()):new Map();
+  const [hotelRatios,priceIndex,flightRatios]=await Promise.all([
+    hotelMemory.load({...searchOptions,env:memEnv}).catch(()=>new Map()),
+    priceIndexStore.loadAll({...searchOptions,env:memEnv||process.env}).catch(()=>new Map()),
+    flightMemory.mode(memEnv||process.env)==='on'?flightMemory.load({...searchOptions,env:memEnv||process.env}).catch(()=>new Map()):new Map()]);
   const stage1=verificationStage1Enabled(options.env);
-  // Containment also blocks injected hotel estimates and catalogue loaders.
-  const optimizerOptions={...searchOptions,hotelRatios:new Map(),priceIndex:new Map(),accommodationProvider:undefined,
-    flightRatios,allowCityExpansion:true,verificationPool:stage1};
+  // Opportunity Engine (FARE_MAP_OPPORTUNITY_CATALOGUE=on, off by default): the precomputed
+  // catalogue chooses which destination groups are planned; tours are still built by the
+  // optimizer and verified below exactly as before (Stage 1 limits included). Off: the
+  // original call, unchanged.
+  const optimizerOptions={...searchOptions,hotelRatios,priceIndex,flightRatios,allowCityExpansion:true,verificationPool:stage1};
   const opportunitySource=require('../opportunities/opportunity-candidate-source');
-  const result=await optimizer.search(query,optimizerOptions);
+  const opportunityEnv=searchOptions.env||options.env||process.env;
+  const result=opportunitySource.enabled(opportunityEnv)
+    ?await opportunitySource.search(query,optimizerOptions,{optimizer,env:opportunityEnv,liveCheckMaxSends:options.liveCheckMaxSends,loadCatalogue:options.opportunityCatalogueLoader||searchOptions.opportunityCatalogueLoader||opportunitySource.defaultLoader(opportunityEnv)})
+    :await optimizer.search(query,optimizerOptions);
   const pilot=stage1&&torontoPolicy(query,result.requested?.origin,options.env||process.env);
   const poolRequested=/^(1|true|yes)$/i.test(String(query.pool||''));
   // GV-AVAILABILITY-001 (FARE_MAP_FALLBACK_TIERS=on): the optimizer's lower-tier backups
@@ -3763,7 +3777,7 @@ async function getFareMapGeneratedTourCore(query,options) {
         if(legs[i].cheapestOneWay)legs[i].cheapestOneWay={...legs[i].cheapestOneWay,arrivalDate:arrival};
         const prior=candidate.stops[i],rooms=normalizeParty(query).rooms;
         const hotelCost=require('../fare-map/accommodation-cost-map').quote({cityId:prior.cityId,checkIn:arrival,checkOut:departure,rooms,quality:prior.hotel.costEvidence?.quality?.requested||{}},
-          {regionalNightlyUsd:prior.hotel.costEvidence?.nightlyPerRoomUsd||prior.hotel.estimatedNightlyUsd,now:options.fareMap?.now});
+          {provider:options.fareMap?.accommodationProvider,regionalNightlyUsd:prior.hotel.costEvidence?.nightlyPerRoomUsd||prior.hotel.estimatedNightlyUsd,now:options.fareMap?.now});
         if(!hotelCost&&!pilot)return fail('fare-map-hotel-cost-unavailable-for-verified-dates');
         const nightly=hotelCost?hotelCost.nightlyPerRoomUsd+(hotelCost.taxesAndFeesUsd||0)/(rooms*hotelCost.nights):Number(prior.hotel?.estimatedNightlyUsd)||0;
         const priced=require('../pricing/traveller-pricing').priceStopStay({...prior,arrivalDate:arrival,departureDate:departure,nights:optimizer._internal.days(arrival,departure),arrivalDateVerified:true},query,
@@ -3799,21 +3813,35 @@ async function getFareMapGeneratedTourCore(query,options) {
     if(strict||needsExpansionVerification(candidateTour)){
       if(!flights.arrivalVerified)return {reason:'fare-map-flights-not-all-live',tour};
       if(verification)verification.attempt.stage='stays';
-      // One live verification pass. Optional repricing must not reuse rate replies or spend extra sends.
-      const priced=await priceFinalTourWithNuitee({ok:true,tour,tours:[tour],diagnostics:{}},pricingQuery,
-        {...options,verification,requirePrivateRoom:!!pilot});
+      const hotelUsd=(tour.stops||[]).reduce((sum,st)=>sum+(Number(st?.hotel?.estimatedStayUsd??st?.hotel?.totalStayUsd)||0),0);
+      // Legacy: up to 97% of the spendable budget: the rest absorbs price changes before booking.
+      // Role policy (HOTEL_UPGRADE_POLICY=roles, GV-HOTEL-UPGRADE-002): pool trips are priced
+      // without upgrades here; roles are given on those real prices and upgrades follow.
+      const legacyBudget=!pilot&&!rolePolicy&&(useBudget||candidateTour?.poolUpgrade===true);
+      const policy=rolePolicy&&!poolMode&&Number(tour.estimatedTotalUsd)/Math.max(1,Number(tour.usableTripBudgetUsd))<UPGRADE_USE_BELOW?upgradePolicyFor(role):null;
+      const hotelBudgetUsd=(legacyBudget||policy)&&Number(tour.usableTripBudgetUsd)>0&&Number(tour.estimatedTotalUsd)>0?upgradeRoom(tour,hotelUsd,legacyBudget?.97:1):null;
+      const pricingOptions={...options,rateCache,verification,requirePrivateRoom:!!pilot};
+      let priced=await priceFinalTourWithNuitee({ok:true,tour,tours:[tour],diagnostics:{}},pricingQuery,hotelBudgetUsd>0?{...pricingOptions,hotelBudgetUsd,...(policy?{upgradePolicy:policy}:{})}:pricingOptions);
       const overWithRealHotels=p=>pilot?verifiedStays(p?.tour,candidateTour)&&!!p.tour.displayBudget?.lineItems&&!withinPilotBudget(p.tour):p?.diagnostics?.nuiteeLiveStays?.reason==='nuitee-final-tour-over-budget-kept-estimate'||
         ((p?.tour?.stops||[]).length>0&&p.tour.stops.every(st=>st?.hotel?.nuiteeLiveRate)&&
           (Number(p.tour.estimatedTotalUsd)>Number(p.tour.usableTripBudgetUsd)||
            overWithProtectedDisplayBudget(p.tour)));
+      // Real hotels push it over: try the cheapest real rooms once. If it still does not
+      // fit, the trip does not fit; never show it with the cheaper estimate (GV-HOTEL-HONEST-001).
+      // GV-HOTEL-MEM-003: the "cheapest room, any rating" retry would teach memory a lower
+      // price than the well-rated rooms trips are planned with (a downward bias); with
+      // HOTEL_MEMORY_SKIP_FALLBACK=on memory learns from the first, well-rated pass only.
+      const firstObserved=priced?.diagnostics?.nuiteeHotelObservations||[];
       if(verification){
         verification.attempt.firstLiveHotelsUsd=liveStayCosts(priced?.tour).hotelsUsd;
+        // Each stay response is classified once per attempt. Cheapest and upgrade passes can reuse it.
         verification.attempt.privateRoomRejections=(priced?.diagnostics?.nuiteeLiveStays?.rows||[])
           .filter(row=>row.roomRejections&&Object.keys(row.roomRejections).length)
           .map(row=>({stop:row.index, counts:row.roomRejections}));
         verification.attempt.stayRateFailures=(priced?.diagnostics?.nuiteeLiveStays?.rows||[])
           .filter(row=>row.rateFailure).map(row=>({stop:row.index,...row.rateFailure}));
       }
+      if(overWithRealHotels(priced))priced=await priceFinalTourWithNuitee({ok:true,tour,tours:[tour],diagnostics:{}},pricingQuery,{...pricingOptions,hotelChoice:'cheapest'});
       diagnostics.nuiteeLiveStays=priced?.diagnostics?.nuiteeLiveStays||diagnostics.nuiteeLiveStays;
       if(verification){
         Object.assign(verification.attempt.live,liveStayCosts(priced?.tour));
@@ -3821,6 +3849,8 @@ async function getFareMapGeneratedTourCore(query,options) {
         verification.attempt.live.totalMinor=Number.isFinite(total)?Math.round(total*100):null;
         verification.attempt.stayOutcomes=(priced?.diagnostics?.nuiteeLiveStays?.rows||[]).map(row=>row.reason||'ok');
       }
+      const observed=String(env.HOTEL_MEMORY_SKIP_FALLBACK||'').trim().toLowerCase()==='on'?firstObserved:(priced?.diagnostics?.nuiteeHotelObservations||[]);
+      if(observed.length&&!verification?.signal.aborted){diagnostics.hotelObservations=(diagnostics.hotelObservations||0)+observed.length;try{await hotelMemory.record(observed,{...searchOptions,env:searchOptions.env||options.env});}catch(_){}}
       if(overWithRealHotels(priced))return {stage:'final-budget',reason:'fare-map-live-hotels-exceed-protected-budget'};
       if(!verifiedStays(priced?.tour,candidateTour))return {reason:'fare-map-hotels-not-all-live',tour:priced?.tour||tour};
       if(pilot&&!withinPilotBudget(priced.tour))return {stage:'final-evidence',reason:'fare-map-missing-verified-budget-evidence'};
@@ -3830,6 +3860,54 @@ async function getFareMapGeneratedTourCore(query,options) {
     }
     return {tour,arrivalVerified:flights.arrivalVerified,source:candidateTour};
   };
+  // GV-HOTEL-UPGRADE-002: hotel upgrades by trip role, limits fixed by the product owner.
+  //   Lowest cost: none (the cheapest well-rated room, 7.0+, is kept).
+  //   Best use: up to +50% per stay; Something different: up to +25% per stay.
+  //   Only when the trip, after the search has tried more nights and more cities, still
+  //   uses under 75% of the budget (never forced), and the whole trip stays within the
+  //   spendable budget: 90% of what the user entered, the 10% reserve counted once.
+  const rolePolicy=String(env.HOTEL_UPGRADE_POLICY||'').trim().toLowerCase()==='roles';
+  const poolMode=poolRequested;
+  const rateCache=new Map();
+  const UPGRADE_USE_BELOW=.75;
+  const upgradePolicyFor=r=>r==='best-balance'?{role:r,perStayPct:.5,minGain:.5}:r==='most-memorable'?{role:r,perStayPct:.25,minGain:.5}:null;
+  const upgradeRoom=(t,hotelUsd,share)=>Math.floor(Number(t.usableTripBudgetUsd)*share-(Number(t.estimatedTotalUsd)-hotelUsd));
+  async function upgradeForRole(r){
+    const policy=upgradePolicyFor(r.role);
+    if(!policy||!r.unpriced)return r;
+    const use=Number(r.tour.estimatedTotalUsd)/Math.max(1,Number(r.tour.usableTripBudgetUsd));
+    if(!(use<UPGRADE_USE_BELOW))return r;
+    const liveHotelUsd=(r.tour.stops||[]).reduce((sum,st)=>sum+(Number(st?.hotel?.estimatedStayUsd??st?.hotel?.totalStayUsd)||0),0);
+    const hotelBudgetUsd=upgradeRoom(r.tour,liveHotelUsd,1);
+    if(!(hotelBudgetUsd>liveHotelUsd))return r;
+    let priced;
+    try{priced=await priceFinalTourWithNuitee({ok:true,tour:r.unpriced,tours:[r.unpriced],diagnostics:{}},pricingQuery,{...options,rateCache,hotelBudgetUsd,upgradePolicy:policy,verification:r.verification,requirePrivateRoom:!!pilot});}catch(_){return r;}
+    const t=priced?.tour,stops=t?.stops||[];
+    if(!verifiedStays(t,r.source)||(pilot?!withinPilotBudget(t):overWithProtectedDisplayBudget(t)||!(Number(t.estimatedTotalUsd)<=Number(t.usableTripBudgetUsd))))return r;
+    if(!stops.some(st=>st?.hotel?.budgetUpgrade))return r;
+    diagnostics.roleUpgrades=(diagnostics.roleUpgrades||[]).concat([{role:r.role,upgraded:stops.filter(st=>st?.hotel?.budgetUpgrade).length,extraUsd:stops.reduce((x,st)=>x+(Number(st?.hotel?.budgetUpgrade?.extraUsd)||0),0)}]);
+    return {...r,tour:t};
+  }
+  const topUpOn=String(env.FARE_MAP_BEST_USE_TOPUP||'').trim().toLowerCase()==='on';
+  const TOPUP_FROM=.85/.9,TOPUP_TO=.97;
+  async function topUpBestUse(r){
+    // The pool's Lowest Cost slot stays cheap on a signed-in page; a guest who is shown it sees it as Best Use.
+    if(!r?.unpriced||(!pilot&&r.source?.lowestCostSlot&&want>1))return r;
+    const spendable=Number(r.tour.usableTripBudgetUsd),use=Number(r.tour.estimatedTotalUsd)/Math.max(1,spendable);
+    if(!(spendable>0)||!(use<TOPUP_FROM))return r;
+    const liveHotelUsd=(r.tour.stops||[]).reduce((sum,st)=>sum+(Number(st?.hotel?.estimatedStayUsd??st?.hotel?.totalStayUsd)||0),0);
+    const hotelBudgetUsd=upgradeRoom(r.tour,liveHotelUsd,TOPUP_TO);
+    if(!(hotelBudgetUsd>liveHotelUsd))return r;
+    const lux=String(env.FARE_MAP_LUXURY_TIERS||'').trim().toLowerCase()==='on'&&Number(r.tour.totalBudgetUsd)>=9000;
+    const policy={role:'best-balance',perStayPct:lux?2.5:Number(r.tour.totalBudgetUsd)>=5000?1.5:.5,minGain:.5};
+    let priced;
+    try{priced=await priceFinalTourWithNuitee({ok:true,tour:r.unpriced,tours:[r.unpriced],diagnostics:{}},pricingQuery,{...options,rateCache,hotelBudgetUsd,upgradePolicy:policy,verification:r.verification,requirePrivateRoom:!!pilot});}catch(_){return r;}
+    const t=priced?.tour,stops=t?.stops||[];
+    if(!verifiedStays(t,r.source)||(pilot?!withinPilotBudget(t):overWithProtectedDisplayBudget(t)||!(Number(t.estimatedTotalUsd)<=spendable)))return r;
+    if(!stops.some(st=>st?.hotel?.budgetUpgrade)||!(Number(t.estimatedTotalUsd)>Number(r.tour.estimatedTotalUsd)))return r;
+    diagnostics.bestUseTopUp={fromUse:Number(use.toFixed(3)),toUse:Number((Number(t.estimatedTotalUsd)/spendable).toFixed(3)),upgraded:stops.filter(st=>st?.hotel?.budgetUpgrade).length};
+    return {...r,tour:t};
+  }
   // The page asks for each trip role separately (best overall, lowest cost, most
   // inspiring) in parallel; give each role its own route so three different trips come back.
   const rawRole=String(query.routeRole||query.tourRole||query.pickRole||'').trim().toLowerCase();
@@ -3876,6 +3954,12 @@ async function getFareMapGeneratedTourCore(query,options) {
     row.verification.attempt.shown=true;
     const exact=Number(tour?.displayBudget?.lineItems?.exactTotal);row.verification.attempt.finalLive={...liveStayCosts(tour),totalMinor:Number.isFinite(exact)?Math.round(exact*100):null};
   };
+  const optionalUpgrade=async(fn,row)=>{
+    if(!session)return fn(row);
+    if(session.stopReason()==='verification-deadline')return row;
+    const upgraded=await session.run(()=>fn(row));
+    return upgraded.tour?upgraded:row;
+  };
   let candidates=roleList||result.tours.slice(0,2);
   if(excluded.size){const fresh=candidates.filter(t=>!excluded.has(tripKey(t)));const others=Object.values(result.roleCandidates||{}).flat().filter(t=>!excluded.has(tripKey(t))&&!fresh.includes(t));candidates=[...fresh,...others].filter((t,i,a)=>a.findIndex(x=>tripKey(x)===tripKey(t))===i).slice(0,3);diagnostics.excludedRoutes=excluded.size;}
   // The main pick never gives up early: after its own trips, it tries the cheaper
@@ -3887,13 +3971,15 @@ async function getFareMapGeneratedTourCore(query,options) {
   if(pilot)candidates=[...candidates,...singleCityBackups.filter(t=>!candidates.some(c=>tripKey(c)===tripKey(t)))].filter(t=>eligibleShape(t)&&!excluded.has(tripKey(t))).sort((a,b)=>Number(single(a))-Number(single(b)));
   candidates=candidates.filter(notFailed);
   if(roleList)diagnostics.fareMapRole=role;
+  // Best use of budget: hotels may be upgraded with the money the route leaves unspent.
+  const useBudget=role==='best-balance'&&!!roleList;
   let outcome=null;const liveAttempts=[],checked=[];
   // Pool mode (GV-POOL-001): one request returns up to three live-checked trips from the
   // search's varied pool, skipping trips the page has already shown (seenRoutes), so
   // refreshing rotates through the pool. Trips are checked a few at a time in parallel;
   // labels are given after live prices are known, so "Lowest cost" is the real cheapest.
   try {
-  if(poolRequested){
+  if(poolMode){
     const strategy=env.FARE_MAP_POOL_SPARE_STRATEGY||(query.poolSpare??2);
     // GV-RECS-ROTATE-001: with FARE_MAP_REFRESH_ROTATION=on, the unseen trips are ordered to
     // repeat the fewest cities, countries and months already shown on this page.
@@ -4088,6 +4174,8 @@ async function getFareMapGeneratedTourCore(query,options) {
         let pick=r;
         if(lead&&!shown.length){
           pick={...r,role:'best-balance'};
+          if(topUpOn)pick=await optionalUpgrade(topUpBestUse,pick);
+          if(rolePolicy)pick=await optionalUpgrade(upgradeForRole,pick);
         }
         shown.push(pick);
       }
@@ -4113,7 +4201,7 @@ async function getFareMapGeneratedTourCore(query,options) {
     }
     if(provisional&&shown.length<want){
       let pick=provisional;
-      if(!shown.length)pick={...provisional,role:'best-balance'};
+      if(!shown.length){pick={...provisional,role:'best-balance'};if(topUpOn)pick=await optionalUpgrade(topUpBestUse,pick);if(rolePolicy)pick=await optionalUpgrade(upgradeForRole,pick);}
       shown.push(pick);diagnostics.fallbackProvisionalShown=true;
     }else if(provisional)spareOk++;
     if(tiersOn)shown.sort((a,b)=>tierOf(a.source||a.tour)-tierOf(b.source||b.tour));
@@ -4151,6 +4239,18 @@ async function getFareMapGeneratedTourCore(query,options) {
       const best=labelled.find(r=>r.role==='best-balance');
       if(Number(labelled[0].tour.totalBudgetUsd)>=1100&&best&&!good(best)){const alt=labelled.filter(r=>r.role!=='lowest-cost'&&r!==best&&good(r)).sort((a,b)=>b.source.poolScore-a.source.poolScore)[0];if(alt){best.role=alt.role;alt.role='best-balance';}}
     }
+    // GV-RECS-BESTUSE-001 (FARE_MAP_BEST_USE_TOPUP=on, off by default): live hotels often come in
+    // below the plan (the plan prices well-reviewed 3-4 star medians and comfort tiers; the live
+    // step books the cheapest well-rated room), so Best Use lost its planned quality and landed
+    // far under the 85-90% target (C$7,500: 64% live). After roles are known, a Best Use trip
+    // (also the guest's single trip) under 85% of the entered budget re-prices its hotels from
+    // the same rate replies (rateCache: no new provider requests), buying better-rated hotels
+    // (+0.5 review points or breakfast) aiming at ~87% of the entered budget, never past the
+    // spendable budget. Per stay at most +50%, or +150% from US$5,000 entered (the planned
+    // comfort ladder), +250% with FARE_MAP_LUXURY_TIERS from US$9,000 entered. Lowest Cost is
+    // never touched.
+    if(!pilot&&topUpOn){const i=labelled.findIndex(r=>r.role==='best-balance');if(i>=0)labelled[i]=await optionalUpgrade(topUpBestUse,labelled[i]);}
+    if(rolePolicy){const up=await Promise.all(labelled.map(r=>pilot&&r.role==='best-balance'?r:optionalUpgrade(upgradeForRole,r)));up.forEach((r,i)=>{labelled[i]=r;});}
     const LABEL={'best-balance':'Best use of your budget','lowest-cost':'Lowest cost','most-memorable':'Something different'};
     const order=['best-balance','lowest-cost','most-memorable'];
     labelled.sort((a,b)=>order.indexOf(a.role)-order.indexOf(b.role));

@@ -84,9 +84,7 @@ test('Shuffle recovery, Search Again and cache in the real results page', { time
         await s.page.locator('#results').waitFor({ state: 'visible' });
         assert.match(await s.page.locator('#results').innerText(), /Mexico City/);
         await s.page.locator('a.show-more-trips').click();
-        await s.page.waitForFunction(() => /No new verified alternative found/.test(document.querySelector('#options-note')?.innerText || ''), null, { timeout: 7000 })
-          .catch(async error => { throw new Error(JSON.stringify({ errors: s.errors, calls: s.calls.length,
-            note: await s.page.locator('#options-note').innerText(), location: s.page.url() }), { cause: error }); });
+        await s.page.waitForFunction(() => /No new verified alternative found/.test(document.querySelector('#options-note')?.innerText || ''));
         assert.match(await s.page.locator('#results').innerText(), /Mexico City/, 'previous trip still shown');
         assert.equal(s.calls.length, 2);
         assert.equal(s.calls[1].shuffle, '1');
@@ -96,7 +94,7 @@ test('Shuffle recovery, Search Again and cache in the real results page', { time
         assert.deepEqual(s.errors, []);
       } finally { await s.context.close(); }
     });
-    await t.test('empty and verified results both require a fresh search after a page reload', async () => {
+    await t.test('a verified result is cached; an empty one is not, and Search again asks the backend again', async () => {
       let empty = true; const ok = trip(PLACES.slice(2, 4), 'b');
       const s = await open(browser, { respond: () => empty
         ? { ok: true, poolMode: true, tour: null, tours: [], poolSize: 0, poolRemaining: 0, poolShownRoutes: [] }
@@ -112,7 +110,7 @@ test('Shuffle recovery, Search Again and cache in the real results page', { time
         assert.match(await s.page.locator('#results').innerText(), /Lima/);
         await s.page.goto(RESULTS);
         await s.page.locator('#results').waitFor({ state: 'visible' });
-        assert.equal(s.calls.length, 3, 'a reload does not reuse the live quote');
+        assert.equal(s.calls.length, 2, 'the verified answer is reused from the cache');
         assert.deepEqual(s.errors, []);
       } finally { await s.context.close(); }
     });

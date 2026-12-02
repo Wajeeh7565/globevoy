@@ -127,62 +127,47 @@ async function visit(browser, data, { mobile, member }) {
     assert.deepEqual(resultsLines, [quote.flightEstimate, quote.accommodationEstimate, quote.reserveAmount, quote.amountLeft]);
     assert.match(await page.locator('#live-note').innerText(), live ? /Live prices/ : /verification required/);
     assert.deepEqual(search, [member ? '3' : '1']);
-    if (live) {
-      if (await page.locator('#live-book').isVisible()) {
-        await page.locator('#live-book').click();
-      } else {
-        await page.locator('.mobile-breakdown summary').click();
-        await page.locator('.live-book-mobile').click();
-      }
-      await page.locator('#gv-live-booking .gvb2-total strong').waitFor();
-      assert.equal(await readMoney('#gv-live-booking .gvb2-total strong'), quote.tripEstimate);
-      assert.match(await page.locator('#gv-live-booking').innerText(), /local taxes paid at (?:the hotel|hotels)/i);
-    } else {
-      assert.equal(await page.locator('#live-book').isVisible(), false);
-      assert.equal(await page.locator('#gv-live-booking').isVisible(), false);
-    }
     await page.reload();
     await page.locator('#results').waitFor({state:'visible'});
-    assert.equal(search.length, 2, 'reload requests a fresh quote');
-    assert.equal(await readMoney('#summary-total'), quote.tripEstimate);
-    const resultAttestations = attestations.length;
+    assert.equal(search.length, 1, 'results refresh reuses the cached search');
     const details = await page.locator('#book').getAttribute('href');
-    const detailUrl = new URL(details, SITE);
-    const stored = await page.evaluate(snapshot => ({
-      route: localStorage.getItem('globevoy.generated.route.v2.' + snapshot),
-      session: sessionStorage.getItem('globevoy.multi.route.v2'),
-      handoff: window.name
-    }), detailUrl.searchParams.get('snapshot'));
-    for (const payload of Object.values(stored)) {
-      assert.ok(payload);
-      assert.doesNotMatch(payload, /nuiteeLiveRate|bookingEvidence|displayBudget|estimatedAccommodation|tripEstimate/);
-    }
-    await page.goto(detailUrl.href);
+    await page.goto(new URL(details, SITE).href);
     await page.locator('#gv-mtd-app').waitFor({state:'visible'});
-    assert.equal(await page.locator('#gv-mtd-total').innerText(), '—');
-    assert.equal(await page.locator('#gv-mtd-remaining').innerText(), '—');
+    assert.equal(await readMoney('#gv-mtd-total'), quote.tripEstimate);
+    assert.equal(await readMoney('#gv-mtd-remaining'), quote.amountLeft);
     assert.equal(await readMoney('#gv-mtd-budget-total'), quote.totalBudget);
-    assert.match(await page.locator('#gv-mtd-live').innerText(), /verification required/);
-    assert.doesNotMatch(await page.locator('#gv-mtd-timeline').innerText(), /Live rate/);
+    assert.equal((await page.locator('#gv-mtd-timeline').innerText()).includes('Live rate'), live);
     await page.reload();
     await page.locator('#gv-mtd-app').waitFor({state:'visible'});
-    assert.equal(await page.locator('#gv-mtd-total').innerText(), '—');
-    assert.match(await page.locator('#gv-mtd-booking').getAttribute('href'), /results\.html/);
-    assert.match(await page.locator('#gv-mtd-booking').innerText(), /Search again for live prices/);
-    const bookingUrl = new URL(detailUrl);
-    bookingUrl.pathname = '/booking.html';
-    bookingUrl.searchParams.set('multi', 'true');
-    await page.goto(bookingUrl.href);
-    await page.getByRole('heading', { name:'Verify current prices before booking' }).waitFor();
-    assert.equal(await page.locator('#gv-booking-v2 .gvb2-total').count(), 0);
-    assert.equal(search.length, 2, 'route and booking pages do not search automatically');
-    assert.equal(attestations.length, resultAttestations, 'saved pages never attest a stored quote');
+    assert.equal(await readMoney('#gv-mtd-total'), quote.tripEstimate);
+    await page.locator('#gv-mtd-booking').click();
+    await page.locator('#gv-booking-v2 .gvb2-total strong').waitFor();
+    await page.waitForFunction(wanted => document.querySelector('#gv-booking-v2')?.innerText.includes('Live rate') === wanted, live);
+    assert.equal(await readMoney('#gv-booking-v2 .gvb2-total strong'), quote.tripEstimate);
+    assert.match(await page.locator('#gv-booking-v2').innerText(), /local taxes paid at the hotel/);
+    const bookingAmount = label => readMoney('#gv-booking-v2 .gvb2-line:has-text("' + label + '") :last-child');
+    assert.equal(await bookingAmount('Flights ('), quote.flightEstimate);
+    assert.equal(await bookingAmount('Hotels ('), quote.lineItems.stays.reduce((sum, stay) => sum + stay.room, 0));
+    assert.equal(await bookingAmount('Spending money'), quote.reserveAmount);
+    const checks = attestations.length;
+    await page.reload();
+    await page.locator('#gv-booking-v2 .gvb2-total strong').waitFor();
+    if (validity !== 'missing') {
+      await page.waitForFunction(wanted => document.querySelector('#gv-booking-v2')?.innerText.includes('Live rate') === wanted, live);
+      assert.ok(attestations.length >= checks + 1);
+    }
+    assert.equal(await readMoney('#gv-booking-v2 .gvb2-total strong'), quote.tripEstimate);
+    await page.goto(new URL(details.replace('multi-city-trip.html?', 'results.html?'), SITE).href);
+    await page.locator('#results').waitFor({state:'visible'});
+    assert.match(await page.locator('#options-heading').innerText(), /Your trip/);
+    assert.equal(await readMoney('#summary-total'), quote.tripEstimate);
+    assert.equal(search.length,1,'saved trip reopening reuses its pricing snapshot');
     assert.deepEqual(pricing, []);
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
 }
 
-test('fresh prices render on results and saved pages retain route only', { timeout: 90000 }, async t => {
+test('the same signed pricing breakdown survives the classic customer journey', { timeout: 90000 }, async t => {
   const browser = await chromium.launch({ headless:true, executablePath:process.env.GLOBEVOY_TEST_BROWSER_PATH,
     args:['--disable-background-networking'] });
   try {

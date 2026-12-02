@@ -377,34 +377,6 @@
   ],
   "approvedContentEdits": [
     {
-      "page": "frontend/pages/index.html",
-      "sha256": "30b1ee194c35beda504030c18a625557416e6319e993afc64528bd416423b897",
-      "date": "2026-12-01",
-      "reason": "Publish quote-free handoff and transient recommendation assets with a fresh script cache key",
-      "approvedBy": "GV-HOTEL-COMPLIANCE-002 containment request"
-    },
-    {
-      "page": "frontend/pages/results.html",
-      "sha256": "c7cc7f267f149d10556d2b9c6506e973189b2808ea27e156bc6dfc6871985e67",
-      "date": "2026-12-01",
-      "reason": "Publish quote-free handoff and transient recommendation assets with a fresh script cache key",
-      "approvedBy": "GV-HOTEL-COMPLIANCE-002 containment request"
-    },
-    {
-      "page": "frontend/pages/booking.html",
-      "sha256": "f9fde1486d61078fa94a164b778283535d5ea41bb86695bed8d0e02317eb622e",
-      "date": "2026-12-01",
-      "reason": "Publish quote-free handoff and transient recommendation assets with a fresh script cache key",
-      "approvedBy": "GV-HOTEL-COMPLIANCE-002 containment request"
-    },
-    {
-      "page": "frontend/pages/multi-city-trip.html",
-      "sha256": "a797c9504ffd053fa865f065aade7f8cc479e9c8f652181f2554bbbd7e8ee187",
-      "date": "2026-12-01",
-      "reason": "Publish quote-free handoff and transient recommendation assets with a fresh script cache key",
-      "approvedBy": "GV-HOTEL-COMPLIANCE-002 containment request"
-    },
-    {
       "page": "frontend/pages/results.html",
       "sha256": "ccfd127e377e22873e901bc4dce398b7938addb87875488e9203302fa35d5018",
       "date": "2026-11-30",
@@ -557,6 +529,13 @@
       "date": "2026-12-01",
       "reason": "Restore UTF-8 text double-encoded as Windows-1252 by the containment commit and refresh the results.js cache key",
       "approvedBy": "Repository owner in chat, 2026-12-01 (trip bar placement and mojibake fix)"
+    },
+    {
+      "page": "frontend/pages/multi-city-trip.html",
+      "sha256": "91c5f43e498dd2b2fe645f89f07d9bcdc0fc0472f13743aaad9f1fd7f3942834",
+      "date": "2026-12-02",
+      "reason": "Place the trip total and Book bar just above the footer on desktop so the browser link preview cannot cover the total; mobile keeps the fixed bar (PR #224)",
+      "approvedBy": "Repository owner in chat, 2026-12-02 (PR #224 itinerary layout correction)"
     }
   ]
 }

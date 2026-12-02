@@ -145,15 +145,16 @@ function normalizeInput(body = {}, options = {}) {
   const status = clean(body.status || 'planned').toLowerCase();
   if (!ALLOWED_STATUSES.has(status)) throw apiError(400, 'invalid-trip-status');
 
-  const suppliedTrip = boundedJson(body.tripSnapshot, {}, 'trip-snapshot');
-  const tripSnapshot = boundedJson(routeSnapshot(suppliedTrip.value), {}, 'trip-snapshot');
+  const tripSnapshot = boundedJson(body.tripSnapshot, {}, 'trip-snapshot');
   if (!tripSnapshot.value || typeof tripSnapshot.value !== 'object' || Array.isArray(tripSnapshot.value) || !Object.keys(tripSnapshot.value).length) {
     throw apiError(400, 'trip-snapshot-required');
   }
-  const refs = boundedJson(body.providerRefs, {}, 'provider-refs');
-  const providerRefs = boundedJson(pickSnapshot(refs.value, ['routeId']), {}, 'provider-refs');
-  const suppliedPrice = boundedJson(body.priceSnapshot, {}, 'price-snapshot');
-  const priceSnapshot = boundedJson(priceMetadata(suppliedPrice.value), {}, 'price-snapshot');
+  const providerRefs = boundedJson(body.providerRefs, {}, 'provider-refs');
+  const priceSnapshot = boundedJson({
+    ...(body.priceSnapshot && typeof body.priceSnapshot === 'object' && !Array.isArray(body.priceSnapshot) ? body.priceSnapshot : {}),
+    snapshotOnly: true,
+    requiresRevalidation: true
+  }, {}, 'price-snapshot');
   const travelerProfileRef = boundedJson(body.travelerProfileRef, null, 'traveler-profile-ref');
 
   let expectedVersion = null;
@@ -208,41 +209,6 @@ function parseStoredJson(item, name, fallback) {
   try { return JSON.parse(raw); } catch (_) { return fallback; }
 }
 
-// Save route identity and user inputs without retaining quotes or offer payloads.
-const routeKeys = ['schemaVersion','kind','clientSaveKey','savedByVersion','snapshotMode','snapshotId','routeId','label','tour','offer',
-  'origin','city','cityId','id','name','code','airportCode','country','countryCode','lat','lon','latitude','longitude','nights','totalNights',
-  'totalBudget','budget','currency','travellers','passengers','adults','children','infants','rooms','from','to','cities','stops',
-  'legs','backendLegs','itineraryDatePlan','canonicalDepartureDate','canonicalReturnDate','departureDate','arrivalDate','returnDate',
-  'checkIn','checkOut','transportType','mode','tourId','tourRole','fareMapRole'];
-function pickSnapshot(value, keys) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-  return Object.fromEntries(keys.filter(key => Object.hasOwn(value, key) &&
-    ['string','number','boolean'].includes(typeof value[key])).map(key => [key, value[key]]));
-}
-function routeSnapshot(value) {
-  if (Array.isArray(value)) return value.map(routeSnapshot);
-  if (!value || typeof value !== 'object') return value;
-  const result = Object.fromEntries(routeKeys.filter(key => Object.hasOwn(value,key)).map(key => [key, routeSnapshot(value[key])]));
-  if (typeof value.sourceUrl === 'string') {
-    try {
-      const url = new URL(value.sourceUrl, 'https://globevoy.com');
-      if (['https://globevoy.com', 'https://www.globevoy.com'].includes(url.origin)) {
-        const params = new URLSearchParams();
-        for (const key of ['origin','city','country','destinationCode','budget','currency','adults','children','infants','rooms',
-          'passengers','dateMode','month','departureDate','returnDate','savedDepartureDate','savedStops','savedStopRefs',
-          'generated','multi','saved','snapshot','variant','tripLength','pace']) {
-          if (url.searchParams.has(key)) params.set(key,url.searchParams.get(key));
-        }
-        result.sourceUrl = url.pathname + (params.size ? '?' + params.toString() : '');
-      }
-    } catch (_) { /* Ignore malformed source URLs. */ }
-  }
-  return result;
-}
-function priceMetadata(source) {
-  return {...pickSnapshot(source,['currency','totalBudget','capturedAt']),snapshotOnly:true,requiresRevalidation:true};
-}
-
 function toPublicItem(item = {}) {
   const tripId = attrS(item, 'tripId');
   if (!tripId) return null;
@@ -253,9 +219,9 @@ function toPublicItem(item = {}) {
     createdAt: attrS(item, 'createdAt') || null,
     updatedAt: attrS(item, 'updatedAt') || null,
     version: attrN(item, 'version') || 1,
-    tripSnapshot: routeSnapshot(parseStoredJson(item, 'tripSnapshotJson', {})),
-    providerRefs: pickSnapshot(parseStoredJson(item, 'providerRefsJson', {}), ['routeId']),
-    priceSnapshot: priceMetadata(parseStoredJson(item, 'priceSnapshotJson', {})),
+    tripSnapshot: parseStoredJson(item, 'tripSnapshotJson', {}),
+    providerRefs: parseStoredJson(item, 'providerRefsJson', {}),
+    priceSnapshot: parseStoredJson(item, 'priceSnapshotJson', { snapshotOnly: true, requiresRevalidation: true }),
     travelerProfileRef: parseStoredJson(item, 'travelerProfileRefJson', null)
   };
 }

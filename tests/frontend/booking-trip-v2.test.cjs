@@ -147,7 +147,7 @@ test('fresh backend quote wins over editable prices, while changed trips must re
   globalThis.GLOBEVOY_CONFIG = { apiBaseUrl: 'https://offline.example.test' };
   const fetch = async (url, request) => {
     assert.match(url, /booking-evidence$/);
-    assert.deepEqual(JSON.parse(request.body), { token: 'opaque-signed-quote', quotePolicy: 'transient-v1' });
+    assert.deepEqual(JSON.parse(request.body), { token: 'opaque-signed-quote' });
     return { ok: true, json: async () => ({ ok: true, expiresAt: Date.now() + 5000, quote: base }) };
   };
   try {

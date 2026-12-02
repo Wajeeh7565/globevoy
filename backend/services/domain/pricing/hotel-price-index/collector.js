@@ -18,7 +18,7 @@ const budgetLib = require('./budget');
 const summary = require('./summary');
 const store = require('./store');
 
-const collectionOn = () => false;
+const collectionOn = env => String(env.PRICE_INDEX_COLLECTION || '').trim().toLowerCase() === 'on';
 const MAX_CITIES_PER_RUN = 25;
 const BACKOFF = { defaultMs: 6000, maxMs: 60000 };
 const BUDGET_STOPS = new Set(['monthly-cap-reached', 'budget-store-unavailable', 'budget-table-not-configured', 'budget-required']);

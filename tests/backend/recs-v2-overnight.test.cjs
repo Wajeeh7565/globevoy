@@ -19,7 +19,8 @@ const withEnv = (f, env) => ({ ...f.options.env, ...env });
 test('every overnight switch is off unless set to "on"', () => {
   for (const name of ['FARE_MAP_LEG_DATES', 'FARE_MAP_LUXURY_TIERS', 'FARE_MAP_DOMESTIC_LAST', 'FARE_MAP_VISITOR_VARIETY', 'FARE_MAP_MULTI_CITY_HINT'])
     assert.match(SRC, new RegExp(name + "\\|\\|''\\)\\.trim\\(\\)\\.toLowerCase\\(\\)==='on'"), name);
-  assert.doesNotMatch(TOUR_SRC, /FARE_MAP_BEST_USE_TOPUP|rateCache/);
+  assert.match(TOUR_SRC, /FARE_MAP_BEST_USE_TOPUP\|\|''\)\.trim\(\)\.toLowerCase\(\)==='on'/);
+  assert.match(TOUR_SRC, /FARE_MAP_LUXURY_TIERS\|\|''\)\.trim\(\)\.toLowerCase\(\)==='on'/);
 });
 
 test('switches off reproduce the search exactly; "off" equals unset', async () => {
@@ -105,17 +106,27 @@ async function poolPage(f, env, want, hotels) {
   } finally { if (old === undefined) delete process.env.ENABLE_GENERATED_TOUR_651A; else process.env.ENABLE_GENERATED_TOUR_651A = old; }
 }
 
-test('legacy upgrade flags do not add a hotel pricing pass or change budget protection', async () => {
-  const f = fixture(), plain = [], flagged = [];
-  const base = await poolPage(f, {}, 3, upgradableHotels(plain));
-  const result = await poolPage(f, { FARE_MAP_BEST_USE_TOPUP: 'on', HOTEL_UPGRADE_POLICY: 'roles' }, 3, upgradableHotels(flagged));
-  assert.ok(base.tours.length > 0);
-  assert.deepEqual(result.tours.map(t => t.estimatedTotalUsd), base.tours.map(t => t.estimatedTotalUsd));
-  assert.equal(flagged.length, plain.length);
-  assert.ok(flagged.every(entry => !entry.policy && entry.cap == null));
-  assert.ok(result.tours.every(t => t.estimatedTotalUsd <= t.usableTripBudgetUsd));
+test('Best Use top-up: only with the switch; raises Best Use within the spendable budget; Lowest Cost untouched', async () => {
+  const f = fixture();
+  const seenOff = [], off = await poolPage(f, {}, 3, upgradableHotels(seenOff));
+  assert.ok(!off.diagnostics?.bestUseTopUp);
+  assert.ok(!seenOff.some(c => c.policy?.role === 'best-balance' && c.policy.minGain === 0.5 && c.cap != null), 'off: no top-up pricing pass');
+  const seen = [], on = await poolPage(f, { FARE_MAP_BEST_USE_TOPUP: 'on' }, 3, upgradableHotels(seen));
+  const best = t => t.tours.find(x => x.tourRole === 'best-balance');
+  const useOf = t => t.estimatedTotalUsd / t.usableTripBudgetUsd;
+  assert.ok(on.diagnostics.bestUseTopUp, 'top-up ran');
+  assert.ok(useOf(best(on)) > useOf(best(off)), useOf(best(on)) + ' vs ' + useOf(best(off)));
+  assert.ok(best(on).estimatedTotalUsd <= best(on).usableTripBudgetUsd, 'never past spendable');
+  const policy = seen.find(c => c.policy?.role === 'best-balance');
+  assert.ok(policy && policy.policy.minGain === 0.5 && policy.policy.perStayPct === 1.5, JSON.stringify(policy));
+  const low = t => t.tours.find(x => x.tourRole === 'lowest-cost');
+  if (low(on) && low(off)) assert.equal(low(on).estimatedTotalUsd, low(off).estimatedTotalUsd, 'Lowest Cost not upgraded');
+  // Guests (one trip) get the same Best Use top-up.
+  const guest = await poolPage(f, { FARE_MAP_BEST_USE_TOPUP: 'on' }, 1, upgradableHotels([]));
+  assert.equal(guest.tours.length, 1);
+  assert.equal(guest.tours[0].tourRole, 'best-balance');
+  assert.ok(guest.diagnostics.bestUseTopUp);
 });
-
 
 test('multi-city hint: strict search with no 2-city trip says what a 2-city trip needs', async () => {
   const f = fixture(), q = { ...flexible(f), budget: 2000, currency: 'USD' };

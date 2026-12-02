@@ -116,7 +116,7 @@ test('rate responses separate application errors, HTTP failures, empty inventory
   }
 });
 
-test('each live stay verification dispatches its own request and ignores a supplied cache', async () => {
+test('two callers sharing failed rate requests count only the original fetches', async () => {
   let fetches = 0;
   let release;
   const hold = new Promise(resolve => { release = resolve; });
@@ -130,9 +130,8 @@ test('each live stay verification dispatches its own request and ignores a suppl
   await new Promise(resolve => setImmediate(resolve));
   release();
   const results = await Promise.all(pending);
-  assert.equal(fetches, 4);
-  assert.equal(cacheHits.length, 0);
-  assert.equal(rateCache.size, 0);
+  assert.equal(fetches, 2);
+  assert.equal(cacheHits.length, 2);
   assert.equal(results.reduce((sum, result) => sum + result.summary.providerRequests, 0), fetches);
   assert.ok(results.every(result => result.summary.rows.every(row => row.reason === 'rates-error')));
 });

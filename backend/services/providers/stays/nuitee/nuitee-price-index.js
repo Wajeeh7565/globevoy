@@ -61,13 +61,19 @@ function entries(list) {
 }
 
 async function request(path, params, options = {}, { billed = true } = {}) {
-  if (billed) return { ok: false, reason: 'hotel-price-index-contained', sent: false };
   const env = options.env || process.env;
   let key;
   try { key = options.apiKey ? clean(options.apiKey) : await (options.getApiKey || nuitee.getApiKey)(env, options); }
   catch (e) { return { ok: false, reason: e.code || 'nuitee-key-unavailable' }; }
   const mode = keyMode(key);
   if (mode !== 'sandbox' && options.allowProduction !== true) return { ok: false, reason: 'production-not-allowed', keyMode: mode };
+  if (billed) {
+    if (mode !== 'sandbox' && !options.budget) return { ok: false, reason: 'budget-required', keyMode: mode };
+    if (options.budget) {
+      const slot = await options.budget.reserve(options.purpose || path);
+      if (!slot.ok) return { ok: false, reason: slot.reason, budget: slot, keyMode: mode };
+    }
+  }
   await (options.limiter || sharedLimiter).wait();
   const fetchFn = options.fetchFn || globalThis.fetch;
   const controller = new AbortController(), started = Date.now();
