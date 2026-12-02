@@ -26,9 +26,10 @@ Every website package contains `release-manifest.json` listing the Git commit, a
    GLOBEVOY_ENABLE_PRODUCTION_ACCOUNTS=true GLOBEVOY_PRODUCTION_ACCOUNTS_VERIFIED=yes \
    GLOBEVOY_PRODUCTION_USER_POOL_ID=us-east-2_gr7p2ySyA \
    GLOBEVOY_PRODUCTION_COGNITO_CLIENT_ID=h41vnimofe8dq3rsprjqg7aom \
-   GLOBEVOY_PRODUCTION_COGNITO_DOMAIN=https://globevoy-prod-083409.auth.us-east-2.amazoncognito.com \
+   GLOBEVOY_PRODUCTION_COGNITO_DOMAIN=https://auth.globevoy.com \
    GLOBEVOY_OUTPUT_NAME=<new-unique-name> node ops/release/package-production.mjs
    ```
+   (GV-AUTH-001 fallback: `https://globevoy-prod-083409.auth.us-east-2.amazoncognito.com` is also approved; same pool and client.)
    Afterwards run `npm run build:web` to restore the development React output.
 4. **Ancestry check — mandatory.** Confirm the new package contains whatever is live:
    ```

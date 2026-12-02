@@ -7,6 +7,8 @@ def require(condition, message):
 
 def verify(target, configuration):
     destinations=configuration['staging']; approved=configuration['approved']
+    # GV-AUTH-001: the custom domain or the approved prefix fallback; nothing else.
+    login_domains=configuration.get('approvedAuthDomains') or [approved['auth']['domainBaseUrl']]
     path=pathlib.Path(target)
     if path.is_dir():
         files={p.relative_to(path).as_posix():p.read_bytes() for p in path.rglob('*') if p.is_file()}
@@ -37,7 +39,7 @@ def verify(target, configuration):
     unapproved=[]
     patterns=[
         ('API', r'https?://[a-z0-9-]+\.lambda-url\.[a-z0-9-]+\.on\.aws', approved['apiBaseUrl']),
-        ('Cognito login', r'https?://[a-z0-9-]+\.auth\.[a-z0-9-]+\.amazoncognito\.com', approved['auth']['domainBaseUrl']),
+        ('Cognito login', r'https?://[a-z0-9-]+\.auth\.[a-z0-9-]+\.amazoncognito\.com|https?://auth\.globevoy\.com', login_domains),
         ('Cognito issuer', r'https?://cognito-idp\.[a-z0-9-]+\.amazonaws\.com/[A-Za-z0-9_-]+', approved['auth']['issuer']),
         ('Cognito pool', r'\b[a-z]{2}-[a-z]+-\d_[A-Za-z0-9]+', approved['auth']['userPoolId']),
         ('Cognito client', r"[\"']?client(?:Id|_id)[\"']?\s*[:=]\s*[\"']([a-z0-9]{12,64})[\"']", approved['auth']['clientId'])
@@ -45,7 +47,7 @@ def verify(target, configuration):
     for name,content in files.items():
         text=urllib.parse.unquote(content.decode('utf-8',errors='replace').replace('\\/','/'))
         for label,pattern,expected in patterns:
-            if any(value!=expected for value in re.findall(pattern,text)):
+            if any((value not in expected) if isinstance(expected,list) else (value!=expected) for value in re.findall(pattern,text)):
                 unapproved.append(name+': '+label)
     require(not unapproved, 'Unapproved API/Cognito destinations in artifact: '+', '.join(unapproved))
     return {'verified':True,'files':len(files),'compiledReactChunks':sum(n.startswith('react/') and n.endswith('.js') for n in files),'stagingDestinationsFound':False,'unapprovedApiOrCognitoDestinationsFound':False,'manifestHashesVerified':True}

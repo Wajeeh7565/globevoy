@@ -33,7 +33,7 @@ if (accountsEnabled) {
  const clientId = process.env.GLOBEVOY_PRODUCTION_COGNITO_CLIENT_ID || '';
  const domainBaseUrl = (process.env.GLOBEVOY_PRODUCTION_COGNITO_DOMAIN || '').replace(/\/$/, '');
  if (!/^us-east-2_[A-Za-z0-9]+$/.test(userPoolId) || !/^[a-z0-9]{12,64}$/.test(clientId) ||
-     !/^https:\/\/[a-z0-9-]+\.auth\.us-east-2\.amazoncognito\.com$/.test(domainBaseUrl) ||
+     !(/^https:\/\/[a-z0-9-]+\.auth\.us-east-2\.amazoncognito\.com$/.test(domainBaseUrl) || domainBaseUrl === 'https://auth.globevoy.com') ||
      domainBaseUrl.includes('globevoy-stg-')) {
   throw Error('Production Cognito public IDs/domain missing or invalid. Never use the staging pool.');
  }

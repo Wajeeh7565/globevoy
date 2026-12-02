@@ -3,13 +3,20 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const account = require('./production-account-config.json');
 
+// GV-AUTH-001: the Hosted UI is served from the GlobeVoy custom Cognito domain. The original
+// prefix domain stays configured on the same user pool and stays approved, so a release can be
+// rebuilt against it as a fallback without restoring older code. Same pool, client and issuer.
+export const CUSTOM_AUTH_DOMAIN = 'https://auth.globevoy.com';
+export const PREFIX_AUTH_DOMAIN = 'https://globevoy-prod-083409.auth.us-east-2.amazoncognito.com';
+export const approvedAuthDomains = Object.freeze([CUSTOM_AUTH_DOMAIN, PREFIX_AUTH_DOMAIN]);
+
 // Nonsecret deployment identifiers. Pool/client must match the approved backend.
 export const approvedFrontend = Object.freeze({
   apiBaseUrl: policy.productionApi,
   auth: Object.freeze({
     region: 'us-east-2', userPoolId: account.pool, clientId: account.client,
     issuer: `https://cognito-idp.us-east-2.amazonaws.com/${account.pool}`,
-    domainBaseUrl: 'https://globevoy-prod-083409.auth.us-east-2.amazoncognito.com'
+    domainBaseUrl: CUSTOM_AUTH_DOMAIN
   })
 });
 
@@ -26,7 +33,9 @@ export function productionPolicySource(release) {
   if (release.accountsEnabled) {
     if (!release.reactEnabled || !release.auth ||
         Object.keys(release.auth).length !== Object.keys(approvedFrontend.auth).length ||
-        Object.keys(approvedFrontend.auth).some(key => release.auth[key] !== approvedFrontend.auth[key])) {
+        Object.keys(approvedFrontend.auth).some(key => key === 'domainBaseUrl'
+          ? !approvedAuthDomains.includes(release.auth[key])
+          : release.auth[key] !== approvedFrontend.auth[key])) {
       throw Error('Production Cognito configuration does not match the approved production identifiers.');
     }
   } else if (release.auth !== null) throw Error('Disabled accounts must not include authentication configuration.');

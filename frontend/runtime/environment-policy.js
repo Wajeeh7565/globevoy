@@ -47,7 +47,8 @@
     try {
       const url = new URL(auth.domainBaseUrl);
       return url.protocol === 'https:' &&
-        /^[a-z0-9-]+\.auth\.us-east-2\.amazoncognito\.com$/.test(url.hostname) &&
+        // Cognito prefix domain, or the GlobeVoy custom Cognito domain (GV-AUTH-001).
+        (/^[a-z0-9-]+\.auth\.us-east-2\.amazoncognito\.com$/.test(url.hostname) || url.hostname === 'auth.globevoy.com') &&
         url.origin === url.href.replace(/\/$/, '') &&
         url.origin !== stagingAuth.domainBaseUrl;
     } catch (_) { return false; }
