@@ -71,6 +71,8 @@ img,video{width:100%;display:block;object-fit:cover}
 
 /* sticky total + book bar */
 .book-bar{position:fixed;inset:auto 0 0;z-index:800;background:var(--paper);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+/* Desktop: the total and Book button sit in the page just above the footer, so the browser link preview (bottom-left) never covers the total. Mobile keeps the fixed bar. */
+@media(min-width:601px){body.has-bar{--bar-size:0px}.book-bar{position:static;margin-top:48px;padding-bottom:0}.book-bar+.footer{margin-top:0}}
 .bar-inner{display:flex;justify-content:space-between;align-items:center;gap:12px;padding-block:9px}
 .total-link{display:grid;align-content:center;gap:2px;min-height:48px;text-decoration:none}
 .total-link span{font-size:12px;color:var(--muted)}

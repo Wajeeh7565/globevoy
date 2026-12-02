@@ -31,6 +31,32 @@ test('date shape: the stay is priced by its own dates relative to the city media
   assert.equal(stayShape(null, { cityId: 'barcelona-es', arrivalDate: '2027-01-10' }), null);
 });
 
+test('summaries are only loaded with BOTH PRICE_INDEX_STORAGE=on and PRICE_INDEX_PLANNING=on; expired ones are skipped', async () => {
+  const store = require('../../backend/services/domain/pricing/hotel-price-index/store');
+  store._internal.reset();
+  const now = Date.parse('2027-01-01T00:00:00Z');
+  let queries = 0;
+  const db = { send: async cmd => { queries++; return { Items: [
+    { pk: { S: 'PI#city' }, sk: { S: 'barcelona-es' }, summary: { S: JSON.stringify({ cityId: 'barcelona-es', median: 100 }) }, ttl: { N: String(now / 1000 + 86400) } },
+    { pk: { S: 'PI#city' }, sk: { S: 'rome-it' }, summary: { S: JSON.stringify({ cityId: 'rome-it', median: 90 }) }, ttl: { N: String(now / 1000 - 1) } }] }; } };
+  assert.equal((await store.loadAll({ env: { FARE_MAP_TABLE: 'globevoy-test' }, dynamo: db, clock: () => now })).size, 0);
+  assert.equal((await store.loadAll({ env: { FARE_MAP_TABLE: 'globevoy-test', PRICE_INDEX_PLANNING: 'on' }, dynamo: db, clock: () => now })).size, 0, 'planning without storage: no read');
+  assert.equal((await store.loadAll({ env: { FARE_MAP_TABLE: 'globevoy-test', PRICE_INDEX_STORAGE: 'on' }, dynamo: db, clock: () => now })).size, 0, 'storage without planning: no read');
+  assert.equal(queries, 0, 'off by default: no read');
+  const m = await store.loadAll({ env: { FARE_MAP_TABLE: 'globevoy-test', PRICE_INDEX_PLANNING: 'on', PRICE_INDEX_STORAGE: 'on' }, dynamo: db, clock: () => now });
+  assert.deepEqual([...m.keys()], ['barcelona-es']);
+  await store.loadAll({ env: { FARE_MAP_TABLE: 'globevoy-test', PRICE_INDEX_PLANNING: 'on', PRICE_INDEX_STORAGE: 'on' }, dynamo: db, clock: () => now + 60e3 });
+  assert.equal(queries, 1, 'cached');
+  store._internal.reset();
+});
+
+test('hotel memory learns the cheap-but-good all-in price, not a budget upgrade', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../../backend/services/domain/tours/generated-tour.js'), 'utf8');
+  const line = src.split('\n').find(l => l.includes('diagnostics.nuiteeHotelObservations = '));
+  assert.match(line, /nuiteeLiveRate\.totalUsd/, 'all-in total (taxes and fees paid at the hotel included)');
+  assert.match(line, /budgetUpgrade\?\.extraUsd/, 'upgrade extra taken off');
+});
+
 // GV-HOTEL-MEM-002: settings for memory learned before the upgrade/fee fixes (defaults unchanged).
 test('legacy memory rules: trust by default; shrink, regional and ignore when a clean-since time is set', () => {
   const { memoryLevel, legacyRule, regionQuantile } = opt._internal;
@@ -55,6 +81,19 @@ test('legacy memory: regional calibration leaves legacy entries out (or halves t
   assert.equal(regionRatios(ratios, rows, { FARE_MAP_REGION_QUANTILE: '0.5' }).get('europe').ratio, 2.05, 'trust: legacy pulls the level up');
   assert.equal(regionRatios(ratios, rows, { ...base, HOTEL_MEMORY_LEGACY: 'regional' }).get('europe').ratio, 1.6, 'clean only');
   assert.equal(regionRatios(ratios, rows, { ...base, HOTEL_MEMORY_LEGACY: 'shrink' }).get('europe').ratio, 1.7, 'legacy 2.8/2.6/2.4 count as 1.9/1.8/1.7');
+});
+
+test('legacy memory: one clean observation replaces 80% of a legacy entry (only with the setting)', async () => {
+  const mem = require('../../backend/services/domain/live-fares/hotel-price-memory');
+  const item = { Item: { pk: { S: 'MEM#hotel' }, sk: { S: 'ratios' }, r_rome_it: { N: '2.5' }, n_rome_it: { N: '5' }, t_rome_it: { N: String(Date.parse('2026-11-24T00:00:00Z')) } } };
+  const run = async env => {
+    let saved = null; mem._internal.reset();
+    const dynamo = { send: async cmd => { if (cmd.input.Item) { saved = cmd.input.Item; return {}; } return item; } };
+    await mem.record([{ cityId: 'rome-it', estimateUsd: 100, liveUsd: 150 }], { env: { FARE_MAP_TABLE: 'globevoy-test', ...env }, dynamo, clock: () => Date.parse('2026-11-26T00:00:00Z') });
+    mem._internal.reset(); return Number(saved.r_rome_it.N);
+  };
+  assert.equal(await run({}), Number(((2.5 * 5 + 1.5) / 6).toFixed(3)), 'default: rolling average as today');
+  assert.equal(await run({ HOTEL_MEMORY_LEGACY: 'shrink', HOTEL_MEMORY_CLEAN_SINCE: '2026-11-25T09:23:00Z' }), 1.7, '0.25 x 2.5 + 1 x 1.5 over 1.25');
 });
 
 test('memory report reads a get-item export and splits legacy from clean entries', () => {
