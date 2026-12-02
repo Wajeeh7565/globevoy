@@ -31,6 +31,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          # Full history: tests/release/live-ancestry.test.mjs resolves HEAD~1.
+          fetch-depth: 0
 
       - name: Use Node.js 24
         uses: actions/setup-node@v4
