@@ -35,6 +35,8 @@ async function site(tour, signedIn=true, {estimate=false}={}) {
   }}};
   await context.addInitScript(({release,sessionKey,signedIn})=>{
     window.GLOBEVOY_PRODUCTION_RELEASE=release;
+    // The visitor already declined analytics, so the GA4 consent banner (added after this test) stays closed.
+    try{localStorage.setItem('gv-analytics-consent-v1','denied')}catch(_){}
     if(signedIn&&!sessionStorage.getItem(sessionKey))sessionStorage.setItem(sessionKey,JSON.stringify({version:'GV-ACCOUNT-705B-R3',accessToken:'offline-browser-test-token',expiresAt:Date.now()+3600000,verifiedAt:Date.now(),user:{sub:'synthetic-offline-owner'}}));
   },{release,sessionKey,signedIn});
   await context.route('**/*',async route=>{
