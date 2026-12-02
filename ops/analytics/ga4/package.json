@@ -1,0 +1,8 @@
+{
+  "name": "globevoy-ga4-report",
+  "private": true,
+  "description": "Read-only GA4 Data API test report (ops tool; not part of the Lambda package).",
+  "type": "module",
+  "scripts": { "report": "node ga4-report.mjs" },
+  "dependencies": { "@google-analytics/data": "^5.2.1" }
+}

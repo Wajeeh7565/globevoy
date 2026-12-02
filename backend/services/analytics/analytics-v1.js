@@ -11,7 +11,10 @@
 //   userId    g_<guest id> until a verified signed-in identify call sets u_<HMAC(sub)>.
 //   recommendations[], events[], bookingClicks[] appended; budget stored as a range only.
 // Users row (globevoy-analytics-users, key userId): totals only, signed-in users only.
-// Never stored: names, emails, raw Cognito sub, exact budget, IP, headers.
+// Never stored: names, raw Cognito sub, exact budget, IP, headers, tokens, passwords.
+// Email (GV-ANALYTICS-EMAIL, off unless GV_ANALYTICS_STORE_EMAIL=on): the Users row may hold the
+// account's email, read server-side from Cognito for the verified token's user and only when
+// Cognito marks it email_verified. Never taken from the request body. Not marketing consent.
 
 const crypto = require('node:crypto');
 
@@ -39,6 +42,7 @@ function config(env = process.env) {
     searches: env.GV_ANALYTICS_SEARCHES_TABLE || 'globevoy-analytics-searches',
     users: env.GV_ANALYTICS_USERS_TABLE || 'globevoy-analytics-users',
     secretId: env.GV_ANALYTICS_SECRET_ID || 'globevoy/analytics-hash-key',
+    storeEmail: String(env.GV_ANALYTICS_STORE_EMAIL || '').toLowerCase() === 'on',
     retentionDays: Math.min(400, Math.max(1, Number(env.GV_ANALYTICS_RETENTION_DAYS) || 396)),
     algorithmVersion: algorithmVersion(env),
     region: env.AWS_REGION || 'us-east-2'
@@ -273,7 +277,14 @@ function feedbackUpdate(cfg, { searchId, ev, browserSearch }, now = Date.now()) 
 }
 
 /** Users row: read, merge, write (low traffic; one row per signed-in user). */
-function mergeUser(old = {}, { userId, guestId, tokenIat, origin, band, currency, adults, hasSearch }, now = Date.now()) {
+const EMAIL = /^[^\s@<>",;:]{1,64}@[a-z0-9.-]{1,190}\.[a-z]{2,24}$/;
+/** Only a Cognito-verified email is accepted; anything else is dropped. */
+function verifiedEmail(r) {
+  if (!r || r.emailVerified !== true) return null;
+  const e = String(r.email || '').trim().toLowerCase();
+  return e.length <= 254 && EMAIL.test(e) ? e : null;
+}
+function mergeUser(old = {}, { userId, guestId, tokenIat, origin, band, currency, adults, hasSearch, email }, now = Date.now()) {
   const iso = new Date(now).toISOString(), month = iso.slice(0, 7);
   const set = (s, x) => { const out = new Set(s instanceof Set ? s : []); if (x && x !== 'unknown') out.add(x); return out; };
   const newLogin = !old.userId || Number(tokenIat) > Number(old.lastTokenIat || 0);
@@ -286,6 +297,9 @@ function mergeUser(old = {}, { userId, guestId, tokenIat, origin, band, currency
     maxTravellers: Math.max(old.maxTravellers || 0, adults || 0),
     minBudgetBand: minB[0] || old.minBudgetBand || 'unknown', maxBudgetBand: minB.at(-1) || old.maxBudgetBand || 'unknown'
   };
+  // PutItem replaces the row: carry the stored email forward; set it from a verified lookup only.
+  if (email) { u.email = email; u.emailSource = 'cognito-verified'; u.emailUpdatedAt = old.email === email ? (old.emailUpdatedAt || iso) : iso; }
+  else if (old.email) { u.email = old.email; u.emailSource = old.emailSource || 'cognito-verified'; if (old.emailUpdatedAt) u.emailUpdatedAt = old.emailUpdatedAt; }
   // DynamoDB string sets cannot be empty: include only non-empty ones.
   for (const [k, s] of Object.entries({ uniqueOrigins: set(old.uniqueOrigins, origin), currencies: set(old.currencies, currency), activeMonths: set(old.activeMonths, month), linkedGuestIds: set(old.linkedGuestIds, guestId !== 'g_unknown' ? guestId : null) })) if (s.size) u[k] = s;
   return u;
@@ -309,16 +323,21 @@ async function recordFeedback(cfg, raw, now = Date.now()) {
   return 'recorded';
 }
 
-async function identify(cfg, event, raw, { verify, now = Date.now() } = {}) {
+async function identify(cfg, event, raw, { verify, lookupEmail, now = Date.now() } = {}) {
   let body = {}; try { body = JSON.parse(raw || '{}') || {}; } catch (_) { return 'invalid'; }
   const token = await verify(event); // throws when not a valid production access token
   const key = await hashKey(cfg);
   const userId = userIdFor(token.sub, key), guestId = guestIdFor(body.gid), searchId = searchIdFor(body.sid);
   const got = await send(cfg, 'GetItemCommand', { TableName: cfg.users, Key: { userId: { S: userId } }, ConsistentRead: true });
   const old = got?.Item ? fromAttr({ M: got.Item }) : {};
+  // Backfill: look the email up only while the row has none (one Cognito read per user).
+  let email = null;
+  if (cfg.storeEmail && !old.email && typeof lookupEmail === 'function') {
+    try { email = verifiedEmail(await lookupEmail(token)); } catch (e) { log({ route: 'identify', email: 'lookup-failed', error: String(e?.name || 'error').slice(0, 60) }); }
+  }
   // A new access token (sign-in or hourly refresh) has a later expiry: counted as a sign-in session.
   const iat = Number(token.expiresAt || token.iat) || Math.floor(now / 1000);
-  const merged = mergeUser(old, { userId, guestId, tokenIat: iat, origin: originCode(body), band: budgetBand(body.budget, body.currency), currency: str(String(body.currency || '').toUpperCase(), 3), adults: travellers(body).adults, hasSearch: !!searchId }, now);
+  const merged = mergeUser(old, { userId, guestId, tokenIat: iat, origin: originCode(body), band: budgetBand(body.budget, body.currency), currency: str(String(body.currency || '').toUpperCase(), 3), adults: travellers(body).adults, hasSearch: !!searchId, email }, now);
   await send(cfg, 'PutItemCommand', { TableName: cfg.users, Item: toAttr(merged).M });
   if (searchId) {
     await send(cfg, 'UpdateItemCommand', {
@@ -337,7 +356,7 @@ const bodyOf = event => event.isBase64Encoded ? Buffer.from(String(event.body ||
 const log = (o) => { try { console.log(JSON.stringify({ component: 'analytics_v1', ...o })); } catch (_) {} };
 
 /** Routes for the Lambda: POST /api/trip-feedback and POST /api/analytics/identify. Always 204. */
-async function handleRoute(path, event, { corsHeaders = {}, verify, env } = {}) {
+async function handleRoute(path, event, { corsHeaders = {}, verify, lookupEmail, env } = {}) {
   const headers = { ...corsHeaders, 'Cache-Control': 'no-store', 'Access-Control-Expose-Headers': 'X-GV-Analytics' };
   const done = s => ({ statusCode: 204, headers: { ...headers, 'X-GV-Analytics': s }, body: '' });
   const method = String(event.requestContext?.http?.method || event.httpMethod || 'GET').toUpperCase();
@@ -346,7 +365,7 @@ async function handleRoute(path, event, { corsHeaders = {}, verify, env } = {}) 
   const cfg = config(env);
   if (!cfg) return done('off');
   try {
-    const s = path === '/api/analytics/identify' ? await identify(cfg, event, bodyOf(event), { verify }) : await recordFeedback(cfg, bodyOf(event));
+    const s = path === '/api/analytics/identify' ? await identify(cfg, event, bodyOf(event), { verify, lookupEmail }) : await recordFeedback(cfg, bodyOf(event));
     return done(s);
   } catch (e) {
     log({ route: path, status: 'failed', error: String(e?.name || e?.code || 'error').slice(0, 60) });
@@ -391,4 +410,4 @@ function wrap(handler, { env } = {}) {
   };
 }
 
-module.exports = { config, wrap, handleRoute, _internal: { liveChecks, candidates, algorithmVersion, budgetBand, originCode, travellers, searchIdFor, guestIdFor, userIdFor, recommendation, searchUpdate, parseFeedback, feedbackUpdate, mergeUser, toAttr, fromAttr, settingsSnapshot, resetForTests() { ddb = sm = secretCache = undefined; }, setClientForTests(x) { ddb = x; }, setKeyForTests(k) { secretCache = k; } } };
+module.exports = { config, wrap, handleRoute, _internal: { liveChecks, candidates, algorithmVersion, budgetBand, originCode, travellers, searchIdFor, guestIdFor, userIdFor, recommendation, searchUpdate, parseFeedback, feedbackUpdate, mergeUser, verifiedEmail, toAttr, fromAttr, settingsSnapshot, resetForTests() { ddb = sm = secretCache = undefined; }, setClientForTests(x) { ddb = x; }, setKeyForTests(k) { secretCache = k; } } };

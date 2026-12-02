@@ -140,7 +140,8 @@ exports.handler = async function handler(event, context = {}) {
     // GV-ANALYTICS-V1 (Users + Searches) when GV_ANALYTICS=on; else the Task 9A path (off by default).
     const v1 = require('./services/analytics/analytics-v1');
     if (v1.config()) {
-      return v1.handleRoute(path, event, { corsHeaders: corsHeaders(), verify: e => require('./services/accounts/auth/production-cognito-auth').verifyAccessToken(e) });
+      return v1.handleRoute(path, event, { corsHeaders: corsHeaders(), verify: e => require('./services/accounts/auth/production-cognito-auth').verifyAccessToken(e),
+        lookupEmail: token => require('./services/analytics/verified-email').lookupVerifiedEmail(token) });
     }
     if (path === '/api/trip-feedback') return require('./services/analytics/trip-feedback').handle(event, { corsHeaders: corsHeaders() });
     return { statusCode: 204, headers: corsHeaders(), body: '' };
