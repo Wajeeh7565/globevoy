@@ -26,7 +26,7 @@ Containment controls preserved: no hotel prices are written to analytics (the em
 | Group | Result |
 |---|---|
 | repo, backend (58), web (5), account (7), providers (6), release (6) | PASS |
-| frontend | PASS except `page-layout.test.mjs` (2 tests): the 4 pages in both branches need recorded approval entries |
+| frontend | PASS (the 4 combined pages recorded as owner-approved, 2026-12-02); full `npm test`: 90 commands across 5 groups pass |
 | browser (31 tests, Chrome, after `npm run build:web`) | PASS |
 | `hotel-containment`, `analytics-v1`, `analytics-email`, `analytics-9a`, `ga4-tag` | PASS |
 

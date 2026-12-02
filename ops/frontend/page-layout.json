@@ -522,6 +522,34 @@
       "date": "2026-12-01",
       "reason": "GA4: one consent-gated Google Analytics loader script (runtime/ga4.js)",
       "approvedBy": "Repository owner in chat, 2026-12-01 (GA4 property 566694199 integration)"
+    },
+    {
+      "page": "frontend/pages/booking.html",
+      "sha256": "9b540b279cb9e40d0511de7b1b5a25a0f0f72159b17129ad710237c03c92ceca",
+      "date": "2026-12-02",
+      "reason": "Combined GV-HOTEL-COMPLIANCE-002 containment page changes with the GA4 consent-gated loader line",
+      "approvedBy": "Repository owner in chat, 2026-12-02 (combined containment + analytics release)"
+    },
+    {
+      "page": "frontend/pages/index.html",
+      "sha256": "e568d94f403d4e8eb61d5ee9bc10752f9ea2fa8e9c7b7182e83ca84da010d6a2",
+      "date": "2026-12-02",
+      "reason": "Combined GV-HOTEL-COMPLIANCE-002 containment page changes with the GA4 consent-gated loader line",
+      "approvedBy": "Repository owner in chat, 2026-12-02 (combined containment + analytics release)"
+    },
+    {
+      "page": "frontend/pages/multi-city-trip.html",
+      "sha256": "c564a3db2d68d4061f7c447d81762a99d3b1a3d8c0e8720bb43ddd6b8597304b",
+      "date": "2026-12-02",
+      "reason": "Combined GV-HOTEL-COMPLIANCE-002 containment page changes with the GA4 consent-gated loader line",
+      "approvedBy": "Repository owner in chat, 2026-12-02 (combined containment + analytics release)"
+    },
+    {
+      "page": "frontend/pages/results.html",
+      "sha256": "06c677fce0d81886b6ab64f89f422402ed43d45dcd953a9f40bb64166923812a",
+      "date": "2026-12-02",
+      "reason": "Combined GV-HOTEL-COMPLIANCE-002 containment page changes with the GA4 consent-gated loader line",
+      "approvedBy": "Repository owner in chat, 2026-12-02 (combined containment + analytics release)"
     }
   ]
 }
