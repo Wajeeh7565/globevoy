@@ -1,6 +1,7 @@
 # GV-REC-CHECKPOINT-1: first implementation checkpoint (for review)
 
 Prepared 3 December 2026. **Status 3 December, 10:45 UTC** (the section 1 baseline below is the morning's, before the hotfix).
+- **Step C done: week 1 deployed as Lambda version 41 at 10:33 UTC** (PR #226, merge `5923702`), every week 1 setting off, settings unchanged (section 5, "Deployment record"). The 24 h acceptance window runs until 10:35 UTC on 4 December.
 - **Cap reactivated on V40 at 10:30 UTC** (owner approval, 3 December): ledger reconciled with logged use first; three controlled searches passed (section 4, "Reactivation").
 - **Cap:** the Ignav spending cap was switched on at about 08:10 UTC. It blocked concurrent reservations, and two searches came back empty. It was switched **off** at 08:48 UTC (section 4).
 - **Hotfix:** PR #227 (GV-IGNAV-QUOTA-CONCURRENCY) was merged as `e3643d8` and deployed as Lambda **version 40**, with the quota still off.
@@ -203,6 +204,21 @@ Acceptance (24 h): 0 new errors; p95 latency and Ignav requests per search no wo
 
 Rollback (code): upload the V40 zip to `$LATEST` with the revision guard, confirm CodeSha256 `/quFrx…+Q=`, smoke test. Traffic goes to `$LATEST`, so this takes effect immediately; no alias change is needed.
 
+### Deployment record, 3 December 2026 (step C)
+
+| Check | Result |
+|---|---|
+| Before | `$LATEST` CodeSha256 `/quFrx…+Q=` (V40), 57 settings, hash `371847fdb5f3f5fa`, `LastUpdateStatus=Successful` |
+| Package | merge commit `5923702`, `package-backend.cjs --enable-production-accounts`; zip CodeSha256 `mdyQZPWvMWF7ZbXsusF52dez3KTygGLP8hXjTvJZ75A=`. Against the V40 package: 4,475 → 4,476 files; differences only `launch-manifest.json`, `fare-map-optimizer.js`, `ignav-live-fares.js`, `verification-session.js`, `generated-tour.js`, `ignav-quota.js` and the new `flight-quality-rule.js` |
+| Upload | `update-function-code` with `--revision-id`; `function-updated-v2` reached; status `Successful`, handler `src/lambda.handler` |
+| Settings | hash still `371847fdb5f3f5fa` (57 keys): no setting changed |
+| Version | **41** published (`--code-sha256` guard), description "main-5923702 week 1 (GV-REC-CHECKPOINT-1), all week 1 flags off" |
+| Smoke (10:34–10:35 UTC, `live-search-check.mjs`, Toronto) | C$2,500 × 1: 2 trips (Mexico City > Guatemala City; Mexico City), search 1.6 s, page 19.1 s (first call after the upload: cold start). C$1,500 × 2: 1 trip (Winnipeg), page 1.8 s. C$4,000 × 2: 3 trips (Lisbon > Budapest at 85% of budget), page 2.0 s |
+| Ignav ledger | billing 408 → 416, daily 127 → 135: **+8**, equal to the 8 `fare-sent` log events (20 further fares were shared-cache hits, no request) |
+| Logs (window of the smoke) | 0 `ignav-quota-unavailable`, 0 `ERROR`, 0 timeouts |
+
+**Rollback** remains the V40 zip (above). Step D (`dedupe-stable`) is the next approval, after the 24 h acceptance.
+
 Rollback (settings, steps D and later): `ops/release/activate-week1.cjs --step <step> --deactivate --expected-code <V41 sha256> --approved`, or a read-merge-write with a revision guard for other keys. Cap: `IGNAV_QUOTA_ENABLED=off`.
 
 ## 6. Checkpoint steps (in order, each a separate approval)
@@ -233,5 +249,5 @@ Each gets its own branch from `main`, per `AGENTS.md`; synthetic fixtures only, 
 
 1. Review and merge of this pull request (no production change by itself).
 2. Step A (Price Index off): still awaiting a decision. Step B: quota reactivation on V40, **approved and done 3 December** (section 4).
-3. Step C, controlled production deployment with every setting off.
-4. Step D, 24 h after C passes.
+3. Step C, controlled production deployment with every setting off: **approved and done 3 December** (version 41, section 5).
+4. Step D, 24 h after C passes (from 10:35 UTC, 4 December), then 48 h before checkpoint 2.
