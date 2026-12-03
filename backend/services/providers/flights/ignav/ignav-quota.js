@@ -105,6 +105,40 @@ async function reportWarnings(db, cfg, entries, options, endpoint) {
   }));
 }
 
+// GV-IGNAV-QUOTA-CONCURRENCY (3 December 2026 incident): every reservation updates the same two counter
+// rows, and DynamoDB cancels a transaction that overlaps another one on the same row
+// (TransactionConflict). A search starts about six Ignav requests at once, so most were cancelled and,
+// failing closed, blocked. Two fixes, neither of which can over-spend:
+//   1. reservations for one account run one at a time inside a Lambda instance (no self-conflicts);
+//   2. a cancellation caused only by a conflict (other instances) is retried a few times with a short,
+//      jittered pause. A cancelled transaction never commits, so the retry gets a new token.
+// A conditional failure (stopped, wrong fingerprint, exhausted) is never retried. Waiting in the queue is
+// bounded; a reservation that cannot start in time fails closed, as before. Both respect the search's
+// verification deadline: a reservation still queued when it passes is dropped (nothing reserved), and no
+// retry starts with less than RETRY_MIN_REMAINING_MS left, since the fare request itself would not finish.
+const CONFLICT_RETRIES = 4;
+const QUEUE_WAIT_MS = 2500;
+const RETRY_MIN_REMAINING_MS = 1500;
+const queues = new Map();
+const deadlinePassed = verification => !!verification && (verification.signal?.aborted || (typeof verification.remainingMs === 'function' && verification.remainingMs() <= 0));
+function serialized(id, task, verification) {
+  const queued = Date.now();
+  const run = (queues.get(id) || Promise.resolve()).then(() => {
+    if (deadlinePassed(verification)) throw Object.assign(new Error('Verification deadline passed while queued'), { name: 'QuotaDeadline' });
+    if (Date.now() - queued > QUEUE_WAIT_MS) throw Object.assign(new Error('Ignav quota queue wait exceeded'), { name: 'QuotaQueueTimeout' });
+    return task();
+  });
+  const tail = run.then(() => {}, () => {});
+  queues.set(id, tail);
+  tail.then(() => { if (queues.get(id) === tail) queues.delete(id); });
+  return run;
+}
+const conflictOnly = error => {
+  const reasons = error?.name === 'TransactionCanceledException' ? (error.CancellationReasons || []) : [];
+  return reasons.some(r => r?.Code === 'TransactionConflict') && !reasons.some(r => r?.Code === 'ConditionalCheckFailed');
+};
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
 async function reserve(endpoint, options = {}) {
   const env = options.env || process.env;
   if (env.IGNAV_QUOTA_ENABLED !== 'on') return { ok: true };
@@ -119,7 +153,7 @@ async function reserve(endpoint, options = {}) {
   const billingKey = key(cfg.account, 'billing#' + iso(period.start));
   try {
     const db = getStore(options);
-    const command = cmd('TransactWriteItemsCommand', {
+    const build = () => cmd('TransactWriteItemsCommand', {
       ClientRequestToken: randomUUID(),
       TransactItems: [
         { ConditionCheck: { TableName: cfg.table, Key: { pk: { S: 'IGNAVSTOP#' + cfg.account }, sk: { S: 'control' } },
@@ -130,20 +164,35 @@ async function reserve(endpoint, options = {}) {
         counter(cfg.table, billingKey, cfg.billing, units, period.end)
       ]
     });
-    try {
-      await boundedSend(db, command);
-    } catch (error) {
-      // An ambiguous commit is retried using the exact same transaction and token.
-      if (!['TimeoutError', 'InternalServerError', 'TransactionInProgressException'].includes(error?.name)) throw error;
-      // A late acknowledgement at a window boundary must not authorize a send in the next window.
-      await boundedSend(db, command);
-    }
+    const commit = async () => {
+      for (let attempt = 0; ; attempt++) {
+        const command = build();
+        try {
+          try {
+            await boundedSend(db, command);
+          } catch (error) {
+            // An ambiguous commit is retried using the exact same transaction and token.
+            if (!['TimeoutError', 'InternalServerError', 'TransactionInProgressException'].includes(error?.name)) throw error;
+            await boundedSend(db, command);
+          }
+          return;
+        } catch (error) {
+          if (!conflictOnly(error) || attempt >= CONFLICT_RETRIES) throw error;
+          const v = options.verification;
+          if (deadlinePassed(v) || (v && typeof v.remainingMs === 'function' && v.remainingMs() < RETRY_MIN_REMAINING_MS)) throw error;
+          if (options.quotaConflictRetry) options.quotaConflictRetry(attempt + 1);
+          await pause(10 * 2 ** attempt + Math.floor(Math.random() * 20));
+        }
+      }
+    };
+    await serialized(cfg.table + '|' + cfg.account, commit, options.verification);
     await reportWarnings(db, cfg, [['daily', dailyKey, cfg.daily], ['billing', billingKey, cfg.billing]], options, endpoint);
     // A late acknowledgement at a window boundary must not authorize a send in the next window.
     const finished = (options.quotaClock || Date.now)();
     if (finished >= Math.min(day + DAY, period.end)) return { ok: false, reason: 'ignav-quota-window-changed' };
     return { ok: true };
   } catch (error) {
+    if (error?.name === 'QuotaDeadline') return { ok: false, reason: 'verification-deadline' };
     if (error?.name === 'TransactionCanceledException') {
       const reasons = error.CancellationReasons || [];
       if (reasons[0]?.Code === 'ConditionalCheckFailed') return { ok: false, reason: 'ignav-quota-stopped' };
@@ -153,4 +202,4 @@ async function reserve(endpoint, options = {}) {
   }
 }
 
-module.exports = { reserve, _internal: { config, billingWindow } };
+module.exports = { reserve, _internal: { config, billingWindow, CONFLICT_RETRIES, QUEUE_WAIT_MS, RETRY_MIN_REMAINING_MS } };
