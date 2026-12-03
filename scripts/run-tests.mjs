@@ -58,6 +58,7 @@ const groups = {
     ['node', '--test', 'tests/backend/price-basis.test.cjs'],
     ['node', '--test', 'tests/backend/serpapi-discovery.test.cjs'],
     ['node', '--test', 'tests/backend/ignav-calendar.test.cjs'],
+    ['node', '--test', 'tests/backend/price-calibration.test.cjs'],
     ['node', '--test', 'tests/backend/booking-evidence.test.cjs'],
     ['node', '--test', 'tests/backend/fare-map-full-pass.test.cjs'],
     ['node', '--test', 'tests/backend/fare-map-city-expansion.test.cjs'],
