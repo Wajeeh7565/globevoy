@@ -34,6 +34,10 @@ The stack merges in order, each PR on the one before. Each has its own document.
 | `PLANNER_V2_MAX_SENDS` | 20 | Provider requests the verification planner may plan |
 | `PLANNER_V2_FLIGHT_CALIBRATION` | unset (none) | Flight live/plan ratio by fare source, e.g. `travelpayouts-cached:1.89:0.35` (owner approval) |
 | `PLANNER_V2_ALGORITHM` | pareto-dp | `beam` only for experiments |
+| `PLANNER_V2_LIVE_SLOTS` | 2 (team V2 only) | Page places reserved for V2 in the live check (0–3; 0 = off) (`GV-REC-V2-HANDS-ON-FIX-2.md`) |
+| `PLANNER_V2_LIVE_DEADLINE_MS` | unset (15 s) | Team V2 live-check deadline, 15,000–25,000 (owner approval) |
+| `PLANNER_V2_HOTEL_PREFETCH` | off | Team V2: hotel quotes start while flights are checked (owner approval) |
+| `PLANNER_V2_TEAM_HYBRID` | off | Team V2 only: read SerpApi discovery and the Ignav calendar (`GV-REC-V2-HYBRID-ACTIVATION.md`) |
 | `IGNAV_CALENDAR_READ`, `IGNAV_CALENDAR_BUCKET`, `IGNAV_CALENDAR_PREFIX` | off | Calendar cells join the fare book |
 | `IGNAV_CALENDAR_COLLECT`, `IGNAV_CALENDAR_APPROVED` + schedule | off / DISABLED | Paid calendar collection (approval) |
 | `IGNAV_QUOTA_PURPOSE_CAPS` | — | For example `calendar:3500`, so collection cannot eat the search allowance |

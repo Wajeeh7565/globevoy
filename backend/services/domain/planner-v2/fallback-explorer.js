@@ -59,8 +59,11 @@ function explore({ query, result, run, want = 3, opts = {}, coverage = 0, provid
   for (const f of ALT.shorterDays) if (time()) { const d = Math.max(2, Math.round(maxDays * f)); if (d < minDays || d < maxDays) ask('shorter-trip', { maxDays: d, minDays: Math.min(minDays, d) }, run(query, { maxDays: d, minDays: Math.min(minDays, d) })); }
   if (time() && (opts.maxCities ?? 3) > 1) ask('fewer-cities', { maxCities: 1 }, run(query, { maxCities: 1 }));
   if (time()) ask('hostel-bed', { allowDorm: true }, run(query, {}, { allowDorm: true, minTier: 'hostel-bed' }));
-  // Budget guidance: the cheapest complete trip at the planner's confidence (including the guidance run above).
-  const all = [result, ...out.approval.map(a => ({ all: a.trips }))].flatMap(r => r?.all || []).concat(guidanceRun);
+  // Budget guidance: the cheapest complete trip at the planner's confidence that meets every requirement the customer
+  // gave (the search and the guidance run above). Approval suggestions change a requirement (a hostel bed, a shorter
+  // trip, fewer cities), so they never stand in for the minimum budget (hands-on test, 3 Dec 2026: a hostel-bed
+  // suggestion that fitted left the C$1,000 search with no guidance).
+  const all = (result?.all || []).concat(guidanceRun);
   const cheapest = all.reduce((m, t) => !m || t.planningUsd < m.planningUsd ? t : m, null);
   if (cheapest && cheapest.planningUsd > (result?.limitUsd ?? Infinity)) {
     const share = opts.limitShare ?? 0.9;

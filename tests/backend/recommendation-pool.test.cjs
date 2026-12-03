@@ -229,27 +229,99 @@ test('guest arrival-risk priority keeps the original as a backup and preserves c
   assert.equal(preferSaferGuestStart([vulnerable, twoCity]), false);
 });
 
-// GV-REC-V2 hands-on fix: each displayed trip and each pool candidate names the engine that produced it, and a team
-// V2 search logs the shown trips' engines and the checked candidates' outcomes (routes and engines only).
+// GV-REC-V2 hands-on fix: each displayed trip and each pool candidate names the engine that produced it, and a V2
+// search logs planned, verified and displayed trips (routes and engines only).
+const tagV2 = (r, idx, served) => { idx.forEach((i, k) => { const t = r.pool?.[i]; if (t) { t.selectionSource = 'planner-v2'; t.plannerV2 = { v2Rank: k + 1, pWithinLimit: 0.8, rankingScore: 1 - k / 10, planned: { totalUsd: Math.round(t.estimatedTotalUsd) } }; } });
+  return { ...r, ...(served ? { plannerV2Served: true } : {}), diagnostics: { ...(r.diagnostics || {}), plannerV2: { mode: 'on', team: true } } }; };
+async function withV2(idx, served, run) {
+  const real = optimizer.search, logs = [], log = console.log;
+  optimizer.search = async (q, o) => tagV2(await real(q, o), idx, served);
+  console.log = x => { if (typeof x === 'string' && x.includes('planner-v2-live')) logs.push(JSON.parse(x)); else log(x); };
+  try { return await run(logs); } finally { optimizer.search = real; console.log = log; }
+}
+
 test('pool request: displayed trips and candidates are attributed to their engine', async () => {
   const f = fixture();
   const plain = await poolRequest(f);
   assert.equal(plain.diagnostics.displayedTrips.length, plain.tours.length);
   for (const d of plain.diagnostics.displayedTrips) { assert.equal(d.engine, 'current'); assert.ok(d.route && d.role); }
   for (const c of plain.diagnostics.poolCandidates) assert.equal(c.engine, 'current');
-  const real = optimizer.search, logs = [], log = console.log;
-  optimizer.search = async (q, o) => { const r = await real(q, o); const first = r.pool?.[0]; if (first) first.selectionSource = 'planner-v2';
-    return { ...r, diagnostics: { ...(r.diagnostics || {}), plannerV2: { mode: 'on', team: true } } }; };
-  console.log = x => { if (typeof x === 'string' && x.includes('planner-v2-shown')) logs.push(JSON.parse(x)); else log(x); };
-  try {
+  for (const t of plain.tours) { assert.equal(t.selectionEngine, 'current'); assert.ok(t.plannedTotals.totalUsd > 0); }
+  await withV2([0], false, async logs => {
     const r = await poolRequest(f);
     const v2Route = r.diagnostics.poolCandidates.find(c => c.engine === 'planner-v2')?.route;
     assert.ok(v2Route, 'the tagged candidate is attributed to planner-v2');
-    const shown = r.diagnostics.displayedTrips.find(d => d.route === v2Route);
-    if (shown) assert.equal(shown.engine, 'planner-v2');
+    assert.equal(r.diagnostics.poolCandidates.find(c => c.engine === 'planner-v2').pWithinLimit, 0.8);
     assert.equal(logs.length, 1);
-    assert.deepEqual(logs[0].shown, r.diagnostics.displayedTrips.map(({ route, role, engine }) => ({ route, role, engine })));
-    assert.ok(logs[0].checked.some(c => c.route === v2Route && c.engine === 'planner-v2' && c.outcome));
-    assert.ok(!JSON.stringify(logs[0]).match(/Usd|sub|email/i), 'no prices or identities in the log line');
-  } finally { optimizer.search = real; console.log = log; }
+    assert.deepEqual(logs[0].displayed, r.diagnostics.displayedTrips);
+    assert.deepEqual(logs[0].planned.map(p => p.route), [v2Route]);
+    assert.ok(logs[0].verified.length >= 1 && logs[0].verified.every(v => v.route && v.engine && v.outcome));
+    assert.equal(logs[0].v2Slots, 0, 'no V2 lane unless V2 trips lead the pool');
+    assert.equal(logs[0].hotelPrefetch, false, 'hotel prefetch is off unless PLANNER_V2_HOTEL_PREFETCH=on');
+    assert.ok(!JSON.stringify(logs[0]).match(/sub|email|token/i), 'no identities in the log line');
+  });
+});
+
+test('V2 lane: V2 trips are checked first in V2 order, fill the page first, and the current engine keeps a fallback', async () => {
+  const f = fixture();
+  const base = await poolRequest(f);
+  const n = base.diagnostics.poolCandidates.length;
+  assert.ok(n >= 5, 'fixture pool ' + n);
+  // The two LAST pool trips are tagged as V2 (V2 rank 1 = the last one): without the lane they would be checked last.
+  await withV2([n - 1, n - 2], true, async logs => {
+    const r = await poolRequest(f);
+    const v = logs[0].verified;
+    assert.deepEqual(v.slice(0, 2).map(x => [x.engine, x.v2Rank]), [['planner-v2', 1], ['planner-v2', 2]], JSON.stringify(v));
+    assert.ok(v.some(x => x.engine === 'current'), 'the current engine still has a check (fallback)');
+    const shownV2 = r.diagnostics.displayedTrips.filter(d => d.engine === 'planner-v2').length;
+    assert.equal(shownV2, 2, 'both passing V2 trips are shown');
+    assert.equal(logs[0].v2Slots, 2);
+    for (const t of r.tours) assert.equal(t.affordabilityStatus === 'over-protected-budget', false);
+  });
+  // PLANNER_V2_LIVE_SLOTS=0 switches the lane off: V2 trips wait in the current engine's order.
+  const off = { ...f, options: { ...f.options, env: { ...f.options.env, PLANNER_V2_LIVE_SLOTS: '0' } } };
+  await withV2([n - 1, n - 2], true, async logs => {
+    await poolRequest(off);
+    assert.equal(logs[0].v2Slots, 0);
+    assert.notEqual(logs[0].verified[0].engine, 'planner-v2');
+  });
+});
+
+test('V2 live deadline: PLANNER_V2_LIVE_DEADLINE_MS applies to team V2 searches only, within 15-25 s', async () => {
+  const f = fixture();
+  const n = (await poolRequest(f)).diagnostics.poolCandidates.length;
+  const withEnv = v => ({ ...f, options: { ...f.options, env: { ...f.options.env, PLANNER_V2_LIVE_DEADLINE_MS: v } } });
+  await withV2([n - 1], true, async logs => {
+    const r = await poolRequest(withEnv('22000'));
+    assert.equal(r.diagnostics.v2LiveDeadlineMs, 22000);
+    assert.equal(logs[0].deadlineMs, 22000);
+    for (const bad of ['60000', '5000', 'x']) {
+      const r2 = await poolRequest(withEnv(bad));
+      assert.equal(r2.diagnostics.v2LiveDeadlineMs ?? null, null, bad);
+    }
+  });
+  // Not a team V2 search (V2 did not lead the pool): the setting is ignored.
+  await withV2([n - 1], false, async () => {
+    const r = await poolRequest(withEnv('22000'));
+    assert.equal(r.diagnostics.v2LiveDeadlineMs ?? null, null);
+  });
+});
+
+test('V2 lane: a failed V2 check is replaced by the next V2 trip (production verification settings)', async () => {
+  const f0 = fixture();
+  const f = { ...f0, options: { ...f0.options, env: { ...f0.options.env, FARE_MAP_AVAILABILITY_FIRST: 'on', FARE_MAP_VERIFICATION_BUDGET: '20', FARE_MAP_FALLBACK_TIERS: 'on', FARE_MAP_ROLE_RULES: 'on' } } };
+  const base = await poolRequest(f);
+  const n = base.diagnostics.poolCandidates.length;
+  await withV2([n - 1, n - 2, n - 3], true, async logs => {
+    let failRoute = null;
+    const flights = async t => { const k = t.stops.map(s => s.cityId).join('>');
+      if (t.plannerV2?.v2Rank === 1) { failRoute = k; return { tour: t, summary: { applied: false, reason: 'test-no-fare' } }; }
+      return liveFlights(t); };
+    const r = await poolRequest(f, {}, { flights });
+    const v = logs[0].verified.filter(x => x.engine === 'planner-v2');
+    assert.ok(failRoute);
+    assert.deepEqual(v.map(x => x.v2Rank).slice(0, 3), [1, 2, 3], JSON.stringify(logs[0].verified));
+    assert.notEqual(v[0].outcome, 'ok');
+    assert.ok(!r.diagnostics.displayedTrips.some(d => d.route === failRoute));
+  });
 });

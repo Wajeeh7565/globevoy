@@ -90,13 +90,13 @@ test('impossible budget end to end: V2 guidance fills the page message only when
 });
 
 // --- served / dropped detail ------------------------------------------------------------------------------------
-test('log line says what was served and why, in every mode', async () => {
+test('log line says whose trips lead the pool and why, in every mode', async () => {
   const logs = []; const log = x => logs.push(x);
   await v2.search(query, { readRoutes, env: { PLANNER_V2: 'shadow' }, currentEngine: engine, plannerV2Log: log });
   await v2.search({ ...query, origin: 'Nowhere (ZZZ)' }, { readRoutes, env: { PLANNER_V2: 'on' }, currentEngine: engine, plannerV2Log: log });
   await v2.search(query, { readRoutes, env: { PLANNER_V2: 'on' }, currentEngine: async () => ({ ok: true, supported: false, tours: [] }), plannerV2Log: log });
   await v2.search(query, { readRoutes, env: { PLANNER_V2: 'on' }, currentEngine: engine, plannerV2Log: log });
-  assert.deepEqual(logs.map(l => [l.served, l.fallbackReason]), [['current', 'shadow'], ['current', 'v2-failed'], ['current', 'current-unsupported'], ['v2', null]]);
+  assert.deepEqual(logs.map(l => [l.pooled, l.fallbackReason]), [['current', 'shadow'], ['current', 'v2-failed'], ['current', 'current-unsupported'], ['v2', null]]);
   const m = logs[3].mapping; assert.ok(m.order >= m.tours && m.tours >= 1); assert.equal(typeof m.dropped, 'object');
   for (const l of logs) assert.equal(l.component, 'planner-v2');
 });

@@ -225,28 +225,37 @@ function selectBestOffer(valid, options) {
   return pool.slice().sort((a, b) => a.effectiveAmount - b.effectiveAmount || (a.refundableTag === 'RFN' ? 0 : 1) - (b.refundableTag === 'RFN' ? 0 : 1))[0];
 }
 
-async function priceStop(stop, index, tour, query, env, options, apiKey, currency) {
+// The rate request for one stop, or the reason it cannot be quoted. Shared by priceStop and prefetchNuiteeStays so a
+// prefetched reply is reused only for a byte-identical request (same city, dates, occupancy and currency).
+function stopRequest(stop, index, tour, query, env, currency) {
   const stayWindow = internal.deriveStayWindow(tour, stop, index);
   const countryCode = internal.resolveCountryCode(stop);
   const verifyMarket = tour.fareMap?.expansionCandidate === true;
   const today = new Date().toISOString().slice(0, 10);
   if (verifyMarket && (tour.fareMap.arrivalDatesVerified !== true || !stayWindow.dateConfirmed)) {
-    return { index, applied: false, reason: 'expansion-stay-dates-unverified' };
+    return { stayWindow, countryCode, verifyMarket, reason: 'expansion-stay-dates-unverified' };
   }
   if (!clean(stop.city) || !countryCode || !stayWindow.checkin || !stayWindow.checkout || stayWindow.checkin < today) {
-    return { index, applied: false, reason: !countryCode ? 'country-code-unresolved' : 'stay-dates-unavailable' };
+    return { stayWindow, countryCode, verifyMarket, reason: !countryCode ? 'country-code-unresolved' : 'stay-dates-unavailable' };
   }
   let body;
   try {
     const searchCity = verifyMarket && stop.nuiteeSearchCity ? stop.nuiteeSearchCity : stop.city;
     body = internal.searchBody({ ...stop, city: searchCity, hotel: {} }, { ...query, guestNationality: query.guestNationality || query.nationality || env.NUITEE_GUEST_NATIONALITY || 'CA', currency }, stayWindow, countryCode, env);
   } catch (error) {
-    return { index, applied: false, reason: clean(error.code || 'occupancy-invalid') };
+    return { stayWindow, countryCode, verifyMarket, reason: clean(error.code || 'occupancy-invalid') };
   }
   // Big markets (London, New York, Cancun) timed out at 50 hotels within 9 s;
   // 20 still leaves a well-rated, cheap choice and returns faster.
   body.limit = HOTEL_LIMIT;
   body.maxRatesPerHotel = 1;
+  return { stayWindow, countryCode, verifyMarket, body };
+}
+
+async function priceStop(stop, index, tour, query, env, options, apiKey, currency) {
+  const req = stopRequest(stop, index, tour, query, env, currency);
+  if (!req.body) return { index, applied: false, reason: req.reason };
+  const { stayWindow, countryCode, verifyMarket, body } = req;
   // rateCache (GV-HOTEL-UPGRADE-002): one search may price the same stay twice (first
   // without upgrades, then with its role's upgrade limit); the second pass reuses the reply.
   const cacheKey = options.rateCache ? JSON.stringify(body) : null;
@@ -426,5 +435,37 @@ async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
   };
 }
 
+// GV-REC-V2 team testing (PLANNER_V2_HOTEL_PREFETCH): start each stay's rate request with the trip's planned dates
+// while its flights are being checked, into the search's rateCache. priceStop later builds the request from the
+// flight-checked tour: when the dates are unchanged it is the same request and reuses the reply in flight; when a
+// check-in moved it is a different request and is sent as before. Requests are metered by options.verification (the
+// search's send cap and deadline). Expansion trips (dates must be verified first) are never prefetched. Returns the
+// number of requests started; never throws.
+async function prefetchNuiteeStays(tour = {}, query = {}, options = {}) {
+  try {
+    const env = options.env || process.env;
+    if (!options.rateCache || !enabled(env) || !whitelabelDomain(env) || tour.fareMap?.expansionCandidate === true) return 0;
+    const stops = Array.isArray(tour.stops) ? tour.stops : [];
+    if (!stops.length) return 0;
+    const apiKey = await nuitee.getApiKey(env, options);
+    if (internal.keyMode(apiKey) !== 'production') return 0;
+    const currency = normalizeCurrency(query.currency || query.displayCurrency || 'CAD');
+    let started = 0;
+    stops.slice(0, MAX_STOPS).forEach((stop, index) => {
+      if (!(Number(stop.nights || 0) > 0)) return;
+      const req = stopRequest(stop, index, tour, query, env, currency);
+      if (!req.body) return;
+      const key = JSON.stringify(req.body);
+      if (options.rateCache.has(key)) return;
+      const pending = nuitee.postJson(RATE_URL, req.body, apiKey, { ...options, requestAccounting: { count: 0 }, timeoutMs: options.timeoutMs || RATE_TIMEOUT_MS })
+        .catch(error => { options.rateCache.delete(key); throw error; });
+      pending.catch(() => {});
+      options.rateCache.set(key, pending);
+      started++;
+    });
+    return started;
+  } catch (_) { return 0; }
+}
+
 module.exports = {
-  _hotelClass: { hostelClass, HOSTEL }, VERSION, FLAG, enabled, status, applyNuiteeLiveStays, _internal: { chooseOffer, whitelabelUrl, checkoutUrl, upgradeHotels, meaningful, payAtHotel, priced } };
+  _hotelClass: { hostelClass, HOSTEL }, VERSION, FLAG, enabled, status, applyNuiteeLiveStays, prefetchNuiteeStays, _internal: { stopRequest, chooseOffer, whitelabelUrl, checkoutUrl, upgradeHotels, meaningful, payAtHotel, priced } };
