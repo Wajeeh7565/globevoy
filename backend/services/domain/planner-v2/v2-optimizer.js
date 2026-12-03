@@ -86,12 +86,15 @@ async function runV2(query, options = {}) {
   const minTier = query.hotelMinStars >= 4 ? 'comfort' : query.hotelMinStars >= 3 ? 'standard' : (env.PLANNER_V2_MIN_TIER || 'standard');
   const make = (over = {}) => buildInstance({ origin: over.origin || originCode, dates: pq.dates, fareBook: book, catalogue: cat, hotelPrior, calibration: options.calibration || null,
     query, nowMs, minTier: over.minTier || minTier, allowDorm: !!over.allowDorm });
-  const run = (q, o = {}, over = {}) => plannerSearch(make(over), { budgetUsd: pq.budgetUsd }, { ...pq.opts, ...o, deadlineMs: Math.max(100, deadlineAt - Date.now() - 200),
-    datesPerMonth: pq.dates.length > 31 ? 4 : 0 });
+  // Windows longer than two weeks: the first departure is limited to the 4 cheapest dates per city and month.
+  const run = (q, o = {}, over = {}) => plannerSearch(make(over), { budgetUsd: over.budgetUsd || pq.budgetUsd }, { ...pq.opts, ...o, deadlineMs: Math.max(100, deadlineAt - Date.now() - 200),
+    datesPerMonth: pq.dates.length > 14 ? 4 : 0 });
   const tS = Date.now(), result = run(query); const tSearch = Date.now() - tS;
   if (pq.exactCities) result.all = result.all.filter(t => t.cities.length === pq.exactCities);
   const coverage = book.coverage(originCode).length;
-  const fb = fallback.explore({ query, result, run, opts: { ...pq.opts, minTier, limitShare: 0.9 }, coverage, providerFailure: !!options.providerFailure,
+  // options.fallback === false: no alternatives explored (benchmark engines without the intelligent fallback); the cause
+  // of a shortfall is still diagnosed.
+  const fb = options.fallback === false ? { diagnosis: fallback.diagnose(result, { coverage, providerFailure: !!options.providerFailure, quotaExhausted: !!options.quotaExhausted }), automatic: [], approval: [], limiting: [], guidance: null } : fallback.explore({ query, result, run, opts: { ...pq.opts, minTier, limitShare: 0.9, budgetUsd: pq.budgetUsd }, coverage, providerFailure: !!options.providerFailure,
     quotaExhausted: !!options.quotaExhausted, deadlineAt: deadlineAt - 100 });
   const tFallback = Date.now() - tS - tSearch;
   const fits = [...result.all.filter(t => t.planningUsd <= result.limitUsd), ...fb.automatic];

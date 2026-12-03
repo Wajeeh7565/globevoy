@@ -4,8 +4,8 @@
 // planner's search objective (utility) finds good trips; this ranking decides their order on the page.
 //
 // Components (each 0..1; penalties subtract):
-//   fit          budget use: full credit at 89-100% of the protected budget (80-90% of the entered budget), falling
-//                to 0 at 40 points below; computed on the trip's expected (p50) cost.               EXP.fit .30
+//   fit          budget use: full credit at 80-95% of the protected budget (the current engine's USE_BAND), falling
+//                to 0 at 40 points below and at 100%; computed on the trip's expected (p50) cost.   EXP.fit .30
 //   abroad / allAbroad  any / every stop outside the origin country                                   .15 / .05
 //   countries    more countries (up to 3); sameCountry: a multi-city trip inside one country (penalty) .12 / -.40
 //   hotel        hotel quality where the trip stays (Agoda supply summary: counts and ratings)         .22
@@ -37,7 +37,8 @@ function km(a, b) { if (!a || !b) return 0; const toR = x => x * Math.PI / 180, 
 function features(trip, ctx) {
   const cs = trip.cities.map(c => ctx.cities.get(c)).filter(Boolean), n = Math.max(1, cs.length);
   const use = trip.p50Usd / ctx.limitUsd;
-  const fit = use >= 0.89 && use <= 1 ? 1 : use < 0.89 ? Math.max(0, 1 - (0.89 - use) / 0.4) : 0;
+  // The current engine's budget-use band (USE_BAND 80-95% of spendable): headroom for live price drift.
+  const fit = use >= 0.8 && use <= 0.95 ? 1 : use < 0.8 ? Math.max(0, 1 - (0.8 - use) / 0.4) : Math.max(0, 1 - (use - 0.95) / 0.05);
   const cc = cs.map(c => c.countryCode), countries = new Set(cc).size;
   const known = trip.legs.filter(l => Number.isFinite(l.stops));
   const flight = known.length ? known.reduce((s, l) => s + (l.stops === 0 ? 1 : l.stops === 1 ? 0.55 : 0.15), 0) / known.length : 0.55;
@@ -84,7 +85,7 @@ function createRanker({ weights = WEIGHTS, model = null } = {}) {
     const out = [];
     while (out.length < topN && pool.length) {
       let bi = 0, bs = -Infinity;
-      pool.forEach((t, i) => { const s = t.ranking.score - w.similarity * Math.max(0, ...out.map(o => similarity(o, t, ctx))) * 0.5; if (s > bs + 1e-12) { bs = s; bi = i; } });
+      pool.forEach((t, i) => { const s = t.ranking.score - w.similarity * Math.max(0, ...out.map(o => similarity(o, t, ctx))); if (s > bs + 1e-12) { bs = s; bi = i; } });
       out.push(pool.splice(bi, 1)[0]);
     }
     return out;

@@ -12,8 +12,10 @@
 //   quota-exhausted       a provider spending cap stopped requests (reported by the caller)
 //   insufficient-data     no or too few priced routes from the origin in the window (coverage, not price)
 //   deadline              the search was cut by its deadline before finishing (scope.truncated === 'deadline')
-//   infeasible            the search completed and the admissible lower bound of every city exceeds the limit, or
-//                         every complete trip found costs more: a genuine "no trip fits this budget" for the data
+//   infeasible            the search completed and no trip fits even at the lower-confidence retry: a genuine
+//                         "no trip fits this budget" for the data
+//   near-budget           no trip fits at the planner's confidence (alpha, 0.8), but some fit on their median estimate:
+//                         they are offered automatically as higher-price-risk candidates; the live check decides
 //   too-few-candidates    some trips fit but fewer than wanted
 const ALT = Object.freeze({ shorterDays: [0.75, 0.5], fewerCities: true, budgetSteps: [1.1, 1.25, 1.5] });
 
@@ -36,6 +38,10 @@ function explore({ query, result, run, want = 3, opts = {}, coverage = 0, provid
   const seen = new Set((result?.all || []).filter(t => t.planningUsd <= result.limitUsd).map(t => t.key + t.start));
   const fresh = list => list.filter(t => !seen.has(t.key + t.start) && seen.add(t.key + t.start));
   const ask = (change, detail, r) => { const t = fitting(r).slice(0, want); if (t.length) out.approval.push({ change, detail, approvalRequired: true, trips: t }); };
+  // Automatic: trips whose median estimate fits but not at the planner's confidence. Still bound by the budget: they
+  // are offered only to the live check, which shows nothing over the protected budget.
+  if (time() && diagnosis.fits === 0) { const risky = fresh(fitting(run(query, { alpha: 0.5 }))).map(t => ({ ...t, alternative: 'higher-price-risk' }));
+    if (risky.length) { out.automatic.push(...risky); diagnosis.cause = 'near-budget'; } }
   // Automatic: cheaper accommodation (only when the customer set no hotel standard), allowed alternative airports.
   if (time() && !query.hotelMinStars && opts.minTier !== 'budget') out.automatic.push(...fresh(fitting(run(query, {}, { minTier: 'budget' }))).map(t => ({ ...t, alternative: 'budget-accommodation' })));
   for (const alt of (query.altOrigins || [])) if (time()) out.automatic.push(...fresh(fitting(run({ ...query, origin: alt }, {}, { origin: alt }))).map(t => ({ ...t, alternative: 'nearby-airport:' + alt })));
@@ -44,12 +50,14 @@ function explore({ query, result, run, want = 3, opts = {}, coverage = 0, provid
   for (const f of ALT.shorterDays) if (time()) { const d = Math.max(2, Math.round(maxDays * f)); if (d < minDays || d < maxDays) ask('shorter-trip', { maxDays: d, minDays: Math.min(minDays, d) }, run(query, { maxDays: d, minDays: Math.min(minDays, d) })); }
   if (time() && (opts.maxCities ?? 3) > 1) ask('fewer-cities', { maxCities: 1 }, run(query, { maxCities: 1 }));
   if (time()) ask('hostel-bed', { allowDorm: true }, run(query, {}, { allowDorm: true, minTier: 'hostel-bed' }));
-  // Budget guidance: the cheapest complete trip found by any run (planning cost at the chance level) / limit share.
-  const all = [result, ...out.approval.map(a => ({ all: a.trips }))].flatMap(r => r?.all || []);
+  // Budget guidance: the cheapest complete trip at the planner's confidence. The search keeps only trips within the
+  // limit, so when nothing fits it is re-run with three times the budget (an estimate only; nothing is offered from it).
+  let all = [result, ...out.approval.map(a => ({ all: a.trips }))].flatMap(r => r?.all || []);
+  if (!fitting(result).length && !out.automatic.length && time()) all = all.concat(run(query, {}, { budgetUsd: (query.budgetUsdForGuidance || opts.budgetUsd || 0) * 3 || undefined }).all || []);
   const cheapest = all.reduce((m, t) => !m || t.planningUsd < m.planningUsd ? t : m, null);
   if (cheapest && cheapest.planningUsd > (result?.limitUsd ?? Infinity)) {
     const share = opts.limitShare ?? 0.9;
-    out.guidance = { minimumBudgetUsd: Math.ceil(cheapest.planningUsd / share / 10) * 10, cheapestTrip: { cities: cheapest.cities, start: cheapest.start, days: cheapest.days, planningUsd: cheapest.planningUsd }, approvalRequired: true };
+    out.guidance = { minimumBudgetUsd: Math.ceil(cheapest.planningUsd / share / 10) * 10, currency: 'USD', estimateOnly: true, cheapestTrip: { cities: cheapest.cities, start: cheapest.start, days: cheapest.days, planningUsd: cheapest.planningUsd }, approvalRequired: true };
   }
   // Limiting factors: what took the money in the cheapest trip.
   if (cheapest) { const f = cheapest.legs.reduce((s, l) => s + l.medianUsd, 0), h = cheapest.stays.reduce((s, x) => s + x.medianUsd, 0);

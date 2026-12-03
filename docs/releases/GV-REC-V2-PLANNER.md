@@ -109,8 +109,6 @@ The full rows are in `.cache/planner-v2/experiment-2026-12-03.json`. Beam 25 is 
 - **Instance from GlobeVoy data:** party fare units, calibration, the stale margin and spread, `max_stops`, neighbours, and stays from the hotel prior.
 
 ## Remaining (each step needs approval where noted)
-- **V2-014 harness:** V1 against V2 on identical scenarios with the real calendar matrix (needs calendar data, so paid collection needs approval).
-- **Response mapping:** map V2 trips to the current tour response shape for shadow mode (V2-023).
-- **Verification planner** (V2-013): p(pass) from calibration.
-- **Live hook:** wire `planWithFallback` into the search route in shadow mode (owner approval).
-- **Ranking:** Bradley–Terry preference learning (the next assignment) replaces the hand-set city value weights in utility.
+- **Done on `feat/v2-integration`:** the V1-vs-V2 harness (synthetic, with an exhaustive oracle), response mapping (V2-023), the verification planner (V2-013) and the search-route wiring (`PLANNER_V2`, off). See `GV-REC-V2-INTEGRATION.md`.
+- **V2-014 with real data:** the same comparison on the real calendar matrix needs approved collection.
+- **Ranking:** Bradley–Terry preference learning is deferred; `ranking.js` takes a `model` when it comes.
