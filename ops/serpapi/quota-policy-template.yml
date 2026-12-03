@@ -1,0 +1,45 @@
+# GV-PROVIDER-SPEND-GUARD: SerpApi spending-guard permissions on the EXISTING control table.
+# Not deployed. Deploying this, attaching it to the Lambda role and setting SERPAPI_QUOTA_* need owner approval.
+# SerpApi rows share the Ignav control table under their own prefixes (SERPAPI#<account>, SERPAPISTOP#<account>),
+# so this policy grants nothing on Ignav rows and the Ignav policy grants nothing on these.
+AWSTemplateFormatVersion: '2010-09-09'
+Description: GlobeVoy SerpApi quota runtime policy (reuses the Ignav control table)
+Parameters:
+  ControlTableArn:
+    Type: String
+    Description: ARN of globevoy-ignav-control's IgnavControlTable
+  SerpapiQuotaAccount:
+    Type: String
+    Default: globevoy-serpapi-production
+    AllowedPattern: '^[a-zA-Z0-9_.-]{1,64}$'
+Resources:
+  SerpapiQuotaRuntimePolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Check emergency stop and reserve units for one SerpApi account.
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: dynamodb:ConditionCheckItem
+            Resource: !Ref ControlTableArn
+            Condition:
+              ForAllValues:StringEquals:
+                dynamodb:LeadingKeys: [!Join ['#', [SERPAPISTOP, !Ref SerpapiQuotaAccount]]]
+          - Effect: Allow
+            Action: dynamodb:GetItem
+            Resource: !Ref ControlTableArn
+            Condition:
+              ForAllValues:StringEquals:
+                dynamodb:LeadingKeys: [!Join ['#', [SERPAPI, !Ref SerpapiQuotaAccount]]]
+          - Effect: Allow
+            Action: dynamodb:UpdateItem
+            Resource: !Ref ControlTableArn
+            Condition:
+              StringEquals:
+                dynamodb:EnclosingOperation: TransactWriteItems
+              ForAllValues:StringEquals:
+                dynamodb:LeadingKeys: [!Join ['#', [SERPAPI, !Ref SerpapiQuotaAccount]]]
+Outputs:
+  SerpapiQuotaRuntimePolicyArn:
+    Value: !Ref SerpapiQuotaRuntimePolicy

@@ -54,6 +54,7 @@ const groups = {
     ['node', '--test', 'tests/backend/ignav-fare-cache.test.cjs'],
     ['node', '--test', 'tests/backend/ignav-cost-controls.test.cjs'],
     ['node', '--test', 'tests/backend/ignav-quota-concurrency.test.cjs'],
+    ['node', '--test', 'tests/backend/provider-spend-guard.test.cjs'],
     ['node', '--test', 'tests/backend/booking-evidence.test.cjs'],
     ['node', '--test', 'tests/backend/fare-map-full-pass.test.cjs'],
     ['node', '--test', 'tests/backend/fare-map-city-expansion.test.cjs'],
