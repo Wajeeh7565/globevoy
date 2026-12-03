@@ -228,3 +228,28 @@ test('guest arrival-risk priority keeps the original as a backup and preserves c
   assert.deepEqual(queue, [safer, vulnerable, twoCity]);
   assert.equal(preferSaferGuestStart([vulnerable, twoCity]), false);
 });
+
+// GV-REC-V2 hands-on fix: each displayed trip and each pool candidate names the engine that produced it, and a team
+// V2 search logs the shown trips' engines and the checked candidates' outcomes (routes and engines only).
+test('pool request: displayed trips and candidates are attributed to their engine', async () => {
+  const f = fixture();
+  const plain = await poolRequest(f);
+  assert.equal(plain.diagnostics.displayedTrips.length, plain.tours.length);
+  for (const d of plain.diagnostics.displayedTrips) { assert.equal(d.engine, 'current'); assert.ok(d.route && d.role); }
+  for (const c of plain.diagnostics.poolCandidates) assert.equal(c.engine, 'current');
+  const real = optimizer.search, logs = [], log = console.log;
+  optimizer.search = async (q, o) => { const r = await real(q, o); const first = r.pool?.[0]; if (first) first.selectionSource = 'planner-v2';
+    return { ...r, diagnostics: { ...(r.diagnostics || {}), plannerV2: { mode: 'on', team: true } } }; };
+  console.log = x => { if (typeof x === 'string' && x.includes('planner-v2-shown')) logs.push(JSON.parse(x)); else log(x); };
+  try {
+    const r = await poolRequest(f);
+    const v2Route = r.diagnostics.poolCandidates.find(c => c.engine === 'planner-v2')?.route;
+    assert.ok(v2Route, 'the tagged candidate is attributed to planner-v2');
+    const shown = r.diagnostics.displayedTrips.find(d => d.route === v2Route);
+    if (shown) assert.equal(shown.engine, 'planner-v2');
+    assert.equal(logs.length, 1);
+    assert.deepEqual(logs[0].shown, r.diagnostics.displayedTrips.map(({ route, role, engine }) => ({ route, role, engine })));
+    assert.ok(logs[0].checked.some(c => c.route === v2Route && c.engine === 'planner-v2' && c.outcome));
+    assert.ok(!JSON.stringify(logs[0]).match(/Usd|sub|email/i), 'no prices or identities in the log line');
+  } finally { optimizer.search = real; console.log = log; }
+});

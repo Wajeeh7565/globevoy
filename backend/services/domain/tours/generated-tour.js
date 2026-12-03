@@ -4328,10 +4328,19 @@ async function getFareMapGeneratedTourCore(query,options) {
     labelled.forEach((row,index)=>finishShown(row,tours[index]));
     // GV-ANALYTICS-V1.1: the planner's whole pool, compact, with each live check's outcome.
     // Read-only summary of data already in memory: no extra provider requests.
-    diagnostics.poolCandidates=(result.pool||[]).slice(0,20).map(t=>({poolRank:t.poolRank,route:tripKey(t),nights:t.totalNights??null,plannedUsd:Math.round(Number(t.fareMap?.scoreEvidence?.costUsd??t.estimatedTotalUsd)||0),poolScore:Number.isFinite(Number(t.poolScore))?Number(Number(t.poolScore).toFixed(4)):null,...(t.poolPropensity!=null?{propensity:t.poolPropensity}:{}),budgetUse:t.budgetUse??null,checked:checkedReason.get(tripKey(t))||null}));
+    // GV-REC-V2 hands-on fix: which engine produced each candidate and each trip finally shown (planner-v2 or the
+    // current engine), so a team test can tell V2's trips from the current engine's after live checks and roles.
+    const engineOf=t=>t?.selectionSource==='planner-v2'?'planner-v2':'current';
+    diagnostics.displayedTrips=labelled.map((r,i)=>({route:tripKey(r.source),role:r.role,engine:engineOf(r.source),liveUsd:Math.round(Number(tours[i]?.estimatedTotalUsd)||0)||null}));
+    diagnostics.poolCandidates=(result.pool||[]).slice(0,20).map(t=>({poolRank:t.poolRank,route:tripKey(t),engine:engineOf(t),nights:t.totalNights??null,plannedUsd:Math.round(Number(t.fareMap?.scoreEvidence?.costUsd??t.estimatedTotalUsd)||0),poolScore:Number.isFinite(Number(t.poolScore))?Number(Number(t.poolScore).toFixed(4)):null,...(t.poolPropensity!=null?{propensity:t.poolPropensity}:{}),budgetUse:t.budgetUse??null,checked:checkedReason.get(tripKey(t))||null}));
     diagnostics.fareMapLiveAttempts=liveAttempts;diagnostics.fareMapRequireLive=requireLive;diagnostics.poolChecks=checks;diagnostics.poolRounds=rounds;diagnostics.poolSpareUnused=spareOk;diagnostics.poolSparesStarted=sparesStarted;
     const name=strategy==='adaptive'?'adaptive':poolSpareCount(strategy,3,3,[])===0?'zero':poolSpareCount(strategy,3,3,[])===1?'one':'two';
     finishVerification(tours,rounds,spareOk,name,sparesStarted);
+    // Team V2 searches only (diagnostics.plannerV2 present): one log line with the shown trips' engines and each
+    // checked candidate's engine and outcome. Routes and engines only: no prices, no identities.
+    if(result.diagnostics?.plannerV2)try{console.log(JSON.stringify({component:'planner-v2-shown',mode:result.diagnostics.plannerV2.mode,team:!!result.diagnostics.plannerV2.team,
+      shown:diagnostics.displayedTrips.map(({route,role,engine})=>({route,role,engine})),checked:(result.pool||[]).filter(t=>checkedReason.has(tripKey(t))).map(t=>({route:tripKey(t),engine:engineOf(t),outcome:checkedReason.get(tripKey(t))})),
+      verification:diagnostics.verification||null,ignavCalls:diagnostics.ignavCalls??null,ignavUsage:diagnostics.ignavUsage||null,verificationLatencyMs:diagnostics.verificationLatencyMs??null}));}catch(_){}
     const poolInfo={poolMode:true,poolSize:estimatedPool.length,poolRemaining:queue.length,poolShownRoutes:labelled.map(r=>tripKey(r.source)),
       poolFailedRoutes:require('../opportunities/verification-failure-scope').failedRoutes(checkedReason)};
     // Temporary failed routes apply to either candidate source.
