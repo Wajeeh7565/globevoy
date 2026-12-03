@@ -123,3 +123,54 @@ test('the daily cap still holds exactly under concurrency', async () => {
   assert.ok(answers.filter(a => !a.ok).every(a => a.reason === 'ignav-quota-exhausted'));
   assert.equal(used(db, 'daily#'), 5);
 });
+
+const verificationFor = ms => { const c = new AbortController(), end = Date.now() + ms; setTimeout(() => c.abort(), ms).unref?.();
+  return { signal: c.signal, remainingMs: () => Math.max(0, end - Date.now()) }; };
+
+test('reservations still queued when the verification deadline passes are dropped, unreserved', async () => {
+  const db = conflictingStore({ latencyMs: 40 });
+  const verification = verificationFor(60);
+  const answers = await Promise.all(Array.from({ length: 5 }, () => quota.reserve('fare', opts(db, { verification }))));
+  const ok = answers.filter(a => a.ok).length;
+  assert.ok(ok >= 1 && ok <= 2, JSON.stringify(answers));
+  assert.ok(answers.filter(a => !a.ok).every(a => a.reason === 'verification-deadline'));
+  assert.equal(used(db, 'daily#'), ok, 'dropped reservations reserve nothing');
+});
+
+test('no conflict retry starts when too little verification time is left', async () => {
+  const db = conflictingStore();
+  db.forcedConflicts = 3;
+  const short = { signal: new AbortController().signal, remainingMs: () => quota._internal.RETRY_MIN_REMAINING_MS - 1 };
+  assert.equal((await quota.reserve('fare', opts(db, { verification: short }))).reason, 'ignav-quota-unavailable');
+  assert.equal(db.transactions, 1);
+  db.forcedConflicts = 2;
+  const long = { signal: new AbortController().signal, remainingMs: () => 10000 };
+  assert.equal((await quota.reserve('fare', opts(db, { verification: long }))).ok, true);
+});
+
+test('ambiguous commit: a timed-out transaction that committed is not counted twice', async () => {
+  const db = conflictingStore();
+  const send = db.send.bind(db);
+  let first = true;
+  db.send = async command => { const r = await send(command);
+    if (first && command.constructor.name === 'TransactWriteItemsCommand') { first = false; throw Object.assign(new Error('ack lost'), { name: 'TimeoutError' }); }
+    return r; };
+  assert.equal((await quota.reserve('fare', opts(db))).ok, true);
+  assert.equal(db.tokens.size, 1, 'the ambiguous retry reused the token');
+  assert.equal(used(db, 'daily#'), 1);
+});
+
+test('ambiguous commit: when the same-token retry is cancelled by a conflict, the new-token retry counts once', async () => {
+  const db = conflictingStore();
+  const send = db.send.bind(db);
+  let step = 0;
+  db.send = async command => {
+    if (command.constructor.name !== 'TransactWriteItemsCommand') return send(command);
+    step++;
+    if (step === 1) throw Object.assign(new Error('no answer'), { name: 'TimeoutError' }); // never reached the table
+    if (step === 2) { db.forcedConflicts = 1; }
+    return send(command);
+  };
+  assert.equal((await quota.reserve('fare', opts(db))).ok, true);
+  assert.equal(used(db, 'daily#'), 1);
+});
