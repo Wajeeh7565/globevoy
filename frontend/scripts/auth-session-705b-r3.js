@@ -284,6 +284,7 @@
       };
       writeJson(SESSION_KEY, session);
       remove(PENDING_KEY);
+      recordSignIn(accessToken);
       renderAuthUi(session);
       const returnTo = safeReturnTo(pending.returnTo || '/account.html');
       window.location.replace(returnTo);
@@ -293,6 +294,17 @@
       status(error?.message || 'Sign-in could not be completed.', 'error');
       return false;
     }
+  }
+
+  // GV-ANALYTICS: record the sign-in on the analytics Users row right away (no search needed).
+  // Same identify endpoint; the backend verifies the token and reads the email from Cognito.
+  // keepalive lets it finish while the page redirects. Best effort; never blocks sign-in.
+  function recordSignIn(accessToken) {
+    try {
+      const cfg = config();
+      fetch(`${cfg.apiBaseUrl}/api/analytics/identify`, { method: 'POST', keepalive: true, credentials: 'omit',
+        body: '{}', headers: { 'Content-Type': 'text/plain;charset=UTF-8', Authorization: `Bearer ${accessToken}` } }).catch(() => {});
+    } catch (_) {}
   }
 
   async function reverifySession(session = getSession()) {

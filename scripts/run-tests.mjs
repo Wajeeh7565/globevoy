@@ -41,6 +41,7 @@ const groups = {
     ['node', '--test', 'tests/backend/analytics-9a.test.cjs'],
     ['node', '--test', 'tests/backend/analytics-v1.test.cjs'],
     ['node', '--test', 'tests/backend/analytics-email.test.cjs'],
+    ['node', '--test', 'tests/backend/analytics-login-identify.test.cjs'],
     ['node', '--test', 'tests/backend/ga4-report.test.mjs'],
     ['node', '--test', 'tests/frontend/ga4-tag.test.cjs'],
     ['node', '--test', 'tests/backend/settings-file.test.cjs'],

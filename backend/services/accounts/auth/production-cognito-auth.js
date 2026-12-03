@@ -101,7 +101,7 @@ async function verifyAccessToken(event, options = {}) {
     valid = crypto.verify('RSA-SHA256', Buffer.from(decoded.signingInput), key, decoded.signature);
   } catch (_) { throw new ProductionAuthError('invalid-signing-key'); }
   if (!valid) throw new ProductionAuthError('invalid-token-signature');
-  return { sub: c.sub.trim(), username: String(c.username || ''), scopes: String(c.scope).split(/\s+/), expiresAt: Number(c.exp) };
+  return { sub: c.sub.trim(), username: String(c.username || ''), scopes: String(c.scope).split(/\s+/), expiresAt: Number(c.exp), authTime: Number(c.auth_time) || null };
 }
 
 module.exports = {
