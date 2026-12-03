@@ -121,9 +121,9 @@ async function search(query = {}, options = {}) {
   const v2 = await runV2(query, options).catch(e => ({ ok: false, error: e?.message || String(e) }));
   const base = await current;
   const info = summary(v2);
-  try { log({ component: 'planner-v2', mode: m, ...info }); } catch (_) { /* logging is best effort */ }
+  try { log({ component: 'planner-v2', mode: m, team: options.plannerV2Team || null, ...info }); } catch (_) { /* logging is best effort */ }
   if (!base || typeof base !== 'object') return base;
-  const withInfo = r => ({ ...r, diagnostics: { ...(r.diagnostics || {}), plannerV2: { mode: m, ...info } } });
+  const withInfo = r => ({ ...r, diagnostics: { ...(r.diagnostics || {}), plannerV2: { mode: m, ...(options.plannerV2Team ? { team: true } : {}), ...info } } });
   if (m === 'shadow' || !v2?.ok || !base.supported) return withInfo(base);
   const provider = options.accommodationProvider || null;
   const tours = v2.order.map(t => toTour(t, { cities: v2.cities, query, accommodationProvider: provider, now: options.now || Date.now() }).tour).filter(Boolean)

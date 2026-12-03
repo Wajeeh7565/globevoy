@@ -542,8 +542,12 @@ exports.handler = async function handler(event, context = {}) {
         return { statusCode: 403, headers: corsHeaders(), body: JSON.stringify({ ok: false, error: '683k-production-canary-admin-authorization-required' }) };
       }
       const { CAPTURE_VERIFICATION } = require('./services/analytics/verification-analytics');
+      // GV-REC-V2 team-only activation: a verified team account may get V2 (PLANNER_V2_TEAM_MODE); everyone else
+      // keeps the global setting. Off unless both team settings are present.
+      const team = await require('./services/domain/planner-v2/team-access').teamModeFor(event);
       const result = await getGeneratedTour(generatedTourQuery687BP1(canary683K.query, event.headers || {}), {
-        onVerification: context[CAPTURE_VERIFICATION], getRemainingTimeInMillis: context.getRemainingTimeInMillis?.bind(context)
+        onVerification: context[CAPTURE_VERIFICATION], getRemainingTimeInMillis: context.getRemainingTimeInMillis?.bind(context),
+        ...(team.mode ? { plannerV2Mode: team.mode, plannerV2Team: team.subHash } : {})
       });
       if (result.poolMode) for (const tour of new Set([result.tour, ...(result.tours || [])])) {
         const token = bookingEvidence.issue(tour);

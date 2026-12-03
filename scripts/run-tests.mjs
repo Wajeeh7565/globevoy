@@ -62,6 +62,7 @@ const groups = {
     ['node', '--test', 'tests/backend/planner-v2.test.cjs'],
     ['node', '--test', 'tests/backend/planner-v2-integration.test.cjs'],
     ['node', '--test', 'tests/backend/planner-v2-oracle.test.cjs'],
+    ['node', '--test', 'tests/backend/planner-v2-team-access.test.cjs'],
     ['node', '--test', 'tests/backend/booking-evidence.test.cjs'],
     ['node', '--test', 'tests/backend/fare-map-full-pass.test.cjs'],
     ['node', '--test', 'tests/backend/fare-map-city-expansion.test.cjs'],
