@@ -1,6 +1,11 @@
 # GV-REC-CHECKPOINT-1: first implementation checkpoint (for review)
 
-Prepared 3 December 2026. **Updated 3 December, 08:10 UTC: the Ignav spending cap (step B) is applied in production on the owner's approval (section 4). Nothing else has been deployed, configured or bought.** Each other production step needs its own owner approval. The owner has decided there is no separate staging deployment: after review, the branch goes to a controlled production deployment with every new setting off.
+Prepared 3 December 2026. **Status 3 December, 09:30 UTC.**
+- **Cap:** the Ignav spending cap was switched on at about 08:10 UTC. It blocked concurrent reservations, and two searches came back empty. It was switched **off** at 08:48 UTC (section 4).
+- **Hotfix:** PR #227 (GV-IGNAV-QUOTA-CONCURRENCY) was merged as `e3643d8` and deployed as Lambda **version 40**, with the quota still off.
+- **This branch:** it now includes that hotfix and keeps its purpose caps.
+
+Nothing else has been deployed, configured or bought. Each other production step needs its own owner approval. The owner has decided there is no separate staging deployment: after review, the branch goes to a controlled production deployment with every new setting off.
 
 This is sprint 1 of `docs/GV-PROVIDER-IMPLEMENTATION-PLAN.md` (branch `gv-provider-serpapi`), workstreams W1, W2 and W5. It begins the 2 December Final Recommendation System Proposal (`GV_REC_V2_STRATEGY.md`): V2 planner, joint itinerary optimisation, Ignav calendars, price calibration and Bradley–Terry ranking. That proposal is unchanged.
 
@@ -93,7 +98,26 @@ Variants: `base` = production; `noise` = a second identical production run (run-
 - No setting changes the 8.8% of searches that come back empty. 18 of the 21 are at C$1,000 (every city with empty pages); the other 3 are Dubai and Vancouver at C$1,500. That is catalogue and price coverage, not week 1.
 - Mocked providers and a snapshot, not live prices.
 
-## 4. Ignav spending cap (step B, applied 3 December 2026)
+## 4. Ignav spending cap (step B: applied, rolled back, hotfixed; currently off)
+
+**Incident and hotfix.** Full record: `docs/releases/GV-IGNAV-QUOTA-CONCURRENCY.md` on `main`.
+- **What happened:** with the cap on, a search's roughly six simultaneous reservations conflicted on the shared counter rows (DynamoDB `TransactionConflict`). The quota then failed closed with `ignav-quota-unavailable`, so trips lacked live flight legs and two signed-in Toronto searches at 08:33–08:34 UTC came back empty.
+- **Fix:** reservations now run one at a time per instance, pure conflicts are retried, and both respect the search deadline.
+- **Validation:**
+  - On a temporary DynamoDB table, the old code allowed 1 of 72 simultaneous reservations and the fixed code allowed all 72, with exact counters.
+  - On the production table under the test account `globevoy-ignav-check` (rows deleted afterwards), the deployed V40 code allowed 12 of 12 and then 24 of 24, with counters exact at 36. The production account's counters stayed at 10.
+
+**Production now:**
+- **Code:** V40 `/quFrx…` (main-e3643d8).
+- **Quota:** `IGNAV_QUOTA_ENABLED=off`. The other 10 quota settings, the ledger table, the policy and the stop row stay in place. Settings hash `46ff1e59dae50f92`.
+
+**Reactivation (needs owner approval):**
+1. Set `IGNAV_QUOTA_ENABLED=on` with a revision-guarded update.
+2. Watch the first 3 searches: no `ignav-quota-unavailable`; Ignav requests per search as before; both counters rise by the requests sent.
+
+Rollback: set it to `off` again.
+
+The record of the first activation follows.
 
 **Current use** (CloudWatch Logs Insights, `gv-verification-invocation`, field `verification.usage.ignav.sends`):
 
@@ -144,14 +168,14 @@ Configuration fingerprint for these values: `b6a56fc76dbf2614277340e652e1dddca04
 | Fingerprint | `b6a56fc7…b3fd`, identical under V39 and this branch; stop row seeded `enabled` = true with it |
 | Lambda update | Revision-guarded (from `1843dc93…`), code unchanged (`SeZmdd…`), 46 → 57 keys, settings hash `036da4d74d3b9d06` → `371847fdb5f3f5fa`, `LastUpdateStatus` Successful |
 
-**Still to confirm with real traffic:** no search reached the Lambda in the hour after activation (night in North America). The first searches should raise both counters by their Ignav requests and log no `ignav-quota-unavailable`. If they log it, roll back at once (below).
+**First activation outcome:** the first real searches failed (see the incident above), and the cap was switched off. Before that, the plan was as follows. no search reached the Lambda in the hour after activation (night in North America). The first searches should raise both counters by their Ignav requests and log no `ignav-quota-unavailable`. If they log it, roll back at once (below).
 
 **Rollback:** set `IGNAV_QUOTA_ENABLED=off` (or remove the `IGNAV_QUOTA_*` keys) with a revision-guarded update, then detach the policy. The table is retained.
 
 ## 5. Production deployment and rollback procedure (step C)
 
 Before deploying:
-1. Confirm `$LATEST` is still V39: CodeSha256 `SeZmdd…b7I=` and RevisionId `1843dc93-…`. If either has changed, stop and re-read.
+1. Confirm `$LATEST` is still **V40**: CodeSha256 `/quFrx1qFWsXU5t+hT8ptHYM47YGj+q46a6WqIOxK+Q=`. If it has changed, stop and re-read. (V40 replaced V39 on 3 December for the quota hotfix. Week 1 therefore deploys as V41.)
 2. Save the rollback copy to `.cache/rollback-pre-checkpoint1/` (never committed): the V39 code zip from `aws lambda get-function --qualifier 39` and its configuration.
 
 Deploy:
@@ -162,7 +186,7 @@ Deploy:
 
 Acceptance (24 h): 0 new errors; p95 latency and Ignav requests per search no worse than the previous 24 h.
 
-Rollback (code): upload the saved V39 zip to `$LATEST` with the revision guard, confirm CodeSha256 is `SeZmdd…b7I=` again, smoke test. Because traffic goes to `$LATEST`, this takes effect immediately; no alias change is needed.
+Rollback (code): upload the previous version's zip to `$LATEST` with the revision guard (V40 for week 1: `aws lambda get-function --qualifier 40`), confirm its CodeSha256, smoke test. The V39 zip (`SeZmdd…b7I=`) stays saved locally, but V39 lacks the quota hotfix, so do not roll back to it while the quota is on. Because traffic goes to `$LATEST`, this takes effect immediately; no alias change is needed.
 
 Rollback (settings, for steps A, B and D): read, merge and write with a revision guard, removing or restoring only the named keys.
 
@@ -197,6 +221,6 @@ Each gets its own branch from `main`, per `AGENTS.md`; synthetic fixtures only, 
 ## 8. Approvals requested
 
 1. Review and merge of this pull request (no production change by itself).
-2. Step A (Price Index off). Step B is done (section 4).
+2. Step A (Price Index off). Step B: quota reactivation on V40 (section 4).
 3. Step C, controlled production deployment with every setting off.
 4. Step D, 24 h after C passes.
