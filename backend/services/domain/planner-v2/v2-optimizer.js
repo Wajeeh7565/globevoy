@@ -25,6 +25,7 @@ const verificationPlanner = require('./verification-planner');
 const fallback = require('./fallback-explorer');
 const { toTour } = require('./tour-mapper');
 const { mode } = require('./planner');
+const flightCalibration = require('./flight-calibration');
 const I = opt._internal, DAY = 86400000;
 const iso = ms => new Date(ms).toISOString().slice(0, 10);
 const num = (v, d, lo, hi) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
@@ -84,7 +85,8 @@ async function runV2(query, options = {}) {
   const cities = new Map(cat.map(c => [c.code, c]));
   const hotelPrior = options.hotelPrior || createHotelPrior({ baseNightly: c => graph._internal.nightlyUsd(c.row) });
   const minTier = query.hotelMinStars >= 4 ? 'comfort' : query.hotelMinStars >= 3 ? 'standard' : (env.PLANNER_V2_MIN_TIER || 'standard');
-  const make = (over = {}) => buildInstance({ origin: over.origin || originCode, dates: pq.dates, fareBook: book, catalogue: cat, hotelPrior, calibration: options.calibration || null,
+  const calibration = options.calibration || flightCalibration.fromSetting(env.PLANNER_V2_FLIGHT_CALIBRATION);
+  const make = (over = {}) => buildInstance({ origin: over.origin || originCode, dates: pq.dates, fareBook: book, catalogue: cat, hotelPrior, calibration,
     query, nowMs, minTier: over.minTier || minTier, allowDorm: !!over.allowDorm });
   // Windows longer than two weeks: the first departure is limited to the 4 cheapest dates per city and month.
   const run = (q, o = {}, over = {}) => plannerSearch(make(over), { budgetUsd: over.budgetUsd || pq.budgetUsd }, { ...pq.opts, ...o, deadlineMs: Math.max(100, deadlineAt - Date.now() - 200),
@@ -103,13 +105,15 @@ async function runV2(query, options = {}) {
     originPos: originRow ? { latitude: originRow.unifiedRegistry.latitude, longitude: originRow.unifiedRegistry.longitude } : null, cities, party: make().party };
   const ranked = ranker.rank(fits, ctx, { topN: 12 });
   const order = verificationPlanner.plan(ranked, { maxChecks: 8, maxSends: num(env.PLANNER_V2_MAX_SENDS, 20, 4, 60), similarity: ranker.similarity, ctx }).order;
-  return { ok: true, ms: Date.now() - t0, timings: { loadMs: tLoad, searchMs: tSearch, fallbackMs: tFallback }, ranked, order, scope: result.scope, limitUsd: result.limitUsd, fallback: fb, reads, coverage, fareBook: book.stats, cities, originCode };
+  return { ok: true, ms: Date.now() - t0, timings: { loadMs: tLoad, searchMs: tSearch, fallbackMs: tFallback }, ranked, order, scope: result.scope, limitUsd: result.limitUsd, fallback: fb, reads, coverage, fareBook: book.stats, cities, originCode,
+    calibration: calibration ? (calibration.kind === 'setting' ? { kind: 'setting', sources: calibration.sources } : { kind: 'fitted' }) : null };
 }
 
 function summary(v2) {
   if (!v2?.ok) return { ok: false, reason: v2?.reason || v2?.error || 'no-result' };
   return { ok: true, ms: v2.ms, timings: v2.timings, optimality: v2.scope.optimality, truncated: v2.scope.truncated, destinations: v2.scope.destinations, admissible: v2.scope.admissible,
     searchedCities: v2.scope.searchedCities, ranked: v2.ranked.length, toVerify: v2.order.length, cause: v2.fallback.diagnosis.cause, guidance: v2.fallback.guidance,
+    calibration: v2.calibration || null,
     approvalSuggestions: v2.fallback.approval.map(a => ({ change: a.change, detail: a.detail, trips: a.trips.length })), coverage: v2.coverage, reads: v2.reads,
     top: v2.ranked.slice(0, 3).map(t => ({ route: t.cities.join('>'), start: t.start, days: t.days, p50Usd: t.p50Usd, pWithinLimit: t.pWithinLimit })) };
 }
@@ -121,18 +125,54 @@ async function search(query = {}, options = {}) {
   const v2 = await runV2(query, options).catch(e => ({ ok: false, error: e?.message || String(e) }));
   const base = await current;
   const info = summary(v2);
-  try { log({ component: 'planner-v2', mode: m, team: options.plannerV2Team || null, ...info }); } catch (_) { /* logging is best effort */ }
-  if (!base || typeof base !== 'object') return base;
-  const withInfo = r => ({ ...r, diagnostics: { ...(r.diagnostics || {}), plannerV2: { mode: m, ...(options.plannerV2Team ? { team: true } : {}), ...info } } });
-  if (m === 'shadow' || !v2?.ok || !base.supported) return withInfo(base);
-  const provider = options.accommodationProvider || null;
-  const tours = v2.order.map(t => toTour(t, { cities: v2.cities, query, accommodationProvider: provider, now: options.now || Date.now() }).tour).filter(Boolean)
-    .filter(t => t.affordabilityStatus === 'within-protected-budget'); // never offer a tour over the protected budget
-  if (!tours.length) return withInfo({ ...base, diagnostics: { ...(base.diagnostics || {}), plannerV2Fallback: 'no-v2-tour' } });
+  // What happened to V2's trips is decided first and logged with the summary (hands-on test, 3 Dec 2026: a search
+  // where V2 ranked 12 trips but none was attempted could not be explained from the logs).
+  const served = decide(m, v2, base, query, options);
+  try { log({ component: 'planner-v2', mode: m, team: options.plannerV2Team || null, ...info, served: served.served, fallbackReason: served.reason || null, mapping: served.mapping || null }); }
+  catch (_) { /* logging is best effort */ }
+  return served.result;
+}
+
+// -> { served: 'v2' | 'current' | 'none', reason, mapping, result }. Never offers a V2 tour over the protected budget.
+function decide(m, v2, base, query, options) {
+  if (!base || typeof base !== 'object') return { served: 'none', reason: 'no-current-result', result: base };
+  const info = summary(v2);
+  const withInfo = (r, extra = {}) => ({ ...r, diagnostics: { ...(r.diagnostics || {}), ...extra, plannerV2: { mode: m, ...(options.plannerV2Team ? { team: true } : {}), ...info } } });
+  if (m === 'shadow') return { served: 'current', reason: 'shadow', result: withInfo(base) };
+  if (!v2?.ok) return { served: 'current', reason: 'v2-failed', result: withInfo(base) };
+  if (!base.supported) return { served: 'current', reason: 'current-unsupported', result: withInfo(base) };
+  const provider = options.accommodationProvider || null, usable = budgetUsdOf(query);
+  const dropped = {}, over = [];
+  const tours = [];
+  for (const t of v2.order) {
+    const r = toTour(t, { cities: v2.cities, query, accommodationProvider: provider, now: options.now || Date.now() });
+    const reason = r.tour ? (r.tour.affordabilityStatus === 'within-protected-budget' ? null : 'over-protected-budget') : (r.reason || 'unmapped');
+    if (!reason) { tours.push(r.tour); continue; }
+    const k = String(reason).split(':')[0]; dropped[k] = (dropped[k] || 0) + 1;
+    if (r.tour && over.length < 3) over.push({ route: t.cities.join('>'), v2PlanningUsd: t.planningUsd, tourTotalUsd: Math.round(Number(r.tour.estimatedTotalUsd) || 0),
+      flightsUsd: Math.round(Number(r.tour.totalFlightEstimateUsd) || 0), hotelsUsd: Math.round(Number(r.tour.totalHotelEstimateUsd) || 0), usableUsd: Math.round(Number(r.tour.usableTripBudgetUsd) || usable * 0.9) });
+  }
+  const mapping = { order: v2.order.length, tours: tours.length, dropped, ...(over.length ? { overExamples: over } : {}) };
+  if (!tours.length) {
+    const result = withGuidance(withInfo(base, { plannerV2Fallback: 'no-v2-tour' }), v2);
+    return { served: 'current', reason: v2.order.length ? 'no-v2-tour' : 'v2-empty', mapping, result };
+  }
   const key = t => (t?.stops || []).map(s => String(s.cityId || s.city || '').toLowerCase()).join('>') + '@' + (t?.legs?.[0]?.departureDate || '');
   const seen = new Set(tours.map(key));
   const pool = [...tours, ...(base.pool || base.tours || []).filter(t => !seen.has(key(t)))];
-  return withInfo({ ...base, tours: tours.slice(0, 3), pool, roleCandidates: undefined, reason: null, plannerV2Served: true });
+  return { served: 'v2', reason: null, mapping, result: withInfo({ ...base, tours: tours.slice(0, 3), pool, roleCandidates: undefined, reason: null, plannerV2Served: true }) };
 }
 
-module.exports = { search, runV2, plannerQuery, summary };
+function budgetUsdOf(query) { try { return legacy._internal.normalizeBudgetUsd(query) || 0; } catch (_) { return 0; } }
+
+// When neither engine has a trip, V2's budget guidance fills the page's existing "trips start at about ..." message
+// (noTripMessage reads requested.suggestedMinimumBudgetUsd). It is an estimate, it never replaces a figure the current
+// engine already gave, and nothing is offered from it.
+function withGuidance(result, v2) {
+  const g = v2?.fallback?.guidance;
+  const empty = !(result.tours || []).length && !(result.pool || []).length;
+  if (!g || !empty || !(g.minimumBudgetUsd > 0) || Number(result?.requested?.suggestedMinimumBudgetUsd) > 0) return result;
+  return { ...result, requested: { ...(result.requested || {}), suggestedMinimumBudgetUsd: g.minimumBudgetUsd, suggestedMinimumBudgetSource: 'planner-v2-estimate' } };
+}
+
+module.exports = { search, runV2, plannerQuery, summary, decide };

@@ -17,6 +17,7 @@
 //   near-budget           no trip fits at the planner's confidence (alpha, 0.8), but some fit on their median estimate:
 //                         they are offered automatically as higher-price-risk candidates; the live check decides
 //   too-few-candidates    some trips fit but fewer than wanted
+const GUIDANCE_MIN_USD = 1500;
 const ALT = Object.freeze({ shorterDays: [0.75, 0.5], fewerCities: true, budgetSteps: [1.1, 1.25, 1.5] });
 
 function diagnose(result, { coverage = 0, providerFailure = false, quotaExhausted = false, want = 3 } = {}) {
@@ -42,6 +43,14 @@ function explore({ query, result, run, want = 3, opts = {}, coverage = 0, provid
   // are offered only to the live check, which shows nothing over the protected budget.
   if (time() && diagnosis.fits === 0) { const risky = fresh(fitting(run(query, { alpha: 0.5 }))).map(t => ({ ...t, alternative: 'higher-price-risk' }));
     if (risky.length) { out.automatic.push(...risky); diagnosis.cause = 'near-budget'; } }
+  // Budget guidance run (when nothing fits at all) comes before the optional alternatives: it is what the customer
+  // needs most, and on a low budget the alternatives below can use up the deadline first (hands-on test, 3 Dec 2026:
+  // guidance was null after 1.5-1.9 s of fallback on a 4 s deadline). The search keeps only trips within the limit,
+  // so it is re-run with a wider budget: three times the customer's, at least USD 1,500 (the current engine's guidance
+  // rule; three times alone still found nothing for a C$150 budget). An estimate only; nothing is offered from it.
+  let guidanceRun = [];
+  if (!fitting(result).length && !out.automatic.length && time())
+    guidanceRun = run(query, {}, { budgetUsd: Math.max((query.budgetUsdForGuidance || opts.budgetUsd || 0) * 3, GUIDANCE_MIN_USD) }).all || [];
   // Automatic: cheaper accommodation (only when the customer set no hotel standard), allowed alternative airports.
   if (time() && !query.hotelMinStars && opts.minTier !== 'budget') out.automatic.push(...fresh(fitting(run(query, {}, { minTier: 'budget' }))).map(t => ({ ...t, alternative: 'budget-accommodation' })));
   for (const alt of (query.altOrigins || [])) if (time()) out.automatic.push(...fresh(fitting(run({ ...query, origin: alt }, {}, { origin: alt }))).map(t => ({ ...t, alternative: 'nearby-airport:' + alt })));
@@ -50,10 +59,8 @@ function explore({ query, result, run, want = 3, opts = {}, coverage = 0, provid
   for (const f of ALT.shorterDays) if (time()) { const d = Math.max(2, Math.round(maxDays * f)); if (d < minDays || d < maxDays) ask('shorter-trip', { maxDays: d, minDays: Math.min(minDays, d) }, run(query, { maxDays: d, minDays: Math.min(minDays, d) })); }
   if (time() && (opts.maxCities ?? 3) > 1) ask('fewer-cities', { maxCities: 1 }, run(query, { maxCities: 1 }));
   if (time()) ask('hostel-bed', { allowDorm: true }, run(query, {}, { allowDorm: true, minTier: 'hostel-bed' }));
-  // Budget guidance: the cheapest complete trip at the planner's confidence. The search keeps only trips within the
-  // limit, so when nothing fits it is re-run with three times the budget (an estimate only; nothing is offered from it).
-  let all = [result, ...out.approval.map(a => ({ all: a.trips }))].flatMap(r => r?.all || []);
-  if (!fitting(result).length && !out.automatic.length && time()) all = all.concat(run(query, {}, { budgetUsd: (query.budgetUsdForGuidance || opts.budgetUsd || 0) * 3 || undefined }).all || []);
+  // Budget guidance: the cheapest complete trip at the planner's confidence (including the guidance run above).
+  const all = [result, ...out.approval.map(a => ({ all: a.trips }))].flatMap(r => r?.all || []).concat(guidanceRun);
   const cheapest = all.reduce((m, t) => !m || t.planningUsd < m.planningUsd ? t : m, null);
   if (cheapest && cheapest.planningUsd > (result?.limitUsd ?? Infinity)) {
     const share = opts.limitShare ?? 0.9;
@@ -66,4 +73,4 @@ function explore({ query, result, run, want = 3, opts = {}, coverage = 0, provid
   return out;
 }
 
-module.exports = { explore, diagnose, ALT };
+module.exports = { explore, diagnose, ALT, GUIDANCE_MIN_USD };

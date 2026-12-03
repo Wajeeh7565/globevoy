@@ -18,7 +18,7 @@ function record(options, event, details = {}) {
   if (env.IGNAV_USAGE_LOG !== 'on' && !options.logIgnavUsage) return;
   // Only operational fields are accepted. Request inputs and provider payloads never enter logs.
   const row = { event: 'ignav-usage', action: event };
-  for (const key of ['endpoint', 'audience', 'outcome', 'window', 'strategy']) {
+  for (const key of ['endpoint', 'audience', 'outcome', 'window', 'strategy', 'detail']) {
     const value = details[key] ?? (key === 'audience' ? options.ignavAudience : undefined);
     if (typeof value === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(value)) row[key] = value;
   }

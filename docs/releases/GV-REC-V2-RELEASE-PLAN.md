@@ -32,6 +32,7 @@ The stack merges in order, each PR on the one before. Each has its own document.
 | `PLANNER_V2_WINDOW_DAYS` / `PLANNER_V2_LEAD_DAYS` | 60 / 14 | Flexible-date window |
 | `PLANNER_V2_MIN_TIER` | standard | Lowest hotel tier when the customer set no standard (`budget` enables the cheaper-tier optimisation) |
 | `PLANNER_V2_MAX_SENDS` | 20 | Provider requests the verification planner may plan |
+| `PLANNER_V2_FLIGHT_CALIBRATION` | unset (none) | Flight live/plan ratio by fare source, e.g. `travelpayouts-cached:1.89:0.35` (owner approval) |
 | `PLANNER_V2_ALGORITHM` | pareto-dp | `beam` only for experiments |
 | `IGNAV_CALENDAR_READ`, `IGNAV_CALENDAR_BUCKET`, `IGNAV_CALENDAR_PREFIX` | off | Calendar cells join the fare book |
 | `IGNAV_CALENDAR_COLLECT`, `IGNAV_CALENDAR_APPROVED` + schedule | off / DISABLED | Paid calendar collection (approval) |
@@ -79,7 +80,7 @@ The stack merges in order, each PR on the one before. Each has its own document.
 6. **SerpApi:** only after written permission, behind its own flags and caps, in shadow first.
 
 ## 6. Monitoring
-- **Logs** (CloudWatch Logs Insights on the Lambda log group): the `component: planner-v2` lines give mode, ok, ms, timings, optimality, truncated, cause and top routes.
+- **Logs** (CloudWatch Logs Insights on the Lambda log group): the `component: planner-v2` lines give mode, ok, ms, timings, optimality, truncated, cause, guidance, calibration, top routes, and what was served (`served`, `fallbackReason`, `mapping` with dropped trips by reason). Ignav quota refusals now carry `detail`, the error's kind (never its message).
 - **Diagnostics** in each response: `diagnostics.plannerV2` and `plannerV2Fallback`.
 - **Quota:** quota outcomes and Ignav requests per search, both available in the ledger.
 - **Alarms:** reuse the existing Lambda error and duration alarms. In on mode, add a log metric filter for `ok: false`.

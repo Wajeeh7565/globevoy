@@ -106,13 +106,13 @@ async function postJson(path, body, options = {}) {
   if (typeof fetchFn !== 'function') throw new IgnavError('fetch-unavailable', 'fetch is not available.');
   // Cheapest-dates (calendar) requests are fare requests for the spending guard; callers pass quotaPurpose 'calendar'.
   const endpoint = path === '/fares/one-way' || path === '/fares/cheapest-dates' ? 'fare' : 'booking-link';
-  const deny = reason => {
-    record(options, 'blocked', { endpoint, outcome: reason });
+  const deny = (reason, detail) => {
+    record(options, 'blocked', { endpoint, outcome: reason, ...(detail ? { detail } : {}) });
     throw new IgnavError(reason, 'Live prices are temporarily limited.');
   };
   if (!requestGuard.reserve()) deny('ignav-local-quota-exhausted');
   const reservation = await quota.reserve(endpoint, options);
-  if (!reservation.ok) deny(reservation.reason);
+  if (!reservation.ok) deny(reservation.reason, reservation.detail);
   const requestBody = JSON.stringify(body);
   const send = options.verification?.beginSend('ignav');
   if (send?.blocked) deny(send.blocked);

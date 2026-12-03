@@ -185,8 +185,13 @@
     return Number.isFinite(n) ? n : Number(tour?.estimatedTotalUsd) || 0;
   }
 
+  // GV-REC-V2 team testing: a browser opted in with ?gvteam=v2 keeps its saved results, shown and failed routes apart
+  // from the current engine's, so a V2 test search never reuses a saved current-engine result or its failed routes.
+  // Without the opt-in every key is exactly as before.
+  function engineTag() { try { return localStorage.getItem('globevoy.v2team') === '1' ? 'v2team' : ''; } catch (_) { return ''; } }
+  function scoped(parts) { const tag = engineTag(); return JSON.stringify(tag ? parts.concat(tag) : parts); }
   function cacheKey(search, member) {
-    return 'globevoy.results.v2:' + JSON.stringify([search, member]);
+    return 'globevoy.results.v2:' + scoped([search, member]);
   }
   function savedResults(key) {
     try {
@@ -202,13 +207,13 @@
 
   // Trips this tab has already shown for a search, so "Show other trips" rotates
   // through the API's pool instead of repeating them (GV-POOL-001).
-  function seenKey(search, member) { return 'globevoy.results.seen.v1:' + JSON.stringify([search, member]); }
+  function seenKey(search, member) { return 'globevoy.results.seen.v1:' + scoped([search, member]); }
   function readSeen(search, member) { try { const v = JSON.parse(sessionStorage.getItem(seenKey(search, member)) || '[]'); return Array.isArray(v) ? v.slice(-60) : []; } catch (_) { return []; } }
   function writeSeen(search, member, list) { try { sessionStorage.setItem(seenKey(search, member), JSON.stringify([...new Set(list)].slice(-60))); } catch (_) { /* storage full */ } }
   // Routes whose live check failed for THIS search (any audience), each until its own expiry
   // set by the server (poolFailedRoutes: price/availability 30 min, schedule 6 h). Failures
   // caused by time or provider limits are never listed, and nothing is excluded permanently.
-  function failedKey(search) { return 'globevoy.results.failed.v1:' + JSON.stringify(search); }
+  function failedKey(search) { const tag = engineTag(); return 'globevoy.results.failed.v1:' + JSON.stringify(tag ? [search, tag] : search); }
   function readFailed(search) {
     try {
       const now = Date.now(), v = JSON.parse(sessionStorage.getItem(failedKey(search)) || '[]');

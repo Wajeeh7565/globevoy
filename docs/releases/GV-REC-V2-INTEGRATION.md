@@ -27,6 +27,8 @@ Machine learning (Bradley–Terry) is deferred. Ranking uses fixed, hand-set wei
 - **on (owner approval only):** V2's tours, in verification order, lead the pool, and the current engine's pool follows them as the fallback.
   - A V2 error, timeout or empty result serves the current engine's result.
   - A V2 tour that is over the protected budget is never offered.
+- **Every mode logs what was served:** `served` (`v2`, `current` or `none`), `fallbackReason` (`shadow`, `v2-failed`, `current-unsupported`, `no-v2-tour`, `v2-empty`) and, in on mode, `mapping`: trips in the verification order, tours built, dropped trips counted by reason, and up to three over-budget examples (route, V2 planning price, rebuilt tour total, flights, hotels, usable budget).
+- **Guidance on the results page:** when neither engine has a trip and the current engine gave no minimum budget, V2's estimate fills `requested.suggestedMinimumBudgetUsd` (`suggestedMinimumBudgetSource: planner-v2-estimate`), which the page's existing "trips start at about ..." message shows. Nothing is offered from it.
 
 ### Guarantees and limits
 - **Customers:** guests and signed-in customers take the same path, because nothing depends on the account.
@@ -34,6 +36,7 @@ Machine learning (Bradley–Terry) is deferred. Ranking uses fixed, hand-set wei
   - the fare map's cached rows, through the same reader as the current engine;
   - the calendar matrix and SerpApi rows already supplied to the search;
   - the hotel prior and calibration.
+- **Flight calibration (`PLANNER_V2_FLIGHT_CALIBRATION`, off when unset):** `source:ratio[:sd]` pairs, for example `travelpayouts-cached:1.89:0.35`. A listed source's flights are planned at plan × ratio with that log-scale spread; other sources are unchanged. Ratio 0.5–4, sd 0.05–1 (default 0.35); malformed values and restricted sources (Nuitée, LiteAPI, the Price Index) switch the whole setting off. The summary and log line report it as `calibration`.
 - **Live checks:** paid checks are made only by the existing live verification (Ignav flights, Nuitée hotels), under the existing quota and spending guard.
 - **Deadline:** `PLANNER_V2_DEADLINE_MS`, 2,500 ms by default. The budget splits like this:
   - loading may use up to half;
@@ -100,8 +103,9 @@ Every label carries cost mean and variance, utility, days and stops, and the bud
 Lowest price never decides the order on its own. `createRanker({ model })` accepts any function of the same feature vector, which is where a Bradley–Terry model would go later.
 
 ### Verification planner (V2-013)
-For each trip it computes **p(pass) × value × novelty ÷ √(new sends)**:
+For each trip it computes **p(pass) × value × novelty × quickness ÷ √(new sends)**:
 - **p(pass)** is the calibrated probability of being within the protected budget.
+- **Quickness** is 0.5 for each stay beyond the first. Hotel quotes are the slow part of the live check (about 9–10 s each in the first hands-on session), so one-stay trips are checked first when otherwise similar. No trip is removed.
 - **Failures discount related trips:** a trip that shares a city with a failed trip has its p halved, because live prices are correlated.
 - **Rounds** add trips until the expected passes cover the trips still wanted plus 0.3.
 - **Long windows:** with windows longer than 14 days, the first departure is limited to the 4 cheapest dates per city and month.
@@ -118,7 +122,7 @@ For each trip it computes **p(pass) × value × novelty ÷ √(new sends)**:
   - a hostel bed;
   - a larger budget, with the smallest budget that would work.
 - **Automatic, near the budget:** when nothing fits at the planner's confidence (α = 0.8), a retry at α = 0.5 offers trips whose median estimate fits. They go to the live check like every trip; the cause is `near-budget`.
-- **Budget guidance:** when nothing fits at all, a guidance-only run at 3× the budget gives the smallest working budget. It is a US$ estimate, and nothing from that run is offered.
+- **Budget guidance:** when nothing fits at all, a guidance-only run gives the smallest working budget. It runs right after the near-budget retry, before the optional alternatives (so a short deadline cannot skip it), at 3× the budget and at least US$1,500 (the current engine's rule). It is a US$ estimate of the cheapest trip that run found, not a proven minimum, and nothing from that run is offered.
 - **Causes:** `provider-failure`, `quota-exhausted`, `insufficient-data`, `deadline`, `near-budget`, `infeasible`, `too-few-candidates`.
 - **The budget is never exceeded, and no mandatory constraint is relaxed silently.**
 
@@ -126,6 +130,7 @@ For each trip it computes **p(pass) × value × novelty ÷ √(new sends)**:
 | File | What it covers | Tests |
 |---|---|---|
 | `tests/backend/planner-v2-integration.test.cjs` | Off/shadow/on through `generated-tour`, failure fallback, impossible budget, deterministic ranking, shared sends | 7 |
+| `tests/backend/planner-v2-hands-on-fixes.test.cjs` | Flight calibration setting, guidance on low budgets and on the page, served/dropped log detail, quicker trips first, quota error kind | 9 |
 | `tests/backend/planner-v2-oracle.test.cjs` | Oracle pruning exact against naive enumeration; no engine violates the budget | 2 |
 
 The benchmark is described in `docs/recs-v2/GV_REC_V2_BENCHMARK.md`.

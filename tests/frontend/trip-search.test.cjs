@@ -299,3 +299,25 @@ test('the quote reader rejects expired evidence even if the endpoint reports suc
     else global.GLOBEVOY_CONFIG = oldConfig;
   }
 });
+
+// GV-REC-V2 hands-on fix: a browser opted in to V2 team testing never reuses the current engine's saved result or its
+// failed routes; without the opt-in the saved keys are exactly as before.
+test('V2 team opt-in: saved current-engine results and failed routes are kept apart', async () => {
+  const first = loadPool(true);
+  await first.S.findTrips(SEARCH, { member: true });
+  first.context.sessionStorage.setItem('globevoy.results.failed.v1:' + JSON.stringify(SEARCH), JSON.stringify([{ route: 'a>b', until: Date.now() + 3600e3 }]));
+  assert.ok(first.context.sessionStorage.getItem('globevoy.results.v2:' + JSON.stringify([SEARCH, true])), 'untagged key unchanged');
+  first.context.localStorage.setItem('globevoy.v2team', '1');
+  const team = load({ responses: {}, shared: first.context });
+  const api = poolApi(); team.context.window.GlobevoyApi.getGeneratedTour = async params => { team.calls.push(params); return clone(api(params)); };
+  const r = await team.S.findTrips(SEARCH, { member: true });
+  assert.equal(team.calls.length, 1, 'the API is asked, not the saved result');
+  assert.equal(team.outcomes[0].outcome, 'results');
+  assert.equal(team.calls[0].failedRoutes, undefined, "the current engine's failed routes are not sent");
+  assert.ok(r.trips.length >= 1);
+  assert.ok(first.context.sessionStorage.getItem('globevoy.results.v2:' + JSON.stringify([SEARCH, true, 'v2team'])));
+  first.context.localStorage.removeItem('globevoy.v2team');
+  const back = load({ responses: {}, shared: first.context });
+  await back.S.findTrips(SEARCH, { member: true });
+  assert.equal(back.calls.length, 0); assert.equal(back.outcomes[0].outcome, 'cache_hit');
+});
