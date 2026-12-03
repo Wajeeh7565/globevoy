@@ -1,6 +1,6 @@
 # GV-REC-CHECKPOINT-1: first implementation checkpoint (for review)
 
-Prepared 3 December 2026. **Nothing here has been deployed, configured or bought.** Each production step below needs its own owner approval. The owner has decided there is no separate staging deployment: after review, the branch goes to a controlled production deployment with every new setting off.
+Prepared 3 December 2026. **Updated 3 December, 08:10 UTC: the Ignav spending cap (step B) is applied in production on the owner's approval (section 4). Nothing else has been deployed, configured or bought.** Each other production step needs its own owner approval. The owner has decided there is no separate staging deployment: after review, the branch goes to a controlled production deployment with every new setting off.
 
 This is sprint 1 of `docs/GV-PROVIDER-IMPLEMENTATION-PLAN.md` (branch `gv-provider-serpapi`), workstreams W1, W2 and W5. It begins the 2 December Final Recommendation System Proposal (`GV_REC_V2_STRATEGY.md`): V2 planner, joint itinerary optimisation, Ignav calendars, price calibration and Bradley–Terry ranking. That proposal is unchanged.
 
@@ -93,7 +93,7 @@ Variants: `base` = production; `noise` = a second identical production run (run-
 - No setting changes the 8.8% of searches that come back empty. 18 of the 21 are at C$1,000 (every city with empty pages); the other 3 are Dubai and Vancouver at C$1,500. That is catalogue and price coverage, not week 1.
 - Mocked providers and a snapshot, not live prices.
 
-## 4. Ignav spending cap (step B, prepared, not applied)
+## 4. Ignav spending cap (step B, applied 3 December 2026)
 
 **Current use** (CloudWatch Logs Insights, `gv-verification-invocation`, field `verification.usage.ignav.sends`):
 
@@ -133,6 +133,19 @@ Configuration fingerprint for these values: `b6a56fc76dbf2614277340e652e1dddca04
 
 **The quota fails closed.** A DynamoDB error, a missing permission or a fingerprint mismatch blocks Ignav requests, and searches then return fewer verified trips. Steps 1–3 must therefore be complete before step 4.
 
+**Applied, 3 December 2026 (owner approval: 10,000 a month, 670 a day, after verifying the table, permissions and configuration).**
+
+| Check before activation | Result |
+|---|---|
+| Stack `globevoy-ignav-control` | `CREATE_COMPLETE`. Table `globevoy-ignav-control-IgnavControlTable-DQQ451BZ2FPK`: active, on-demand, encrypted, point-in-time recovery on, TTL on `ttl`, retained on delete |
+| Policy on `globevoy-recommendations-role-tdjd59uh` | `IgnavQuotaRuntimePolicy` attached (the lease policy is not) |
+| IAM simulation for the role | **Allowed:** check the stop row; read counters; update counters inside a transaction. **Denied:** counter update outside a transaction, any write to the stop row, another account's keys, Scan |
+| Quota code (this branch) against the real table, from an operator machine | Stop row off → `ignav-quota-stopped`; on → allowed, daily and billing counters 0 → 1 (one test unit, no Ignav call); different limits → `ignav-quota-stopped` (fingerprint); no approval → `ignav-quota-unconfigured`; wrong table → `ignav-quota-unavailable` |
+| Fingerprint | `b6a56fc7…b3fd`, identical under V39 and this branch; stop row seeded `enabled` = true with it |
+| Lambda update | Revision-guarded (from `1843dc93…`), code unchanged (`SeZmdd…`), 46 → 57 keys, settings hash `036da4d74d3b9d06` → `371847fdb5f3f5fa`, `LastUpdateStatus` Successful |
+
+**Still to confirm with real traffic:** no search reached the Lambda in the hour after activation (night in North America). The first searches should raise both counters by their Ignav requests and log no `ignav-quota-unavailable`. If they log it, roll back at once (below).
+
 **Rollback:** set `IGNAV_QUOTA_ENABLED=off` (or remove the `IGNAV_QUOTA_*` keys) with a revision-guarded update, then detach the policy. The table is retained.
 
 ## 5. Production deployment and rollback procedure (step C)
@@ -153,6 +166,10 @@ Rollback (code): upload the saved V39 zip to `$LATEST` with the revision guard, 
 
 Rollback (settings, for steps A, B and D): read, merge and write with a revision guard, removing or restoring only the named keys.
 
+**Rollback copy and package, prepared 3 December** (local `.cache/`, never committed):
+- `.cache/rollback-pre-checkpoint1/globevoy-recommendations-v39.zip`: downloaded from V39; its SHA-256 is `SeZmdd…b7I=`, the same as V39. V39 has no generated activity configuration, so the new package needs no `--activity-config`.
+- Preview package of `39d4368` (`node ops/release/package-backend.cjs --output <name> --enable-production-accounts`): 4,476 files, handler `src/lambda.handler` (same as production). Against V39 it differs only in the six backend files of this pull request, the new `flight-quality-rule.js` and the manifest. (Two other files differ only in line endings: V39 was built from a CRLF checkout.) **Repackage from the merge commit** after the pull request is merged and deploy that.
+
 ## 6. Checkpoint steps (in order, each a separate approval)
 
 | Step | Action | Acceptance criteria | Rollback |
@@ -160,9 +177,11 @@ Rollback (settings, for steps A, B and D): read, merge and write with a revision
 | **A. Compliance** | `PRICE_INDEX_STORAGE` and `PRICE_INDEX_PLANNING` off. The owners decide whether the catalogue and best-use top-up settings stay on | No Price Index read or write in CloudWatch for 24 h; searches complete; 0 errors | Restore the two settings |
 | **B. Spending cap** | Section 4 | Fingerprint matches; a stop row stops Ignav calls and searches still return; counters rise per request | Section 4 |
 | **C. Deploy week 1, everything off** | Section 5 | 24 h: 0 new errors; p95 latency and Ignav requests per search unchanged | Section 5 |
-| **D. First settings** | `FARE_MAP_DEDUPE_ROUTES=on`, `FARE_MAP_STABLE_RESULTS=on` | 48 h: 0 pages with a duplicate route; the same search on the same day gives the same trips; requests per search not higher; 0 budget violations | Remove the two settings |
+| **D. First settings** | `FARE_MAP_DEDUPE_ROUTES=on`, `FARE_MAP_STABLE_RESULTS=on` with `node ops/release/activate-week1.cjs --step dedupe-stable --activate --expected-code <V40 sha256> --approved` (`--dry-run` first). The tool changes only those two keys, prints names and hashes only, uses the revision guard, refuses other code and refuses `FARE_MAP_SHORT_TRIPS` on | 48 h: 0 pages with a duplicate route; the same search on the same day gives the same trips; requests per search not higher; 0 budget violations | Same command with `--deactivate` |
 
-**Checkpoint 2** (after D has held for 48 h), one at a time: `FARE_MAP_MEMBER_FILL=initial`, then `FARE_MAP_LAYOVER_RULE=on` with `stopoverOpportunities` counted. `FARE_MAP_SHORT_TRIPS` stays off until the price work lands.
+**Checkpoint 2** (after D has held for 48 h), one at a time: `FARE_MAP_MEMBER_FILL=initial` (`--step member-fill`), then `FARE_MAP_LAYOVER_RULE=on` (`--step layover-rule`) with `stopoverOpportunities` counted.
+
+**Layover rule, targeted offline tests** (`tests/backend/layover-rule-scenarios.test.cjs`, because the benchmark only had direct flights): connection boundaries (240 min normal, 241 rejected, 1,439 rejected, 1,440 a stopover); overnight and UTC-offset connections; two stops; impossible times; ground time derived from totals; the 15% direct-flight boundary; stopover listing. Also the full Ignav live-fare path for round trips Sydney–London, Dubai–New York, Mexico City–Madrid, Singapore–Los Angeles and London–Vancouver: the short connection is chosen, 24 h+ connections are listed as stopovers, and there is no extra provider request. **One defect was found and fixed:** a direct flight exactly 15% dearer was rejected (floating point: 400 × 1.15 = 459.999…). The comparison is now integer-safe. `FARE_MAP_SHORT_TRIPS` stays off until the price work lands.
 
 ## 7. After the checkpoint (owner's order)
 
@@ -178,6 +197,6 @@ Each gets its own branch from `main`, per `AGENTS.md`; synthetic fixtures only, 
 ## 8. Approvals requested
 
 1. Review and merge of this pull request (no production change by itself).
-2. Steps A and B, in that order.
+2. Step A (Price Index off). Step B is done (section 4).
 3. Step C, controlled production deployment with every setting off.
 4. Step D, 24 h after C passes.
