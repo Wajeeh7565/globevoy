@@ -51,7 +51,7 @@ Every step marked **APPROVAL** needs the owner's go-ahead in chat. The USD 10 Ig
 | 4. Dark smoke | **Pass** (owner approved, 1 paid search) | 12:55 |
 | 5. Team shadow (settings) | **Applied** (owner approved, owner's account only): `PLANNER_V2_TEAM_MODE=shadow`, `PLANNER_V2_TEAM_SUBS` = 1 hash (the owner's production Cognito account, looked up by email in `us-east-2_gr7p2ySyA` and hashed locally; the sub was never printed), `PLANNER_V2_DEADLINE_MS=4000`. Revision-guarded; 60 keys, none lost, all others unchanged; code still V42 | 13:24 |
 | 6. Frontend | **Done** (owner approved; owner uploaded to Amplify): `globevoy-frontend-main-da87f29.zip`, ZIP SHA-256 `c3b5401c…6f7de1`, built from `main` da87f29. Ancestry PASS (contains live 9555f36). Only source change: the team opt-in in `runtime/api-client.js`. Verified live: manifest commit da87f29 (same build), **508/508 files match** their SHA-256; home, results, multi-city, booking and React pages 200; `www` 301 to the apex; no console errors on results; non-opted-in visitors send no token | 13:27 build, verified 13:30 |
-| 5. Team shadow (searches) | Ready: the owner opts in once at `https://globevoy.com/results.html?gvteam=v2` (only pages that load `api-client.js` save it: results, booking, multi-city) and searches while signed in | — |
+| 5. Team shadow (searches) | **Pass**: owner's 3 searches (13:32–13:35) plus one more request from the same account; 4 V2 shadow runs, all `team`, `ok`, 0 errors | 13:32–13:35 |
 | 7. Team hands-on | Not started: needs its own approval | — |
 
 **Dark smoke results (step 4):**
@@ -59,6 +59,19 @@ Every step marked **APPROVAL** needs the owner's go-ahead in chat. The USD 10 Ig
 - **Search:** 200, 2 trips, both from the current engine (`fare-map-beam`), no `plannerV2` in the response, 16.3 s at the client.
 - **Logs:** 2 invocations, 0 errors; search duration 16.0 s (V41 24 h p95: 17.0 s); peak memory **316 MB** (V41: 398 MB) of 1,769 MB; no `planner-v2` lines.
 **After the shadow settings (free checks, 13:25):** preflight 204 and still allows `Authorization`. Since the V42 deploy: 56 invocations, 0 errors, p95 16.0 s, maximum 16.5 s, peak memory 387 MB, no `planner-v2` lines (no team search yet, so guests are unaffected).
+**Team shadow results (owner's account, 4 requests):**
+
+| Request (UTC) | Input | V2 ms (load / search) | Cities searched / admissible | V2 top route, p50 (USD) | Request duration | Memory | Ignav sends (served V1 verification) |
+|---|---|---|---|---|---|---|---|
+| 13:32:26 | C$1,500–2,000, 1 adult | 1,424 (868 / 443) | 124 / 124 of 412 | BOG 4 days, 774 | 13.0 s | 355 MB | 6 |
+| 13:33:03 | C$10,000–15,000, 1 adult | 3,267 (1,026 / 2,052) | 225 / 225 | NYC>SJU 11 days, 1,657 | 30.8 s (V1 verification hit its 25 s deadline, 0 verified, 3 Ignav HTTP errors) | 389 MB | 14 |
+| 13:33:19 | C$2,000–3,000, 1 adult | 1,702 (677 / 717) | 200 / 200 | SCL 7 days, 1,266 | 17.2 s | 406 MB | 8 |
+| 13:34:09 | C$4,000–5,000, 2 adults | 2,333 (762 / 1,300) | 190 / 190 | YVR>CUN 12 days, 2,242 | 16.8 s | 438 MB | 7 |
+
+- Every V2 run: `exact-within-candidates`, not truncated, 75 partitions read with 0 failures, 12 ranked, 5–6 chosen to verify, no fallback cause.
+- V2 adds no provider requests in shadow; the Ignav sends above are the current engine's live check, unchanged.
+- V2's compute (1.4–3.3 s) runs in addition to the current engine for team requests in shadow.
+
 - **Rollback, if needed:** remove `PLANNER_V2_TEAM_MODE` (or set it to `off`); code rollback is version 41 (`mdyQZPWv…75A=`), still published.
 
 ## Steps
