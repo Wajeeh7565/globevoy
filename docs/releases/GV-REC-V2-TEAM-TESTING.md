@@ -74,6 +74,17 @@ Every step marked **APPROVAL** needs the owner's go-ahead in chat. The USD 10 Ig
 
 - **Rollback, if needed:** remove `PLANNER_V2_TEAM_MODE` (or set it to `off`); code rollback is version 41 (`mdyQZPWv…75A=`), still published.
 
+**First hands-on session (owner, 13:42–13:46 UTC, CloudWatch + analytics export):** 4 searches, 8 requests, V2 ran on all (`on`, team), 0 errors, peak memory 512 MB, request duration 1.9–21.3 s.
+- **No V2-origin trip reached the screen.** Shown trips were current-engine pool trips (Mexico City, Kingston, Lisbon).
+  - V2's Punta Cana trips (2): live hotels pushed them over the protected budget.
+  - V2's New York > San Juan: stopped by the 15 s live-check limit before hotels were quoted.
+  - The C$2,000–3,000 search: V2 ranked 12 and planned 6 checks, but no V2 trip was attempted. The likely cause is `plannerV2Fallback: no-v2-tour` (V2 tours rebuilt over the protected budget); the log line does not record it, so this is unconfirmed.
+- **Low budget (under C$1,500):** V2 `infeasible` (9 admissible cities), **guidance null** although the fallback ran 1.5–1.9 s; the current engine also returned nothing. Empty page.
+- **Ignav quota refusal:** one request (13:43:4x) got `ignav-quota-unavailable` on every leg (0 sends) while a concurrent request for the same search sent 6 successfully.
+- **Live flights vs plan (both engines):** confirmed flights were 1.3–2.1× the planned flight cost (CAD converted at the system's own 0.734). No run-time calibration is loaded (blocker 1).
+- **Hotels:** Nuitée quotes took about 9–10 s; 7 of 12 Nuitée requests were cancelled at the deadline, so at most about 3 trips are checked per search.
+- **Provider use:** 15 Ignav sends and 12 Nuitée sends across the 4 searches.
+
 ## Steps
 1. **Merge (APPROVAL):** the stack in order: #229 → #230 → #231 → #232 → #233 → #234 → #235 → #236 → #237 → #238.
    - Each PR's base is the one before it.
