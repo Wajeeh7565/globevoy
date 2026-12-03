@@ -283,9 +283,11 @@ function stayLimits(row,extra=0){
 }
 function stayValid(row,nights,extra=0){const {min,max}=stayLimits(row,extra);return nights>=min&&nights<=max;}
 // GV-SERPAPI-DISCOVERY / GV-IGNAV-CALENDAR: estimated discovery rows (options.discoveryRows) compete with
-// cached fares as planning estimates only; every leg is still verified live before a trip is shown.
+// cached fares as planning estimates only; every leg is still verified live before a trip is shown. Calendar
+// cells follow the calendar's own freshness policy (weekly/two-weekly refresh; the matrix drops cells past 2x
+// their limit), so they are accepted up to 28 days old instead of FARE_MAP_MAX_AGE_DAYS.
 const DISCOVERY_SOURCES=new Set(['serpapi-explore','serpapi-deals','ignav-calendar']);
-function fareValid(f,origin,month,now,maxAge){const t=Date.parse(f?.observedAt);return f?.origin===origin&&f.month===month&&/^[A-Z]{3}$/.test(f.destination||'')&&f.destination!==origin&&Number.isFinite(f.priceUsd)&&f.priceUsd>0&&(f.source==='travelpayouts-cached'||(DISCOVERY_SOURCES.has(f.source)&&f.estimateOnly===true))&&date(f.departureDate)&&f.departureDate.startsWith(month)&&f.departureDate>=new Date(now).toISOString().slice(0,10)&&Number.isFinite(t)&&t<=now+60000&&t>=now-maxAge;}
+function fareValid(f,origin,month,now,maxAge){const t=Date.parse(f?.observedAt);return f?.origin===origin&&f.month===month&&/^[A-Z]{3}$/.test(f.destination||'')&&f.destination!==origin&&Number.isFinite(f.priceUsd)&&f.priceUsd>0&&(f.source==='travelpayouts-cached'||(DISCOVERY_SOURCES.has(f.source)&&f.estimateOnly===true))&&date(f.departureDate)&&f.departureDate.startsWith(month)&&f.departureDate>=new Date(now).toISOString().slice(0,10)&&Number.isFinite(t)&&t<=now+60000&&t>=now-(f.source==='ignav-calendar'?Math.max(maxAge,28*day):maxAge);}
 function makeTour(state,origin,budget,query,options={}){
  const stops=[];
  for(let i=0;i<state.cities.length;i++){

@@ -3632,6 +3632,10 @@ async function getFareMapGeneratedTourCore(query,options) {
   // estimated Explore/Deals fares join the optimizer's reads; verification below is unchanged. Off: not called.
   const serpDiscovery=require('../discovery/serpapi-discovery');let discoveryInfo=null;
   if(serpDiscovery.enabled(opportunityEnv))optimizerOptions.discoveryRows=serpDiscovery.forQuery(query,{env:opportunityEnv,searchSpend:options.searchSpend,spendLedger:options.spendLedger,client:options.serpapiClient}).then(r=>{discoveryInfo=r;return r.rows;});
+  // GV-IGNAV-CALENDAR (IGNAV_CALENDAR_READ=on, off by default): calendar cells from a loaded matrix join the same
+  // estimated reads. No matrix is loaded in production yet, so this is inert there.
+  const fareCalendar=require('../calendar/calendar-collector');const calendarMatrix=options.calendarMatrix||searchOptions.calendarMatrix;
+  if(fareCalendar.enabledRead(opportunityEnv)&&calendarMatrix){const nowMs=Date.now();const cal=fareCalendar.calendarRows(calendarMatrix,[],fareCalendar._internal.monthsFrom(nowMs,7),nowMs);optimizerOptions.discoveryRows=Promise.resolve(optimizerOptions.discoveryRows).catch(()=>null).then(r=>fareCalendar.mergeRowMaps(r,cal));}
   const result=opportunitySource.enabled(opportunityEnv)
     ?await opportunitySource.search(query,optimizerOptions,{optimizer,env:opportunityEnv,liveCheckMaxSends:options.liveCheckMaxSends,loadCatalogue:options.opportunityCatalogueLoader||searchOptions.opportunityCatalogueLoader||opportunitySource.defaultLoader(opportunityEnv)})
     :await optimizer.search(query,optimizerOptions);
