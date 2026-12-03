@@ -52,7 +52,7 @@ Every step marked **APPROVAL** needs the owner's go-ahead in chat. The USD 10 Ig
 | 5. Team shadow (settings) | **Applied** (owner approved, owner's account only): `PLANNER_V2_TEAM_MODE=shadow`, `PLANNER_V2_TEAM_SUBS` = 1 hash (the owner's production Cognito account, looked up by email in `us-east-2_gr7p2ySyA` and hashed locally; the sub was never printed), `PLANNER_V2_DEADLINE_MS=4000`. Revision-guarded; 60 keys, none lost, all others unchanged; code still V42 | 13:24 |
 | 6. Frontend | **Done** (owner approved; owner uploaded to Amplify): `globevoy-frontend-main-da87f29.zip`, ZIP SHA-256 `c3b5401c…6f7de1`, built from `main` da87f29. Ancestry PASS (contains live 9555f36). Only source change: the team opt-in in `runtime/api-client.js`. Verified live: manifest commit da87f29 (same build), **508/508 files match** their SHA-256; home, results, multi-city, booking and React pages 200; `www` 301 to the apex; no console errors on results; non-opted-in visitors send no token | 13:27 build, verified 13:30 |
 | 5. Team shadow (searches) | **Pass**: owner's 3 searches (13:32–13:35) plus one more request from the same account; 4 V2 shadow runs, all `team`, `ok`, 0 errors | 13:32–13:35 |
-| 7. Team hands-on | Not started: needs its own approval | — |
+| 7. Team hands-on | **On** (owner approved, owner's account only): `PLANNER_V2_TEAM_MODE=on`, revision-guarded; 60 keys, none lost, all others unchanged; code still V42; preflight 204 afterwards. Rollback: set `shadow` or `off` | 13:40 |
 
 **Dark smoke results (step 4):**
 - **Preflight:** 204; allows `Authorization`; origin `https://globevoy.com`.
