@@ -1,74 +1,138 @@
 # GV-PROVIDER-RESEARCH: SerpApi for flight and hotel pricing
 
-Prepared on 3 December 2026 for the meeting on 4 December.
+First prepared on 3 December 2026 for the meeting on 4 December. Updated the same day with the **measured results of the first six-request trial** (run 2026-12-03 04:21 UTC on the free plan).
 
 This is research only:
-- production was not changed;
+- production was not changed and nothing was deployed;
 - no subscription was bought;
-- no data was collected;
-- **no live calls were made.** No SerpApi key exists yet, so every field below comes from SerpApi's published documentation.
-
-A six-request trial is ready to run once the free account exists (see "The trial").
+- six SerpApi requests were made on the free plan. The raw responses stay on the owner's machine under `.cache/serpapi/` (git-ignored); none is committed, stored elsewhere or used for planning;
+- the identical Ignav search and the six-request follow-up are **prepared, not run** (see "Next").
 
 ## Short answer
 
-SerpApi is worth a free trial, and **Google Travel Explore is the most interesting part for GlobeVoy**. One request takes only a departure city and returns a list of destinations, each with a flight price, date, stops and duration, across the next six months. That matches how GlobeVoy customers search (origin and budget, no destination), and it may replace much of the paid calendar collection for *discovery*.
+SerpApi is still worth pursuing, and **Google Travel Explore is still the most interesting part for GlobeVoy**, with one correction from the trial: **one Explore request covers one region, not the world.** Without a region it returned 85 destinations, 55 with prices, but only from four countries (United States, Canada, Mexico, Bahamas). Discovery across Europe and Asia therefore needs one request per region, which roughly triples the request count in the cost projection. The follow-up measures the region requests.
 
-What SerpApi does **not** do:
+Measured so far:
+- **Explore:** 55 priced destinations with dates, stops and airline from one request in 3.8 s. Strong for discovery, but regional.
+- **Flight Calendar:** 31 of 31 dates priced. The cheapest date (C$482) is 24% below the requested date (C$636), and the requested date matches the Google Flights price exactly.
+- **Google Flights:** only 8 itineraries (not the 50–100 assumed from the docs), but full layover detail and 61 days of price history.
+- **Google Hotels (cheapest first, 1 adult):** 18 properties, almost all hostels and guest houses; **none** was 3-star and rated 4.0 or more.
+- **Hotel Price Calendar:** 31 of 31 nightly prices, with before- and after-tax values.
+- **Booking Options:** failed (HTTP 400) because of our request, not SerpApi: the token was sent without the original search parameters. Fixed in both scripts.
+
+What SerpApi does **not** do (unchanged):
 - it doesn't replace Ignav for live checks: it is 5–12× more expensive per request;
 - its booking links are Google redirects that earn GlobeVoy nothing;
 - its terms say nothing on storing results or using them for planning or ML.
 
-Google's lawsuit against SerpApi is also still partly alive.
-
 **Recommendation:**
-1. Run the six-request trial.
+1. Run the six-request follow-up and the one Ignav comparison search.
 2. Ask SerpApi in writing about storage and planning use.
-3. Decide on a paid trial only after both.
+3. Decide on a paid plan only after both. Until SerpApi answers, use results live only.
 
 The supplier compliance issue (Nuitée) is kept separate, at the end. A permitted hotel pricing alternative is set out there.
 
-## The endpoints (from SerpApi's docs)
+## Measured results (first trial)
+
+| # | Request | HTTP / time | Size | What came back |
+|---|---|---|---|---|
+| 1 | Explore: YYZ, next 6 months, 1-week round trips, CAD, 1 adult, no region | 200 / 3.8 s | 72 KB | 85 destinations, 55 priced (65%), 53 distinct airports, 33 distinct start dates, 23 nonstop. **Countries: United States 74, Canada 6, Mexico 4, Bahamas 1.** Trips of 6–9 nights. Start dates mostly Dec–Jan (37 of 55). Prices C$223–1,077 (median C$598). Cheapest: Fort Lauderdale (shown as both "Miami" and "Fort Lauderdale") C$223 nonstop on Flair, Tampa C$294, Orlando C$330 |
+| 2 | Google Flights: YYZ→LIS one way, 10 Feb 2027 | 200 / 3.1 s | 17 KB | 8 itineraries (4 "best", 4 "other"), all with booking tokens. Cheapest C$636 (BA via LHR, 1h30 or 3h15 connection). The only nonstop (TAP) costs C$1,149, 81% more. Price insights: "typical", typical range C$475–750, 61 days of history |
+| 3 | Flight Calendar: same route, 10 Feb–12 Mar | 200 / 5.8 s | 3 KB | 31 of 31 dates priced, 14 flagged low. Minimum C$482 (16, 19, 21, 23 Feb…). 10 Feb = C$636, **identical to request 2** |
+| 4 | Google Hotels: Lisbon, 10–15 Feb, 1 adult, cheapest first | 200 / 2.2 s | 145 KB | 18 properties on page 1, all with a 5-night total (C$80–148). Mostly hostels and guest houses; **0 with 3+ stars and rating 4.0+**. No per-site price list when sorted by price |
+| 5 | Hotel Price Calendar: the cheapest property from 4 (a hostel) | 200 / 0.7 s | 7 KB | 31 of 31 nightly prices, all with after-tax values. C$19–36 before tax, C$21–42 after tax |
+| 6 | Booking Options: cheapest flight from 2 | **400** / 0.05 s | 45 bytes | `Missing departure_id parameter.` Failed searches are not charged |
+
+**What the trial established:**
+1. **Explore is regional.** With no region it searches the area around the origin (North America from Toronto). A world-wide discovery feed needs one request per region: `arrival_area_id` (Europe `/m/02j9z` is SerpApi's documented example).
+2. **Explore prices are round-trip.** Request 1 asked for round trips (`type=1`), and trips run 6–9 nights. Whether they are per person is **still unknown**: the trial used 1 adult. A 2-adult Explore call would settle it (not in the follow-up; it could replace request 3 if the owner prefers).
+3. **Explore covers low-cost carriers** (Flair). Whether Ignav sells the same fares is part of the Ignav comparison.
+4. **Calendar and Flights agree** for the same date (C$636 both). The calendar finds dates 24% cheaper in the same month.
+5. **Google Flights returns far fewer itineraries than assumed** (8, not 50–100), but every one has layover airports and durations. The week-1 layover rule would pick BA via LHR with the 1h30 connection at C$636; the TAP nonstop at C$1,149 is far above the 15% direct premium.
+6. **The hotel search was the wrong query, not proof that Lisbon is all hostels.** With 1 adult and "cheapest first", Google ranks dorm beds and hostels first. The follow-up uses 2 adults (priced per room), 3+ stars and rating 4.0+.
+7. **Hotel tax handling is not consistent between endpoints.** The same hostel showed a 5-night total of C$80 (C$16 a night, before and after tax the same) in Google Hotels, but C$19 before tax and C$26 after tax for 10 Feb in the Hotel Price Calendar. For planning, use the calendar's after-tax figure and treat the list total as uncertain until the follow-up checks a hotel.
+8. **Booking Options needs the original search parameters** (`type`, `departure_id`, `arrival_id`, `outbound_date`) with the `booking_token`. The follow-up reuses the stored token; it may have expired, which that request also shows.
+
+**Limitations of the first trial:**
+- one origin (Toronto), one route, one date, one city;
+- 1 adult only, so "per person or total" is still open;
+- the hotel was a hostel, so hotel seasonality for a private room is not yet measured;
+- the Ignav search was not run at the same time; the comparison script reports the time gap;
+- a single sample: prices and result counts will vary by day.
+
+## The endpoints
 
 | Endpoint | One request gives | Useful for GlobeVoy | Catches |
 |---|---|---|---|
-| **Google Travel Explore** (`google_travel_explore`) | From `departure_id` alone: a list of `destinations`, each with `name`, `country`, coordinates, `destination_airport`, `start_date` (and end date), `flight_price`, `flight_duration`, `number_of_stops`, `airline`. `month=0` means the next 6 months. `travel_duration` 1 weekend / 2 one week / 3 two weeks; filters `max_price`, `stops`, `interest` (beaches, museums, history, outdoors, skiing), `arrival_area_id` (a region or country) | **Discovery:** "where can I go from Toronto" in one call, with dates. Directly fits the origin-and-budget search and hidden-gem exploration | Number of destinations per request **not documented**; per person or total **not documented**; no hotel price; no booking token; one date per destination in the sample |
-| **Google Flights Deals** (`google_flights_deals`) | From an origin: `deals` with destination, `price`, `average_price`, `discount_percentage`, `outbound_date` / `return_date`, stops, airline, `flight_link` (a Google Flights URL) | "Good deal now" cards and a "Surprise me" feature; a price-drop signal | Deals only (not every destination); per person or total not documented |
-| **Google Flights** (`google_flights`) | Live flight list for one route and date: price, every segment and flight number, layovers (overnight flag), emissions, `price_insights` (low/typical/high, typical range, daily price history) | Accuracy audit against Ignav; layover data; price-level labels | One search per leg; round trips need a second call |
-| **Flight Calendar** (`google_flights_calendar`) | Price per date for one route over a range, with a `low_price` flag | Flexible dates for a chosen route | One route and trip length per call; maximum range unconfirmed |
-| **Google Hotels** (`google_hotels`) | About 20 properties per page for a city, dates and party: nightly and **total** price (before-tax values too), prices by site, rating, star class, location, `property_token` | Real hotel totals from many sites, independent of Nuitée | Whether tax is included depends on the market; no room availability flag |
-| **Hotel Price Calendar** (`google_hotels_price_calendar`) | For one property: the best 1-night price for **each date** in a range (up to 3 years out), with before- and after-tax prices when Google has them | Seasonality per city: one call shows a property's whole price curve | Needs a `property_token` from Google Hotels; 1-night prices; future dates may be missing |
-| **Booking Options** (`booking_token`) | Sellers, prices, bag prices, separate-ticket flag, and a `booking_request` to Google's redirect (`google.com/travel/clk`, opened with POST) | Shows where a flight can be bought | No affiliate commission; some options are phone-only |
+| **Google Travel Explore** (`google_travel_explore`) | From `departure_id`: destinations with `name`, `country`, coordinates, `destination_airport`, `start_date`, `end_date`, `flight_price`, `flight_duration`, `number_of_stops`, `airline`. Filters: `month`, `travel_duration` (1 weekend / 2 one week / 3 two weeks), `max_price`, `stops`, `interest`, `arrival_area_id` | **Discovery:** "where can I go from Toronto", with dates | **Measured:** 85 destinations (55 priced) per request, **one region per request**; one date per destination; round-trip prices; per person unknown; no hotel price |
+| **Google Flights Deals** (`google_flights_deals`) | From an origin: discounted destinations with `price`, `average_price`, `discount_percentage`, dates, stops, airline | "Deal" cards and "Surprise me" | Not yet tested |
+| **Google Flights** (`google_flights`) | Live flights for one route and date: price, segments and flight numbers, layovers (overnight flag), `price_insights` | Accuracy audit against Ignav; layover data; price-level labels | **Measured:** 8 itineraries; 61 days of price history; one call per leg |
+| **Flight Calendar** (`google_flights_calendar`) | Price per date for one route, with a `low_price` flag | Flexible dates for a chosen route | **Measured:** 31 of 31 dates priced; matches Google Flights for the same date |
+| **Google Hotels** (`google_hotels`) | About 18–20 properties per page: nightly and total price, rating, star class, `property_token`. Filters: `hotel_class`, `rating` (8 = 4.0+), `property_types` (14 = hostels), `sort_by` | Hotel totals from many sites, independent of Nuitée | **Measured:** with 1 adult and cheapest first, mostly hostels; tax treatment differs from the calendar |
+| **Hotel Price Calendar** (`google_hotels_price_calendar`) | For one property: the best 1-night price per date, before and after tax | Seasonality per city | **Measured:** 31 of 31 dates with after-tax prices, in 0.7 s |
+| **Booking Options** (`booking_token`) | Sellers, prices, separate-ticket flag, a Google redirect (`google.com/travel/clk`, POST) | Where a flight can be bought | Must be sent with the original search parameters; no commission |
 
-## Useful data per request (not just cost per request)
+## Useful data per request (measured)
 
-Each request is one SerpApi search (US$0.010–0.025 on paid plans; free for 250 a month). The comparison is by **how much planning information** each request returns.
+| Request | Measured data points | Paid cost per request | Cost per useful data point | Cheaper permitted alternative |
+|---|---|---|---|---|
+| Explore (one region) | 55 priced destinations × date, stops, duration, airline | US$0.010–0.025 | **US$0.0002–0.0005 per priced destination** | None: nothing else gives origin-only discovery |
+| Flight Calendar | 31 priced dates, one route | US$0.010–0.025 | US$0.0003–0.0008 per date | **Ignav cheapest-dates:** 31 dates for US$0.002 (about US$0.00006 per date, 5–12× cheaper) |
+| Google Flights | 8 itineraries with layovers + 61 days of price history | US$0.010–0.025 | US$0.001–0.003 per itinerary | **Ignav one-way:** US$0.002 per search (itinerary count to be measured) |
+| Google Hotels | 18 properties with totals, rating and class | US$0.010–0.025 | US$0.0006–0.0014 per property | Nothing permitted for storage today |
+| Hotel Price Calendar | 31 nightly prices, one property | US$0.010–0.025 | US$0.0003–0.0008 per night | Nothing permitted for storage today |
+| Booking Options | 0 (our error); to be measured | US$0.010–0.025 | — | Ignav booking links, US$0.002 |
 
-| Request | Data points per request (from docs; the trial will measure) | Replaces |
+On the free plan all of these are free up to 250 successful searches a month. Failed searches (like request 6) are not counted.
+
+**Conclusion unchanged:** Explore and the two hotel endpoints give the most useful data per request, because nothing GlobeVoy may use today returns that information. For one route, Ignav gives calendar and live-flight data far more cheaply.
+
+## Cost projections (revised for regional Explore)
+
+Assumed discovery refresh per origin per week:
+- Explore: 4 regions (nearby, Europe, Asia, Caribbean and Latin America) × 1-week trips, plus a weekend run for the nearby region = **5 requests a week, about 22 a month per origin**;
+- Ignav calendars only for the 10–20 destinations Explore shortlists, plus live checks as today.
+
+| Origins | Explore requests a month | SerpApi plan | SerpApi cost | Ignav (calendars + live checks) |
+|---|---|---|---|---|
+| 1 (Toronto) | about 22 | Free | US$0 | about US$9 |
+| 10 | about 220 | Free (tight; no room for audits) | US$0 | about US$20 |
+| 10, with interests (beaches, museums…) | about 400 | Starter (1,000) | US$25 | about US$20 |
+| 50 | about 1,100 | Developer (5,000) | US$75 | about US$50 |
+
+The region count is the biggest unknown: if the Europe and Asia requests each return as many destinations as the first one, 4 regions is enough. If they return few, more region or country requests are needed.
+
+**All of this assumes SerpApi permits storing and planning with Explore results.** Without written permission Explore can only run live, per customer search: 1–2 requests per search (the customer's region, plus nearby), US$0.01–0.05 per search, or about US$5–25 a month at 500 searches. Live use also adds 3–4 seconds per Explore request.
+
+## Next: follow-up test and Ignav comparison (prepared, not run)
+
+### Follow-up: at most six SerpApi requests
+
+`ops/serpapi/follow-up.mjs` (`--first-run <folder of the first trial>`, `--dry-run` to print the requests):
+
+| # | Request | Answers |
 |---|---|---|
-| Explore, origin only, next 6 months | **Many destinations** (count undocumented; the trial measures it) × (price + date + stops + duration + airline) | Dozens of Travelpayouts reads and part of the calendar collection, for **discovery only** |
-| Flights Deals | Several discounted destinations with dates and typical prices | A "deals" feed |
-| Flight Calendar | About 30 dates × price for one route | 1 Ignav cheapest-dates request (31 dates for US$0.002) |
-| Google Flights | All flights for one route and date (often 50–100) + price insights | 1 Ignav one-way request (US$0.002) |
-| Google Hotels | About 20 properties × total, rating and class (more pages cost more) | Nothing permitted today: Nuitée prices may not be stored |
-| Hotel Price Calendar | About 30 dates × nightly price for one property | Nothing permitted today |
-| Booking Options | Sellers and prices for one flight | Ignav booking link (US$0.002) |
+| 1 | Explore, YYZ, 1-week trips, **Europe only** (`arrival_area_id=/m/02j9z`) | How many European destinations and dates one request gives |
+| 2 | Explore, YYZ, 1-week trips, **Asia only** (`arrival_area_id=/m/0j0k`) | Same for Asia. SerpApi documents no Asia id; this id is our assumption, so the request also tests it |
+| 3 | Explore, YYZ, **weekend trips** (`travel_duration=1`), no region | Short trips for small budgets, compared with the 1-week run |
+| 4 | Google Hotels, Lisbon, 10–15 Feb, **2 adults, 3+ stars, rating 4.0+**, cheapest first | Whether well-rated private-room hotels are priced and how many |
+| 5 | Hotel Price Calendar for the cheapest **private-room** hotel from 4 (3+ stars, 4.0+, no hostel/dorm in the name) | Seasonality for a hotel GlobeVoy would actually book; the calendar's price against request 4's |
+| 6 | Booking Options, **corrected**: the stored token from the first trial plus `type`, `departure_id`, `arrival_id`, `outbound_date` | Sellers, prices, link type; whether a token from hours earlier still works |
 
-**Explore and the two hotel endpoints give the most useful data per request**, because nothing GlobeVoy may use today returns that information at all. For one route, Ignav gives the same calendar and live-flight data at a fifth to a twelfth of the price. If the trial confirms Explore returns, say, 50+ priced destinations with dates, then a few Explore calls per origin per week could feed discovery. Ignav would then check only the shortlisted routes:
+### The identical Ignav search: one request
 
-- **Discovery:** Explore. About 4 calls per origin per week (one per trip length or interest), roughly 17 a month per origin.
-- **Six-month calendars:** only for the 10–20 destinations Explore surfaces, on Ignav (US$0.002 per 31 days).
-- **Live checks:** Ignav, as today.
+`ops/serpapi/compare-ignav.mjs --first-run <folder>` makes **one** Ignav one-way search (US$0.002, within the 1,000 free) with the same route, date, party and currency as the trial's Google Flights request. It matches itineraries by flight numbers and reports:
+- the cheapest price on each side and the difference;
+- the itineraries found by only one side (for example, low-cost carriers);
+- the hours between the two searches. Prices move, so a gap of more than a day makes the comparison indicative only.
 
-Rough monthly cost of that mix:
+It was **not run**: no Ignav key is configured on this machine, and the key must not be pasted into chat. Run it where the key is already available:
 
-| Origins | Explore searches a month | SerpApi plan | Ignav (calendar for top destinations + live checks) |
-|---|---|---|---|
-| 1 (Toronto) | about 17 | Free | about US$9 |
-| 10 | about 170 | Free | about US$20 |
-| 50 | about 850 | Starter (US$25) | about US$50 |
+```powershell
+$env:ENABLE_IGNAV_FLIGHTS = "true"; $env:IGNAV_API_KEY = "<key>"; node ops/serpapi/compare-ignav.mjs --first-run .cache/serpapi/2026-12-03T04-21-18-737Z
+```
 
-This only holds if SerpApi permits storing and planning with Explore results. Without that, Explore can only be used live, per customer search: 1 Explore call per search is US$0.01–0.025, so 500 searches cost US$5–12.50 a month.
+Both scripts write only under `.cache/serpapi/`.
 
 ## Prices and limits
 
@@ -107,51 +171,20 @@ How searches are counted:
 
 ## Does it solve our problems?
 
-- **Discovery and flexible dates: potentially yes, with Explore.** This is the strongest fit. It needs the trial to confirm how many destinations and dates one request returns, and whether prices are per person.
-- **Flight price accuracy: partly.** GlobeVoy's 1.89× gap is between cached Travelpayouts prices and live Ignav prices. Ignav's live prices are already bookable. The trial compares Google's cheapest acceptable flight with Ignav's for the same request.
-- **Hotel prices: yes, with permission.** Google Hotels and the Hotel Price Calendar give city- and season-level totals from many sites. **Only usable after SerpApi confirms storage and planning use.**
+- **Discovery and flexible dates: yes for one region per request, measured.** 55 priced destinations from one request. World-wide discovery needs several regional requests; the follow-up measures Europe and Asia.
+- **Flight price accuracy: partly.** Google's calendar and flight prices agree with each other. The Ignav comparison will show whether Google finds cheaper or different flights (for example, low-cost carriers) than Ignav.
+- **Hotel prices: probably, with permission.** The calendar gives 31 after-tax nightly prices per request. Whether well-rated hotels are covered as well as hostels is the follow-up's question. **Only usable after SerpApi confirms storage and planning use.**
 - **Booking revenue: no.** Neither SerpApi nor Ignav pays commission.
-
-## The trial (ready; free plan; 6 requests)
-
-`ops/serpapi/compare-sample.mjs` makes **at most six** requests with the key from the free account (`SERPAPI_API_KEY`, never committed). Raw responses are saved only under `.cache/serpapi/`, which git ignores; do not commit them. `--dry-run` prints all six requests without sending anything.
-
-| # | Endpoint | Request |
-|---|---|---|
-| 1 | Explore | YYZ, next 6 months, 1-week round trips, CAD, 1 adult |
-| 2 | Google Flights | YYZ→LIS one way, 10 Feb 2027 (`--to explore` uses Explore's cheapest destination instead) |
-| 3 | Flight Calendar | Same route, 31 days from 10 Feb |
-| 4 | Google Hotels | Lisbon, 10–15 Feb 2027, cheapest first |
-| 5 | Hotel Price Calendar | The cheapest property from #4, 31 days |
-| 6 | Booking Options | The cheapest flight from #2 |
-
-The summary it prints, per request:
-- size of the response;
-- **Explore:** destinations, priced share, countries, distinct dates, nonstop count, the 8 cheapest, and every field name seen;
-- **Flights:** the 5 cheapest with flight numbers and layovers, plus price insights;
-- **Flight Calendar:** priced dates, minimum, low-price dates, and the price for request 2's date;
-- **Hotels:** properties with totals, the number rated 4+ out of 5 with 3+ stars, and the 5 cheapest totals with before-tax values;
-- **Hotel Price Calendar:** dates, after-tax coverage, minimum and maximum;
-- **Booking Options:** sellers, prices, separate tickets, and the link type.
-
-Then make **one** Ignav one-way search for the same route, date, currency and party (US$0.002) with the existing tooling and compare.
-
-**Questions the trial answers:**
-1. How many destinations does one Explore call return, over how many dates, and are prices per person?
-2. Do Explore and Flight Calendar prices match Google Flights for the same date?
-3. Does Google find a cheaper or better flight than Ignav for the same request?
-4. Do hotel totals include tax in the Canadian market?
-5. How much does one property's price change across a month?
 
 ## Recommended setup
 
 | Job | Provider |
 |---|---|
-| Destination discovery (origin and budget, no destination) | **SerpApi Explore**: trial now; stored use only with written permission |
+| Destination discovery (origin and budget, no destination) | **SerpApi Explore**, one request per region: live now; stored use only with written permission |
 | Live flight checks, booking links, six-month calendars for shortlisted routes | **Ignav** (keep) |
 | Live hotel checks | **Nuitée**, live only, nothing stored |
 | Hotel price ranges for planning | **Permitted model** (below) now; SerpApi Hotels and Hotel Price Calendar later, with permission |
-| Accuracy audit, "good price" and "deal" labels | SerpApi Google Flights and Flights Deals, a small sample |
+| Accuracy audit, "good price" and "deal" labels | SerpApi Google Flights (price insights) and Flights Deals, a small sample |
 
 ## Separate: supplier compliance (Nuitée)
 
@@ -189,7 +222,8 @@ Success measure for the alternative: the share of trips that pass their live hot
 - SerpApi:
   - [Google Travel Explore](https://serpapi.com/google-travel-explore-api), [Google Flights Deals](https://serpapi.com/google-flights-deals-api), [Google Flights](https://serpapi.com/google-flights-api)
   - [Price insights](https://serpapi.com/google-flights-price-insights), [Booking options](https://serpapi.com/google-flights-booking-options), [Flight Calendar](https://serpapi.com/google-flights-calendar-api)
-  - [Google Hotels](https://serpapi.com/google-hotels-api), [Hotel Price Calendar](https://serpapi.com/google-hotels-price-calendar-api), [Property details](https://serpapi.com/google-hotels-property-details)
+  - [Google Hotels](https://serpapi.com/google-hotels-api), [Hotel property types](https://serpapi.com/google-hotels-property-types), [Hotel Price Calendar](https://serpapi.com/google-hotels-price-calendar-api)
   - [Pricing](https://serpapi.com/pricing), [Terms](https://serpapi.com/legal) (updated 27 Aug 2026), [Search API (cache)](https://serpapi.com/search-api)
 - Litigation coverage: [Search Engine Journal](https://www.searchenginejournal.com/court-dismisses-googles-dmca-claims-against-serpapi/583033/), [Search Engine Land](https://searchengineland.com/google-loses-key-dmca-claims-against-serpapi-in-scraping-lawsuit-483185)
+- Measured: the first six-request trial, 2026-12-03 04:21 UTC (raw responses local only, not committed)
 - Internal: GV-HOTEL-COMPLIANCE-002 (containment), `docs/recs-v2/PRICE_GAP_INVESTIGATION_NOV30.md`, the final recommendation proposal, and the 2–3 December meeting notes

@@ -108,7 +108,10 @@ if (dry || token) {
 // 6. Booking options for the cheapest flight (needs request 2).
 const cheapestFlight = options.slice().sort((a, b) => a.price - b.price)[0];
 if (dry || cheapestFlight?.booking_token) {
-  const book = await search('6-booking-options', { engine: 'google_flights', booking_token: cheapestFlight?.booking_token || '<from request 2>', ...common });
+  // The token must be sent with the original search parameters: without departure_id the first trial
+  // got HTTP 400 "Missing `departure_id` parameter."
+  const book = await search('6-booking-options', { engine: 'google_flights', type: 2, departure_id: from, arrival_id: to, outbound_date: date, adults,
+    booking_token: cheapestFlight?.booking_token || '<from request 2>', ...common });
   if (book) summary['6-booking-options'] = { options: (book.booking_options || []).length, bytes: bytes(book),
     sellers: (book.booking_options || []).map(o => { const t = o.together || o.departing || {}; return { book_with: t.book_with, price: t.price,
       separate_tickets: !!o.separate_tickets, link: t.booking_request?.url ? (t.booking_request.post_data ? 'POST ' : 'GET ') + new URL(t.booking_request.url).host : t.booking_phone ? 'phone only' : 'none' }; }) };
