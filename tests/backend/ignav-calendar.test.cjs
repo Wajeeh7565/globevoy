@@ -155,3 +155,14 @@ test('candidate generation: calendar rows reach the optimizer as estimates and m
   assert.ok(legs.length >= 1);
   assert.ok(legs.every(l => l.providerDateEvidence.sourceType === 'ESTIMATED' && l.providerVerificationRequired === true && l.liveFareVerified === false));
 });
+
+test('calendar cells a week old (the weekly refresh) are still accepted by the optimizer; cached fares keep their 3-day limit', () => {
+  const { fareValid } = require('../../backend/services/domain/fare-map/fare-map-optimizer')._internal;
+  const row = (source, ageDays, extra = {}) => ({ origin: 'YTO', destination: 'LIS', month: '2027-01', departureDate: '2027-01-12', priceUsd: 300, observedAt: at(NOW - ageDays * DAY), source, ...extra });
+  const maxAge = 3 * DAY;
+  assert.equal(fareValid(row('ignav-calendar', 7, { estimateOnly: true }), 'YTO', '2027-01', NOW, maxAge), true);
+  assert.equal(fareValid(row('ignav-calendar', 29, { estimateOnly: true }), 'YTO', '2027-01', NOW, maxAge), false);
+  assert.equal(fareValid(row('ignav-calendar', 1), 'YTO', '2027-01', NOW, maxAge), false, 'never without estimateOnly');
+  assert.equal(fareValid(row('travelpayouts-cached', 7), 'YTO', '2027-01', NOW, maxAge), false);
+  assert.equal(fareValid(row('serpapi-explore', 7, { estimateOnly: true }), 'YTO', '2027-01', NOW, maxAge), false, 'SerpApi rows are fresh per search');
+});

@@ -17,7 +17,7 @@ The fare map gives one cached price per route and month. Flexible-date discovery
 | `domain/calendar/calendar-priorities.js` | Chooses which pair-months to refresh within a request budget. See the bullets below the table |
 | `domain/calendar/calendar-collector.js` | Scheduled and on-demand collection, `calendarRows` and `mergeRowMaps`. See the bullets below the table |
 | `providers/flights/ignav/ignav-calendar-source.js` | Ignav flexible search ("cheapest dates", up to 31 dates per pair). **Not integrated:** its response fields (price basis, stops, duration, one-way or return) are an assumption in GV_REC_V2_STRATEGY §4 and must first be confirmed from Ignav's documentation. Until then it refuses every request |
-| `fare-map-optimizer.js` (shared with GV-SERPAPI-DISCOVERY) | Accepts `ignav-calendar` rows only when they are marked `estimateOnly`. Their legs stay `ESTIMATED` and need live verification |
+| `fare-map-optimizer.js` (shared with GV-SERPAPI-DISCOVERY) | Accepts `ignav-calendar` rows only when they are marked `estimateOnly`, up to 28 days old (the calendar's own freshness policy, instead of the 3-day cached-fare limit). Their legs stay `ESTIMATED` and need live verification |
 | `generated-tour.js` | With `IGNAV_CALENDAR_READ=on` and a loaded matrix (`options.calendarMatrix`), calendar rows join the SerpApi discovery rows. No matrix is loaded in production yet, so this is inert there |
 
 **`calendar-matrix.js`**
