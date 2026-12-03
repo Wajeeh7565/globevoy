@@ -855,7 +855,10 @@ async function search(query={},options={}){
  // GV-AVAILABILITY-002 (FARE_MAP_AVAILABILITY_FIRST=on): a short-trip rescue pass (below) also
  // accepts 3-night trips when the normal search found none projected to fit; explicit nights stay exact.
  const shortTrips=!!options.shortTripRescue&&query.totalNights==null&&query.nights==null;
- const durations=[...(shortTrips?[3]:[]),...(expOn&&bigBudget&&query.totalNights==null&&query.nights==null&&String(env.FARE_MAP_EXPERIENCE_LONG_STAYS||'').toLowerCase()==='on'?[...durationChoices(query),35]:durationChoices(query))],nights=Math.max(...durations),
+ // GV-REC-WEEK1 (FARE_MAP_SHORT_TRIPS=on, off by default): below about C$1,000 (FARE_MAP_SHORT_TRIPS_BELOW_USD,
+ // default US$740) the normal search also offers 2- and 3-night trips, still within each city's minimum nights.
+ const shortBudget=String(env.FARE_MAP_SHORT_TRIPS||'').trim().toLowerCase()==='on'&&query.totalNights==null&&query.nights==null&&legacy._internal.normalizeBudgetUsd(query)<num(env.FARE_MAP_SHORT_TRIPS_BELOW_USD,740,200,3000);
+ const durations=[...(shortBudget?[2,3]:shortTrips?[3]:[]),...(expOn&&bigBudget&&query.totalNights==null&&query.nights==null&&String(env.FARE_MAP_EXPERIENCE_LONG_STAYS||'').toLowerCase()==='on'?[...durationChoices(query),35]:durationChoices(query))],nights=Math.max(...durations),
   // One cached date per city pair per month: an exact-length match is rare, so flexible
   // searches accept any length in the range; an explicit night count stays exact.
   durationOk=n=>durations.length===1?n===durations[0]:n>=Math.min(...durations)&&n<=nights,budget=legacy._internal.normalizeBudgetUsd(query),party=normalizeParty(query);
@@ -1465,7 +1468,7 @@ async function search(query={},options={}){
  // GV-RECS-STRICT-001 (FARE_MAP_STRICT_MULTI_CITY=on): from about C$2,000 every trip has 2+
  // cities; when the search built none, the result is "no trip" with the recorded reason
  // (diagnostics.requirementCheck) rather than a single city.
- const {torontoPolicy,stableVisitorSeed}=require('../live-fares/verification-session');
+ const {torontoPolicy,stableVisitorSeed,stableSearchSeed}=require('../live-fares/verification-session');
  const pilot=options.verificationPool?torontoPolicy(query,origin,env):null;
  const strictRule=pilot?pilot.requireMulti:String(env.FARE_MAP_STRICT_MULTI_CITY||'').trim().toLowerCase()==='on'&&!exact&&K>=2&&budget>=MULTI_COUNTRY_FROM_USD;
  // GV-RECS-FALLBACK-001 (FARE_MAP_SINGLE_CITY_FALLBACK=on, off by default): up to about C$2,000
@@ -1491,7 +1494,9 @@ async function search(query={},options={}){
  const balanced=huge&&query.totalNights==null&&!query.departureDate&&!query.returnDate&&String(env.FARE_MAP_BALANCED_POOL||'').trim().toLowerCase()==='on';
  const poolSettings={env,multiCountry:budget>=MULTI_COUNTRY_FROM_USD,abroadFirst:budget>=MULTI_CITY_FROM_USD,discoveryFeatures:intelligence?discoveryFeatures:null,variants,explore:intelligence||flexible,balanced,origin,originCC:String(origin.countryCode||'').toUpperCase(),bigBudget,multiCity:multiFirst,size:Number(options.poolSize)||(experience?(Number(env.FARE_MAP_EXPERIENCE_POOL_SIZE)>=8&&Number(env.FARE_MAP_EXPERIENCE_POOL_SIZE)<=40?Number(env.FARE_MAP_EXPERIENCE_POOL_SIZE):20):POOL_SIZE)};
  if(String(env.FARE_MAP_VISITOR_VARIETY||'').trim().toLowerCase()==='on'){
-  const seed=pilot?stableVisitorSeed(query):String(query.varietySeed??query.visitorId??Math.random());
+  const stable=String(env.FARE_MAP_STABLE_RESULTS||'').trim().toLowerCase()==='on';
+  const seed=stable?stableSearchSeed(query,now):pilot?stableVisitorSeed(query):String(query.varietySeed??query.visitorId??Math.random());
+  if(stable)diagnostics.stableResults=true;
   let h=2166136261;for(const ch of seed){h^=ch.charCodeAt(0);h=Math.imul(h,16777619)>>>0;}
   let x=h||1;poolSettings.rng=()=>(x=Math.imul(x^(x>>>15),2246822519)>>>0,x=(x^(x>>>13))>>>0,(x%1000003)/1000003);diagnostics.visitorVariety=true;
  }

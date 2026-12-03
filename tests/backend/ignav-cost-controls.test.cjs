@@ -226,3 +226,24 @@ test('valid cached fare bypasses quota, while concurrent booking clicks validate
   assert.equal((await ignav.getBookingLinks(id, { ...opts, proof })).reason, 'ignav-quota-exhausted');
   assert.equal(calls, 2);
 });
+
+test('purpose caps keep calendar collection from using the units live checks need (GV-REC-WEEK1)', async () => {
+  const db = fakeStore();
+  const now = Date.parse(QUOTA.IGNAV_QUOTA_PERIOD_START);
+  const env = { ...QUOTA, IGNAV_QUOTA_DAILY: '10', IGNAV_QUOTA_PURPOSE_CAPS: 'calendar:2' };
+  const opts = { env, quotaDynamo: db, quotaClock: () => now };
+  const calendar = { ...opts, quotaPurpose: 'calendar' };
+  assert.equal((await quota.reserve('fare', calendar)).ok, true);
+  assert.equal((await quota.reserve('fare', calendar)).ok, true);
+  assert.equal((await quota.reserve('fare', calendar)).reason, 'ignav-quota-purpose-exhausted');
+  // Live checks still have the rest of the billing period (5 units, 2 used by the calendar).
+  assert.equal((await quota.reserve('fare', opts)).ok, true);
+  assert.equal((await quota.reserve('fare', opts)).ok, true);
+  assert.equal((await quota.reserve('fare', opts)).ok, true);
+  assert.equal((await quota.reserve('fare', opts)).reason, 'ignav-quota-exhausted');
+  // Unset caps change nothing; a malformed cap fails closed.
+  assert.deepEqual(quota._internal.config(QUOTA).purposeCaps, {});
+  assert.equal(quota._internal.config({ ...QUOTA, IGNAV_QUOTA_PURPOSE_CAPS: 'calendar:lots' }), null);
+  assert.equal(quota._internal.config({ ...QUOTA, IGNAV_QUOTA_PURPOSE_CAPS: 'calendar:99' }), null);
+  assert.equal(quota._internal.config(QUOTA).fingerprint, quota._internal.config({ ...QUOTA, IGNAV_QUOTA_PURPOSE_CAPS: 'calendar:2' }).fingerprint);
+});

@@ -226,5 +226,15 @@ function stableVisitorSeed(query = {}) {
   return createHash('sha256').update(`gv-variety-v1:${identity}`).digest('hex').slice(0, 24);
 }
 
+// GV-REC-WEEK1 (FARE_MAP_STABLE_RESULTS=on, off by default): the same search on the same UTC day gets
+// the same seed for every visitor, so the first page does not change between identical searches.
+// The visitor id is ignored on purpose; "Show other trips" still rotates through unseen routes.
+function stableSearchSeed(query = {}, now = Date.now()) {
+  const day = new Date(Number(now) || Date.now()).toISOString().slice(0, 10);
+  const identity = JSON.stringify([String(query.origin || '').trim().toLowerCase(), String(query.currency || '').toUpperCase(),
+    query.budget, query.departureDate, query.returnDate, query.month, query.adults, query.children, query.rooms, day]);
+  return createHash('sha256').update(`gv-stable-v1:${identity}`).digest('hex').slice(0, 24);
+}
+
 module.exports = { POLICY_VERSION, DEFAULT_DEADLINE_MS, DEFAULT_MAX_SENDS, budgetMinor, verificationStage1Enabled, verificationBudget, torontoPolicy, fallbackTiersOn, availabilityFirstOn, rescueFactors, projectedLive, projectedUse, rescueConfidence,
-  confirmedFlightFloorMinor, liveStayCosts, createVerificationSession, stableVisitorSeed };
+  confirmedFlightFloorMinor, liveStayCosts, createVerificationSession, stableVisitorSeed, stableSearchSeed };

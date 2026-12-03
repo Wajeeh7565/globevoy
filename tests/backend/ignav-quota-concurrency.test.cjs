@@ -174,3 +174,15 @@ test('ambiguous commit: when the same-token retry is cancelled by a conflict, th
   assert.equal((await quota.reserve('fare', opts(db))).ok, true);
   assert.equal(used(db, 'daily#'), 1);
 });
+
+test('purpose caps (GV-REC-WEEK1) hold exactly under concurrency, with the hotfix queue', async () => {
+  const env = { ...ENV, IGNAV_QUOTA_PURPOSE_CAPS: 'calendar:3' };
+  const db = conflictingStore({ fingerprint: quota._internal.config(env).fingerprint });
+  const calendar = await Promise.all(Array.from({ length: 6 }, () => quota.reserve('fare', { ...opts(db), env, quotaPurpose: 'calendar' })));
+  assert.equal(calendar.filter(a => a.ok).length, 3);
+  assert.ok(calendar.filter(a => !a.ok).every(a => a.reason === 'ignav-quota-purpose-exhausted'), JSON.stringify(calendar));
+  const live = await Promise.all(Array.from({ length: 4 }, () => quota.reserve('fare', { ...opts(db), env })));
+  assert.ok(live.every(a => a.ok), 'live checks are unaffected by the calendar cap');
+  assert.equal(used(db, 'daily#'), 7);
+  assert.equal(quota._internal.config(env).fingerprint, FINGERPRINT, 'purpose caps do not change the fingerprint');
+});
