@@ -49,13 +49,16 @@ Every step marked **APPROVAL** needs the owner's go-ahead in chat. The USD 10 Ig
 | 2. Package from `main` | **Done**: `v42-da87f29.zip`, 4,506 files, production accounts included, handler `src/lambda.handler` | 12:54 |
 | 3. Deploy dark | **Done** (owner approved): **version 42**, CodeSha256 `596oS6IOFQGcUxWETqolKLcXeFcAH1eqXFWtcQrcNiA=`, revision-guarded upload; settings unchanged (57 keys, no `PLANNER_V2*`) | 12:55 |
 | 4. Dark smoke | **Pass** (owner approved, 1 paid search) | 12:55 |
-| 5–7 | Not started: each needs its own approval | — |
+| 5. Team shadow (settings) | **Applied** (owner approved, owner's account only): `PLANNER_V2_TEAM_MODE=shadow`, `PLANNER_V2_TEAM_SUBS` = 1 hash (the owner's production Cognito account, looked up by email in `us-east-2_gr7p2ySyA` and hashed locally; the sub was never printed), `PLANNER_V2_DEADLINE_MS=4000`. Revision-guarded; 60 keys, none lost, all others unchanged; code still V42 | 13:24 |
+| 5. Team shadow (searches) | Waiting: needs the owner's signed-in searches with `?gvteam=v2` (frontend release, step 6) or the team smoke run in the owner's own shell | — |
+| 6–7 | Not started: each needs its own approval | — |
 
 **Dark smoke results (step 4):**
 - **Preflight:** 204; allows `Authorization`; origin `https://globevoy.com`.
 - **Search:** 200, 2 trips, both from the current engine (`fare-map-beam`), no `plannerV2` in the response, 16.3 s at the client.
 - **Logs:** 2 invocations, 0 errors; search duration 16.0 s (V41 24 h p95: 17.0 s); peak memory **316 MB** (V41: 398 MB) of 1,769 MB; no `planner-v2` lines.
-- **Rollback, if needed:** version 41 (`mdyQZPWv…75A=`), still published.
+**After the shadow settings (free checks, 13:25):** preflight 204 and still allows `Authorization`. Since the V42 deploy: 56 invocations, 0 errors, p95 16.0 s, maximum 16.5 s, peak memory 387 MB, no `planner-v2` lines (no team search yet, so guests are unaffected).
+- **Rollback, if needed:** remove `PLANNER_V2_TEAM_MODE` (or set it to `off`); code rollback is version 41 (`mdyQZPWv…75A=`), still published.
 
 ## Steps
 1. **Merge (APPROVAL):** the stack in order: #229 → #230 → #231 → #232 → #233 → #234 → #235 → #236 → #237 → #238.
