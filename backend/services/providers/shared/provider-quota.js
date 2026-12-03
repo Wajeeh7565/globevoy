@@ -126,6 +126,8 @@ const conflictOnly = error => {
   const reasons = error?.name === 'TransactionCanceledException' ? (error.CancellationReasons || []) : [];
   return reasons.some(r => r?.Code === 'TransactionConflict') && !reasons.some(r => r?.Code === 'ConditionalCheckFailed');
 };
+const errorKind = e => { const n = String(e?.name || e?.code || 'error').replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 63);
+  return /^[a-z]/.test(n) ? n : 'error'; };
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // Per-search caps (in memory, one object per search): createSearchSpend({ ignav: 20, serpapi: 2 }).
@@ -250,7 +252,9 @@ function createProviderQuota(spec) {
           return { ok: false, reason: R('purpose-exhausted') };
         if (failed.length) return { ok: false, reason: R('exhausted'), window: failed[0] };
       }
-      return { ok: false, reason: R('unavailable') };
+      // The error kind is kept (never its message) so an unexplained refusal can be diagnosed from the logs
+      // (hands-on test, 3 Dec 2026: four refusals within 70 ms, no timeout, cause unknown).
+      return { ok: false, reason: R('unavailable'), detail: errorKind(error) };
     }
   }
 
@@ -276,8 +280,8 @@ function createProviderQuota(spec) {
     return result;
   }
 
-  return { reserve, config, billingWindow, _internal: { readConfig: env => readConfig(spec, env), CONFLICT_RETRIES, QUEUE_WAIT_MS, RETRY_MIN_REMAINING_MS } };
+  return { reserve, config, billingWindow, _internal: { errorKind, readConfig: env => readConfig(spec, env), CONFLICT_RETRIES, QUEUE_WAIT_MS, RETRY_MIN_REMAINING_MS } };
 }
 
 module.exports = { createProviderQuota, createSearchSpend, createSpendLedger, billingWindow,
-  _internal: { CONFLICT_RETRIES, QUEUE_WAIT_MS, RETRY_MIN_REMAINING_MS, readConfig } };
+  _internal: { CONFLICT_RETRIES, QUEUE_WAIT_MS, RETRY_MIN_REMAINING_MS, readConfig, errorKind } };

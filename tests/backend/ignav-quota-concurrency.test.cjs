@@ -88,7 +88,7 @@ test('persistent conflicts still fail closed after the bounded retries', async (
   const db = conflictingStore();
   db.forcedConflicts = 99;
   const answer = await quota.reserve('fare', opts(db));
-  assert.deepEqual(answer, { ok: false, reason: 'ignav-quota-unavailable' });
+  assert.deepEqual(answer, { ok: false, reason: 'ignav-quota-unavailable', detail: 'transaction-canceled-exception' });
   assert.equal(db.transactions, quota._internal.CONFLICT_RETRIES + 1);
   assert.equal(used(db, 'daily#'), 0);
   db.forcedConflicts = 0;

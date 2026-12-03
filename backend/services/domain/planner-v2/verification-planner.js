@@ -2,13 +2,21 @@
 // GV-REC-V2-013: which trips get a paid live check, and in what order.
 // p(pass) for a trip is the calibrated probability that its live total stays within the protected budget
 // (trip.pWithinLimit from the planner: flights and stays as calibrated lognormals, Fenton-Wilkinson sum).
-// Greedy, per round: choose the trip with the highest  p(pass) x value x novelty / sqrt(NEW provider sends), where
-//   value   its ranking score (normalised to the best),
-//   novelty 1 - its highest similarity to trips already chosen (so a passing page is also a varied page),
-//   sends   legs (Ignav) + stays (Nuitee) not already scheduled by a chosen trip (shared prices are fetched once).
+// Greedy, per round: choose the trip with the highest  p(pass) x value x novelty x quickness / sqrt(NEW provider sends),
+//   value     its ranking score (normalised to the best),
+//   novelty   1 - its highest similarity to trips already chosen (so a passing page is also a varied page),
+//   quickness 0.5 per stay beyond the first (hotel quotes are the slow part of the check; see quickness below),
+//   sends     legs (Ignav) + stays (Nuitee) not already scheduled by a chosen trip (shared prices are fetched once).
 // A round checks (trips still wanted + spare) in parallel; it stops at `want` passes, `maxChecks` trips, `maxSends`
 // provider requests or the deadline. The live check itself is the existing one (Ignav flights, Nuitee hotels),
 // passed in as verify(trip) -> { pass, liveUsd, reason }.
+// Time to verify. Hotel quotes are the slow part of the live check: about 9-10 s each in the first hands-on session
+// (3 Dec 2026), against a 15 s check deadline, so a trip with two or three stays was usually cut before its hotels
+// came back (7 of 12 hotel requests cancelled). Each stay beyond the first halves a trip's place in the order; it is
+// never removed.
+const STAY_TIME_FACTOR = 0.5;
+function quickness(trip) { return STAY_TIME_FACTOR ** Math.max(0, (trip.stays?.length || 1) - 1); }
+
 function sendsOf(trip) { return [...trip.legs.map(l => `F:${l.from}>${l.to}@${l.date}`), ...trip.stays.map(s => `H:${s.city}@${s.checkIn}#${s.nights}`)]; }
 
 // Live prices are correlated: a trip that fails usually fails on a city's hotel or a route's fares, so trips that share
@@ -23,7 +31,7 @@ function choose(left, chosen, { maxSends, sends, similarity, ctx, failedCities, 
     const value = Math.max(0.05, (t.ranking?.score ?? 1) / best), novelty = 1 - Math.max(0, ...chosen.map(c => similarity(c, t, ctx)));
     const same = chosen.some(c => c.cities.length === t.cities.length && c.cities.every((x, j) => x === t.cities[j]));
     const risk = 0.5 ** t.cities.filter(c => failedCities.has(c)).length;
-    const sc = (t.pWithinLimit ?? 0.5) * risk * value * Math.max(0.1, same ? 0.1 : novelty) / Math.sqrt(Math.max(1, fresh));
+    const sc = (t.pWithinLimit ?? 0.5) * risk * value * Math.max(0.1, same ? 0.1 : novelty) * quickness(t) / Math.sqrt(Math.max(1, fresh));
     if (sc > bs + 1e-12) { bs = sc; bi = i; }
   });
   return bi;
@@ -67,4 +75,4 @@ async function execute(ranked, verify, { want = 3, spare = 2, maxChecks = 8, max
   return { shown, checks, rounds, sendsUsed: sends.n, failures, truncated: cut, order: chosen };
 }
 
-module.exports = { plan, execute, sendsOf };
+module.exports = { plan, execute, sendsOf, quickness, STAY_TIME_FACTOR };
