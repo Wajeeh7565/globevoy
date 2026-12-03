@@ -1,6 +1,7 @@
 # GV-REC-CHECKPOINT-1: first implementation checkpoint (for review)
 
-Prepared 3 December 2026. **Status 3 December, 09:30 UTC.**
+Prepared 3 December 2026. **Status 3 December, 10:45 UTC** (the section 1 baseline below is the morning's, before the hotfix).
+- **Cap reactivated on V40 at 10:30 UTC** (owner approval, 3 December): ledger reconciled with logged use first; three controlled searches passed (section 4, "Reactivation").
 - **Cap:** the Ignav spending cap was switched on at about 08:10 UTC. It blocked concurrent reservations, and two searches came back empty. It was switched **off** at 08:48 UTC (section 4).
 - **Hotfix:** PR #227 (GV-IGNAV-QUOTA-CONCURRENCY) was merged as `e3643d8` and deployed as Lambda **version 40**, with the quota still off.
 - **This branch:** it now includes that hotfix and keeps its purpose caps.
@@ -172,27 +173,37 @@ Configuration fingerprint for these values: `b6a56fc76dbf2614277340e652e1dddca04
 
 **Rollback:** set `IGNAV_QUOTA_ENABLED=off` (or remove the `IGNAV_QUOTA_*` keys) with a revision-guarded update, then detach the policy. The table is retained.
 
+**Reactivation, 3 December 2026 (owner approval; V40 with the concurrency hotfix)**
+
+| Step | Result |
+|---|---|
+| Usage reconciliation (CloudWatch `ignav-usage`, 1 Dec 00:00 – 3 Dec 10:22 UTC) | 384 fare requests (158 / 122 / 104) and 3 booking-link requests from the Lambda. The ledger held only 10 (the test unit and the 9 incident sends) |
+| Ledger correction (conditional on the counters still being 10) | Billing window 2026-12-01: 10 → **388**. Day 2026-12-03: 10 → **107**. Both are the logged requests plus the 1 operator test unit, so they are conservative. Calls from operator machines are not in these logs; the Ignav dashboard remains the reference |
+| Pre-checks | `$LATEST` CodeSha256 = V40; settings hash `46ff1e59dae50f92`; the fingerprint computed from the live settings equals the stop row's (`b6a56fc7…`); the stop row is enabled |
+| Switch | `IGNAV_QUOTA_ENABLED=on`, revision-guarded (`dcbe9957` → `6079929b`); code unchanged; 57 keys; hash **`371847fdb5f3f5fa`** |
+| Controlled searches (Toronto: C$2,500 × 1, C$1,500 × 2, C$4,000 × 2) | Every search returned trips (1, 1 and 3). 20 fare requests were sent; both counters rose by **exactly 20** (billing 388 → 408, day 107 → 127); 0 `blocked`, 0 `ignav-quota-unavailable` |
+
+**Billing-limit note.** The owner's Ignav dashboard limit (US$10, unchanged) is about 5,000 requests at US$0.002, below the ledger's 10,000 a month. The dashboard limit is therefore the binding outer limit. The ledger's daily 670 and the purpose caps still bound spikes. Lowering the ledger's billing limit below the dashboard limit would let GlobeVoy stop gracefully before Ignav refuses requests, but that is an owner decision and is not changed here.
+
 ## 5. Production deployment and rollback procedure (step C)
 
+**Current production before step C** (3 December, after the cap reactivation): `$LATEST` = **V40**, main-e3643d8, CodeSha256 `/quFrx1qFWsXU5t+hT8ptHYM47YGj+q46a6WqIOxK+Q=`; **57 settings, hash `371847fdb5f3f5fa`** (`IGNAV_QUOTA_ENABLED=on`). Week 1 deploys as **V41**; its rollback is **V40** (not V39: V39 lacks the quota hotfix and must not run while the cap is on).
+
 Before deploying:
-1. Confirm `$LATEST` is still **V40**: CodeSha256 `/quFrx1qFWsXU5t+hT8ptHYM47YGj+q46a6WqIOxK+Q=`. If it has changed, stop and re-read. (V40 replaced V39 on 3 December for the quota hotfix. Week 1 therefore deploys as V41.)
-2. Save the rollback copy to `.cache/rollback-pre-checkpoint1/` (never committed): the V39 code zip from `aws lambda get-function --qualifier 39` and its configuration.
+1. Confirm `$LATEST` is still V40 (CodeSha256 above) and the settings hash is still `371847fdb5f3f5fa`. If either has changed, stop and re-read.
+2. Keep the V40 rollback copy: `globevoy-v40/.cache/v40-e3643d8.zip` (the deployed package) or `aws lambda get-function --function-name globevoy-recommendations --qualifier 40`. Never committed.
 
 Deploy:
-3. Package the merged commit of this pull request with `ops/release/package-backend.cjs`.
-4. `update-function-code` on `$LATEST` with `--revision-id` set to the revision read in step 1, then wait for `LastUpdateStatus=Successful`.
-5. Publish version 40 with a description naming the commit. **Do not change any setting**: the settings hash must still be `036da4d74d3b9d06`.
-6. One smoke search signed out and one signed in. The website is not redeployed.
+3. Package the **merge commit** of this pull request on `main` with `node ops/release/package-backend.cjs --output <name> --enable-production-accounts` and compare it with V40: only the week 1 backend files and the manifest may differ.
+4. `update-function-code` on `$LATEST` with `--revision-id` set to the revision read in step 1; wait for `LastUpdateStatus=Successful`.
+5. Publish **version 41** with a description naming the commit. **Do not change any setting**: the hash must still be `371847fdb5f3f5fa`. Every week 1 setting stays absent (off).
+6. Smoke: three controlled searches (`ops/live/live-search-check.mjs`); Ignav ledger counters rise by the requests sent; no `ignav-quota-unavailable`. The website is not redeployed.
 
-Acceptance (24 h): 0 new errors; p95 latency and Ignav requests per search no worse than the previous 24 h.
+Acceptance (24 h): 0 new errors; p95 latency and Ignav requests per search no worse than the previous 24 h; quota outcomes only `ok`.
 
-Rollback (code): upload the previous version's zip to `$LATEST` with the revision guard (V40 for week 1: `aws lambda get-function --qualifier 40`), confirm its CodeSha256, smoke test. The V39 zip (`SeZmdd…b7I=`) stays saved locally, but V39 lacks the quota hotfix, so do not roll back to it while the quota is on. Because traffic goes to `$LATEST`, this takes effect immediately; no alias change is needed.
+Rollback (code): upload the V40 zip to `$LATEST` with the revision guard, confirm CodeSha256 `/quFrx…+Q=`, smoke test. Traffic goes to `$LATEST`, so this takes effect immediately; no alias change is needed.
 
-Rollback (settings, for steps A, B and D): read, merge and write with a revision guard, removing or restoring only the named keys.
-
-**Rollback copy and package, prepared 3 December** (local `.cache/`, never committed):
-- `.cache/rollback-pre-checkpoint1/globevoy-recommendations-v39.zip`: downloaded from V39; its SHA-256 is `SeZmdd…b7I=`, the same as V39. V39 has no generated activity configuration, so the new package needs no `--activity-config`.
-- Preview package of `39d4368` (`node ops/release/package-backend.cjs --output <name> --enable-production-accounts`): 4,476 files, handler `src/lambda.handler` (same as production). Against V39 it differs only in the six backend files of this pull request, the new `flight-quality-rule.js` and the manifest. (Two other files differ only in line endings: V39 was built from a CRLF checkout.) **Repackage from the merge commit** after the pull request is merged and deploy that.
+Rollback (settings, steps D and later): `ops/release/activate-week1.cjs --step <step> --deactivate --expected-code <V41 sha256> --approved`, or a read-merge-write with a revision guard for other keys. Cap: `IGNAV_QUOTA_ENABLED=off`.
 
 ## 6. Checkpoint steps (in order, each a separate approval)
 
@@ -201,7 +212,7 @@ Rollback (settings, for steps A, B and D): read, merge and write with a revision
 | **A. Compliance** | `PRICE_INDEX_STORAGE` and `PRICE_INDEX_PLANNING` off. The owners decide whether the catalogue and best-use top-up settings stay on | No Price Index read or write in CloudWatch for 24 h; searches complete; 0 errors | Restore the two settings |
 | **B. Spending cap** | Section 4 | Fingerprint matches; a stop row stops Ignav calls and searches still return; counters rise per request | Section 4 |
 | **C. Deploy week 1, everything off** | Section 5 | 24 h: 0 new errors; p95 latency and Ignav requests per search unchanged | Section 5 |
-| **D. First settings** | `FARE_MAP_DEDUPE_ROUTES=on`, `FARE_MAP_STABLE_RESULTS=on` with `node ops/release/activate-week1.cjs --step dedupe-stable --activate --expected-code <V40 sha256> --approved` (`--dry-run` first). The tool changes only those two keys, prints names and hashes only, uses the revision guard, refuses other code and refuses `FARE_MAP_SHORT_TRIPS` on | 48 h: 0 pages with a duplicate route; the same search on the same day gives the same trips; requests per search not higher; 0 budget violations | Same command with `--deactivate` |
+| **D. First settings** | `FARE_MAP_DEDUPE_ROUTES=on`, `FARE_MAP_STABLE_RESULTS=on` with `node ops/release/activate-week1.cjs --step dedupe-stable --activate --expected-code <V41 sha256> --approved` (`--dry-run` first). The tool changes only those two keys, prints names and hashes only, uses the revision guard, refuses other code and refuses `FARE_MAP_SHORT_TRIPS` on | 48 h: 0 pages with a duplicate route; the same search on the same day gives the same trips; requests per search not higher; 0 budget violations | Same command with `--deactivate` |
 
 **Checkpoint 2** (after D has held for 48 h), one at a time: `FARE_MAP_MEMBER_FILL=initial` (`--step member-fill`), then `FARE_MAP_LAYOVER_RULE=on` (`--step layover-rule`) with `stopoverOpportunities` counted.
 
@@ -221,6 +232,6 @@ Each gets its own branch from `main`, per `AGENTS.md`; synthetic fixtures only, 
 ## 8. Approvals requested
 
 1. Review and merge of this pull request (no production change by itself).
-2. Step A (Price Index off). Step B: quota reactivation on V40 (section 4).
+2. Step A (Price Index off): still awaiting a decision. Step B: quota reactivation on V40, **approved and done 3 December** (section 4).
 3. Step C, controlled production deployment with every setting off.
 4. Step D, 24 h after C passes.
