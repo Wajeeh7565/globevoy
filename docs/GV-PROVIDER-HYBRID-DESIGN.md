@@ -6,9 +6,11 @@ Revised 3 December 2026 after Trials A and B. This is design and research only:
 - production was not changed;
 - nothing was bought.
 
-**Provider selection is provisional** until two things are in:
-1. the corrected accommodation comparison (Trial B2) and the final targeted trial;
-2. written commercial-use permissions (section 15).
+**Status, 3 December (final):** the provider research phase is closed. The architecture is final and the selection tiers are in section 3a. Engineering proceeds now on everything that does not need live data from an unconfirmed source; the order and acceptance criteria are in `docs/GV-PROVIDER-IMPLEMENTATION-PLAN.md`.
+
+Two things can still move a provider between tiers. Neither blocks the work that is ready to start:
+1. the final targeted trial: Deals is approved; Omio, Booking.com and Expedia are prepared but not run. Trial B2 is designed but not run;
+2. written commercial-use permissions (section 15). These gate **production use of a provider's data**, not building and testing its adapter against documented response shapes.
 
 Labels used throughout:
 - **[M]** measured by our trials;
@@ -76,8 +78,17 @@ customer search (origin, total budget, party, dates window, preferences)
 | **SerpApi Google Hotels** | Labelled fallback when Nuitée has no usable offer | 216 priced; 1.8 s; hostels priced per bed × guests [M] | Global | 1.8 s [M] | Same | No | None (link to Agoda or Stay22) | Unconfirmed | **Defer** until Trial B2 and permission |
 | **Booking.com (SerpApi)** | Room-level reference; dorm vs private evidence | Not yet | Global | Unknown | Same | No (via SerpApi) | Affiliate programme exists [A, to confirm] | Underlying terms likely restrict scraping [A] | **Final trial for evaluation**; production route = official affiliate or partner API |
 | **Expedia (SerpApi)** | Second price reference | Not yet | Global | Unknown | Same | No | Affiliate programme [A] | As Booking.com | Evaluate only |
-| **Airbnb (SerpApi)** | Private rooms in homes | Not yet | Global | Unknown | Same | No | None known [A] | Underlying terms [A] | Evaluate only; unlikely |
-| **Omio (SerpApi)** | Train, bus and ferry legs in multi-city trips | Not yet | Europe mainly [A] | Unknown | Same | Link to Omio | Affiliate programme [A, to confirm] | Underlying terms [A] | **V2**, after the final trial |
+| **Airbnb (SerpApi)** | Private rooms in homes | Not tested (dropped from the final trial, 3 December) | Global | Unknown | Same | No | None known [A] | Underlying terms [A] | **Not recommended** |
+| **Omio (SerpApi)** | Train, bus and ferry legs in multi-city trips | Not yet | Europe mainly [A] | Unknown | Same | Link to Omio | Affiliate programme [A, to confirm] | Underlying terms [A] | **V2** (kept in the architecture) |
+
+### 3a. Final selection tiers
+
+| Tier | Providers | What it means |
+|---|---|---|
+| **Essential for soft launch** | Travelpayouts (fare map, affiliate links); Ignav (verification, calendars, quota-capped); Nuitée (primary live stays and booking, private rooms, Price Index off) | Already integrated; launch work is hardening, caps and compliance flags |
+| **Optional after launch** (each behind its own flag and shadow test) | SerpApi Explore (live candidates for Toronto, then the top origins); Google Flights Deals ("Surprise me"); Nuitée hostel private-room preference | Adapters built now; switched on when SerpApi's or Nuitée's written answer allows the use |
+| **Recommendation V2** | Omio (ground legs in the multi-city planner); Booking.com (room-level stay reference and dorm/private evidence; production through its official affiliate or partner API); Expedia Hotels (second stay reference); Google Hotels (labelled fallback after Trial B2); Google Flights price labels | Kept in the architecture; adapters and planner support built against documented shapes and synthetic fixtures; live use after evaluation permission and Trial B2 |
+| **Not recommended** | Airbnb via SerpApi; any SerpApi Booking.com, Expedia or Omio data shown to customers or stored (use the official programmes); the Nuitée Price Index | No revenue route, terms risk, or prohibited in writing |
 
 ## 4. Joint itinerary optimization (single-city and multi-city)
 
@@ -364,11 +375,11 @@ Status codes:
 
 **Not recommended:** Airbnb via SerpApi (no revenue route, terms risk). SerpApi Booking.com, Expedia or Omio for customer-facing data (use official programmes instead).
 
-**Roadmap:**
+**Roadmap** (the task-level sequence, dependencies and acceptance criteria are in `docs/GV-PROVIDER-IMPLEMENTATION-PLAN.md`):
 
 | Phase | Content | Exit criterion |
 |---|---|---|
-| 0. Decide (now) | Send permission questions; run the final trial (8 requests) if approved; design Trial B2; switch Price Index flags off; Ignav cap; week 1 flags | Roles confirmed |
+| 0. Decide (now) | Send permission questions (in parallel; engineering does not wait); run the Deals request; switch Price Index flags off; Ignav cap; week 1 flags | Roles confirmed |
 | 1. Foundations | `provider-quota.js`; SerpApi client (Secrets Manager key, canonical parameters, coalescing, 5 s timeout, circuit breaker); unit fields on every quote; `providerPlan` | Tests pass; no change with flags off |
 | 2. Explore discovery (shadow → limited) | Explore candidate source, region pruning, eligibility filter, airport dedupe, per-source ratio | Shadow: more distinct verified trips per search, p95 unchanged, within caps |
 | 3. Hostel preference | `stayStyle` private rooms on Nuitée; fees paid at the property in any currency | Classified offers; no budget violations |

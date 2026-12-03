@@ -14,7 +14,7 @@ This is research only:
 - raw responses stay on the owner's machine under `.cache/serpapi/` (git-ignored); none is committed, stored elsewhere or used for planning;
 - Nuitée responses and amounts were never written down (see "Supplier data handling").
 
-A final targeted trial (8 requests: Flights Deals, Omio, Booking.com, Expedia, Airbnb) is **prepared and dry-run only**.
+A final targeted trial (7 requests, run per provider: Flights Deals 1, Omio 3, Booking.com 2, Expedia 1) is **prepared**. Deals is approved to run; the others wait for their evaluation to be permitted. Airbnb was dropped. The research phase is closed: further work is engineering (`docs/GV-PROVIDER-IMPLEMENTATION-PLAN.md`).
 
 The architecture, provider matrix, costs and roadmap are in `docs/GV-PROVIDER-HYBRID-DESIGN.md`.
 
@@ -32,7 +32,7 @@ How to read this report:
    - **Coverage:** Nuitée has useful private-room hostel coverage (hostel types 203 and 264) but few shared dorms.
    - **Overlap:** name matching found only 24 of Google's 216 properties in Nuitée's results. That's a lower bound.
 4. **Nuitée stays primary.** SerpApi Google Hotels or Booking.com remain candidates for a labelled fallback after a corrected comparison.
-5. **No new commercial permissions exist yet** for SerpApi data: storage, display, optimisation and ML are all unconfirmed. The final trial and any launch use depend on SerpApi's written answer.
+5. **No new commercial permissions exist yet** for SerpApi data: storage, display, optimisation and ML are all unconfirmed. Launch use depends on SerpApi's written answer; engineering that does not touch live SerpApi data proceeds now.
 
 ## Measured results (first trial)
 
@@ -205,25 +205,41 @@ Common points:
 - SerpApi doesn't say whether the Legal US Shield covers non-Google engines. Ask before use.
 - Each underlying site has its own terms, which likely restrict automated collection (**assumption**). Official affiliate or partner APIs from Omio, Booking.com and Expedia are the lower-risk route for anything shown to customers or stored.
 
-## Final targeted trial (prepared; dry-run only)
+## Final targeted trial (prepared per provider; not run)
 
-`ops/serpapi/final-trial.mjs`, at most **8** requests. It sends nothing unless `--live` is given and refuses without `SERPAPI_API_KEY`.
+`ops/serpapi/final-trial.mjs`, at most **7** requests. Airbnb was dropped by owner decision (3 December). Each provider runs on its own with `--only`, so a mode can be run as soon as its evaluation is permitted.
 
-| # | Engine | Request | Answers |
-|---|---|---|---|
-| 1 | Flights Deals | YYZ, round trips, any date | Deal count, regions, discount, price basis |
-| 2 | Omio | Berlin → Munich (SerpApi's documented place ids 376217 → 376946), 1 adult | Modes and prices in one search |
-| 3 | Omio | Same, 2 adults | Party total or per person |
-| 4 | Omio | Same, round trip | Round-trip structure (`total_price` on returns) |
-| 5 | Booking.com | Lisbon, 2 adults, 1 room, cheapest first, rating 8+ | Room-level data, taxes and fees, cancellation |
-| 6 | Booking.com | Lisbon hostels (`nflt=ht_id=203`), 1 adult | Dorm beds vs private rooms at room level |
-| 7 | Expedia Hotels | Lisbon, 2 adults, cheapest first, rating 8+ | Totals and their tax basis |
-| 8 | Airbnb | Lisbon, 2 adults, private room | Whole-stay price and fees |
+The script:
+- sends nothing without `--live`;
+- refuses to run without `SERPAPI_API_KEY`, or with an unknown or missing mode;
+- writes raw responses to `.cache/serpapi/` under the folder it runs from, so run it from the repository root.
 
-Hotel dates match Trial B (10–14 Feb 2027). Omio routes can be changed with `--omio-from` and `--omio-to` (ids appear in omio.com search links). The dry run was validated: 8 requests, none sent.
+`tests/backend/serpapi-final-trial-modes.test.mjs` checks the modes and the cap.
+
+| # | Mode | Engine | Request | Answers |
+|---|---|---|---|---|
+| 1 | `deals` | Flights Deals | YYZ, round trips, any date | Deal count, regions, discount, price basis |
+| 2 | `omio` | Omio | Berlin → Munich (SerpApi's documented place ids 376217 → 376946), 1 adult | Modes and prices in one search |
+| 3 | `omio` | Omio | Same, 2 adults | Party total or per person |
+| 4 | `omio` | Omio | Same, round trip | Round-trip structure (`total_price` on returns) |
+| 5 | `booking` | Booking.com | Lisbon, 2 adults, 1 room, cheapest first, rating 8+ | Room-level data, taxes and fees, cancellation |
+| 6 | `booking` | Booking.com | Lisbon hostels (`nflt=ht_id=203`), 1 adult | Dorm beds vs private rooms at room level |
+| 7 | `expedia` | Expedia Hotels | Lisbon, 2 adults, cheapest first, rating 8+ | Totals and their tax basis |
+
+**Status (3 December):**
+- **Deals:** approved by the owners on condition that the search is permitted, and ready to run. SerpApi's terms allow API searches, and the result is used for evaluation only: nothing is stored beyond the local cache, shown or used for planning.
+- **Omio, Booking.com, Expedia:** prepared and dry-run only. They are not run until their evaluation is permitted. Development does not wait for them: their adapters can be built against SerpApi's documented response shapes and synthetic fixtures (see `docs/GV-PROVIDER-IMPLEMENTATION-PLAN.md`).
+
+Hotel dates match Trial B (10–14 Feb 2027). Omio routes can be changed with `--omio-from` and `--omio-to` (the ids appear in omio.com search links). The dry run of every mode was validated with nothing sent.
+
+Commands. Run each one from the repository root, in a PowerShell window where you have set `$env:SERPAPI_API_KEY` yourself; a live run never prints the key. Add `--dry-run` instead of `--live` to see the requests without sending them.
 
 ```powershell
-node ops/serpapi/final-trial.mjs --dry-run
+node ops/serpapi/final-trial.mjs --only deals --live      # 1 request (approved)
+node ops/serpapi/final-trial.mjs --only omio --live       # 3 requests (not yet approved)
+node ops/serpapi/final-trial.mjs --only booking --live    # 2 requests (not yet approved)
+node ops/serpapi/final-trial.mjs --only expedia --live    # 1 request (not yet approved)
+node ops/serpapi/final-trial.mjs --only all --live        # all 7 (not yet approved)
 ```
 
 ## Prices and limits

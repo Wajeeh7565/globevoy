@@ -108,7 +108,8 @@ const groups = {
     ['node', 'backend/validation/validate-gv-web-707b.js'],
     ['node', 'backend/validation/validate-gv-web-707b-r1.js'],
     ['node', 'backend/validation/validate-gv-hotel-708c.js'],
-    ['node', '--test', 'tests/backend/serpapi-flight-match.test.mjs']
+    ['node', '--test', 'tests/backend/serpapi-flight-match.test.mjs'],
+    ['node', '--test', 'tests/backend/serpapi-final-trial-modes.test.mjs']
   ],
 
   performance: [
