@@ -54,6 +54,17 @@ function createFareBook({ nowMs = Date.now(), alias = c => c, maxStaleFactor = 2
       if (!(price > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date < today || !r.origin || !r.destination) { stats.rejected++; continue; }
       const from = alias(r.origin), to = alias(r.destination);
       if (from === to) { stats.rejected++; continue; }
+      // Calendar cells loaded from the bucket arrive as rows (calendar-collector calendarRows, merged into the search's
+      // discovery rows): kept as Ignav calendar prices with their freshness, exactly as addCalendar would, so they are
+      // never taken for cached Travelpayouts fares (whose calibration would mark them up). priceUsd already carries the
+      // stale margin; observedPriceUsd is the observed price.
+      if (r.source === 'ignav-calendar') {
+        const stale = r.freshness === 'stale' || r.stale === true, observed = Number(r.observedPriceUsd) > 0 ? Number(r.observedPriceUsd) : price;
+        offer(`${from}>${to}@${date}`, { kind: stale ? 'calendar-stale' : 'calendar-fresh', source: 'ignav-calendar', priceUsd: price, observedPriceUsd: observed,
+          stops: Number.isFinite(r.stops) ? r.stops : null, durationMinutes: Number.isFinite(r.durationMinutes) ? r.durationMinutes : null, observedAt: r.observedAt || null,
+          freshness: stale ? 'stale' : 'fresh', dateEstimated: false });
+        remember(from, to, observed); stats.calendar++; continue;
+      }
       const serp = String(r.source || '').startsWith('serpapi-');
       const base = { source: serp ? r.source : 'travelpayouts-cached', priceUsd: price, observedPriceUsd: price, stops: Number.isFinite(r.stops) ? r.stops : null,
         durationMinutes: Number.isFinite(r.durationMinutes) ? r.durationMinutes : null, observedAt: r.observedAt || null, freshness: 'fresh', dateEstimated: false };

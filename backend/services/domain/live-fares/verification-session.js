@@ -46,7 +46,10 @@ function rescueFactors(env = process.env) {
 }
 function projectedLive(tour, env = process.env) {
   const k = rescueFactors(env), f = Number(tour?.totalFlightEstimateUsd), h = Number(tour?.totalHotelEstimateUsd);
-  return Number.isFinite(f) && Number.isFinite(h) ? f * k.flight + h * k.hotel : null;
+  // A V2 trip whose flights are already planned at the calibrated live/plan ratio is not marked up a second time.
+  // Ordering only: the live check still decides against the protected budget.
+  const flight = tour?.plannerV2?.flightsCalibrated === true ? 1 : k.flight;
+  return Number.isFinite(f) && Number.isFinite(h) ? f * flight + h * k.hotel : null;
 }
 // Confidence that a trip passes its live check: headroom under the protected limit at live-like
 // prices, less a little per flight leg (each can fail its date/business guard), an estimated

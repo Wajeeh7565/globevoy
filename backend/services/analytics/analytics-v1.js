@@ -74,6 +74,8 @@ function travellers(q = {}) {
   return { adults: Math.max(1, n('adults') || n('passengers') || 1), children: n('children'), rooms: Math.max(1, n('rooms') || 1) };
 }
 const num = v => Number.isFinite(Number(v)) ? Math.round(Number(v) * 100) / 100 : null;
+// Like num, but a missing value stays null (num(null) is 0).
+const numOrNull = v => v == null || v === '' ? null : num(v);
 const str = (v, n = 80) => v == null ? null : String(v).replace(/[\u0000-\u001f]/g, '').slice(0, n);
 
 /** One entry per trip returned: the planner's estimate AND the live-verified quote the page
@@ -87,7 +89,12 @@ function recommendation(tour, searchId, position) {
   const legs = (tour.legs || []).slice(0, 10);
   const db = tour.displayBudget || {}, li = db.lineItems || {};
   const budget = Number(tour.totalBudgetUsd);
-  const plannedUsd = num(tour.fareMap?.scoreEvidence?.costUsd);
+  // Planned prices: the current engine's scored cost, else the planned totals the live step kept (both engines;
+  // GV-REC-V2 trips have no scoreEvidence), so planned vs verified is comparable for every trip.
+  const pt = tour.plannedTotals || tour.plannerV2?.planned || {};
+  const plannedUsd = numOrNull(tour.fareMap?.scoreEvidence?.costUsd ?? pt.totalUsd);
+  const engine = tour.selectionEngine === 'planner-v2' || tour.selectionSource === 'planner-v2' ? 'planner-v2' : 'current';
+  const v2 = tour.plannerV2 || null;
   const verifiedUsd = num(tour.estimatedTotalUsd);
   const rating = h => { const r = Number(h?.rating ?? h?.reviewScore ?? h?.costEvidence?.quality?.reviewScore); return r > 0 ? num(r) : null; };
   const stays = cities.map((c, i) => {
@@ -113,8 +120,10 @@ function recommendation(tour, searchId, position) {
   return {
     recId: searchId + '-' + role, role, position,
     cities: cities.map(c => str(c.cityId || c.id, 60)).filter(Boolean), nights: num(tour.totalNights),
-    poolRank: num(tour.poolRank), poolScore: num(tour.poolScore), budgetUsedPct: budget > 0 && verifiedUsd > 0 ? Math.round(verifiedUsd / budget * 1000) / 10 : null,
-    planned: { totalUsd: plannedUsd },
+    engine, poolRank: num(tour.poolRank), poolScore: num(tour.poolScore),
+    ranking: { poolRank: num(tour.poolRank), poolScore: num(tour.poolScore), v2Rank: numOrNull(v2?.v2Rank), v2RankingScore: numOrNull(v2?.rankingScore), v2PWithinLimit: numOrNull(v2?.pWithinLimit) },
+    budgetUsedPct: budget > 0 && verifiedUsd > 0 ? Math.round(verifiedUsd / budget * 1000) / 10 : null,
+    planned: { totalUsd: plannedUsd, flightsUsd: numOrNull(pt.flightsUsd), hotelsUsd: numOrNull(pt.hotelsUsd), v2PlanningUsd: numOrNull(v2?.planningUsd) },
     verified: {
       totalUsd: verifiedUsd, flightsUsd: num(tour.totalFlightEstimateUsd), hotelsUsd: num(tour.totalHotelEstimateUsd),
       currency: str(db.currency, 3), total: num(li.exactTotal ?? db.tripEstimate), flights: num(db.flightEstimate), stays: num(db.accommodationEstimate),
@@ -172,8 +181,11 @@ function candidates(body, searchId) {
   const key = t => (t.stops || t.cities || []).map(s => String(s.cityId || s.id || '').toLowerCase()).join('>');
   const returned = new Set([body.tour, ...(body.tours || [])].filter(Boolean).map(key));
   const list = Array.isArray(d.poolCandidates) ? d.poolCandidates : (Array.isArray(body.pool) ? body.pool.map(t => ({ poolRank: t.poolRank, route: key(t), nights: t.totalNights, plannedUsd: t.fareMap?.scoreEvidence?.costUsd ?? t.estimatedTotalUsd, poolScore: t.poolScore ?? t.fareMap?.score, budgetUse: t.budgetUse })) : []);
+  // Candidate ids are unique per engine: both engines number their own pool from 1.
   return list.slice(0, 20).map((c, i) => ({
-    candId: searchId + '-c' + (Number(c.poolRank) || i + 1), poolRank: Number(c.poolRank) || i + 1,
+    candId: searchId + '-c' + (c.engine === 'planner-v2' ? 'v' : '') + (Number(c.poolRank) || i + 1), poolRank: Number(c.poolRank) || i + 1,
+    engine: c.engine === 'planner-v2' ? 'planner-v2' : 'current', plannedFlightsUsd: numOrNull(c.plannedFlightsUsd), plannedHotelsUsd: numOrNull(c.plannedHotelsUsd),
+    rankingScore: numOrNull(c.rankingScore), pWithinLimit: numOrNull(c.pWithinLimit),
     cities: String(c.route || '').split('>').filter(Boolean).slice(0, 9).map(x => str(x, 60)),
     nights: num(c.nights), plannedUsd: num(c.plannedUsd), poolScore: num(c.poolScore), budgetUse: num(c.budgetUse),
     liveCheck: c.checked ? str(c.checked, 60) : 'not-checked', returned: returned.has(String(c.route || '')), propensity: null

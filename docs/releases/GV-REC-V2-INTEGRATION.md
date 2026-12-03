@@ -110,6 +110,8 @@ For each trip it computes **p(pass) × value × novelty × quickness ÷ √(new 
 - **Rounds** add trips until the expected passes cover the trips still wanted plus 0.3.
 - **Long windows:** with windows longer than 14 days, the first departure is limited to the 4 cheapest dates per city and month.
 - **Limits:** at most 8 checks, at most 20 provider requests, and the deadline.
+- **One date per destination set** enters the live-check order (the other dates stay ranked).
+- **V2 lane in the live check (team V2):** `PLANNER_V2_LIVE_SLOTS` (default 2) page places are reserved for V2's trips. They are checked first in V2's order, alongside the current engine's lead trip as the fallback, and a failed V2 check is replaced by the next V2 trip. Optional for team V2: `PLANNER_V2_LIVE_DEADLINE_MS` (15–25 s) and `PLANNER_V2_HOTEL_PREFETCH=on`. See `GV-REC-V2-HANDS-ON-FIX-2.md`.
 
 ### Intelligent fallback
 - **Automatic:** these still meet every stated requirement:
@@ -122,7 +124,7 @@ For each trip it computes **p(pass) × value × novelty × quickness ÷ √(new 
   - a hostel bed;
   - a larger budget, with the smallest budget that would work.
 - **Automatic, near the budget:** when nothing fits at the planner's confidence (α = 0.8), a retry at α = 0.5 offers trips whose median estimate fits. They go to the live check like every trip; the cause is `near-budget`.
-- **Budget guidance:** when nothing fits at all, a guidance-only run gives the smallest working budget. It runs right after the near-budget retry, before the optional alternatives (so a short deadline cannot skip it), at 3× the budget and at least US$1,500 (the current engine's rule). It is a US$ estimate of the cheapest trip that run found, not a proven minimum, and nothing from that run is offered.
+- **Budget guidance** ignores approval suggestions (it uses only trips that meet every stated requirement). When nothing fits at all, a guidance-only run gives the smallest working budget. It runs right after the near-budget retry, before the optional alternatives (so a short deadline cannot skip it), at 3× the budget and at least US$1,500 (the current engine's rule). It is a US$ estimate of the cheapest trip that run found, not a proven minimum, and nothing from that run is offered.
 - **Causes:** `provider-failure`, `quota-exhausted`, `insufficient-data`, `deadline`, `near-budget`, `infeasible`, `too-few-candidates`.
 - **The budget is never exceeded, and no mandatory constraint is relaxed silently.**
 

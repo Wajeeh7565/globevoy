@@ -289,3 +289,21 @@ test('search-time loader: cached per origin for the TTL; a read error keeps the 
   now = 2500; assert.equal((await load('YYZ')).size(), 1, 'stale matrix kept on error');
   assert.equal(await load('LHR'), null, 'no matrix and an error: the search runs without calendar rows');
 });
+
+test('job: intercity pairs and a separate store origin (YYZ asked, stored under YTO); operator events only', async () => {
+  const { handler, isCalendarJobEvent, _internal } = require('../../backend/services/domain/calendar/calendar-job');
+  const { calendarStore, memoryBackend } = require('../../backend/services/domain/calendar/calendar-store');
+  assert.deepEqual(_internal.intercityOf(['LIS-MAD', 'lis-mad', 'LISMAD', 'LIS-LIS', { from: 'MAD', to: 'AGP' }, 7]), [{ from: 'LIS', to: 'MAD', demand: undefined }, { from: 'MAD', to: 'AGP', demand: undefined }]);
+  assert.equal(isCalendarJobEvent({ globevoyJob: 'ignav-calendar' }), true);
+  assert.equal(isCalendarJobEvent({ globevoyJob: 'ignav-calendar', rawPath: '/api', requestContext: {} }), false, 'never from an HTTP request');
+  assert.equal(isCalendarJobEvent({ globevoyJob: 'fare-map' }), false);
+  const store = calendarStore(memoryBackend()), source = fakeSource();
+  const env = { IGNAV_CALENDAR_COLLECT: 'on', IGNAV_CALENDAR_APPROVED: 'true', IGNAV_CALENDAR_MAX_REQUESTS: '20' };
+  const dry = await handler({ origin: 'YYZ', storeOrigin: 'YTO', destinations: ['LIS'], intercity: ['LIS-MAD'], months: 1, dryRun: true }, { env, store, source, clock: () => NOW });
+  assert.deepEqual(dry.selected.map(j => j.kind).sort(), ['intercity', 'outbound', 'return']);
+  assert.equal(source.calls.length, 0, 'a dry run sends nothing');
+  const run = await handler({ origin: 'YYZ', storeOrigin: 'YTO', destinations: ['LIS'], months: 1 }, { env, store, source, clock: () => NOW });
+  assert.equal(run.storeOrigin, 'YTO');
+  assert.ok((await store.load('YTO')).matrix.size() > 0); assert.equal((await store.load('YYZ')).matrix.size(), 0);
+  assert.equal((await handler({ origin: 'YYZ', storeOrigin: 'toronto' }, { env, store, source })).reason, 'calendar-job-store-origin-invalid');
+});

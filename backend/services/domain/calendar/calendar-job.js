@@ -2,29 +2,44 @@
 // GV-IGNAV-CALENDAR: scheduled collection job (EventBridge -> Lambda). DISABLED: it refuses unless
 // IGNAV_CALENDAR_COLLECT=on AND IGNAV_CALENDAR_APPROVED=true AND a store is configured. Nothing schedules it yet
 // (ops/ignav/calendar-schedule-template.yml is a disabled template, not deployed).
-// Event: { origin: 'YYZ', destinations?: [...], months?: 6, maxRequests?: n, dryRun?: bool }
+// Event: { origin: 'YYZ', storeOrigin?: 'YTO', destinations?: [...], intercity?: ['LIS-MAD', ...], months?: 6, maxRequests?: n, dryRun?: bool }
+// Also invokable directly by an operator through the recommendations Lambda ({"globevoyJob":"ignav-calendar", ...}).
 // Route coverage: destinations come from the event, else from the fare map's shortlist for the origin
 // (deps.shortlist(origin) -> [{ code, demand }]), cheapest and most frequent first.
 const { createCollector } = require('./calendar-collector');
 const { storeFromEnv } = require('./calendar-store');
 const { createIgnavCalendarSource } = require('../../providers/flights/ignav/ignav-calendar-source');
 
+// Direct invocation by an operator (aws lambda invoke with {"globevoyJob":"ignav-calendar", ...}); never an HTTP request.
+function isCalendarJobEvent(event) { return !!event && event.globevoyJob === 'ignav-calendar' && !event.rawPath && !event.requestContext; }
+
+const IATA = /^[A-Z]{3}$/;
+// Intercity pairs ("LIS-MAD" or {from, to}) for multi-city trips; invalid entries are ignored.
+function intercityOf(list) {
+  return (Array.isArray(list) ? list : []).map(p => typeof p === 'string' ? { from: p.slice(0, 3), to: p.slice(4, 7), ok: /^[A-Z]{3}-[A-Z]{3}$/.test(p) } : { ...p, ok: true })
+    .filter(p => p.ok && IATA.test(p.from) && IATA.test(p.to) && p.from !== p.to).map(({ from, to, demand }) => ({ from, to, demand }));
+}
+
 async function handler(event = {}, deps = {}) {
   const env = deps.env || process.env;
   const origin = String(event.origin || '').toUpperCase();
-  if (!/^[A-Z]{3}$/.test(origin)) return { ok: false, reason: 'calendar-job-origin-required' };
+  if (!IATA.test(origin)) return { ok: false, reason: 'calendar-job-origin-required' };
+  // storeOrigin: the code searches load the matrix under (the fare map's city code, e.g. YTO for Toronto), when the
+  // airport code Ignav is asked for (YYZ) differs. Default: the origin.
+  const storeOrigin = String(event.storeOrigin || origin).toUpperCase();
+  if (!IATA.test(storeOrigin)) return { ok: false, reason: 'calendar-job-store-origin-invalid' };
   const store = deps.store || storeFromEnv(env);
   if (!store) return { ok: false, reason: 'calendar-store-not-configured' };
   const approved = String(env.IGNAV_CALENDAR_APPROVED || '') === 'true';
   const destinations = event.destinations || (deps.shortlist ? await deps.shortlist(origin) : []);
   if (!destinations.length) return { ok: false, reason: 'calendar-job-no-destinations' };
-  const { matrix, etag } = await store.load(origin);
+  const { matrix, etag } = await store.load(storeOrigin);
   const collector = createCollector({ source: deps.source || createIgnavCalendarSource(), matrix, clock: deps.clock });
-  const run = await collector.runScheduled({ origin, destinations, months: event.months || 6, approved, dryRun: !!event.dryRun,
+  const run = await collector.runScheduled({ origin, destinations, intercity: intercityOf(event.intercity), months: event.months || 6, approved, dryRun: !!event.dryRun,
     env: { ...env, ...(event.maxRequests ? { IGNAV_CALENDAR_MAX_REQUESTS: String(event.maxRequests) } : {}) } });
   if (!run.ok || run.dryRun || !run.succeeded) return run;
-  const saved = await store.save(origin, matrix, etag);
-  return { ...run, saved };
+  const saved = await store.save(storeOrigin, matrix, etag);
+  return { ...run, storeOrigin, saved };
 }
 
-module.exports = { handler };
+module.exports = { handler, isCalendarJobEvent, _internal: { intercityOf } };

@@ -3606,6 +3606,14 @@ async function getFareMapGeneratedTour(query,options) {
   if(stats?.observed&&result&&typeof result==='object')result.diagnostics={...(result.diagnostics||{}),flightMemory:stats};
   return result;
 }
+// The calendar matrix is stored per origin airport code. The site sends a plain city ("Toronto"), so the code is
+// resolved the way the planners resolve the origin (the fare map's code for that city, e.g. YTO for Toronto); a code
+// in brackets ("Toronto (YYZ)") is used as given.
+function calendarOriginCode(query={}){
+  const given=String(query.origin||'').match(/\(([A-Z]{3})\)/)?.[1];if(given)return given;
+  try{const opt=require('../fare-map/fare-map-optimizer');const origin=require('../routing/global-route-graph').resolveAnyOrigin(query.origin||query.originCode);
+    if(!origin)return '';return opt._internal.code(opt._originRegistryRow(opt._internal.rows(),origin))||origin.airportCode||'';}catch(_){return '';}
+}
 // GV-IGNAV-CALENDAR: one cached matrix loader per bucket and prefix in each Lambda instance.
 const calendarLoaders=new Map();
 function calendarLoaderFor(env){const calStore=require('../calendar/calendar-store');const store=calStore.storeFromEnv(env);if(!store)return null;
@@ -3616,6 +3624,12 @@ function calendarLoaderFor(env){const calStore=require('../calendar/calendar-sto
 // diagnostics. On (owner approval only): V2 tours lead the pool, the current engine's pool follows as the fallback, and
 // live verification below is unchanged. The same path serves guests and signed-in customers.
 // options.plannerV2Mode is set only by the Lambda for a verified team account (planner-v2/team-access.js).
+// PLANNER_V2_TEAM_HYBRID=on: a verified team account's V2 search reads SerpApi discovery and the Ignav calendar as if
+// SERPAPI_DISCOVERY=on and IGNAV_CALENDAR_READ=on. Any other search gets the environment unchanged (same object).
+function hybridInputEnv(env,options={}){
+  const on=String(env?.PLANNER_V2_TEAM_HYBRID||'').trim().toLowerCase()==='on'&&options.plannerV2Mode==='on'&&!!options.plannerV2Team;
+  return on?{...env,SERPAPI_DISCOVERY:'on',IGNAV_CALENDAR_READ:'on'}:env;
+}
 function currentOrPlannerV2(optimizer,query,optimizerOptions,env,teamMode,teamHash){
   const v2=require('../planner-v2/planner');
   const effective=teamMode?{...env,PLANNER_V2:teamMode}:env;
@@ -3646,13 +3660,18 @@ async function getFareMapGeneratedTourCore(query,options) {
   const opportunityEnv=searchOptions.env||options.env||process.env;
   // GV-SERPAPI-DISCOVERY (SERPAPI_DISCOVERY=on with SERPAPI_EXPLORE and/or SERPAPI_DEALS, all off by default):
   // estimated Explore/Deals fares join the optimizer's reads; verification below is unchanged. Off: not called.
+  // GV-REC-V2 hybrid team test (PLANNER_V2_TEAM_HYBRID=on, off by default): for a verified team account's V2 search only,
+  // SerpApi discovery and calendar reading are switched on as if SERPAPI_DISCOVERY=on and IGNAV_CALENDAR_READ=on, so
+  // the complete hybrid V2 can be tested while every other search is unchanged. The sources, key, bucket, quota and
+  // per-search spending caps must still be configured; nothing is enabled without them.
+  const inputEnv=hybridInputEnv(opportunityEnv,options),hybridTeam=inputEnv!==opportunityEnv;
   const serpDiscovery=require('../discovery/serpapi-discovery');let discoveryInfo=null;
-  if(serpDiscovery.enabled(opportunityEnv))optimizerOptions.discoveryRows=serpDiscovery.forQuery(query,{env:opportunityEnv,searchSpend:options.searchSpend,spendLedger:options.spendLedger,client:options.serpapiClient}).then(r=>{discoveryInfo=r;return r.rows;});
+  if(serpDiscovery.enabled(inputEnv))optimizerOptions.discoveryRows=serpDiscovery.forQuery(query,{env:inputEnv,searchSpend:options.searchSpend,spendLedger:options.spendLedger,client:options.serpapiClient}).then(r=>{discoveryInfo=r;return r.rows;});
   // GV-IGNAV-CALENDAR (IGNAV_CALENDAR_READ=on, off by default): calendar cells from a loaded matrix join the same
   // estimated reads. Without options.calendarMatrix the matrix is read from IGNAV_CALENDAR_BUCKET (cached per instance)
   // as a promise, so like discovery it never blocks the search. No bucket is configured in production yet: inert there.
   const fareCalendar=require('../calendar/calendar-collector');const calendarMatrix=options.calendarMatrix||searchOptions.calendarMatrix;
-  if(fareCalendar.enabledRead(opportunityEnv)){const loadMatrix=calendarMatrix?Promise.resolve(calendarMatrix):calendarLoaderFor(opportunityEnv)?.(String(query.origin||'').match(/\(([A-Z]{3})\)/)?.[1]||'');
+  if(fareCalendar.enabledRead(inputEnv)){const loadMatrix=calendarMatrix?Promise.resolve(calendarMatrix):calendarLoaderFor(inputEnv)?.(calendarOriginCode(query));
     if(loadMatrix){const nowMs=Date.now();const months=fareCalendar._internal.monthsFrom(nowMs,7);optimizerOptions.discoveryRows=Promise.all([Promise.resolve(optimizerOptions.discoveryRows).catch(()=>null),loadMatrix.catch(()=>null)]).then(([r,m])=>m?fareCalendar.mergeRowMaps(r,fareCalendar.calendarRows(m,[],months,nowMs)):r);}}
   // The current engine (with the Opportunity Engine when that is on) is also V2's fallback.
   const currentEngine={search:(q,o)=>opportunitySource.enabled(opportunityEnv)
@@ -3668,6 +3687,7 @@ async function getFareMapGeneratedTourCore(query,options) {
     if(second?.ok&&size(second)>=size(result)){second.diagnostics={...(second.diagnostics||{}),discoverySecondPass:'used'};result=second;}
     else result.diagnostics={...(result.diagnostics||{}),discoverySecondPass:'kept-first'};
   }
+  if(hybridTeam&&result&&typeof result==='object')result.diagnostics={...(result.diagnostics||{}),plannerV2Hybrid:{serpapi:serpDiscovery.enabled(inputEnv),calendar:!!(calendarMatrix||calendarLoaderFor(inputEnv))}};
   if(discoveryInfo&&result&&typeof result==='object'){result.diagnostics={...(result.diagnostics||{}),serpapiDiscovery:{plan:discoveryInfo.plan,stats:discoveryInfo.stats}};}
   const pilot=stage1&&torontoPolicy(query,result.requested?.origin,options.env||process.env);
   const poolRequested=/^(1|true|yes)$/i.test(String(query.pool||''));
@@ -3728,7 +3748,12 @@ async function getFareMapGeneratedTourCore(query,options) {
   const sharedBudget=verificationBudget(options.env||process.env);
   const metered=!!pilot||!!(sharedBudget&&poolRequested);
   const availableMs=metered?options.getRemainingTimeInMillis?.():undefined;
-  const session=metered?createVerificationSession({deadlineMs:Math.min(options.liveCheckDeadlineMs??sharedBudget?.deadlineMs??(pilot?DEFAULT_DEADLINE_MS:25000),
+  // GV-REC-V2 team testing: a V2 search (V2 trips lead the pool, team accounts only) may use a longer live-check
+  // deadline (PLANNER_V2_LIVE_DEADLINE_MS, 15-25 s; unset: unchanged). The send cap, quota and budget rules are unchanged.
+  const v2Team=result?.plannerV2Served===true;
+  const v2DeadlineMs=(()=>{const n=Number((options.env||process.env).PLANNER_V2_LIVE_DEADLINE_MS);return v2Team&&n>=15000&&n<=25000?n:null;})();
+  if(v2DeadlineMs)diagnostics.v2LiveDeadlineMs=v2DeadlineMs;
+  const session=metered?createVerificationSession({deadlineMs:Math.min(options.liveCheckDeadlineMs??v2DeadlineMs??sharedBudget?.deadlineMs??(pilot?DEFAULT_DEADLINE_MS:25000),
     Number.isFinite(availableMs)?Math.max(0,availableMs-700):Infinity),maxSends:options.liveCheckMaxSends??sharedBudget?.sends}):null;
   const verificationSummaries=[];
   let verificationChecks=0;
@@ -3956,6 +3981,16 @@ async function getFareMapGeneratedTourCore(query,options) {
   let excluded=new Set();
   for(const raw of [query.diversityExcludedRoutes,query.seenRoutes]){try{for(const x of (Array.isArray(raw)?raw:JSON.parse(raw||'[]')))excluded.add(String(x).toLowerCase());}catch{}}
   const tripKey=t=>(t?.stops||[]).map(st=>String(st.cityId||st.city||'').toLowerCase()).join('>');
+  // GV-REC-V2: which engine produced a trip, and the V2 lane of the live check. In a V2 search (team accounts only)
+  // PLANNER_V2_LIVE_SLOTS (0-3, default 2) of the page are reserved for V2's trips: they are checked first, in V2's own
+  // order (its verification planner, kept as poolRank), alongside the current engine's lead trip as the fallback, and
+  // when one fails the next V2 trip takes its slot. Passing V2 trips fill the page first. The current engine's order
+  // and fallback rules apply to every other slot. Budget protection, the send cap and the deadline are unchanged.
+  const engineOf=t=>t?.selectionSource==='planner-v2'?'planner-v2':'current';
+  const isV2=t=>engineOf(t)==='planner-v2';
+  const v2Slots=v2Team?(()=>{const raw=(options.env||process.env).PLANNER_V2_LIVE_SLOTS;const n=raw===undefined||raw===''?2:Math.trunc(Number(raw));return Number.isFinite(n)?Math.max(0,Math.min(3,n)):2;})():0;
+  const byV2=(a,b)=>(Number(a.plannerV2?.v2Rank)||99)-(Number(b.plannerV2?.v2Rank)||99);
+  const verifiedLog=[];
   const failedGroups=new Set(opportunitySource.history({failedRoutes:query.failedRoutes}).failed);
   const notFailed=t=>!failedGroups.size||!failedGroups.has(opportunitySource.groupIdOfRoute(tripKey(t)));
   const single=t=>t.stops?.length===1;
@@ -3977,8 +4012,14 @@ async function getFareMapGeneratedTourCore(query,options) {
   const confidenceOf=t=>rescueConfidence(t,env)??-1;
   const eligibleShape=t=>tiersOn||!pilot||(pilot.requireMulti?t.stops?.length>=2:
     !single(t)||Number(query.budget)<1500||internationalSingle(t));
+  // GV-REC-V2 team testing (PLANNER_V2_HOTEL_PREFETCH=on, V2 searches only, off by default): each stay's hotel quote
+  // starts with the planned dates while the flights are checked. When the live flights keep those dates the stay
+  // check reuses the reply already in flight (rateCache); when they move a check-in, the stay is quoted again as
+  // before. Prefetches are metered by the same send cap and stopped by the same deadline.
+  const hotelPrefetch=v2Team&&String((options.env||process.env).PLANNER_V2_HOTEL_PREFETCH||'').trim().toLowerCase()==='on'&&!options.applyNuiteeLiveStays;
+  const withPrefetch=fn=>hotelPrefetch?(t,verification)=>{try{require('../live-fares/nuitee-live-stays').prefetchNuiteeStays(t,pricingQuery,{...options,rateCache,verification,requirePrivateRoom:!!pilot});diagnostics.v2HotelPrefetch=(diagnostics.v2HotelPrefetch||0)+1;}catch(_){}return fn(t,verification);}:fn;
   const shareVerification=async(t,reservedSends=0)=>{
-    if(session)return session.verify(t,{verifyFlights:attempt,verifyStays:(source,flights,verification)=>build(source,flights,true,verification),reservedSends});
+    if(session)return session.verify(t,{verifyFlights:withPrefetch(attempt),verifyStays:(source,flights,verification)=>build(source,flights,true,verification),reservedSends});
     const flights=await attempt(t);
     return flights.reason?flights:build(t,flights,requireLive);
   };
@@ -4163,6 +4204,18 @@ async function getFareMapGeneratedTourCore(query,options) {
           queue.splice(0,queue.length,...picks,...queue.filter(t=>!picks.includes(t)));planned=picks.length;
         }
       }
+      // V2 lane: the V2 trips still needed go to the front in V2's order; in the first round the current engine's
+      // lead trip (the head its own rules chose) is checked alongside them as the fallback.
+      if(v2Slots&&!provisional){
+        const needV2=v2Slots-shown.filter(r=>isV2(r.source)).length;
+        const v2Next=needV2>0?queue.filter(isV2).sort(byV2).slice(0,needV2):[];
+        if(v2Next.length){
+          const v1Lead=rounds===0?queue.filter(t=>!isV2(t)).slice(0,1):[];
+          const front=[...v2Next,...v1Lead];
+          queue.splice(0,queue.length,...front,...queue.filter(t=>!front.includes(t)));
+          planned=Math.max(lead?front.length:planned,front.length);diagnostics.v2LaneRounds=(diagnostics.v2LaneRounds||0)+1;
+        }
+      }
       const parallelFallback=planned>1;
       const need=lead?planned:want-shown.length,spare=lead?0:poolSpareCount(strategy,want,need,queue);
       // Shared budget only (FARE_MAP_VERIFICATION_BUDGET): admit a check only when the sends left
@@ -4202,9 +4255,15 @@ async function getFareMapGeneratedTourCore(query,options) {
         await new Promise(resolve=>{let active=0;
           const launch=(t,i)=>{active++;inFlight.add(t);shareVerification(t,reserve).then(r=>r,e=>({reason:'verification-error',error:e})).then(r=>{results[i]=r;active--;inFlight.delete(t);
             if(!r.reason&&r.tour){passed=true;passedCount++;}
-            if((memberRefill?shown.length+passedCount+active<want:!passed&&(r.reason||!r.tour))&&active>0&&checks<8&&session.remainingMs()>=minMs){
+            // V2 lane: a failed V2 check while V2 slots are still open is replaced by the next V2 trip even when another
+            // trip of the round has passed (same send, check-count and late-start guards).
+            const baseRefill=(memberRefill?shown.length+passedCount+active<want:!passed&&(r.reason||!r.tour))&&active>0;
+            const v2Refill=v2Slots>0&&isV2(t)&&!!(r.reason||!r.tour);
+            if((baseRefill||v2Refill)&&checks<8&&session.remainingMs()>=minMs){
               const cost=memberRefill?maxSendsOf:sendsFor,left=session.remainingSends()-[...inFlight].reduce((n,x)=>n+cost(x),0);
-              const fit=queue.filter(x=>(projectedFit(x)||memberRefill&&realisticFit(x))&&cost(x)<=left).sort((x,y)=>(memberRefill?Number(!projectedFit(x))-Number(!projectedFit(y)):0)||confidenceOf(y)-confidenceOf(x)||tierOf(x)-tierOf(y));
+              const v2Open=v2Slots>0&&shown.filter(x=>isV2(x.source)).length+results.filter((x,k)=>x&&!x.reason&&x.tour&&isV2(batch[k])).length<v2Slots;
+              const v2Fit=v2Open?queue.filter(x=>isV2(x)&&cost(x)<=left).sort(byV2):[];
+              const fit=v2Fit.length?v2Fit:!baseRefill?[]:queue.filter(x=>(projectedFit(x)||memberRefill&&realisticFit(x))&&cost(x)<=left).sort((x,y)=>(memberRefill?Number(!projectedFit(x))-Number(!projectedFit(y)):0)||confidenceOf(y)-confidenceOf(x)||tierOf(x)-tierOf(y));
               // As in the main loop, the last two of the 8 checks go to tiers not tried yet.
               const next=(8-checks<=2&&!shown.length&&fit.find(x=>!triedTiers.has(tierOf(x))))||fit[0];
               if(next){queue.splice(queue.indexOf(next),1);checks++;triedTiers.add(tierOf(next));batch.push(next);
@@ -4218,6 +4277,8 @@ async function getFareMapGeneratedTourCore(query,options) {
       // A spare that passes but is not needed is not marked as shown, so the next
       // "Show other trips" can still show it.
       batch.forEach((t,i)=>{checkedReason.set(tripKey(t),require('../opportunities/verification-failure-scope').routeReason(results[i]));
+        {const a=results[i]?.verification?.attempt;verifiedLog.push({route:tripKey(t),engine:engineOf(t),...(isV2(t)?{v2Rank:t.plannerV2?.v2Rank??null}:{poolRank:t.poolRank??null}),
+          outcome:results[i]?.reason||'ok',plannedUsd:Math.round(Number(t.estimatedTotalUsd)||0)||null,liveTotalMinor:a?.live?.totalMinor??null,liveCurrency:a?.live?.currency||null});}
         // GV-AVAILABILITY-002 recovery: the cheapest trip whose flights and every stay were priced
         // live but came in over the protected limit (informational only; never shown as a trip).
         const live=results[i]?.verification?.attempt?.live;
@@ -4230,7 +4291,8 @@ async function getFareMapGeneratedTourCore(query,options) {
       // never takes a slot from an international multi-city trip that passed in the same batch).
       // Availability first: within a tier, the passing trip that uses more of the budget comes first.
       const liveUse=r=>Number(r?.tour?.estimatedTotalUsd)/Math.max(1,Number(r?.tour?.usableTripBudgetUsd))||0;
-      const ordered=tiersOn?results.slice().sort((x,y)=>(x.source?tierOf(x.source):9)-(y.source?tierOf(y.source):9)||(availOn?liveUse(y)-liveUse(x):0)):results;
+      const ordered0=tiersOn?results.slice().sort((x,y)=>(x.source?tierOf(x.source):9)-(y.source?tierOf(y.source):9)||(availOn?liveUse(y)-liveUse(x):0)):results;
+      const ordered=v2Slots?[...ordered0.filter(r=>isV2(r.source)).sort((x,y)=>byV2(x.source,y.source)).slice(0,Math.max(0,v2Slots-shown.filter(r=>isV2(r.source)).length)),...ordered0].filter((r,k,a)=>a.indexOf(r)===k):ordered0;
       for(const r of ordered){
         if(r.guardReasons)options.onFareMapRejection?.(r);
         liveAttempts.push(r.reason||'ok');
@@ -4324,22 +4386,28 @@ async function getFareMapGeneratedTourCore(query,options) {
     const LABEL={'best-balance':'Best use of your budget','lowest-cost':'Lowest cost','most-memorable':'Something different'};
     const order=['best-balance','lowest-cost','most-memorable'];
     labelled.sort((a,b)=>order.indexOf(a.role)-order.indexOf(b.role));
-    const tours=labelled.map(r=>({...r.tour,tourRole:r.role,tourRoleLabel:LABEL[r.role],fareMapRole:r.role,budgetUse:Number(useOf(r).toFixed(3)),poolRank:r.source.poolRank,poolScore:r.source.poolScore}));
+    const tours=labelled.map(r=>({...r.tour,tourRole:r.role,tourRoleLabel:LABEL[r.role],fareMapRole:r.role,budgetUse:Number(useOf(r).toFixed(3)),poolRank:r.source.poolRank,poolScore:r.source.poolScore,
+      selectionEngine:engineOf(r.source),...(r.source.plannerV2?{plannerV2:r.source.plannerV2}:{}),
+      plannedTotals:{totalUsd:Math.round(Number(r.source.estimatedTotalUsd)||0)||null,flightsUsd:Math.round(Number(r.source.totalFlightEstimateUsd)||0)||null,hotelsUsd:Math.round(Number(r.source.totalHotelEstimateUsd)||0)||null}}));
     labelled.forEach((row,index)=>finishShown(row,tours[index]));
     // GV-ANALYTICS-V1.1: the planner's whole pool, compact, with each live check's outcome.
     // Read-only summary of data already in memory: no extra provider requests.
     // GV-REC-V2 hands-on fix: which engine produced each candidate and each trip finally shown (planner-v2 or the
     // current engine), so a team test can tell V2's trips from the current engine's after live checks and roles.
-    const engineOf=t=>t?.selectionSource==='planner-v2'?'planner-v2':'current';
     diagnostics.displayedTrips=labelled.map((r,i)=>({route:tripKey(r.source),role:r.role,engine:engineOf(r.source),liveUsd:Math.round(Number(tours[i]?.estimatedTotalUsd)||0)||null}));
-    diagnostics.poolCandidates=(result.pool||[]).slice(0,20).map(t=>({poolRank:t.poolRank,route:tripKey(t),engine:engineOf(t),nights:t.totalNights??null,plannedUsd:Math.round(Number(t.fareMap?.scoreEvidence?.costUsd??t.estimatedTotalUsd)||0),poolScore:Number.isFinite(Number(t.poolScore))?Number(Number(t.poolScore).toFixed(4)):null,...(t.poolPropensity!=null?{propensity:t.poolPropensity}:{}),budgetUse:t.budgetUse??null,checked:checkedReason.get(tripKey(t))||null}));
+    diagnostics.poolCandidates=(result.pool||[]).slice(0,20).map(t=>({poolRank:t.poolRank,route:tripKey(t),engine:engineOf(t),
+      plannedFlightsUsd:Math.round(Number(t.totalFlightEstimateUsd)||0)||null,plannedHotelsUsd:Math.round(Number(t.totalHotelEstimateUsd)||0)||null,
+      ...(isV2(t)?{rankingScore:t.plannerV2?.rankingScore??null,pWithinLimit:t.plannerV2?.pWithinLimit??null}:{}),nights:t.totalNights??null,plannedUsd:Math.round(Number(t.fareMap?.scoreEvidence?.costUsd??t.estimatedTotalUsd)||0),poolScore:Number.isFinite(Number(t.poolScore))?Number(Number(t.poolScore).toFixed(4)):null,...(t.poolPropensity!=null?{propensity:t.poolPropensity}:{}),budgetUse:t.budgetUse??null,checked:checkedReason.get(tripKey(t))||null}));
     diagnostics.fareMapLiveAttempts=liveAttempts;diagnostics.fareMapRequireLive=requireLive;diagnostics.poolChecks=checks;diagnostics.poolRounds=rounds;diagnostics.poolSpareUnused=spareOk;diagnostics.poolSparesStarted=sparesStarted;
     const name=strategy==='adaptive'?'adaptive':poolSpareCount(strategy,3,3,[])===0?'zero':poolSpareCount(strategy,3,3,[])===1?'one':'two';
     finishVerification(tours,rounds,spareOk,name,sparesStarted);
-    // Team V2 searches only (diagnostics.plannerV2 present): one log line with the shown trips' engines and each
-    // checked candidate's engine and outcome. Routes and engines only: no prices, no identities.
-    if(result.diagnostics?.plannerV2)try{console.log(JSON.stringify({component:'planner-v2-shown',mode:result.diagnostics.plannerV2.mode,team:!!result.diagnostics.plannerV2.team,
-      shown:diagnostics.displayedTrips.map(({route,role,engine})=>({route,role,engine})),checked:(result.pool||[]).filter(t=>checkedReason.has(tripKey(t))).map(t=>({route:tripKey(t),engine:engineOf(t),outcome:checkedReason.get(tripKey(t))})),
+    // V2 searches only (diagnostics.plannerV2 present): one log line in three stages, routes and engines only (no
+    // identities): planned = V2's trips in its live-check order as they entered the pool; verified = every trip checked
+    // live (engine, rank, outcome, planned and live totals); displayed = the trips on the page with their roles.
+    if(result.diagnostics?.plannerV2)try{console.log(JSON.stringify({component:'planner-v2-live',mode:result.diagnostics.plannerV2.mode,team:!!result.diagnostics.plannerV2.team,
+      v2Slots,deadlineMs:v2DeadlineMs||null,hotelPrefetch:hotelPrefetch||false,
+      planned:(result.pool||[]).filter(isV2).sort(byV2).map(t=>({route:tripKey(t),v2Rank:t.plannerV2?.v2Rank??null,plannedUsd:Math.round(Number(t.estimatedTotalUsd)||0)||null,pWithinLimit:t.plannerV2?.pWithinLimit??null})),
+      verified:verifiedLog,displayed:diagnostics.displayedTrips,
       verification:diagnostics.verification||null,ignavCalls:diagnostics.ignavCalls??null,ignavUsage:diagnostics.ignavUsage||null,verificationLatencyMs:diagnostics.verificationLatencyMs??null}));}catch(_){}
     const poolInfo={poolMode:true,poolSize:estimatedPool.length,poolRemaining:queue.length,poolShownRoutes:labelled.map(r=>tripKey(r.source)),
       poolFailedRoutes:require('../opportunities/verification-failure-scope').failedRoutes(checkedReason)};
@@ -4535,6 +4603,8 @@ module.exports = {
   getGeneratedTour,
   _fareMapPreviewRequested: fareMapPreviewRequested,
   _priceFinalTourWithNuitee: priceFinalTourWithNuitee,
+  _hybridInputEnv: hybridInputEnv,
+  _calendarOriginCode: calendarOriginCode,
   buildVisualizerTour,
   enrichTourWithCheapFlights,
   automaticMinimumLeadDays680B,
