@@ -3606,6 +3606,11 @@ async function getFareMapGeneratedTour(query,options) {
   if(stats?.observed&&result&&typeof result==='object')result.diagnostics={...(result.diagnostics||{}),flightMemory:stats};
   return result;
 }
+// GV-IGNAV-CALENDAR: one cached matrix loader per bucket and prefix in each Lambda instance.
+const calendarLoaders=new Map();
+function calendarLoaderFor(env){const calStore=require('../calendar/calendar-store');const store=calStore.storeFromEnv(env);if(!store)return null;
+  const key=String(env.IGNAV_CALENDAR_BUCKET)+'/'+String(env.IGNAV_CALENDAR_PREFIX||'');if(!calendarLoaders.has(key))calendarLoaders.set(key,calStore.cachedLoader(store,{ttlMs:Number(env.IGNAV_CALENDAR_CACHE_MS)||600000}));
+  const load=calendarLoaders.get(key);return origin=>/^[A-Z]{3}$/.test(origin)?load(origin):null;}
 async function getFareMapGeneratedTourCore(query,options) {
   const optimizer=require('../fare-map/fare-map-optimizer');
   if(!generatedTourEnabled())return {ok:true,supported:false,reason:'feature-disabled',tour:null,tours:[]};
@@ -3633,9 +3638,11 @@ async function getFareMapGeneratedTourCore(query,options) {
   const serpDiscovery=require('../discovery/serpapi-discovery');let discoveryInfo=null;
   if(serpDiscovery.enabled(opportunityEnv))optimizerOptions.discoveryRows=serpDiscovery.forQuery(query,{env:opportunityEnv,searchSpend:options.searchSpend,spendLedger:options.spendLedger,client:options.serpapiClient}).then(r=>{discoveryInfo=r;return r.rows;});
   // GV-IGNAV-CALENDAR (IGNAV_CALENDAR_READ=on, off by default): calendar cells from a loaded matrix join the same
-  // estimated reads. No matrix is loaded in production yet, so this is inert there.
+  // estimated reads. Without options.calendarMatrix the matrix is read from IGNAV_CALENDAR_BUCKET (cached per instance)
+  // as a promise, so like discovery it never blocks the search. No bucket is configured in production yet: inert there.
   const fareCalendar=require('../calendar/calendar-collector');const calendarMatrix=options.calendarMatrix||searchOptions.calendarMatrix;
-  if(fareCalendar.enabledRead(opportunityEnv)&&calendarMatrix){const nowMs=Date.now();const cal=fareCalendar.calendarRows(calendarMatrix,[],fareCalendar._internal.monthsFrom(nowMs,7),nowMs);optimizerOptions.discoveryRows=Promise.resolve(optimizerOptions.discoveryRows).catch(()=>null).then(r=>fareCalendar.mergeRowMaps(r,cal));}
+  if(fareCalendar.enabledRead(opportunityEnv)){const loadMatrix=calendarMatrix?Promise.resolve(calendarMatrix):calendarLoaderFor(opportunityEnv)?.(String(query.origin||'').match(/\(([A-Z]{3})\)/)?.[1]||'');
+    if(loadMatrix){const nowMs=Date.now();const months=fareCalendar._internal.monthsFrom(nowMs,7);optimizerOptions.discoveryRows=Promise.all([Promise.resolve(optimizerOptions.discoveryRows).catch(()=>null),loadMatrix.catch(()=>null)]).then(([r,m])=>m?fareCalendar.mergeRowMaps(r,fareCalendar.calendarRows(m,[],months,nowMs)):r);}}
   let result=opportunitySource.enabled(opportunityEnv)
     ?await opportunitySource.search(query,optimizerOptions,{optimizer,env:opportunityEnv,liveCheckMaxSends:options.liveCheckMaxSends,loadCatalogue:options.opportunityCatalogueLoader||searchOptions.opportunityCatalogueLoader||opportunitySource.defaultLoader(opportunityEnv)})
     :await optimizer.search(query,optimizerOptions);

@@ -32,7 +32,9 @@ function createCalendarMatrix() {
     if (!cells.has(key)) cells.set(key, new Map());
     const row = cells.get(key), prior = row.get(cell.date);
     const next = { from: cell.from, to: cell.to, date: cell.date, priceUsd: price, stops: Number.isInteger(cell.stops) ? cell.stops : null,
-      durationMinutes: Number(cell.durationMinutes) > 0 ? Math.round(cell.durationMinutes) : null, observedAt: new Date(at).toISOString(), source: cell.source || 'ignav-calendar' };
+      durationMinutes: Number(cell.durationMinutes) > 0 ? Math.round(cell.durationMinutes) : null, observedAt: new Date(at).toISOString(), source: cell.source || 'ignav-calendar',
+      // Ignav may not say when it observed a price (observed_at null): then the fetch time is kept, flagged unknown.
+      observedAtKnown: cell.observedAtKnown !== false, priceStatus: cell.priceStatus === 'verified' ? 'verified' : 'unverified', maxStops: Number.isInteger(cell.maxStops) ? cell.maxStops : null };
     if (prior) {
       const pa = Date.parse(prior.observedAt);
       if (pa > at || (pa === at && prior.priceUsd <= price)) { stats.keptExisting++; return false; }
@@ -65,7 +67,11 @@ function createCalendarMatrix() {
     return { future, any, fresh, share: future ? fresh / future : 1 };
   }
   // Optimizer rows (same shape as cached fare rows): estimates only, never verified.
-  function rowsFor(from, month, nowMs, { maxStaleFactor = 2 } = {}) {
+  // Freshness (GV-IGNAV-CALENDAR review): 'fresh' = observed within the refresh policy with a known observation
+  // time; 'stale' = older (up to maxStaleFactor x the policy) or of unknown age. A stale row is a planning prior:
+  // its price carries a safety margin (staleMargin, default 10%) so plans built on it stay conservative, and the
+  // observed price is kept alongside. Rows past maxStaleFactor are not offered at all.
+  function rowsFor(from, month, nowMs, { maxStaleFactor = 2, staleMargin = 0.1 } = {}) {
     const out = [];
     for (const [key, row] of cells) {
       if (!key.startsWith(from + '>')) continue;
@@ -73,9 +79,10 @@ function createCalendarMatrix() {
         if (!c.date.startsWith(month) || c.date < new Date(nowMs).toISOString().slice(0, 10)) continue;
         const age = nowMs - Date.parse(c.observedAt);
         if (age > maxStaleFactor * maxAgeMs(c.date, nowMs)) continue; // too old even as a prior
-        out.push({ origin: c.from, destination: c.to, month, departureDate: c.date, priceUsd: Math.round(c.priceUsd), stops: c.stops,
-          durationMinutes: c.durationMinutes, observedAt: c.observedAt, source: 'ignav-calendar', estimateOnly: true,
-          stale: age > maxAgeMs(c.date, nowMs) });
+        const stale = age > maxAgeMs(c.date, nowMs) || c.observedAtKnown === false;
+        out.push({ origin: c.from, destination: c.to, month, departureDate: c.date, priceUsd: Math.round(c.priceUsd * (stale ? 1 + staleMargin : 1)), observedPriceUsd: c.priceUsd,
+          stops: c.stops ?? c.maxStops ?? null, durationMinutes: c.durationMinutes, observedAt: c.observedAt, source: 'ignav-calendar', estimateOnly: true,
+          stale, freshness: stale ? 'stale' : 'fresh' });
       }
     }
     return out;
