@@ -26,7 +26,7 @@
 const crypto = require('crypto');
 const store = require('../fare-map/fare-map-store');
 const TTL_DAYS = 45, LOOKBACK_DAYS = 14, MIN_EVIDENCE = 5, CACHE_MS = 10 * 60 * 1000, READ_TIMEOUT_MS = 1000, FLUSH_MS = 300;
-const MIN_RATIO = 0.5, MAX_RATIO = 4;
+const MIN_RATIO = 0.5, MAX_RATIO = 4, CACHED_SOURCE = 'travelpayouts-cached';
 let cached = null, pending = null;
 
 const clamp = r => Math.min(MAX_RATIO, Math.max(MIN_RATIO, r));
@@ -62,9 +62,12 @@ function observations(planned, checked, party = {}) {
     const cachedUsd = cachedPartyUsd(leg), liveUsd = Number(live.estimatedTransportUsd);
     if (!(cachedUsd > 0) || !(liveUsd > 0)) return;
     const { bucket, route } = keysFor(leg, i, before.length), ev = leg.providerDateEvidence || {};
-    const identity = [route || bucket, leg.departureDate, Number(party.adults) || 1, Number(party.children) || 0, String(live.providerDateEvidence?.currency || '').toUpperCase(), Math.round(liveUsd), Math.round(cachedUsd)].join('|');
+    // GV-REC-V2-011: where the planning price came from. Cached fares keep their old identity (no duplicates
+    // across the deploy); other sources (calendar, discovery) are kept apart and never mixed into the cached ratio.
+    const source = String(ev.source || CACHED_SOURCE);
+    const identity = [...(source === CACHED_SOURCE ? [] : [source]), route || bucket, leg.departureDate, Number(party.adults) || 1, Number(party.children) || 0, String(live.providerDateEvidence?.currency || '').toUpperCase(), Math.round(liveUsd), Math.round(cachedUsd)].join('|');
     out.push({ id: crypto.createHash('sha256').update(identity).digest('hex').slice(0, 24), route, bucket, cachedUsd: Math.round(cachedUsd * 100) / 100, liveUsd: Math.round(liveUsd * 100) / 100,
-      ratio: Number(clamp(liveUsd / cachedUsd).toFixed(4)), estimated: !!ev.dateEstimated, departureDate: leg.departureDate });
+      ratio: Number(clamp(liveUsd / cachedUsd).toFixed(4)), estimated: !!ev.dateEstimated, departureDate: leg.departureDate, source });
   });
   return out;
 }
@@ -82,7 +85,7 @@ function createRecorder(options = {}) {
     const obs = observations(planned, checked, party); if (!obs.length) return 0;
     stats.observed += obs.length;
     const now = clock(), ttl = Math.floor(now / 1000) + TTL_DAYS * 86400, table = store.tableName(env);
-    const items = obs.map(o => ({ PutRequest: { Item: { pk: { S: 'FLOBS#' + day(now) }, sk: { S: o.id }, ...(o.route ? { route: { S: o.route } } : {}), bucket: { S: o.bucket },
+    const items = obs.map(o => ({ PutRequest: { Item: { pk: { S: 'FLOBS#' + day(now) }, sk: { S: o.id }, ...(o.route ? { route: { S: o.route } } : {}), bucket: { S: o.bucket }, source: { S: o.source },
       ratio: { N: String(o.ratio) }, cachedUsd: { N: String(o.cachedUsd) }, liveUsd: { N: String(o.liveUsd) }, departureDate: { S: o.departureDate }, at: { N: String(now) }, ttl: { N: String(ttl) } } } }));
     for (let i = 0; i < items.length; i += 25) {
       const batch = items.slice(i, i + 25);
@@ -115,7 +118,7 @@ async function load(options = {}) {
       let start;
       do {
         const r = await client(options).send(store._internal.cmd('QueryCommand', { TableName: store.tableName(env), KeyConditionExpression: 'pk = :pk', ExpressionAttributeValues: { ':pk': { S: 'FLOBS#' + d } }, ...(start ? { ExclusiveStartKey: start } : {}) }));
-        for (const it of r?.Items || []) { const ratio = Number(it.ratio?.N); if (!(ratio > 0)) continue; add(it.route?.S, ratio); add(it.bucket?.S, ratio); }
+        for (const it of r?.Items || []) { const ratio = Number(it.ratio?.N); if (!(ratio > 0) || (it.source?.S && it.source.S !== CACHED_SOURCE)) continue; add(it.route?.S, ratio); add(it.bucket?.S, ratio); }
         start = r?.LastEvaluatedKey;
       } while (start);
     }));
@@ -140,4 +143,21 @@ function plannedUsd(map, leg, index, count) {
   return hit && base > 0 ? base * clamp(hit.ratio) : null;
 }
 
-module.exports = { load, createRecorder, observations, plannedUsd, mode, MIN_EVIDENCE, _internal: { keysFor, cachedPartyUsd, legType, distanceBand, clamp, reset: () => { cached = null; pending = null; } } };
+// GV-REC-V2-011: raw observations of the last `days` days for the calibration report (read-only; items written
+// before the source field existed are cached-fare observations).
+async function readObservations(options = {}, days = LOOKBACK_DAYS) {
+  const env = options.env || process.env, now = (options.clock || Date.now)(), out = [];
+  if (!store.tableName(env)) return out;
+  for (let i = 0; i < days; i++) {
+    let start;
+    do {
+      const r = await client(options).send(store._internal.cmd('QueryCommand', { TableName: store.tableName(env), KeyConditionExpression: 'pk = :pk', ExpressionAttributeValues: { ':pk': { S: 'FLOBS#' + day(now - i * 86400000) } }, ...(start ? { ExclusiveStartKey: start } : {}) }));
+      for (const it of r?.Items || []) out.push({ source: it.source?.S || CACHED_SOURCE, route: it.route?.S || null, bucket: it.bucket?.S || null,
+        planUsd: Number(it.cachedUsd?.N), liveUsd: Number(it.liveUsd?.N), at: Number(it.at?.N), departureDate: it.departureDate?.S || null });
+      start = r?.LastEvaluatedKey;
+    } while (start);
+  }
+  return out;
+}
+
+module.exports = { load, readObservations, CACHED_SOURCE, createRecorder, observations, plannedUsd, mode, MIN_EVIDENCE, _internal: { keysFor, cachedPartyUsd, legType, distanceBand, clamp, reset: () => { cached = null; pending = null; } } };
