@@ -3636,9 +3636,18 @@ async function getFareMapGeneratedTourCore(query,options) {
   // estimated reads. No matrix is loaded in production yet, so this is inert there.
   const fareCalendar=require('../calendar/calendar-collector');const calendarMatrix=options.calendarMatrix||searchOptions.calendarMatrix;
   if(fareCalendar.enabledRead(opportunityEnv)&&calendarMatrix){const nowMs=Date.now();const cal=fareCalendar.calendarRows(calendarMatrix,[],fareCalendar._internal.monthsFrom(nowMs,7),nowMs);optimizerOptions.discoveryRows=Promise.resolve(optimizerOptions.discoveryRows).catch(()=>null).then(r=>fareCalendar.mergeRowMaps(r,cal));}
-  const result=opportunitySource.enabled(opportunityEnv)
+  let result=opportunitySource.enabled(opportunityEnv)
     ?await opportunitySource.search(query,optimizerOptions,{optimizer,env:opportunityEnv,liveCheckMaxSends:options.liveCheckMaxSends,loadCatalogue:options.opportunityCatalogueLoader||searchOptions.opportunityCatalogueLoader||opportunitySource.defaultLoader(opportunityEnv)})
     :await optimizer.search(query,optimizerOptions);
+  // GV-DISCOVERY-NONBLOCKING: the search above never waited for SerpApi. If discovery has already arrived (it was
+  // resolved while the search ran) but too late for the first depth, one more optimizer pass with the arrived rows
+  // runs (SERPAPI_DISCOVERY_SECOND_PASS=on, off by default); its result is used only if its pool is not smaller.
+  if(discoveryInfo&&result?.diagnostics?.discoveryMissedFirstDepth&&serpDiscovery.secondPassOn(opportunityEnv)&&!opportunitySource.enabled(opportunityEnv)){
+    const second=await optimizer.search(query,{...optimizerOptions,discoveryRows:await optimizerOptions.discoveryRows});
+    const size=r=>(r?.pool||r?.tours||[]).length;
+    if(second?.ok&&size(second)>=size(result)){second.diagnostics={...(second.diagnostics||{}),discoverySecondPass:'used'};result=second;}
+    else result.diagnostics={...(result.diagnostics||{}),discoverySecondPass:'kept-first'};
+  }
   if(discoveryInfo&&result&&typeof result==='object'){result.diagnostics={...(result.diagnostics||{}),serpapiDiscovery:{plan:discoveryInfo.plan,stats:discoveryInfo.stats}};}
   const pilot=stage1&&torontoPolicy(query,result.requested?.origin,options.env||process.env);
   const poolRequested=/^(1|true|yes)$/i.test(String(query.pool||''));

@@ -996,11 +996,17 @@ async function search(query={},options={}){
  }
  const pending=new Map(),cachedReturns=new Map();
  // options.discoveryRows: Map (or Promise of a Map) 'ORIGIN#YYYY-MM' -> estimated rows; failures add nothing.
- let discoveryMap=null;
- async function discoveryRowsFor(o,m){try{discoveryMap||=Promise.resolve(options.discoveryRows).catch(()=>null);const map=await discoveryMap;if(!map||typeof map.get!=='function')return [];
+ // GV-DISCOVERY-NONBLOCKING: the search never waits for discovery. Rows are merged into a partition only if they
+ // have arrived when it is read; partitions read earlier are topped up at the next depth (lateDiscovery), and
+ // options.discoveryWaitMs (default 0) lets depth 0 wait briefly, bounded by the search deadline.
+ let discoveryReady=null;const discoveryMissed=new Set();
+ if(options.discoveryRows){const d=options.discoveryRows;if(typeof d.get==='function')discoveryReady=d;else Promise.resolve(d).then(m=>{discoveryReady=m&&typeof m.get==='function'?m:new Map();diagnostics.discoveryArrivedMs=clock()-started;},()=>{discoveryReady=new Map();diagnostics.discoveryFailed=true;});}
+ function discoveryRowsFor(o,m){try{const map=discoveryReady;if(!map)return null;
   // Discovery keys use the provider's airport (YYZ); the fare map may read the origin as its city code (YTO).
   if(!homeCodes.has(o))return map.get(o+'#'+m)||[];
   return [...homeCodes].flatMap(h=>map.get(h+'#'+m)||[]).map(r=>({...r,origin:o}));}catch{return [];}}
+ function lateDiscovery(){if(!discoveryReady||!discoveryMissed.size)return;for(const key of discoveryMissed){const [o,m]=key.split('#');const add=(discoveryRowsFor(o,m)||[]).filter(f=>fareValid(f,o,m,now,Math.min(14*day,options.maxAgeMs||maxAgeMs)));if(add.length&&cache.has(key)){cache.set(key,[...cache.get(key),...add]);diagnostics.discoveryLateRows=(diagnostics.discoveryLateRows||0)+add.length;}}discoveryMissed.clear();}
+ async function waitDiscovery(ms){const until=Math.min(clock()+ms,deadline-500);while(!discoveryReady&&clock()<until&&!controller.signal.aborted)await new Promise(r=>setTimeout(r,25));}
  async function partition(o,m){
   const key=o+'#'+m;
   if(cache.has(key)){diagnostics.cacheHits++;return cache.get(key)}
@@ -1011,7 +1017,7 @@ async function search(query={},options={}){
   const work=(async()=>{
    let value;
    const t0=clock();try{value=await cancellableRead(o,m)}catch{diagnostics.readErrors=(diagnostics.readErrors||0)+1;reject('read-error');value=[]}
-   if(options.discoveryRows){const extra=await discoveryRowsFor(o,m);if(extra.length){value=[...(Array.isArray(value)?value:[]),...extra];diagnostics.discoveryRows=(diagnostics.discoveryRows||0)+extra.length;}}
+   if(options.discoveryRows){const extra=discoveryRowsFor(o,m);if(extra===null)discoveryMissed.add(o+'#'+m);else if(extra.length){value=[...(Array.isArray(value)?value:[]),...extra];diagnostics.discoveryRows=(diagnostics.discoveryRows||0)+extra.length;}}
    {const dt=clock()-t0;diagnostics.readMsTotal=(diagnostics.readMsTotal||0)+dt;diagnostics.readMsMax=Math.max(diagnostics.readMsMax||0,dt);diagnostics.readRows=(diagnostics.readRows||0)+(Array.isArray(value)?value.length:0);}
    if(Array.isArray(value)&&value.length>1000){diagnostics.bounded=true;diagnostics.truncatedPartitions=(diagnostics.truncatedPartitions||0)+1;reject('partition-row-limit');}
    let rows=Array.isArray(value)?value:[];
@@ -1215,6 +1221,7 @@ async function search(query={},options={}){
    // search limit on reads alone and low budgets stopped before the second city.
    const concurrency=Math.max(1,Math.min(24,options.readConcurrency||dynamicSetting(env,'FARE_MAP_READ_CONCURRENCY',4,1,24)));
    for(let i=0;i<beam.length&&!stopped();i+=concurrency)await Promise.all(beam.slice(i,i+concurrency).map(state=>fares(state.lastCode,depth?legMonths(state):firstMonths)));
+   if(options.discoveryRows){if(depth===0&&!discoveryReady&&Number(options.discoveryWaitMs)>0)await waitDiscovery(Math.min(5000,Number(options.discoveryWaitMs)));lateDiscovery();if(depth===0&&!discoveryReady)diagnostics.discoveryMissedFirstDepth=true;}
    // Real dates home for every state at this depth, read in parallel (each was awaited one by one).
    if(depth>=1&&String(env.FARE_MAP_PREFETCH_ROUTE_DATES||'').trim().toLowerCase()==='on'){const todo=beam.filter(st=>!st.completed);for(let i=0;i<todo.length&&!stopped();i+=concurrency)await Promise.all(todo.slice(i,i+concurrency).map(st=>routeDatesFor(st.lastCode,originCode,st.edges.at(-1).departureDate)));}
    if(legDatesOn&&depth>=1&&depth<K&&!stopped())await prefetchLegDates(beam.filter(st=>!st.completed),depth,concurrency);

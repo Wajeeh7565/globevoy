@@ -41,12 +41,19 @@ function providerPlan(search = {}, state = {}) {
       for (const region of allowed) {
         const floor = Number(floors[region]);
         if (flightShareUsd != null && Number.isFinite(floor) && floor * fareUnits > flightShareUsd) { reasons.push('explore-region-unaffordable:' + region); continue; }
-        // Expected incremental value: regions the fare map covers least gain most from Explore.
+        // Expected incremental value (GV-DISCOVERY-NONBLOCKING): new destinations this region is likely to add
+        // = Explore's typical priced destinations per region (measured 44-57) x the share the fare map and
+        // calendar do not already cover within budget. Regions below SERPAPI_EXPLORE_MIN_NEW (default 10) are skipped.
         const cached = Number(coverage[region]) || 0;
-        candidates.push({ region, value: 1 / (1 + cached / 25), floor: Number.isFinite(floor) ? floor : null });
+        const expectedNew = Math.max(0, num(env.SERPAPI_EXPLORE_EXPECTED_PER_REGION, 50) - cached);
+        if (expectedNew < num(env.SERPAPI_EXPLORE_MIN_NEW, 10)) { reasons.push('explore-region-covered:' + region); continue; }
+        candidates.push({ region, value: expectedNew, floor: Number.isFinite(floor) ? floor : null });
       }
       candidates.sort((a, b) => b.value - a.value || a.region.localeCompare(b.region));
-      const max = Math.max(0, Math.min(7, num(env.SERPAPI_EXPLORE_MAX_REGIONS, 3)));
+      // Cost: at most SERPAPI_MAX_USD_PER_SEARCH (default 0.05) of SerpApi per search, at SERPAPI_QUOTA_UNIT_MICRO_USD.
+      const unitUsd = num(env.SERPAPI_QUOTA_UNIT_MICRO_USD, 15000) / 1e6;
+      const affordable = unitUsd > 0 ? Math.floor(num(env.SERPAPI_MAX_USD_PER_SEARCH, 0.05) / unitUsd) : 7;
+      const max = Math.max(0, Math.min(7, num(env.SERPAPI_EXPLORE_MAX_REGIONS, 3), affordable - (dealsOn ? 1 : 0)));
       const regions = candidates.slice(0, max);
       if (candidates.length > max) reasons.push('explore-regions-capped');
       if (regions.length) plan.explore = { origin, regions: regions.map(r => r.region), travelDuration: travelDurationFor(search.nights),
@@ -58,6 +65,9 @@ function providerPlan(search = {}, state = {}) {
     const origins = list(env.SERPAPI_DEALS_ORIGINS, ['YYZ']);
     if (!origins.includes(origin)) reasons.push('deals-origin-unsupported');
     else if (!flexible && !search.surprise) reasons.push('deals-exact-dates');
+    // A deal is a long-haul round trip in practice (measured median C$850, minimum C$585, one adult): below that
+    // per-traveller flight share no deal can fit, so the request is not worth its cost.
+    else if (flightShareUsd != null && flightShareUsd / fareUnits < num(env.SERPAPI_DEALS_MIN_USD, 400)) reasons.push('deals-budget-too-low');
     else plan.deals = { origin, nights: search.nights || null, purpose: search.surprise ? 'surprise' : 'discovery' };
   }
   return plan;

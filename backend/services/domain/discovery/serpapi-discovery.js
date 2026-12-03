@@ -109,4 +109,6 @@ async function forQuery(query = {}, deps = {}) {
   } catch (_) { return { rows: new Map(), plan: null, stats: { reasons: ['discovery-error'] }, candidates: [] }; }
 }
 
-module.exports = { enabled, collect, forQuery, toOptimizerRows, rankSurprise, _internal: { airportOf } };
+const secondPassOn = (env = process.env) => on(env, 'SERPAPI_DISCOVERY_SECOND_PASS');
+
+module.exports = { enabled, secondPassOn, collect, forQuery, toOptimizerRows, rankSurprise, _internal: { airportOf } };
