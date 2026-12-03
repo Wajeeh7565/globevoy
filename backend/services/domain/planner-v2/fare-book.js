@@ -9,12 +9,16 @@
 //   1 fresh calendar cell   2 SerpApi row on that date   3 cached row observed on that date
 //   4 stale calendar cell (+10% planning margin)   5 cached month-cheapest moved to another date (x1.3, as the
 //   current engine plans an estimated date; flagged dateEstimated)
+//   6 return-flight coverage (`home` set): a flight home from a city with no observed return is planned from the
+//     outbound direction on that date (home > city) x MIRROR (1.15), flagged mirrored and dateEstimated, as the
+//     current engine plans mirrored returns. Cached data is filed by origin, so most destinations have no
+//     observed return; without this the planner could only use the ~24 cities whose own partitions are read.
 // Codes: the planner's codes (fare-map metro codes such as YTO). `alias` maps provider airport codes (YYZ) to them.
 const { maxAgeMs } = require('../calendar/calendar-matrix');
-const DATE_BUFFER = 1.3, STALE_MARGIN = 0.1;
+const DATE_BUFFER = 1.3, STALE_MARGIN = 0.1, MIRROR = 1.15;
 const RANK = { 'calendar-fresh': 1, serpapi: 2, 'cached-exact': 3, 'calendar-stale': 4, 'cached-month': 5 };
 
-function createFareBook({ nowMs = Date.now(), alias = c => c, maxStaleFactor = 2 } = {}) {
+function createFareBook({ nowMs = Date.now(), alias = c => c, maxStaleFactor = 2, home = null } = {}) {
   const exact = new Map();   // from>to@date -> best candidate
   const monthly = new Map(); // from>to@YYYY-MM -> cheapest cached row
   const pairs = new Map();   // from -> Map(to -> [prices])
@@ -66,7 +70,10 @@ function createFareBook({ nowMs = Date.now(), alias = c => c, maxStaleFactor = 2
     if (hit && RANK[hit.kind] <= RANK['calendar-stale']) return hit;
     const m = monthly.get(`${from}>${to}@${date.slice(0, 7)}`);
     const moved = m && date >= today ? { ...m, kind: 'cached-month', priceUsd: m.priceUsd * DATE_BUFFER, dateEstimated: true, monthCheapestUsd: m.priceUsd } : null;
-    return hit || moved;
+    const own = hit || moved;
+    if (own || !home || to !== home || from === home) return own;
+    const back = lookup(home, from, date);
+    return back ? { ...back, kind: 'mirrored', priceUsd: back.priceUsd * MIRROR, mirrored: true, dateEstimated: true, monthCheapestUsd: back.monthCheapestUsd || back.priceUsd } : null;
   }
 
   // Destinations priced from `from`, cheapest median first (for neighbour selection).
@@ -76,9 +83,11 @@ function createFareBook({ nowMs = Date.now(), alias = c => c, maxStaleFactor = 2
     return out.sort((a, b) => a.medianUsd - b.medianUsd || (a.to < b.to ? -1 : 1));
   }
   // Admissible floors for candidate pruning (no lookup can be cheaper; cached-month moves are dearer, x1.3).
-  const floor = (code, dir) => (dir === 'in' ? minIn : minOut).get(code) ?? Infinity;
+  const rawMin = (a, b) => { const l = pairs.get(a)?.get(b); return l ? Math.min(...l) : Infinity; };
+  const floor = (code, dir) => { const f = (dir === 'in' ? minIn : minOut).get(code) ?? Infinity;
+    return dir === 'out' && home && code !== home ? Math.min(f, rawMin(home, code) * MIRROR) : f; };
   const api = { addCalendar, addRows, lookup, coverage, floor, stats, origins: () => [...pairs.keys()] };
   return api;
 }
 
-module.exports = { createFareBook, DATE_BUFFER, STALE_MARGIN, RANK };
+module.exports = { createFareBook, DATE_BUFFER, STALE_MARGIN, MIRROR, RANK };

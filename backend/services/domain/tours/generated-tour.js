@@ -3611,6 +3611,15 @@ const calendarLoaders=new Map();
 function calendarLoaderFor(env){const calStore=require('../calendar/calendar-store');const store=calStore.storeFromEnv(env);if(!store)return null;
   const key=String(env.IGNAV_CALENDAR_BUCKET)+'/'+String(env.IGNAV_CALENDAR_PREFIX||'');if(!calendarLoaders.has(key))calendarLoaders.set(key,calStore.cachedLoader(store,{ttlMs:Number(env.IGNAV_CALENDAR_CACHE_MS)||600000}));
   const load=calendarLoaders.get(key);return origin=>/^[A-Z]{3}$/.test(origin)?load(origin):null;}
+// GV-REC-V2-023 (PLANNER_V2=shadow|on, off by default): the V2 planner behind the current engine's interface. Off: the
+// current engine is called exactly as before. Shadow: the current result is served; V2's summary is attached to the
+// diagnostics. On (owner approval only): V2 tours lead the pool, the current engine's pool follows as the fallback, and
+// live verification below is unchanged. The same path serves guests and signed-in customers.
+function currentOrPlannerV2(optimizer,query,optimizerOptions,env){
+  const v2=require('../planner-v2/planner');
+  if(v2.mode(env)==='off')return optimizer.search(query,optimizerOptions);
+  return require('../planner-v2/v2-optimizer').search(query,{...optimizerOptions,env,currentEngine:optimizer.search});
+}
 async function getFareMapGeneratedTourCore(query,options) {
   const optimizer=require('../fare-map/fare-map-optimizer');
   if(!generatedTourEnabled())return {ok:true,supported:false,reason:'feature-disabled',tour:null,tours:[]};
@@ -3645,7 +3654,7 @@ async function getFareMapGeneratedTourCore(query,options) {
     if(loadMatrix){const nowMs=Date.now();const months=fareCalendar._internal.monthsFrom(nowMs,7);optimizerOptions.discoveryRows=Promise.all([Promise.resolve(optimizerOptions.discoveryRows).catch(()=>null),loadMatrix.catch(()=>null)]).then(([r,m])=>m?fareCalendar.mergeRowMaps(r,fareCalendar.calendarRows(m,[],months,nowMs)):r);}}
   let result=opportunitySource.enabled(opportunityEnv)
     ?await opportunitySource.search(query,optimizerOptions,{optimizer,env:opportunityEnv,liveCheckMaxSends:options.liveCheckMaxSends,loadCatalogue:options.opportunityCatalogueLoader||searchOptions.opportunityCatalogueLoader||opportunitySource.defaultLoader(opportunityEnv)})
-    :await optimizer.search(query,optimizerOptions);
+    :await currentOrPlannerV2(optimizer,query,optimizerOptions,opportunityEnv);
   // GV-DISCOVERY-NONBLOCKING: the search above never waited for SerpApi. If discovery has already arrived (it was
   // resolved while the search ran) but too late for the first depth, one more optimizer pass with the arrived rows
   // runs (SERPAPI_DISCOVERY_SECOND_PASS=on, off by default); its result is used only if its pool is not smaller.

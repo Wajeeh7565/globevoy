@@ -74,13 +74,14 @@ function search(instance, query, options = {}) {
   let lastFull = null, cut = null;
   const sizes = [...o.stages.filter(n => n < ranked.length), ranked.length].filter((n, i, a) => n > 0 && a.indexOf(n) === i);
   // Progressive expansion with stage skipping: after a stage of n cities took t ms, jump to the largest later stage N
-  // whose predicted time t x (N/n)^2 fits half of the time left (labels grow roughly with the square of the cities).
+  // whose predicted time t x sqrt(N/n) fits half of the time left. Neighbours are capped (neighbourCount), so labels
+  // grow far slower than the cities: measured 20 -> 300 cities, 65k -> 85k labels, 0.37 -> 0.76 s (exponent ~0.3).
   for (let si = 0; si < sizes.length; si++) {
     let n = sizes[si];
     if (Date.now() >= deadlineAt) { cut = cut || 'deadline'; break; }
     const prev = stages.at(-1);
     if (prev && !prev.truncated) { const left = deadlineAt - Date.now(); let j = si;
-      for (let k = sizes.length - 1; k > si; k--) if (Math.max(1, prev.ms) * (sizes[k] / prev.cities) ** 2 <= left / 2) { j = k; break; }
+      for (let k = sizes.length - 1; k > si; k--) if (Math.max(1, prev.ms) * Math.sqrt(sizes[k] / prev.cities) <= left / 2) { j = k; break; }
       if (j > si) { si = j; n = sizes[j]; } }
     const cand = ranked.slice(0, n);
     const view = { ...inst.restrict(cand, o.neighbourCount), fare: inst.fare, stay: inst.stay, ...(startDates ? { startDates } : {}) };

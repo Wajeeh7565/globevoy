@@ -39,6 +39,10 @@ function plannerQuery(query, { nowMs, env }) {
   if (query.departureDate) {
     dates = [String(query.departureDate).slice(0, 10)];
     if (query.returnDate) minDays = maxDays = Math.round((Date.parse(query.returnDate) - Date.parse(query.departureDate)) / DAY);
+  } else if (/^\d{4}-\d{2}$/.test(String(query.month || ''))) { // a chosen month: every day of it from the lead time on
+    const lead = iso(nowMs + num(env.PLANNER_V2_LEAD_DAYS, 14, 1, 60) * DAY), first = query.month + '-01';
+    dates = []; for (let d = first > lead ? first : lead; d.slice(0, 7) === query.month; d = iso(Date.parse(d) + DAY)) dates.push(d);
+    if (!dates.length) dates = [first];
   } else {
     const from = nowMs + num(env.PLANNER_V2_LEAD_DAYS, 14, 1, 60) * DAY, n = num(env.PLANNER_V2_WINDOW_DAYS, 60, 7, 180);
     dates = Array.from({ length: n }, (_, i) => iso(from + i * DAY));
@@ -47,7 +51,7 @@ function plannerQuery(query, { nowMs, env }) {
 }
 
 async function loadBook({ query, options, env, originCode, homeCodes, dates, maxDays, nowMs, deadlineAt }) {
-  const book = createFareBook({ nowMs, alias: c => (homeCodes.has(c) ? originCode : c) });
+  const book = createFareBook({ nowMs, home: originCode, alias: c => (homeCodes.has(c) ? originCode : c) });
   const read = options.readRoutes || ((o, m) => store.readRoutesFrom(o, m, { env, dynamo: options.dynamo, maxPages: 2, limit: 1000, nowMs, includeDated: true }));
   const last = iso(Date.parse(dates.at(-1)) + maxDays * DAY), months = [];
   for (let d = dates[0].slice(0, 7); d <= last.slice(0, 7); d = iso(Date.parse(d + '-01') + 32 * DAY).slice(0, 7)) months.push(d);
@@ -75,6 +79,7 @@ async function runV2(query, options = {}) {
   const homeCodes = new Set([originCode, origin.airportCode, ...(originRow?.unifiedRegistry?.origin?.airportCodes || [])].filter(Boolean));
   const pq = plannerQuery(query, { nowMs, env });
   const { book, reads } = await loadBook({ query, options, env, originCode, homeCodes, dates: pq.dates, maxDays: pq.opts.maxDays, nowMs, deadlineAt: t0 + (deadlineAt - t0) * 0.5 });
+  const tLoad = Date.now() - t0;
   const cat = catalogue({ exclude: [...homeCodes], wanted: wantedThemes(query) });
   const cities = new Map(cat.map(c => [c.code, c]));
   const hotelPrior = options.hotelPrior || createHotelPrior({ baseNightly: c => graph._internal.nightlyUsd(c.row) });
@@ -83,23 +88,24 @@ async function runV2(query, options = {}) {
     query, nowMs, minTier: over.minTier || minTier, allowDorm: !!over.allowDorm });
   const run = (q, o = {}, over = {}) => plannerSearch(make(over), { budgetUsd: pq.budgetUsd }, { ...pq.opts, ...o, deadlineMs: Math.max(100, deadlineAt - Date.now() - 200),
     datesPerMonth: pq.dates.length > 31 ? 4 : 0 });
-  const result = run(query);
+  const tS = Date.now(), result = run(query); const tSearch = Date.now() - tS;
   if (pq.exactCities) result.all = result.all.filter(t => t.cities.length === pq.exactCities);
   const coverage = book.coverage(originCode).length;
   const fb = fallback.explore({ query, result, run, opts: { ...pq.opts, minTier, limitShare: 0.9 }, coverage, providerFailure: !!options.providerFailure,
     quotaExhausted: !!options.quotaExhausted, deadlineAt: deadlineAt - 100 });
+  const tFallback = Date.now() - tS - tSearch;
   const fits = [...result.all.filter(t => t.planningUsd <= result.limitUsd), ...fb.automatic];
   const ranker = createRanker();
   const ctx = { limitUsd: result.limitUsd, originCountry: String(originRow?.unifiedRegistry?.countryCode || '').toUpperCase() || null,
     originPos: originRow ? { latitude: originRow.unifiedRegistry.latitude, longitude: originRow.unifiedRegistry.longitude } : null, cities, party: make().party };
   const ranked = ranker.rank(fits, ctx, { topN: 12 });
   const order = verificationPlanner.plan(ranked, { maxChecks: 8, maxSends: num(env.PLANNER_V2_MAX_SENDS, 20, 4, 60), similarity: ranker.similarity, ctx }).order;
-  return { ok: true, ms: Date.now() - t0, ranked, order, scope: result.scope, limitUsd: result.limitUsd, fallback: fb, reads, coverage, fareBook: book.stats, cities, originCode };
+  return { ok: true, ms: Date.now() - t0, timings: { loadMs: tLoad, searchMs: tSearch, fallbackMs: tFallback }, ranked, order, scope: result.scope, limitUsd: result.limitUsd, fallback: fb, reads, coverage, fareBook: book.stats, cities, originCode };
 }
 
 function summary(v2) {
   if (!v2?.ok) return { ok: false, reason: v2?.reason || v2?.error || 'no-result' };
-  return { ok: true, ms: v2.ms, optimality: v2.scope.optimality, truncated: v2.scope.truncated, destinations: v2.scope.destinations, admissible: v2.scope.admissible,
+  return { ok: true, ms: v2.ms, timings: v2.timings, optimality: v2.scope.optimality, truncated: v2.scope.truncated, destinations: v2.scope.destinations, admissible: v2.scope.admissible,
     searchedCities: v2.scope.searchedCities, ranked: v2.ranked.length, toVerify: v2.order.length, cause: v2.fallback.diagnosis.cause, guidance: v2.fallback.guidance,
     approvalSuggestions: v2.fallback.approval.map(a => ({ change: a.change, detail: a.detail, trips: a.trips.length })), coverage: v2.coverage, reads: v2.reads,
     top: v2.ranked.slice(0, 3).map(t => ({ route: t.cities.join('>'), start: t.start, days: t.days, p50Usd: t.p50Usd, pWithinLimit: t.pWithinLimit })) };

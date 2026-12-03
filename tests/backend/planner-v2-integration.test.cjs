@@ -62,3 +62,18 @@ test('ranking is deterministic and not lowest-price-only; verification plan shar
   const p = vp.plan([trip('A', 900), trip('A', 900)], { maxSends: 3 }); assert.equal(p.sends, 3);
   assert.equal(fb.diagnose({ all: [], limitUsd: 1 }, { coverage: 0 }).cause, 'insufficient-data');
 });
+
+test('generated-tour: off unchanged, shadow serves the current engine, on serves a live-verified V2 tour', async () => {
+  const { fixture } = require('./fare-map-fixtures.cjs');
+  const { plus } = I, f = fixture(), old = process.env.ENABLE_GENERATED_TOUR_651A; process.env.ENABLE_GENERATED_TOUR_651A = 'true';
+  const live = async t => { const tour = structuredClone(t); tour.legs.forEach(l => { l.liveFareVerified = true; l.providerDateEvidence = { ...l.providerDateEvidence, provider: 'ignav', sourceType: 'LIVE', productionEligible: true, segments: [{ arriveLocal: plus(l.departureDate, 0) + 'T15:00:00' }] }; }); return { tour, summary: { applied: true, providerRequests: tour.legs.length } }; };
+  const gt = require('../../backend/services/domain/tours/generated-tour');
+  const run = mode => { const env = { ...f.options.env, ENABLE_IGNAV_FLIGHTS: 'true', IGNAV_API_KEY: 'offline', ...(mode ? { PLANNER_V2: mode } : {}) };
+    return gt.getGeneratedTour({ ...f.query }, { env, fareMap: { ...f.options, env, rows: f.rows, plannerV2Log: () => {} }, applyIgnavLiveFares: live, applyNuiteeLiveStays: async t => ({ tour: t, summary: { applied: false } }) }); };
+  try {
+    const off = await run(null), shadow = await run('shadow'), on = await run('on');
+    assert.ok(off.tour); assert.equal(off.diagnostics?.plannerV2, undefined);
+    assert.ok(shadow.tour); assert.notEqual(shadow.tour.selectionSource, 'planner-v2'); assert.equal(shadow.diagnostics.plannerV2.mode, 'shadow');
+    assert.ok(on.tour); assert.equal(on.tour.selectionSource, 'planner-v2'); assert.equal(on.tour.cities.length, 2, 'destinationCount 2 is exact');
+  } finally { if (old === undefined) delete process.env.ENABLE_GENERATED_TOUR_651A; else process.env.ENABLE_GENERATED_TOUR_651A = old; }
+});

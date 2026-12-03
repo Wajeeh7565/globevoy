@@ -13,7 +13,7 @@ const { normalizeParty } = require('../pricing/traveller-pricing');
 const { planStay } = require('../pricing/accommodation-plan');
 const { createFareBook } = require('./fare-book');
 
-const SD = { default: 0.25, stale: 0.1, estimatedDate: 0.15 };
+const SD = { default: 0.25, stale: 0.1, estimatedDate: 0.15, mirrored: 0.15 };
 
 function buildInstance({ origin, dates, matrix, fareBook, catalogue, hotelPrior, calibration = null, query = {}, nowMs = Date.now(),
   neighbourCount = 10, minTier = 'budget', allowDorm = false, sources = null } = {}) {
@@ -29,10 +29,10 @@ function buildInstance({ origin, dates, matrix, fareBook, catalogue, hotelPrior,
     stats.bySource[cell.source] = (stats.bySource[cell.source] || 0) + 1;
     const plan = cell.priceUsd * party.flightFareUnits;
     const cal = calibration?.predict({ source: cell.source, route: `r_${from}_${to}_${cell.dateEstimated ? 'e' : 'c'}`, planUsd: plan });
-    const extra = (cell.freshness === 'stale' ? SD.stale ** 2 : 0) + (cell.dateEstimated ? SD.estimatedDate ** 2 : 0);
+    const extra = (cell.freshness === 'stale' ? SD.stale ** 2 : 0) + (cell.dateEstimated ? SD.estimatedDate ** 2 : 0) + (cell.mirrored ? SD.mirrored ** 2 : 0);
     const mu = cal ? cal.mu : Math.log(plan), sd = Math.sqrt((cal ? cal.sd : SD.default) ** 2 + extra);
     return { mu, sd, medianUsd: Math.round(Math.exp(mu) * 100) / 100, perPassengerUsd: cell.priceUsd, stops: cell.stops, durationMinutes: cell.durationMinutes,
-      source: cell.source, freshness: cell.freshness, dateEstimated: !!cell.dateEstimated, monthCheapestUsd: cell.monthCheapestUsd || null, calibrated: !!cal,
+      source: cell.source, freshness: cell.freshness, dateEstimated: !!cell.dateEstimated, mirrored: !!cell.mirrored, monthCheapestUsd: cell.monthCheapestUsd || null, calibrated: !!cal,
       observedPriceUsd: cell.observedPriceUsd, observedAt: cell.observedAt };
   }
   const stayCache = new Map();

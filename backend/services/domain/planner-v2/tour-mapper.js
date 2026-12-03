@@ -16,7 +16,7 @@ function stateFor(trip, cities, party) {
   if (rows.some(r => !r)) return null;
   const edges = trip.legs.map(l => ({ departureDate: l.date, origin: l.from, destination: l.to, stops: l.stops, durationMinutes: l.durationMinutes ?? null,
     priceUsd: Math.round(((l.calibrated || l.perPassengerUsd == null) ? l.medianUsd / Math.max(1, party.flightFareUnits) : l.perPassengerUsd) * 100) / 100,
-    source: l.source || 'travelpayouts-cached', observedAt: l.observedAt || null, ...(l.dateEstimated ? { dateEstimated: true, monthCheapestUsd: l.monthCheapestUsd } : {}),
+    source: l.source || 'travelpayouts-cached', observedAt: l.observedAt || null, ...(l.dateEstimated ? { dateEstimated: true, monthCheapestUsd: l.monthCheapestUsd } : {}), ...(l.mirrored ? { mirrored: true } : {}),
     ...(l.freshness ? { freshness: l.freshness, observedPriceUsd: l.observedPriceUsd } : {}) }));
   return { cities: rows, edges, key: 'v2-' + trip.key };
 }
