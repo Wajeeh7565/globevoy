@@ -3628,9 +3628,14 @@ async function getFareMapGeneratedTourCore(query,options) {
   const optimizerOptions={...searchOptions,hotelRatios,priceIndex,flightRatios,allowCityExpansion:true,verificationPool:stage1};
   const opportunitySource=require('../opportunities/opportunity-candidate-source');
   const opportunityEnv=searchOptions.env||options.env||process.env;
+  // GV-SERPAPI-DISCOVERY (SERPAPI_DISCOVERY=on with SERPAPI_EXPLORE and/or SERPAPI_DEALS, all off by default):
+  // estimated Explore/Deals fares join the optimizer's reads; verification below is unchanged. Off: not called.
+  const serpDiscovery=require('../discovery/serpapi-discovery');let discoveryInfo=null;
+  if(serpDiscovery.enabled(opportunityEnv))optimizerOptions.discoveryRows=serpDiscovery.forQuery(query,{env:opportunityEnv,searchSpend:options.searchSpend,spendLedger:options.spendLedger,client:options.serpapiClient}).then(r=>{discoveryInfo=r;return r.rows;});
   const result=opportunitySource.enabled(opportunityEnv)
     ?await opportunitySource.search(query,optimizerOptions,{optimizer,env:opportunityEnv,liveCheckMaxSends:options.liveCheckMaxSends,loadCatalogue:options.opportunityCatalogueLoader||searchOptions.opportunityCatalogueLoader||opportunitySource.defaultLoader(opportunityEnv)})
     :await optimizer.search(query,optimizerOptions);
+  if(discoveryInfo&&result&&typeof result==='object'){result.diagnostics={...(result.diagnostics||{}),serpapiDiscovery:{plan:discoveryInfo.plan,stats:discoveryInfo.stats}};}
   const pilot=stage1&&torontoPolicy(query,result.requested?.origin,options.env||process.env);
   const poolRequested=/^(1|true|yes)$/i.test(String(query.pool||''));
   // GV-AVAILABILITY-001 (FARE_MAP_FALLBACK_TIERS=on): the optimizer's lower-tier backups
