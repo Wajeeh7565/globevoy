@@ -123,7 +123,8 @@ const groups = {
     ['node', '--test', 'tests/performance/validate-gv-perf-r3.test.js'],
     ['node', '--test', 'tests/performance/validate-gv-perf-r4.test.js'],
     ['node', '--test', 'tests/performance/validate-gv-perf-r5.test.js'],
-    ['node', '--test', 'tests/performance/recommendation-benchmark.test.cjs']
+    ['node', '--test', 'tests/performance/recommendation-benchmark.test.cjs'],
+    ['node', '--test', 'tests/performance/hybrid-benchmark.test.cjs']
   ],
 
   syntax: [
