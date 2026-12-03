@@ -282,7 +282,10 @@ function stayLimits(row,extra=0){
  return {min:Math.max(2,Number(d.minimumRecommendedNights)||2),max:Math.min(35,(Number(d.maximumRecommendedNights)||35)+extra)};
 }
 function stayValid(row,nights,extra=0){const {min,max}=stayLimits(row,extra);return nights>=min&&nights<=max;}
-function fareValid(f,origin,month,now,maxAge){const t=Date.parse(f?.observedAt);return f?.origin===origin&&f.month===month&&/^[A-Z]{3}$/.test(f.destination||'')&&f.destination!==origin&&Number.isFinite(f.priceUsd)&&f.priceUsd>0&&f.source==='travelpayouts-cached'&&date(f.departureDate)&&f.departureDate.startsWith(month)&&f.departureDate>=new Date(now).toISOString().slice(0,10)&&Number.isFinite(t)&&t<=now+60000&&t>=now-maxAge;}
+// GV-SERPAPI-DISCOVERY / GV-IGNAV-CALENDAR: estimated discovery rows (options.discoveryRows) compete with
+// cached fares as planning estimates only; every leg is still verified live before a trip is shown.
+const DISCOVERY_SOURCES=new Set(['serpapi-explore','serpapi-deals','ignav-calendar']);
+function fareValid(f,origin,month,now,maxAge){const t=Date.parse(f?.observedAt);return f?.origin===origin&&f.month===month&&/^[A-Z]{3}$/.test(f.destination||'')&&f.destination!==origin&&Number.isFinite(f.priceUsd)&&f.priceUsd>0&&(f.source==='travelpayouts-cached'||(DISCOVERY_SOURCES.has(f.source)&&f.estimateOnly===true))&&date(f.departureDate)&&f.departureDate.startsWith(month)&&f.departureDate>=new Date(now).toISOString().slice(0,10)&&Number.isFinite(t)&&t<=now+60000&&t>=now-maxAge;}
 function makeTour(state,origin,budget,query,options={}){
  const stops=[];
  for(let i=0;i<state.cities.length;i++){
@@ -298,7 +301,7 @@ function makeTour(state,origin,budget,query,options={}){
   stops.push(stop);
  }
  const nodes=[origin,...stops,origin];
- const legs=state.edges.map((f,i)=>priceTransportLeg({legNumber:i+1,from:nodes[i],to:nodes[i+1],mode:'flight',transportType:'flight',departureDate:f.departureDate,dateLabel:f.departureDate,distanceKm:Math.round(legacy._internal.haversineKm(nodes[i],nodes[i+1])),durationMinutes:f.durationMinutes,stops:Number.isFinite(f.stops)?f.stops:null,estimateSource:'fare-map-cached-per-passenger',estimatedFlightUsd:f.priceUsd,estimatedTransportUsd:f.priceUsd,providerVerificationRequired:true,liveFareVerified:false,providerDateEvidence:{...(f.dateEstimated?{dateEstimated:true,basis:'month-cheapest-plus-buffer',monthCheapestUsd:f.monthCheapestUsd}:{}),source:'travelpayouts-cached',sourceType:'CACHED',provider:'travelpayouts',origin:f.origin,destination:f.destination,departureDate:f.departureDate,observedAt:f.observedAt,amountUsd:f.priceUsd,currency:'USD',appliedToEstimate:true,productionEligible:false,exactAirportMatch:false,providerBacked:false}},query,{unitAmountUsd:f.priceUsd}));
+ const legs=state.edges.map((f,i)=>priceTransportLeg({legNumber:i+1,from:nodes[i],to:nodes[i+1],mode:'flight',transportType:'flight',departureDate:f.departureDate,dateLabel:f.departureDate,distanceKm:Math.round(legacy._internal.haversineKm(nodes[i],nodes[i+1])),durationMinutes:f.durationMinutes,stops:Number.isFinite(f.stops)?f.stops:null,estimateSource:'fare-map-cached-per-passenger',estimatedFlightUsd:f.priceUsd,estimatedTransportUsd:f.priceUsd,providerVerificationRequired:true,liveFareVerified:false,providerDateEvidence:{...(f.dateEstimated?{dateEstimated:true,basis:'month-cheapest-plus-buffer',monthCheapestUsd:f.monthCheapestUsd}:{}),source:DISCOVERY_SOURCES.has(f.source)?f.source:'travelpayouts-cached',sourceType:DISCOVERY_SOURCES.has(f.source)?'ESTIMATED':'CACHED',provider:DISCOVERY_SOURCES.has(f.source)?f.source.split('-')[0]:'travelpayouts',origin:f.origin,destination:f.destination,departureDate:f.departureDate,observedAt:f.observedAt,amountUsd:f.priceUsd,currency:'USD',appliedToEstimate:true,productionEligible:false,exactAirportMatch:false,providerBacked:false}},query,{unitAmountUsd:f.priceUsd}));
  const flights=legs.reduce((s,l)=>s+l.estimatedTransportUsd,0),hotels=stops.reduce((s,t)=>s+t.hotel.estimatedStayUsd,0),reserve=Math.round(budget*.10),total=flights+hotels;
  return attachTourPresentation({tourId:'gv-fare-map-'+state.key.replace(/[^A-Za-z0-9-]/g,'-'),origin,stops,legs,passengerPricing:normalizeParty(query),totalNights:stops.reduce((s,t)=>s+t.nights,0),tripDurationNights:days(state.edges[0].departureDate,state.edges.at(-1).departureDate),estimatedTotalUsd:total,totalFlightEstimateUsd:flights,totalTransportEstimateUsd:flights,totalHotelEstimateUsd:hotels,totalBudgetUsd:budget,reservePercent:.1,reserveAmountUsd:reserve,usableTripBudgetUsd:budget-reserve,amountLeftUsd:budget-reserve-total,affordabilityStatus:total<=budget-reserve?'within-protected-budget':'over-protected-budget',selectionSource:'fare-map-beam',pricingStatus:'cached-flight-and-estimated-hotel-planning',providerVerificationRequired:true,cityCount:stops.length,tripStory:tripStory(stops),regionFamilies:[...new Set(stops.map(s=>s.regionFamily))],routeExplanation:['Every flight on this route was seen in recent fare data; prices are checked live before the trip is shown.','Hotel nights conservatively cover the entire departure-to-departure interval. Actual arrival dates and hotel check-in must be verified before booking.','A 10% personal expense reserve remains protected.'],fareMap:{version:VERSION,...(state.cities.some(c=>c.expansionCandidate)?{expansionCandidate:true}:{}),completeCachedLegs:legs.length,mirroredReturn:!!state.edges.at(-1)?.mirrored,arrivalDatesVerified:false,hotelDatesRequireVerification:true,durationChoices:options.durationChoices||[days(state.edges[0].departureDate,state.edges.at(-1).departureDate)]},editableActions:{removeStop:false,replaceStop:true,addStop:false,reorderStops:false,undo:true}},query);
 }
@@ -990,6 +993,12 @@ async function search(query={},options={}){
   finally{controller.signal.removeEventListener('abort',abort);}
  }
  const pending=new Map(),cachedReturns=new Map();
+ // options.discoveryRows: Map (or Promise of a Map) 'ORIGIN#YYYY-MM' -> estimated rows; failures add nothing.
+ let discoveryMap=null;
+ async function discoveryRowsFor(o,m){try{discoveryMap||=Promise.resolve(options.discoveryRows).catch(()=>null);const map=await discoveryMap;if(!map||typeof map.get!=='function')return [];
+  // Discovery keys use the provider's airport (YYZ); the fare map may read the origin as its city code (YTO).
+  if(!homeCodes.has(o))return map.get(o+'#'+m)||[];
+  return [...homeCodes].flatMap(h=>map.get(h+'#'+m)||[]).map(r=>({...r,origin:o}));}catch{return [];}}
  async function partition(o,m){
   const key=o+'#'+m;
   if(cache.has(key)){diagnostics.cacheHits++;return cache.get(key)}
@@ -1000,6 +1009,7 @@ async function search(query={},options={}){
   const work=(async()=>{
    let value;
    const t0=clock();try{value=await cancellableRead(o,m)}catch{diagnostics.readErrors=(diagnostics.readErrors||0)+1;reject('read-error');value=[]}
+   if(options.discoveryRows){const extra=await discoveryRowsFor(o,m);if(extra.length){value=[...(Array.isArray(value)?value:[]),...extra];diagnostics.discoveryRows=(diagnostics.discoveryRows||0)+extra.length;}}
    {const dt=clock()-t0;diagnostics.readMsTotal=(diagnostics.readMsTotal||0)+dt;diagnostics.readMsMax=Math.max(diagnostics.readMsMax||0,dt);diagnostics.readRows=(diagnostics.readRows||0)+(Array.isArray(value)?value.length:0);}
    if(Array.isArray(value)&&value.length>1000){diagnostics.bounded=true;diagnostics.truncatedPartitions=(diagnostics.truncatedPartitions||0)+1;reject('partition-row-limit');}
    let rows=Array.isArray(value)?value:[];
