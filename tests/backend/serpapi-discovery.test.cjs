@@ -127,19 +127,20 @@ test('providerPlan: C$700 from Toronto requests only reachable regions; bigger b
   assert.deepEqual(low.explore.regions.sort(), ['caribbean', 'north-america']);
   assert.ok(low.reasons.includes('explore-region-unaffordable:europe') && low.reasons.includes('explore-region-unaffordable:asia'));
   const high = providerPlan({ ...TORONTO, budgetUsd: 4000 }, { env, regionFloorsUsd: FLOORS, coverage: { 'north-america': 200, caribbean: 10, europe: 40, asia: 5 } });
-  assert.deepEqual(high.explore.regions, ['asia', 'caribbean', 'europe'], 'least-covered regions first, capped at 3');
+  assert.deepEqual(high.explore.regions, ['asia', 'caribbean'], 'least-covered regions first; with Deals on, US$0.05 a search leaves 2 Explore requests');
+  assert.ok(high.reasons.includes('explore-region-covered:north-america'), 'a region the fare map already covers is skipped');
   const family = providerPlan({ ...TORONTO, budgetUsd: 2000, party: { adults: 2, children: 2 } }, { env, regionFloorsUsd: FLOORS });
   assert.ok(!family.explore.regions.includes('europe'), 'four fares to Europe do not fit');
-  assert.equal(providerPlan({ ...TORONTO, departureDate: '2027-03-01', surprise: true }, { env: ON }).deals.purpose, 'surprise');
+  assert.equal(providerPlan({ ...TORONTO, budgetUsd: 2000, departureDate: '2027-03-01', surprise: true }, { env: ON }).deals.purpose, 'surprise');
   assert.equal(providerPlan({ ...TORONTO, nights: 3 }, { env: ON }).explore.travelDuration, 1);
 });
 
 test('collect: estimated rows for the optimizer, out and home, half the round trip each; never verified', async () => {
   const client = createSerpApiClient({ fetch: fakeFetch(bodies) });
   const ledger = createSpendLedger();
-  const r = await discovery.collect({ ...TORONTO, budgetUsd: 3000, party: { adults: 2, children: 2, infants: 1 } },
+  const r = await discovery.collect({ ...TORONTO, budgetUsd: 4000, party: { adults: 2, children: 2, infants: 1 } },
     { env: ON, client, originCode: 'YYZ', spendLedger: ledger, eligibleAirport: c => c !== 'FLL', state: {} });
-  assert.deepEqual([r.stats.explore.requests, r.stats.deals.requests], [3, 1]);
+  assert.deepEqual([r.stats.explore.requests, r.stats.deals.requests], [2, 1]);
   const out = r.rows.get('YYZ#2027-03');
   assert.ok(out.every(x => x.estimateOnly && x.source.startsWith('serpapi-')));
   const lisOut = out.find(x => x.destination === 'LIS' && x.source === 'serpapi-explore');
@@ -148,7 +149,7 @@ test('collect: estimated rows for the optimizer, out and home, half the round tr
   assert.ok(![...r.rows.values()].flat().some(x => x.destination === 'FLL' || x.origin === 'FLL'), 'eligibility predicate applies');
   const kef = r.candidates.find(c => c.destination === 'KEF');
   assert.deepEqual([kef.partyFlightUsd, kef.verified], [2501, false], 'per-passenger estimate x 4.1 fare units');
-  assert.equal(ledger.summary().serpapi.reserved, 4);
+  assert.equal(ledger.summary().serpapi.reserved, 3);
   const failing = await discovery.collect(TORONTO, { env: ON, client: createSerpApiClient({ fetch: fakeFetch(bodies, { status: 503 }) }), state: {} });
   assert.equal(failing.rows.size, 0, 'provider errors add nothing; the search continues as today');
 });
@@ -195,4 +196,42 @@ test('optimizer: discovery rows join the reads as estimates; legs still require 
   const failed = await run(Promise.reject(new Error('discovery failed')));
   const off = await run(null);
   assert.deepEqual(failed.tours.map(t => t.id || t.stops.map(s => s.cityId).join('>')), off.tours.map(t => t.id || t.stops.map(s => s.cityId).join('>')), 'a failed discovery leaves the search as today');
+});
+
+test('providerPlan: SerpApi only where it is expected to add value for its cost', () => {
+  const env = { ...ON, SERPAPI_EXPLORE_REGIONS: 'north-america,caribbean,europe,asia' };
+  const rich = { ...TORONTO, budgetUsd: 4000 };
+  assert.equal(providerPlan(rich, { env, coverage: { 'north-america': 45, caribbean: 45, europe: 41, asia: 48 } }).explore, null, 'fare map and calendar already cover every region');
+  const cheap = providerPlan(rich, { env: { ...env, SERPAPI_MAX_USD_PER_SEARCH: '0.015', SERPAPI_DEALS: 'off' } });
+  assert.equal(cheap.explore.regions.length, 1, 'cost cap of one request');
+  const poor = providerPlan({ ...TORONTO, budgetUsd: 500 }, { env: ON });
+  assert.equal(poor.deals, null);
+  assert.ok(poor.reasons.includes('deals-budget-too-low'));
+  assert.ok(providerPlan({ ...TORONTO, budgetUsd: 2000 }, { env: ON }).deals, 'a deal can fit C$2,700-ish for one adult');
+});
+
+test('optimizer never waits for discovery; late rows top up later reads; optional bounded wait', async () => {
+  const optimizer = require('../../backend/services/domain/fare-map/fare-map-optimizer');
+  const B = require('../performance/recommendation-benchmark.cjs');
+  B.setOriginCodes(['YTO']);
+  const env = { ENABLE_FARE_MAP_OPTIMIZER: 'true', FARE_MAP_TABLE: 'benchmark' };
+  const q = { origin: 'Toronto (YYZ)', budget: 2500, currency: 'CAD', adults: 1 };
+  const at = new Date(B.NOW - 60000).toISOString();
+  const mk = (o, d, date) => ({ origin: o, destination: d, month: date.slice(0, 7), departureDate: date, priceUsd: 90, stops: 0, durationMinutes: 420, observedAt: at, source: 'serpapi-explore', estimateOnly: true });
+  const rows = new Map([['YYZ#2027-01', [mk('YYZ', 'CUN', '2027-01-12')]], ['CUN#2027-01', [mk('CUN', 'YYZ', '2027-01-19')]]]);
+  const run = extra => optimizer.search(q, { env, now: B.NOW, readRoutes: B.fareReader(), hotelRatios: B.simulatedMemory(), ...extra });
+  const base = await run({});
+  let release; const slow = new Promise(r => { release = r; });
+  const t0 = Date.now();
+  const late = await run({ discoveryRows: slow });
+  const ms = Date.now() - t0;
+  release(rows);
+  assert.ok(ms < 3000, 'the search finished without waiting (' + ms + ' ms)');
+  assert.equal(late.diagnostics.discoveryMissedFirstDepth, true);
+  assert.deepEqual(late.tours.map(t => t.tourId), base.tours.map(t => t.tourId), 'nothing arrived: same result as without discovery');
+  let release2; const slow2 = new Promise(r => { release2 = r; });
+  setTimeout(() => release2(rows), 150);
+  const waited = await run({ discoveryRows: slow2, discoveryWaitMs: 1000 });
+  assert.ok(!waited.diagnostics.discoveryMissedFirstDepth, 'a bounded wait at depth 0 can include rows that arrive in time');
+  assert.ok(waited.tours.some(t => (t.legs || []).some(l => l.providerDateEvidence?.source === 'serpapi-explore')));
 });

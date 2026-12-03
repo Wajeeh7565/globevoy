@@ -78,3 +78,23 @@
 2. Spending guard settings and stop row (GV-PROVIDER-SPEND-GUARD).
 3. A key in the Lambda configuration.
 4. A shadow run for Toronto (plan 3.6), with `SERPAPI_DISCOVERY` off and the client measured separately.
+
+## GV-DISCOVERY-NONBLOCKING (fix for the benchmark's latency risk)
+The search never waits for SerpApi any more. The benchmark found Explore added about 4.5 s, because partition reads waited for the discovery promise.
+- **Optimizer:**
+  - A partition takes discovery rows only if they have **already arrived** when it is read.
+  - Partitions read earlier are topped up at the next depth boundary (`lateDiscovery`), so return and intercity rows still count.
+  - Origin partitions missed at depth 0 are reported as `diagnostics.discoveryMissedFirstDepth`.
+  - `options.discoveryWaitMs` (default 0) allows a bounded wait at depth 0, never past the search deadline minus 0.5 s.
+- **Second pass** (`SERPAPI_DISCOVERY_SECOND_PASS=on`, off by default):
+  - Applies when discovery arrived while the first search ran but after depth 0.
+  - One more optimizer pass runs with the arrived rows. Its result is used only if its pool is not smaller (`diagnostics.discoverySecondPass`).
+  - Nothing ever waits for discovery that has not arrived.
+- **Selective usage** (`providerPlan`):
+  - **Explore:** a region is called only if it is expected to add at least `SERPAPI_EXPLORE_MIN_NEW` (default 10) destinations. That is the region's typical 50 priced destinations minus what the fare map and calendar already cover within budget.
+  - **Spend cap:** SerpApi spend per search is capped by `SERPAPI_MAX_USD_PER_SEARCH` (default US$0.05, which is 3 requests at US$0.015, one of them reserved for Deals when Deals is on).
+  - **Deals:** skipped when the per-traveller flight share is below `SERPAPI_DEALS_MIN_USD` (default 400; the measured minimum deal was C$585).
+- **Tests:**
+  - A search with discovery that never arrives finishes immediately with the same result as without discovery.
+  - A bounded wait includes rows that arrive in time.
+  - Value and cost rules are covered.
