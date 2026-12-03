@@ -104,7 +104,8 @@ async function postJson(path, body, options = {}) {
   const { env = process.env, fetchFn = globalThis.fetch, timeoutMs, requestGuard = guard } = options;
   if (!configured(env)) throw new IgnavError('ignav-not-configured', 'Ignav is disabled or IGNAV_API_KEY is missing.');
   if (typeof fetchFn !== 'function') throw new IgnavError('fetch-unavailable', 'fetch is not available.');
-  const endpoint = path === '/fares/one-way' ? 'fare' : 'booking-link';
+  // Cheapest-dates (calendar) requests are fare requests for the spending guard; callers pass quotaPurpose 'calendar'.
+  const endpoint = path === '/fares/one-way' || path === '/fares/cheapest-dates' ? 'fare' : 'booking-link';
   const deny = reason => {
     record(options, 'blocked', { endpoint, outcome: reason });
     throw new IgnavError(reason, 'Live prices are temporarily limited.');
@@ -372,8 +373,44 @@ function status(env = process.env) {
   };
 }
 
+// GV-IGNAV-CALENDAR: POST /fares/cheapest-dates (Ignav public OpenAPI, read 3 December 2026).
+// Request: origin, destination, departure_date_range {start, end} (1-31 dates), stay_days (omit for one way),
+// adults/children/infants, max_stops (0-2), market. Response: { origin, destination, observed_at|null,
+// dates: [{ departure_date, return_date|null, price: {amount, currency, status: verified|unverified}|null,
+// status: priced|no_price }] }. The price is the lowest whole-trip fare for the party; stops and duration are
+// not returned (max_stops bounds them). Always called with quotaPurpose 'calendar'.
+async function searchCheapestDates(input = {}, options = {}) {
+  const origin = iata(input.origin), destination = iata(input.destination);
+  const start = isoDate(input.start), end = isoDate(input.end);
+  const days = start && end ? Math.round((Date.parse(end) - Date.parse(start)) / 86400000) + 1 : 0;
+  if (!origin || !destination || origin === destination || !(days >= 1 && days <= 31)) return { ok: false, reason: 'ignav-calendar-invalid-request' };
+  const maxStops = Number.isInteger(input.maxStops) && input.maxStops >= 0 && input.maxStops <= 2 ? input.maxStops : 1;
+  const body = { origin, destination, departure_date_range: { start, end }, adults: 1, max_stops: maxStops, market: marketFor({ market: input.market || 'US' }) };
+  let payload;
+  try { payload = await postJson('/fares/cheapest-dates', body, { ...options, quotaPurpose: 'calendar' }); }
+  catch (error) { return { ok: false, reason: error.code || 'ignav-error', status: error.status || null }; }
+  if ((payload.origin != null && iata(payload.origin) !== origin) || (payload.destination != null && iata(payload.destination) !== destination) || !Array.isArray(payload.dates))
+    return { ok: false, reason: 'ignav-calendar-response-mismatch' };
+  const observed = Date.parse(payload.observed_at);
+  const fetchedAt = new Date().toISOString();
+  const cells = [], skipped = { noPrice: 0, outOfRange: 0, currency: 0, invalid: 0 };
+  for (const d of payload.dates) {
+    const date = isoDate(d?.departure_date);
+    if (!date || date < start || date > end) { skipped.outOfRange++; continue; }
+    if (d.status !== 'priced' || !d.price) { skipped.noPrice++; continue; }
+    const amount = Number(d.price.amount);
+    if (!(amount > 0)) { skipped.invalid++; continue; }
+    if (upper(d.price.currency) !== 'USD') { skipped.currency++; continue; } // market US; never assume a rate
+    cells.push({ from: origin, to: destination, date, priceUsd: amount, stops: null, maxStops, durationMinutes: null,
+      observedAt: Number.isFinite(observed) ? new Date(observed).toISOString() : fetchedAt, observedAtKnown: Number.isFinite(observed),
+      priceStatus: d.price.status === 'verified' ? 'verified' : 'unverified', source: 'ignav-calendar' });
+  }
+  return { ok: true, version: VERSION, origin, destination, start, end, cells, skipped };
+}
+
 module.exports = {
   VERSION,
+  searchCheapestDates,
   enabled,
   configured,
   status,

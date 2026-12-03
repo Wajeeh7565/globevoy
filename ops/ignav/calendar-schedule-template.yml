@@ -1,0 +1,21 @@
+# GV-IGNAV-CALENDAR: weekly calendar collection for one origin. NOT DEPLOYED. The rule is created DISABLED.
+# Deploying, enabling the rule, creating the bucket and setting IGNAV_CALENDAR_COLLECT / IGNAV_CALENDAR_APPROVED
+# all need owner approval; paid collection stays off until then. Ignav cost: one request per pair-month
+# (~3,500 a month for Toronto at US$0.002 = ~US$7), bounded by IGNAV_QUOTA_PURPOSE_CAPS=calendar:<n>.
+AWSTemplateFormatVersion: '2010-09-09'
+Description: GlobeVoy Ignav fare calendar schedule (disabled)
+Parameters:
+  CollectorFunctionArn: { Type: String, Description: Lambda that runs backend calendar-job handler }
+  Origin: { Type: String, Default: YYZ, AllowedPattern: '^[A-Z]{3}$' }
+  MaxRequests: { Type: Number, Default: 120, MinValue: 1, MaxValue: 1000 }
+Resources:
+  CalendarSchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Weekly Ignav cheapest-dates refresh (months 0-2 weekly; months 3-6 picked by priority)
+      ScheduleExpression: cron(0 6 ? * MON *)
+      State: DISABLED
+      Targets:
+        - Id: calendar-collector
+          Arn: !Ref CollectorFunctionArn
+          Input: !Sub '{"origin":"${Origin}","months":6,"maxRequests":${MaxRequests}}'
