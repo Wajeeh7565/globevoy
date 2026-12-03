@@ -25,7 +25,8 @@ The stack merges in order, each PR on the one before. Each has its own document.
 ## 2. Settings (all absent, that is off, today)
 | Setting | Default | Purpose |
 |---|---|---|
-| `PLANNER_V2` | off | `shadow`, then `on` (owner approval) |
+| `PLANNER_V2` | off | Everyone: `shadow`, then `on` (owner approval) |
+| `PLANNER_V2_TEAM_MODE` / `PLANNER_V2_TEAM_SUBS` | off / empty | Verified team accounts only (`GV-REC-V2-TEAM-TESTING.md`) |
 | `PLANNER_V2_DEADLINE_MS` | 2500 | V2 compute budget (300–10,000) |
 | `PLANNER_V2_CITY_READS` | 24 | Cities whose own fare partitions are read for onward legs (0–120) |
 | `PLANNER_V2_WINDOW_DAYS` / `PLANNER_V2_LEAD_DAYS` | 60 / 14 | Flexible-date window |
@@ -53,6 +54,9 @@ The stack merges in order, each PR on the one before. Each has its own document.
 - **Calendar collection:** a `calendar` purpose cap (`docs/releases/GV-IGNAV-CALENDAR.md`).
 
 ## 5. Rollout
+
+**Owner decision, 3 December 2026:** accelerated controlled testing replaces the multi-day public shadow. The dark deploy is followed by a team shadow smoke and then team hands-on testing (`GV-REC-V2-TEAM-TESTING.md`). The public steps below come after that.
+
 1. **Merge the stack** (owner approval, one PR at a time). Expect no behaviour change. Deploy as a normal backend release: the same Lambda, rollback to the previous version.
 2. **Shadow with existing data:** `PLANNER_V2=shadow`, nothing else.
    - **Duration:** at least 3 days, or 500 searches.
