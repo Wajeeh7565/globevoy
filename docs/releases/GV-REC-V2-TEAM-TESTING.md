@@ -74,7 +74,7 @@ Every step marked **APPROVAL** needs the owner's go-ahead in chat. The USD 10 Ig
 
 - **Rollback, if needed:** remove `PLANNER_V2_TEAM_MODE` (or set it to `off`); code rollback is version 41 (`mdyQZPWv…75A=`), still published.
 
-**First hands-on session (owner, 13:42–13:46 UTC, CloudWatch + analytics export):** 4 searches, 8 requests, V2 ran on all (`on`, team), 0 errors, peak memory 512 MB, request duration 1.9–21.3 s.
+**First hands-on session (owner, 13:42–13:46 UTC, CloudWatch + analytics export):** 4 searches, 7 search requests, V2 ran on all (`on`, team), 0 errors, peak memory 512 MB, request duration 1.9–21.3 s.
 - **No V2-origin trip reached the screen.** Shown trips were current-engine pool trips (Mexico City, Kingston, Lisbon).
   - V2's Punta Cana trips (2): live hotels pushed them over the protected budget.
   - V2's New York > San Juan: stopped by the 15 s live-check limit before hotels were quoted.
