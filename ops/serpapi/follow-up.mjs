@@ -21,6 +21,7 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs, serpApiClient, bytes, count, median } from './serpapi-client.mjs';
+import { googleSegments, ignavSegments, matchItineraries } from './flight-match.mjs';
 
 const require = createRequire(import.meta.url);
 const EUROPE = '/m/02j9z', ASIA = '/m/0j0k', NORTH_AMERICA = '/m/059g4';
@@ -85,26 +86,28 @@ const [flights, ign] = await Promise.all([
 ]);
 const options = flights ? [...(flights.best_flights || []), ...(flights.other_flights || [])] : [];
 if (flights) {
-  const key = f => (f.flights || []).map(s => String(s.flight_number || '').replace(/\s+/g, '')).join('+');
-  const flightNo = s => { const n = String(s.flightNumber || '').replace(/\s+/g, ''); return /^[A-Z0-9]{2}\d/.test(n) ? n : `${s.carrierCode || ''}${n}`; };
-  const google = options.map(f => ({ flights: key(f), price: f.price, minutes: f.total_duration, stops: (f.flights || []).length - 1,
+  // Matching (fixed after Trial A): flight numbers per segment, validated on carrier, airports and
+  // local departure time where both sides give them. See flight-match.mjs.
+  const label = segs => segs.map(s => `${s.carrier || '??'}${s.number}`).join('+');
+  const googleRows = options.map(f => ({ segments: googleSegments(f), price: f.price, minutes: f.total_duration, stops: (f.flights || []).length - 1,
     layovers: (f.layovers || []).map(l => `${l.id} ${Math.round(l.duration / 6) / 10}h`) })).sort((a, b) => a.price - b.price);
-  const ignavRows = (ign?.itineraries || []).filter(r => r.usableFare).map(r => ({ flights: r.segments.map(flightNo).join('+'),
+  // Ignav rows keep segment airports and times (Ignav fares may be stored) so a later reprocess can match in full.
+  const ignavRows = (ign?.itineraries || []).filter(r => r.usableFare).map(r => ({ segments: ignavSegments(r),
     price: r.partyTotalAmount, currency: r.currency, minutes: r.durationMinutes, stops: r.stops })).sort((a, b) => a.price - b.price);
-  const matched = google.map(g => { const i = ignavRows.find(r => r.flights === g.flights);
-    return { flights: g.flights, google: g.price, ignav: i?.price ?? null, ignavMinusGooglePct: i ? Math.round((i.price / g.price - 1) * 1000) / 10 : null }; });
+  const m = matchItineraries(googleRows, ignavRows);
+  const brief = r => r && { flights: label(r.segments), price: r.price, minutes: r.minutes, stops: r.stops, ...(r.layovers ? { layovers: r.layovers } : {}) };
   summary['5-flights-vs-ignav'] = {
-    google: { status: flights._status, ms: flights._ms, at: flights._at, itineraries: google.length, cheapest: google[0] || null,
+    google: { status: flights._status, ms: flights._ms, at: flights._at, itineraries: googleRows.length, cheapest: brief(googleRows[0]),
       priceInsights: flights.price_insights && { lowest: flights.price_insights.lowest_price, level: flights.price_insights.price_level,
         typicalRange: flights.price_insights.typical_price_range }, bytes: bytes(flights) },
     ignav: { ok: ign?.ok, reason: ign?.reason || null, ms: ign?._ms, itineraries: (ign?.itineraries || []).length, usable: ignavRows.length,
-      cheapest: ignavRows[0] || null },
+      cheapest: brief(ignavRows[0]), rows: ignavRows.map(r => ({ segments: r.segments, price: r.price })) },
     secondsApart: Math.round(Math.abs(Date.parse(flights._at) - started) / 100) / 10,
-    sameItineraries: matched.filter(m => m.ignav != null).length,
-    cheapestDifferencePct: google[0] && ignavRows[0] ? Math.round((ignavRows[0].price / google[0].price - 1) * 1000) / 10 : null,
-    onlyInGoogle: matched.filter(m => m.ignav == null).map(m => `${m.flights} ${m.google}`),
-    onlyInIgnav: ignavRows.filter(r => !google.some(g => g.flights === r.flights)).map(r => `${r.flights} ${r.price}`),
-    matched
+    sameItineraries: m.matched.length,
+    cheapestDifferencePct: googleRows[0] && ignavRows[0] ? Math.round((ignavRows[0].price / googleRows[0].price - 1) * 1000) / 10 : null,
+    onlyInGoogle: m.onlyInA,
+    onlyInIgnav: m.onlyInB,
+    matched: m.matched.map(x => ({ flights: x.flights, google: x.a, ignav: x.b, ignavMinusGooglePct: x.bMinusAPct, verified: x.verified }))
   };
 }
 

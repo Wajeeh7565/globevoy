@@ -1,288 +1,388 @@
-# GV-PROVIDER-HYBRID (Phase 3): combining SerpApi, Ignav, Nuitée and Travelpayouts
+# GV-PROVIDER-HYBRID: hybrid recommendation architecture proposal
 
-Prepared 3 December 2026. Design and research only:
-- no code was written for it;
-- no provider request was made;
+Revised 3 December 2026 after Trials A and B. This is design and research only:
+- no production integration was written;
+- no further provider request was made;
 - production was not changed;
 - nothing was bought.
 
-**Every provider role here is provisional** until two things are in:
-1. the measured results of Trial A (flights) and Trial B (accommodation), from `docs/GV-PROVIDER-SERPAPI.md`;
-2. written confirmation of commercial use from SerpApi (storage, planning, display) and Nuitée (live comparison, hostel preference).
+**Provider selection is provisional** until two things are in:
+1. the corrected accommodation comparison (Trial B2) and the final targeted trial;
+2. written commercial-use permissions (section 15).
 
-Builds on:
-- `docs/GV-PROVIDER-SERPAPI.md` (first-trial results, regional Explore, Nuitée hostel support, Nuitée-primary / SerpApi-fallback roles);
-- `docs/recs-v2/GV_REC_WEEK1.md` and `docs/recs-v2/GV_REC_V2_STRATEGY.md` (branch `gv-rec-week1`).
+Labels used throughout:
+- **[M]** measured by our trials;
+- **[D]** documented by the provider;
+- **[A]** assumption;
+- **[H]** untested hypothesis.
+
+Evidence: `docs/GV-PROVIDER-SERPAPI.md` (all trial results and the accommodation audit). Engine context (branch `gv-rec-week1`):
+- `docs/recs-v2/GV_REC_WEEK1.md`;
+- `docs/recs-v2/GV_REC_V2_STRATEGY.md`;
+- the code under `backend/services`.
 
 ## 1. Summary
 
-GlobeVoy does not need a new engine. The current one already separates three stages, and each provider slots into one of them:
-
-| Stage | Today | Hybrid design |
-|---|---|---|
-| **Candidates** (which destinations to plan) | Travelpayouts fare map (EC2 collector every 1–3 days) and the opportunity catalogue (S3) | The same, **plus SerpApi Explore** as a second candidate source, live, through the existing candidate-source contract |
-| **Planning** (build and price trips) | `fare-map-optimizer.js` beam search with cached fares, date rows, learned flight and hotel ratios, permitted hotel model | The same optimizer. Explore adds a round-trip price prior for single-city trips. The Ignav calendar (V2-010) replaces cached Travelpayouts dates for shortlisted routes |
-| **Verification** (live prices before a trip is shown) | Ignav flights, Nuitée stays, 20 requests and 15 s per search (`verification-session.js`) | The same. **Fallbacks** are added: SerpApi Google Hotels when Nuitée has no usable offer, and SerpApi Google Flights as price evidence. Both are labelled, never counted as live-verified |
-
-Ignav and Nuitée stay the only providers that verify and book. SerpApi widens discovery and backs them up. Travelpayouts stays the free worldwide base layer.
-
-**Cost estimate:** about US$8 a month at 100 searches, US$36 at 500, and US$300 at 10,000 (section 10). This assumes live use with SerpApi's free one-hour cache. If SerpApi permits stored results, the 10,000-search case drops to about US$225.
+**GlobeVoy stays the optimizer.** Providers supply candidates, prices and verification; they never choose the trip. Each provider plugs into one of the engine's three existing stages:
 
 ```
-customer search
-  │
-  ├─ candidates ─┬─ fare map + opportunity catalogue (Travelpayouts, stored, free)      [existing]
-  │              └─ SerpApi Explore, regions the budget can reach, parallel, ≤5 s       [new, flag]
-  │
-  ├─ planning ──── fare-map-optimizer (beam; V2: DP) with Explore round-trip priors,
-  │                Ignav calendar for shortlisted routes, permitted hotel model           [existing + priors]
-  │
-  └─ verification (≤20 sends, ≤15 s, verification-session.js)
-       ├─ flights: Ignav live (15-min shared cache, layover rule)                        [existing]
-       │           └─ no Ignav fare → SerpApi Google Flights evidence, labelled           [new, flag]
-       └─ stays:   Nuitée live, private rooms; optional hostel preference                [existing + option]
-                   └─ no usable Nuitée offer → SerpApi Google Hotels + Agoda/Stay22 link  [new, flag]
+customer search (origin, total budget, party, dates window, preferences)
+ │
+ ├─ 1. CANDIDATES  which destinations and legs are worth planning
+ │     fare map + opportunity catalogue (Travelpayouts, stored, free)         [existing]
+ │     SerpApi Explore, regions the budget can reach, in parallel             [launch candidate]
+ │     Google Flights Deals for "Surprise me"                                  [after final trial]
+ │
+ ├─ 2. JOINT PLANNING  destinations × dates × nights × transport mode × stay tier, within the budget
+ │     fare-map-optimizer today → V2 dynamic programme over (city, day)        [existing → V2]
+ │     inputs: flight prices with per-source learned ratios; ground legs (Omio, V2);
+ │             permitted hotel model with hotel / hostel-private / dorm tiers
+ │
+ └─ 3. VERIFICATION  live prices before a trip is shown (≤20 sends, ≤15 s)    [existing]
+       flights: Ignav live + layover rule (15-min shared cache)
+       stays:   Nuitée live, private rooms; hostel preference
+       fallbacks (labelled, never counted as verified): Google Hotels or Booking.com stay
+                 reference + partner link; Google Flights price evidence
 ```
 
-## 2. Current architecture (inspected, branch `gv-rec-week1`)
+**What changed after the trials:**
+- Explore covers the world with about 4 regional requests per origin [M]. Its prices are party totals [M].
+- Google Flights matched Ignav exactly on 6 of 8 itineraries and on the cheapest price [M], so it is not needed for verification.
+- The accommodation price question is open because the comparison wasn't like for like [M]. Booking.com is the only engine with room-level data [D].
 
-| Component | File(s) | What it does | Relevant facts |
-|---|---|---|---|
-| Fare collector | `domain/fare-map/fare-map-full-pass.js`, `fare-map-ingest.js`, `fare-map-date-pass.js` | EC2 job every 1–3 days: Travelpayouts cheapest one-way fare per origin × destination × month, then daily date rows for the 30 cheapest routes | Free API. Rows in DynamoDB (`F#<origin>#<month>`, `D#…`) with TTL |
-| Fare store | `domain/fare-map/fare-map-store.js` | One Query reads every destination from an origin in a month | Single table, also holds memories and quota rows |
-| Opportunity catalogue | `domain/opportunities/*` | Precomputed 2–3 city groups per origin (S3, versioned) | `opportunity-candidate-source.js` restricts **which** groups the optimizer plans, keeping the optimizer's contract. **This is the pattern for an Explore candidate source** |
-| Optimizer | `domain/fare-map/fare-map-optimizer.js` (1,586 lines) | Beam search over cities, durations and roles, 90% budget gate, visitor seed | Week 1: stable seed, short trips |
-| Orchestrator | `domain/tours/generated-tour.js` (4,502 lines) | Loads memories in parallel, calls the optimizer or the catalogue source, runs the verification pool loop, roles and upgrades | Week 1: route dedupe, member fill |
-| Verification budget | `domain/live-fares/verification-session.js` | Send cap (20), deadline (15 s), accounting, stable seed | Every live provider call goes through it |
-| Ignav live | `providers/flights/ignav/ignav.js`, `domain/live-fares/ignav-live-fares.js`, `ignav-fare-cache.js` | Live one-way fares, booking links. Shared 15-minute cache with a DynamoDB lease, so concurrent searches coalesce | Week 1 layover rule in `flight-quality-rule.js` |
-| Ignav quota | `providers/flights/ignav/ignav-quota.js` | DynamoDB ledger: daily and billing caps, warning thresholds, stop row, purpose caps (week 1) | **Not configured in production** |
-| Nuitée live | `domain/live-fares/nuitee-live-stays.js`, `providers/stays/nuitee/*` | Live rates for the final trip, White Label hand-off, private-room classifier (hostel, dorm and shared-room patterns), per-search rate cache | Never stores rates |
-| Memories | `flight-price-memory.js`, `hotel-price-memory.js` | Learned live ÷ planned ratios | Hotel memory uses Nuitée outcomes: compliance review applies |
-| Provider router | `providers/flights/flight-provider-router-683c.js`, `flight-provider-contract-683c.js` | Provider-neutral flight evidence contract | A place for SerpApi flight evidence |
-| Links | `providers/links/partner-links.js`, `providers/stays/stay22/*`, `providers/stays/agoda/*` | Partner links and provenance labels | Revenue routes for fallback stays |
-| Failure scope | `domain/opportunities/verification-failure-scope.js` | How long a failed check keeps a route out (transient, price 30 min, availability 30 min, schedule 6 h) | Reused for provider fallbacks |
+## 2. Current engine (inspected)
 
-## 3. Provider roles (provisional)
-
-| Provider | Role | Data rule (current understanding) | Revenue |
-|---|---|---|---|
-| **Travelpayouts** | Free worldwide base layer: cached fares and date rows for every origin; flight affiliate links | Stored today (collector) | Aviasales affiliate commission on flight clicks (V2-005) |
-| **SerpApi Explore** | Live destination discovery for the top origins: Google's destinations, dates, round-trip prices, low-cost carriers | Live only, plus SerpApi's own free one-hour cache, until SerpApi confirms storage in writing | None |
-| **SerpApi Google Flights** | Supplementary: price level labels ("low", "typical"), audit samples, evidence when Ignav has no fare | Live only; labelled, not live-verified | None |
-| **Ignav** | Flexible dates (calendar collector, V2-010), live verification, booking links | Storage of fares permitted in writing; results reusable for up to 30 minutes | None (links are not affiliate) |
-| **Nuitée** | **Primary** live accommodation: price, private-room check, booking through White Label | Live only; Price Index never stored or used for estimates | Commission via the margin GlobeVoy sets |
-| **SerpApi Google Hotels** | **Secondary**: fallback evidence when Nuitée has no usable offer; hostel coverage check | Live only until SerpApi confirms storage or display | None directly. The booking link goes to Agoda or Stay22, which pay commission |
-
-## 4. Fit with the recommendation engine (topic 1)
-
-1. **Explore as a candidate source.** A new `domain/discovery/explore-candidate-source.js` follows `opportunity-candidate-source.js`:
-   - it returns the optimizer's exact contract;
-   - it only adds destination ids to the optimizer's candidate set, so every rule after it is unchanged (eligibility, entry rules, 90% gate, roles, verification);
-   - Explore destinations are matched to registry cities by airport code (`destination_airport.code`) and `destination_id` kgmid. Unmatched destinations are counted, not used: they show registry gaps worth filling.
-2. **Explore prices as priors, not prices.** Explore's round-trip price is per person or for the party (Trial A decides). It gives a better first and last leg estimate for single-city trips than a cached one-way fare. It enters the optimizer next to the Travelpayouts fare, with its own learned ratio in `flight-price-memory.js` (a new `source` field). Every shown trip is still live-checked by Ignav.
-3. **Google Flights and Google Hotels sit behind the existing verification**, as adapters called only when Ignav or Nuitée fail for a leg or stay. They use the same send meter, so they can never exceed the 20-send, 15-second budget.
-
-## 5. Single-city and multi-city optimization (topic 2)
-
-| Trip shape | Leg prices used in planning | Verified by |
+| Stage | Components | Keep? |
 |---|---|---|
-| Single city, round trip | Explore round-trip prior (where Explore covers the destination), else Travelpayouts out and home; Ignav calendar for dates (V2-010) | Ignav, each leg one way |
-| Multi-city (2–3 cities) | First leg: Explore or Travelpayouts. Inter-city and home legs: Travelpayouts fare map and date rows, Ignav calendar for shortlisted pairs. **Explore cannot price these legs:** it only prices origin → destination round trips | Ignav, each leg |
-| Stopover (V2-021) | Ignav calendar for both halves; hotel by the permitted model | Ignav + Nuitée |
+| Fare collection | `fare-map-full-pass.js`, `fare-map-ingest.js`, `fare-map-date-pass.js` (EC2, Travelpayouts, every 1–3 days), `fare-map-store.js` (DynamoDB) | Yes |
+| Candidates | `opportunities/opportunity-candidate-source.js` (catalogue chooses destination groups, same contract as the optimizer) | Yes, and it is **the pattern** for an Explore source |
+| Planning | `fare-map/fare-map-optimizer.js` (beam search, 90% gate, roles), `tours/generated-tour.js` (orchestration, pool loop) | Yes; V2 replaces the beam with a DP |
+| Memories | `live-fares/flight-price-memory.js` (live ÷ planned, 1.89× for Travelpayouts), `hotel-price-memory.js` | Flight memory yes (add a source field); hotel memory needs a Nuitée compliance review |
+| Verification | `live-fares/verification-session.js` (20 sends, 15 s), `ignav-live-fares.js` + `ignav-fare-cache.js` + `flight-quality-rule.js`, `nuitee-live-stays.js` (private-room classifier, White Label) | Yes |
+| Cost control | `providers/flights/ignav/ignav-quota.js` (ledger, caps, stop row, purpose caps) | Yes, generalised; still not configured in production |
+| Links and revenue | `providers/links/partner-links.js`, Agoda, Stay22 | Yes |
+| Retry scope | `opportunities/verification-failure-scope.js` | Yes |
 
-**Joint use:** Explore finds where the cheap first legs go (for example, 55 destinations from Toronto). The optimizer then builds multi-city groups around those anchors using the fare map, which already holds the onward legs. With the V2 DP planner (V2-012), Explore anchors become the DP's first-leg candidates and the fare map supplies the transitions. This is the same split as today: candidates come from one place and transitions from the fare map. Explore only adds anchors.
+## 3. Provider selection matrix (provisional)
 
-## 6. Worldwide coverage (topic 3)
+| Provider | Proposed role | Measured | Coverage | Latency | Cost | Books? | Revenue | Permissions (section 15) | Decision |
+|---|---|---|---|---|---|---|---|---|---|
+| **Travelpayouts** | Free base layer for every origin; affiliate flight links | In production | ~1,000 destinations per origin-month [M, existing] | Offline | Free | No | Aviasales commission [D] | Stored today; terms to confirm (V2-005) | **Keep** |
+| **SerpApi Explore** | Live discovery for the top origins, one request per reachable region | Europe 53, Asia 44, North America weekend 57 priced destinations; party totals [M] | Worldwide in 4–7 regional requests [M/A] | 2.6–6.5 s [M] | US$0.010–0.025 per request; SerpApi cache free | No | None | Storage, optimisation, display unconfirmed | **Launch candidate**, live only, after SerpApi's answer |
+| **Google Flights Deals** | "Surprise me" and special opportunities | Not yet | Origin only; worldwide unknown | Unknown | Same | No | None | Same as SerpApi | **Final trial**, then decide |
+| **Ignav** | Calendars (V2-010), live verification, booking links | Matched Google on 6 of 8 itineraries and the cheapest price [M] | Global airlines | 3.3 s [M] | US$0.002 per request | Links | None | Storage permitted in writing [C] | **Keep (core)** |
+| **SerpApi Google Flights** | Price insight labels; audit sample | Same cheapest as Ignav; 61 days of history [M] | Global | 2.9 s [M]; Booking Options 7 s | Same | No (redirects) | None | Display unconfirmed | **Defer** to V2 (labels), audit only |
+| **Nuitée** | **Primary** live accommodation and booking | 171 in-segment properties in 3 cities; hostel types 203 and 264; few dorms [M] | Global | 5.9 s average, 11.4 s maximum [M] | Free within 5,000:1 search-to-book [D] | **Yes** (White Label) | Commission (margin) [D] | Live only; Price Index never stored or used [C, written] | **Keep (primary)** |
+| **SerpApi Google Hotels** | Labelled fallback when Nuitée has no usable offer | 216 priced; 1.8 s; hostels priced per bed × guests [M] | Global | 1.8 s [M] | Same | No | None (link to Agoda or Stay22) | Unconfirmed | **Defer** until Trial B2 and permission |
+| **Booking.com (SerpApi)** | Room-level reference; dorm vs private evidence | Not yet | Global | Unknown | Same | No (via SerpApi) | Affiliate programme exists [A, to confirm] | Underlying terms likely restrict scraping [A] | **Final trial for evaluation**; production route = official affiliate or partner API |
+| **Expedia (SerpApi)** | Second price reference | Not yet | Global | Unknown | Same | No | Affiliate programme [A] | As Booking.com | Evaluate only |
+| **Airbnb (SerpApi)** | Private rooms in homes | Not yet | Global | Unknown | Same | No | None known [A] | Underlying terms [A] | Evaluate only; unlikely |
+| **Omio (SerpApi)** | Train, bus and ferry legs in multi-city trips | Not yet | Europe mainly [A] | Unknown | Same | Link to Omio | Affiliate programme [A, to confirm] | Underlying terms [A] | **V2**, after the final trial |
 
-Measured: one Explore request without a region covered only the area around the origin (4 countries). Coverage plan:
+## 4. Joint itinerary optimization (single-city and multi-city)
 
-1. **Base layer: Travelpayouts, every origin, free.** Already worldwide (about 1,000 destinations per origin-month). It stays the fallback when Explore is absent, fails or is over quota.
-2. **Explore for the origins that carry most searches** (Toronto first, then the five Canadian origins of V2-024). The long tail of origins uses the base layer only.
-3. **One Explore request per region the budget can reach.** Region list (Freebase ids from Wikidata; Europe confirmed by SerpApi, the rest to be confirmed by Trial A and one later test):
-   - North America `/m/059g4`, Europe `/m/02j9z`, Asia `/m/0j0k`;
-   - South America `/m/06n3y`, Africa `/m/0dg3n1`, Oceania `/m/05nrg`, Caribbean `/m/0261m`.
-4. **Region pruning by budget**, from the stored fare map. For each origin and region, the cheapest Travelpayouts fare × the learned live ratio gives a floor. A region is skipped when its floor round trip exceeds about 60% of the spendable budget. At C$700 from Toronto this leaves North America and the Caribbean.
-5. **Metro airports in one request:** `departure_id` accepts a comma-separated list (for example `YYZ,YTZ`), so one request covers a metro area.
-6. **Flights Deals** (one request per origin, no region parameter) is a candidate for a worldwide "deals" layer; test with one request.
+GlobeVoy optimises the whole trip. Provider answers like "cheapest destination" or "best deal" are inputs, never final recommendations.
 
-## 7. Request deduplication and permitted caching (topic 4)
+**Decision variables:**
+- destination set and order;
+- start date (within the customer's window);
+- nights per city (within each city's minimum and maximum);
+- transport mode per leg (flight; V2: train, bus, ferry);
+- stay tier per city (hotel; optional hostel private room; solo-only dorm).
 
-| Provider | Within one search | Across searches | Stored by GlobeVoy | Basis |
-|---|---|---|---|---|
-| Travelpayouts | One Query per origin-month | Fare map (1–3 day refresh) | Yes | Existing collector |
-| SerpApi (all engines) | In-flight coalescing: identical parameters share one promise | **SerpApi's own one-hour cache: identical requests are free and not counted.** Use canonical parameters so all customers in the hour hit it | **No**, until SerpApi confirms in writing | SerpApi Search API docs |
-| Ignav | Shared fetch per route-date | `ignav-fare-cache.js`: 15-minute shared cache with a DynamoDB lease (Ignav's FAQ allows reuse up to 30 minutes) | Fares: yes (written permission) | Existing |
-| Nuitée | `rateCache` per search (an identical body is sent once) | **None** | **No** amounts. Analytics records pass or fail only | Nuitée written answer |
+**Objective:** trip value, made up of:
+- destination value (V2: learned city weights);
+- diversity;
+- flight quality (nonstop preference, layover rule);
+- stay quality (rating);
+- time efficiency.
 
-**Canonical SerpApi parameters** maximise the free cache:
-- fixed `currency`, `gl` and `hl` per market;
-- `month=0`;
-- `adults=1` for Explore if prices turn out per person (multiply for the party; Trial A decides). Otherwise the cache is split by party size;
-- a fixed trip length per page type;
-- no customer-specific parameters (budget is applied after the response).
+**Constraint:** the expected total of flights, ground legs and stays fits 90% of the budget, with a probability margin for price uncertainty (V2 chance constraint). Every shown trip is then live-verified as a whole.
 
-**Deduplication across sources:**
-- the optimizer's candidate set merges Explore and fare-map destinations by registry city id;
-- the week 1 `FARE_MAP_DEDUPE_ROUTES` keeps each route once in the verification queue;
-- route dedupe also runs before any fallback call, so a fallback is never sent twice for the same leg or stay.
+**Single-city trips (launch, existing optimizer):**
+- Explore gives, per destination, a round-trip party total for specific dates [M]. Travelpayouts gives one-way fares by month and day.
+- For each candidate destination and start date, the optimizer chooses nights n to maximise value subject to: flight(dates) × source ratio + stay(city, month, tier, n) ≤ 0.9 × budget.
+- This is a joint choice. A cheaper flight date with a pricier hotel night, or one night fewer, is traded off directly.
 
-## 8. Fallback and failure recovery (topic 5)
+**Multi-city trips (existing beam today; V2 DP):**
+- First and last legs come from Explore or Travelpayouts. Inter-city legs come from the fare map, the Ignav calendar for shortlisted pairs and, in V2, Omio ground legs.
+- The V2 DP runs over (city, day) states. Transitions are the cheapest acceptable leg on each day by any mode. Stays are concave in nights; dominance pruning keeps it fast.
+- Explore anchors (cheap first legs) seed the DP's first layer. The fare map supplies the onward legs; Explore cannot price those.
+- Stopovers (V2-021) are DP transitions with a stay in the hub.
 
-| Failure | Detection | Fallback | Shown to the customer |
+**Verification jointly:** a trip is shown as "fits your budget" only when all its flights (Ignav) and stays (Nuitée) are live and the total fits. The V2 verification planner (V2-013) chooses which trips to verify by p(pass) × value per send. Fallback evidence never turns a trip into "verified".
+
+## 5. Worldwide coverage and dynamic provider selection
+
+**Coverage:**
+1. Travelpayouts covers every origin (free).
+2. Explore covers the origins that carry most searches (Toronto first, then the five Canadian origins of V2-024).
+3. Explore requests one region per call. Accepted so far: Europe `/m/02j9z`, Asia `/m/0j0k`, North America `/m/059g4` [M]. To test: South America `/m/06n3y`, Africa `/m/0dg3n1`, Oceania `/m/05nrg`, Caribbean `/m/0261m` [A].
+4. `departure_id` accepts several airports, so one request can cover a metro area [D].
+5. The entry-eligibility rules filter the output: Russia made up 28 of 178 European and Asian destinations [M].
+
+**Dynamic provider selection.** A pure function `providerPlan(search, state)` decides at the start of each search which providers to call. It is logged with the search and unit-testable.
+
+| Input | Effect |
+|---|---|
+| Origin | Explore only for supported origins; others use the fare map only |
+| Budget | Regions whose floor round trip (stored Travelpayouts minimum × learned ratio, party total) exceeds about 60% of spendable are skipped. At C$700 from Toronto: North America, plus the Caribbean if within reach |
+| Trip length | Weekend vs 1-week Explore request |
+| Party | Dorm tier only for one adult who chose it; Explore with the real party (prices are party totals) |
+| Region of the legs | Omio only for legs inside its coverage (V2) |
+| Quota state | Skip optional providers when a daily or purpose cap is near |
+| Provider health | Circuit breaker after repeated errors |
+| Time left | No fallback with less than 4 s of the deadline left |
+
+## 6. Request deduplication and permitted caching
+
+| Provider | Within a search | Across searches | Stored by GlobeVoy |
 |---|---|---|---|
-| Explore error, timeout (>5 s), quota stop, or region id rejected | HTTP status, deadline, quota guard | Fare map and catalogue only (today's path) | Nothing different |
-| Ignav has no fare within the layover rule | `no-fare-within-layover-rule`, `no-usable-fare` | (1) Next-best date from the Ignav calendar or date rows, within the stay rules. (2) SerpApi Google Flights for the same leg, **if the send budget allows** | (1) A normal verified trip. (2) "Price seen on Google, not verified", not counted toward the 90% gate's verified total. Hidden until the V2-022 decision on labelled estimates |
-| Ignav timeout or 5xx | Existing classification | Retry once inside the deadline; then the route is transient (`verification-failure-scope.js`) | Other trips |
-| Nuitée has no usable or private offer | `no-usable-offer`, `no-confirmed-private-room` | SerpApi Google Hotels for the same city, dates and occupancy (same filters) | "From C$… on Google Hotels" plus an Agoda or Stay22 booking link. The trip is labelled "hotel price not confirmed" |
-| Nuitée error or timeout | `rates-*` categories | No SerpApi call for transient errors (prices exist; Nuitée just failed); the route is transient | Other trips |
-| SerpApi quota or spending cap reached | Provider-neutral quota guard (section 11) | All SerpApi features switch off for the period: today's behaviour | Nothing different |
-| A provider's error rate above a threshold | Rolling error rate per provider (verification telemetry) | Circuit breaker: skip that provider for 5 minutes | Nothing different |
+| Travelpayouts | One Query per origin-month | Fare map (1–3 days) | Yes (existing) |
+| SerpApi (all engines) | Identical requests share one promise | **SerpApi's own cache: identical requests within 1 hour are free and not counted** [D]. Canonical parameters per market and party maximise hits. Nothing stored on our side | **No**, until SerpApi confirms |
+| Ignav | Shared fetch per route-date | `ignav-fare-cache.js`, 15 minutes with a lease (Ignav allows 30 minutes [D]) | Yes (written) |
+| Nuitée | `rateCache` per search | **None** | **No** amounts; pass or fail only |
 
-Every fallback goes through the verification session (send cap and deadline) and is behind its own flag, off by default.
+**Party size splits the Explore cache:** prices are party totals, and Explore picks different dates per party (only 4 of 51 destinations kept the same dates) [M]. Two options:
+- **Party-specific requests:** accurate; the cache splits by party size. 1 and 2 adults cover most searches [A].
+- **1-adult request × party size as the planning prior:** about ±5% on the same dates [M], but the dates may differ for larger parties. Every shown trip is Ignav-verified with the real party anyway.
 
-## 9. Latency and parallel requests (topic 6)
+**Recommendation:** use the 1-adult request for planning priors (maximum cache reuse), and Ignav for the real party.
 
-Current p95 is about 16 s; the V2 target is the first card within 4 s (progressive) and all checks within 15 s.
+**Cross-source dedupe:**
+- merge candidates by registry city id;
+- deduplicate Explore destinations by airport (Miami and Fort Lauderdale are both FLL) [M];
+- keep week 1's route dedupe in the verification queue;
+- send no fallback twice for the same leg or stay.
+
+## 7. Parallel requests, latency and failure recovery
+
+Today: p95 about 16 s. V2 target: first card within 4 s (progressive delivery, V2-022), all checks within 15 s.
 
 | Step | Measured | Plan |
 |---|---|---|
-| Memory loads | under 1 s, parallel | Unchanged |
-| Explore (per region) | 3.8 s, from one request | All selected regions **in parallel**, started together with the fare-map reads. Hard deadline 5 s. Regions that finish late are dropped from this search but warm SerpApi's cache for the next search in the hour |
-| Optimizer | about 1–3 s | Starts with fare-map candidates at once; Explore candidates merge in when they arrive, or (progressive, V2-022) in a second batch of cards |
-| Ignav live leg | 3.1 s for the comparable Google Flights search; Ignav measured in the existing telemetry | Parallel per trip, shared cache |
-| Nuitée live stay | up to 12 s timeout | Parallel per trip |
-| Fallbacks | Google Hotels 2.2 s; Google Flights 3.1 s | Only inside the remaining deadline; never start a fallback with less than 4 s left |
+| Explore, per region | 2.6–6.5 s | All regions in parallel with the fare-map reads; 5 s deadline. Late regions warm SerpApi's cache for the next search in the hour |
+| Optimizer | about 1–3 s | Starts on fare-map candidates; Explore candidates merge in, or arrive in a second batch (V2-022) |
+| Ignav leg | 3.3 s | Parallel; shared cache |
+| Nuitée stay | 5.9 s average, **11.4 s maximum** | Parallel; request only the stays of trips likely to pass (V2-013); Nuitée `timeout` set below the session deadline |
+| Fallback stay or flight evidence | 1.8–2.9 s | Only with at least 4 s left |
 
-## 10. Monthly API costs (topic 9)
+**Failure recovery:**
 
-**Assumptions** (to be replaced by measured values after the trials):
-- **Explore (live):** 1.5 regions per search after budget pruning. SerpApi cache hit rate rises with volume: 0% at 100 searches, 20% at 500, 35% at 1,000, 60% at 5,000, 70% at 10,000.
-- **SerpApi fallbacks:** 0.1 Google Flights request per search (labels and Ignav gaps) and 0.15 Google Hotels requests per search (Nuitée gaps, about 1 stay in 10).
-- **Ignav:** 5 live requests per search with 20% cache hits, at US$0.002 each. Plus the calendar collector (V2-010): Toronto about 3,500 requests a month; 5 origins at 5,000 searches; 10 origins at 10,000.
-- **Nuitée:** about 4 rate searches per search. Free within a 5,000:1 search-to-book ratio.
-- **Travelpayouts:** free.
-- **SerpApi plans:** Free 250, Starter US$25 for 1,000, Developer US$75 for 5,000, Production US$150 for 15,000.
+| Failure | Recovery | Customer sees |
+|---|---|---|
+| Explore error, timeout or quota stop | Fare map and catalogue only (today's path) | Nothing different |
+| Ignav has no fare within the layover rule | Next date from the Ignav calendar or date rows; then (V2) Google Flights evidence | A verified trip, or (V2, if allowed) a labelled "not verified" price |
+| Ignav timeout | One retry inside the deadline; route marked transient | Other trips |
+| Nuitée has no usable private offer | (Deferred) Google Hotels or Booking.com reference with an Agoda or Stay22 link | "Hotel price not confirmed", labelled |
+| Nuitée timeout or error | No fallback for transient errors; route transient | Other trips |
+| A provider's error rate above a threshold | Circuit breaker, 5 minutes | Nothing different |
+| Quota or spending cap reached | Optional providers off for the period | Nothing different |
 
-| Searches a month | Explore requests | SerpApi fallbacks | SerpApi total → plan | Ignav live | Ignav calendar | **Total a month** | Per search |
-|---|---|---|---|---|---|---|---|
-| 100 | 150 | 25 | 175 → Free, US$0 | US$0.80 | US$7 | **about US$8** | US$0.08 |
-| 500 | 600 | 125 | 725 → Starter, US$25 | US$4 | US$7 | **about US$36** | US$0.07 |
-| 1,000 | 975 | 250 | 1,225 → Developer, US$75 | US$8 | US$7 | **about US$90** | US$0.09 |
-| 5,000 | 3,000 | 1,250 | 4,250 → Developer, US$75 | US$40 | US$35 | **about US$150** | US$0.03 |
-| 10,000 | 4,500 | 2,500 | 7,000 → Production, US$150 | US$80 | US$70 | **about US$300** | US$0.03 |
+## 8. Flight quality and budget accuracy
+
+**Flight quality:**
+- The week 1 layover rule applies to every flight source: direct preferred within 15%, connections under 4 h, 4–24 h rejected, 24 h+ flagged as stopovers.
+- Nonstop options are rare to Europe (7 of 53) and Asia (1 of 44) from Toronto [M], so the rule will often pick 1-stop itineraries. That is expected.
+- Explore's `number_of_stops` and `flight_duration` drop poor anchors early: more than 1 stop, or more than 1.5× the region's direct duration [H].
+- Booking Options exposes `separate_tickets`. Never assume a separate-ticket itinerary is protected.
+
+**Budget accuracy:**
+- Prices are party totals for Explore [M], Ignav [D] and Omio [D]. Hotels are per room: Nuitée per requested occupancy; Google Hotels per bed for hostels [M].
+- **Every price in planning must be normalised to "party total for the stay or leg" before it reaches the optimizer.** A unit field (per person, per bed, per room, party) on every quote is mandatory.
+- Ignav and Google agreed exactly on 6 itineraries [M]: Ignav's live prices are market prices, and the 1.89× gap is a Travelpayouts cache effect.
+- Each source gets its own learned ratio in `flight-price-memory.js` (Explore's ratio is measured once Explore is in shadow mode).
+- Taxes and fees: Nuitée lists fees paid at the property, which must be added in their own currency, converted [M: 40–83% of Lisbon offers]. Booking.com shows taxes separately [D]. Google's coverage of city taxes is unknown.
+
+## 9. Low budgets, diversity, hidden gems and hostels
+
+**Low budgets** (C$700–1,000 is empty today because of planning margins: hotels × 1.3, returns × 1.3 or 1.5 when mirrored):
+1. **Real round-trip prices replace padded mirrored returns.** Explore gives the actual round-trip total (for example Winnipeg C$193, Halifax C$202 for a weekend) [M], so the return margin can drop for those candidates (per-source ratio) [H].
+2. **Weekend Explore** gives 2–3 night options [M]. It combines with week 1's short-trip setting.
+3. **Hostel tiers** (opt-in) lower the stay cost.
+4. **Ground transport** (Omio, V2) for nearby second cities [H].
+
+**Diversity and hidden gems:**
+- Explore surfaces lesser-known places with prices (Egilsstaðir, Charlottetown, Tbilisi, Kazan) [M].
+- **Hidden-gem score** = value for money × (1 − popularity), using registry popularity and GlobeVoy's own search analytics [H].
+- Diversity across countries and regions through MMR (V2) and week 1's stable seed and route dedupe.
+- **Deals** feed a separate "special opportunity" slot, not the main ranking.
+
+**Hostel preference:**
+
+| Choice | Who | Nuitée | Fallback reference | Status |
+|---|---|---|---|---|
+| Hotel (default) | Everyone | Today's rules | — | Existing |
+| Well-rated hostel, private room | Any party | `hotelTypeIds` [203, 264] + rating; keep rooms the classifier confirms as private | Booking.com room-level (bunk or private) | **Launch candidate**: Nuitée had 7–14 private-room hostels per city [M] |
+| Hostel dorm bed | Solo travellers who explicitly choose it | Same filter; keep rooms classified as shared | Booking.com | **V2**: Nuitée had 0–3 dorm properties per city [M] |
+
+## 10. Monthly API costs
+
+**Launch configuration** (no Omio; fallbacks deferred):
+- **Explore:** 1.5 regions per search after budget pruning, 1-adult canonical requests. SerpApi cache hit rate rises with volume [A]: 0% at 100 searches, 20% at 500, 35% at 1,000, 60% at 5,000, 70% at 10,000.
+- **Deals:** 0.05 per search.
+- **Ignav:** 5 live requests per search, 20% cache hits, US$0.002 each. Plus calendars: about 3,500 requests a month for Toronto; 5 origins at 5,000 searches; 10 origins at 10,000.
+- **Nuitée:** about 4 rate searches per search, free within 5,000:1.
+
+| Searches a month | SerpApi requests | SerpApi plan | Ignav | **Launch total** | **V2 total** (adds 0.2 Omio + 0.15 stay fallback + 0.05 flight labels per search) |
+|---|---|---|---|---|---|
+| 100 | 155 | Free | about US$8 | **about US$8** | about US$8 (195 requests, Free) |
+| 500 | 625 | Starter US$25 | about US$11 | **about US$36** | about US$36 (825, Starter) |
+| 1,000 | 1,025 | Developer US$75 (or Starter US$25 with tighter pruning) | about US$15 | **US$40–90** | about US$90 (1,425, Developer) |
+| 5,000 | 3,250 | Developer US$75 | about US$75 | **about US$150** | about US$225 (5,250, Production US$150) |
+| 10,000 | 5,000 | Developer US$75 at the limit, or Production US$150 | about US$150 | **US$225–300** | about US$300 (9,000, Production) |
 
 Notes:
-- **At 1,000 searches the plan boundary matters.** With tighter region pruning (1.2 regions per search), SerpApi stays under 1,000 and Starter (US$25) suffices, bringing the total to about US$40.
-- **If SerpApi permits stored Explore results,** a scheduled refresh costs about 22 requests per origin a month regardless of searches. At 10,000 searches and 10 origins, SerpApi needs about 2,700 requests (Developer, US$75), for a total of about US$225.
-- **Nuitée stays free only if bookings keep up:** 4 rate searches per customer search need at least 1 booking per 1,250 searches (1 at 1,000 searches a month, 8 at 10,000). Below that, Nuitée "may bill" excess searches. Track the ratio monthly.
-- **The Nuitée Price Index (US$0.05 a request) is not used:** it may not be stored or used for estimates.
+- **Stored Explore results** (only with SerpApi's written permission) cost about 22 requests per origin a month regardless of searches. That makes SerpApi about US$25–75 at every volume above 1,000.
+- **Nuitée stays free only if bookings keep up:** about 1 booking per 1,250 searches (8 a month at 10,000). Track it monthly.
+- **The Nuitée Price Index is not used:** US$0.05 a request [D], and it may not be stored or used for estimates [C].
+- **Travelpayouts is free.**
 
-## 11. Quota protection and spending limits (topic 10)
+## 11. Quota protection and hard spending limits
 
-Reuse `ignav-quota.js` rather than writing a second guard. It already has a DynamoDB ledger, daily and billing-period caps, warning thresholds, a stop row, and purpose caps (week 1). Generalise it into `providers/shared/provider-quota.js` with a provider prefix (`IGNAV_QUOTA_*` stays as is; add `SERPAPI_QUOTA_*`):
+- **One guard for every paid provider.** Generalise `ignav-quota.js` into `providers/shared/provider-quota.js` with a prefix per provider (Ignav's keys, behaviour and fingerprint unchanged).
+- **Hard caps:** billing period, day, hour and search.
+- **Purpose caps:** explore, deals, flights, hotels, omio; for Ignav, calendar and booking-link.
+- **Warnings** at 50, 80 and 95%.
+- **Stop rows as kill switches:** `SERPAPISTOP#<account>`, `IGNAVSTOP#<account>`.
+- **Fail closed:** the feature switches off and the search continues on today's path.
 
-| Control | SerpApi (proposed, Starter plan) | Ignav (proposed in week 1) |
+| Control | SerpApi (Starter example) | Ignav (week 1 proposal) |
 |---|---|---|
-| Billing-period cap | 900 (90% of the plan) | 10,000 |
-| Daily cap | 45 | 670 |
-| Hourly cap | 150 (plan limit 200 an hour) | — |
-| Purpose caps | explore 600, flights 100, hotels 200 | calendar 3,500, booking-link 500 |
-| Per-search cap | 3 SerpApi requests | Verification session (20 sends overall) |
-| Warnings | 50, 80, 95% | 50, 80, 95% |
-| Stop row (kill switch) | `SERPAPISTOP#<account>` | `IGNAVSTOP#<account>` |
-| Failure mode | Fail closed: a SerpApi feature switches off, the search continues on today's path | Same |
+| Period cap | 900 (90% of plan) | 10,000 |
+| Daily | 45 | 670 |
+| Hourly | 150 (plan limit 200) | — |
+| Per search | 3 | Verification session (20 sends overall) |
 
 Further rules:
-- **Count only what SerpApi charges:** successful, non-cached searches. A response served from SerpApi's cache costs nothing and shouldn't use quota. If SerpApi's response metadata doesn't say a result was cached, count every successful request (safe side).
-- **Reconcile daily** against SerpApi's account endpoint (searches left this month).
-- **Configure the Ignav cap in production before any of this.** It is still not set.
+- **Count only what is charged:** successful, non-cached searches. If cached responses can't be identified, count every success.
+- **Reconcile daily** with SerpApi's account usage.
+- **Ignav's cap must be configured in production first;** it still isn't.
 
-## 12. Budget accuracy and flight quality (topic 7)
+## 12. Integration with the ML recommendation strategy (V2)
 
-- **The 90% protected budget gate stays unchanged.** Only live-verified Ignav and Nuitée prices count toward a "fits your budget" claim.
-- **Planning accuracy:** each flight price source gets its own learned live ÷ planned ratio in `flight-price-memory.js`:
-  - Travelpayouts: 1.89× today;
-  - Explore and the Ignav calendar: measured after the trials.
-  
-  The optimizer uses the source's ratio, so a trip planned on Explore's price is less likely to fail its live check.
-- **Flight quality:** the week 1 layover rule (direct within 15%, connections under 4 h, 4–24 h rejected, 24 h+ as stopovers) applies to Ignav results. The same rule applies to SerpApi Google Flights evidence, which returns layover durations. Explore's `number_of_stops` and `flight_duration` filter out poor anchors early (for example, more than 1 stop, or more than 1.5× the direct duration).
-- **Price labels:** Google's `price_insights` (low, typical, high, typical range) can label a verified Ignav price as "lower than usual" for the same route and date. Show this only if SerpApi permits display.
+| V2 element | Provider data it may use | Not allowed or not yet allowed |
+|---|---|---|
+| City value weights (Bradley–Terry from about 300 pairwise labels) | GlobeVoy's own labels and registry data | — |
+| Calibration models (live ÷ planned per source) | Ignav live prices (storage permitted) against Travelpayouts and Explore priors | Explore values may not be stored for training until SerpApi permits; the ratio itself is derived (see section 15) |
+| Hotel prior (V2-020) | Permitted model: own regional figures, Inside Airbnb, Eurostat, Ignav seasonality | **Never Nuitée prices or the Price Index**; SerpApi hotel data only with permission |
+| Verification planner p(pass) | Pass or fail outcomes per source and reason (no supplier amounts) | Nuitée amounts |
+| Ranking and bandits (V2-030) | Impressions, clicks, bookings (own analytics, consented) | — |
 
-## 13. Optional hostel preference (topic 8)
+Every stored feature carries a provenance and permission tag, so a feature built from unpermitted data can't enter training.
 
-| Preference | Who can choose it | Nuitée (primary) | SerpApi Hotels (fallback) | Planning price |
-|---|---|---|---|---|
-| Hotels (default) | Everyone | Today's rules: private rooms, hostels never for 2+ travellers | `hotel_class` filter | Permitted hotel model |
-| Well-rated hostel, **private room** | Any party | Hostel `hotelTypeIds` + `minRating`; keep only rates the existing classifier confirms as private. Unknown names count as unconfirmed | `property_types=14`, rating 4.0+; room type can't be confirmed, so reference only | Hostel tier of the permitted model (to be added: lower regional figures) |
-| Well-rated hostel, **shared dorm** | **Solo travellers only, opt-in** | Same filter; keep rates classified as shared | Same, 1 adult | Hostel dorm tier |
-
-Implementation:
-- a `stayStyle` query field (`hotel` default, `hostel-private`, `hostel-dorm`);
-- `nuitee-live-stays.js` reads it to add `hotelTypeIds` and flip the classifier's accepted class;
-- labels: "Private room in a hostel" and "Bed in a shared dorm".
-
-Trial B measures how many Nuitée hostel offers can be classified. If too many are "unknown", ship private rooms first and dorms later.
-
-## 14. Integration with week 1 and V2 (topic 11)
+## 13. Fit with week 1 and V2
 
 | Plan item | Hybrid design |
 |---|---|
-| Week 1 flags (layover rule, stable results, route dedupe, short trips, purpose caps, member fill) | Unchanged and still first to enable. The layover rule also governs SerpApi flight evidence; purpose caps become the template for SerpApi caps |
-| V2-001 Ignav flexible-search docs | Unchanged |
-| V2-005 business permissions | **Add:** SerpApi storage, planning and display; Nuitée live comparison and hostel preference; Travelpayouts flight affiliate |
-| V2-010 Ignav calendar collector | Collect calendars only for routes Explore and the fare map shortlist |
-| V2-011 calibration report | Add Explore and SerpApi Flights as sources in `flight-price-memory.js` |
-| V2-012 DP planner | Explore anchors as first-leg candidates; fare map as transitions |
-| V2-013 verification planner | Fallback calls priced as sends; p(pass) by price source |
-| V2-020 hotel prior | Permitted model plus a hostel tier; SerpApi Hotels data only with written permission |
+| Week 1 flags (layover rule, stable results, route dedupe, short trips, purpose caps, member fill) | Unchanged and enabled first; the purpose caps become the template for SerpApi |
+| V2-005 business permissions | Add SerpApi (all engines), Omio, Booking.com, Expedia affiliate terms, Nuitée derived comparisons and hostel display |
+| V2-010 Ignav calendar collector | Only for routes Explore and the fare map shortlist |
+| V2-011 calibration | Add Explore as a source |
+| V2-012 DP planner | Explore anchors; multi-mode transitions (Omio); stay tiers |
+| V2-013 verification planner | Fallbacks priced as sends; p(pass) by source |
+| V2-020 hotel prior | Permitted model plus hostel tiers |
 | V2-021 stopovers | Unchanged |
-| V2-022 progressive delivery | Explore candidates arrive in the second batch; labelled fallback evidence depends on this decision |
-| V2-023 shadow mode | Every hybrid feature runs in shadow first (provider calls made, results logged as counts only, nothing shown) |
+| V2-022 progressive delivery | Explore candidates in the second batch; labelled fallback evidence depends on this decision |
+| V2-023 shadow mode | Every new provider runs in shadow first (calls made, counts logged, nothing shown) |
 
-## 15. Reuse, modify, replace
+## 14. Reuse, modify, replace
 
 | Component | Decision | Change |
 |---|---|---|
-| `ignav.js`, `ignav-live-fares.js`, `ignav-fare-cache.js`, `flight-quality-rule.js` | **Reuse** | None |
-| `verification-session.js` | **Reuse** | Fallback adapters register as send types (`serpapi-flights`, `serpapi-hotels`) |
-| Fare collector, fare store, opportunity catalogue | **Reuse** | Add a region-floor read (cheapest fare per origin and region) for Explore pruning |
-| `opportunity-candidate-source.js` | **Reuse as the pattern** | New `explore-candidate-source.js` with the same contract; both can run (union of candidates) |
-| `fare-map-optimizer.js` | **Modify (small)** | Accept per-destination priors with a `source` field, and the source's learned ratio |
-| `generated-tour.js` | **Modify (small)** | Call the Explore source in parallel; fallback hooks after Ignav and Nuitée failures |
-| `nuitee-live-stays.js` | **Modify** | `stayStyle`: hostel type filter, dorm acceptance for solo opt-in |
-| `ignav-quota.js` | **Modify → generalise** | `provider-quota.js` with provider prefixes; Ignav behaviour and fingerprint unchanged |
+| `ignav.js`, `ignav-live-fares.js`, `ignav-fare-cache.js`, `flight-quality-rule.js`, `verification-session.js` | **Reuse** | Register new send types (`serpapi-*`, `omio`) in the session |
+| Fare collector, fare store, opportunity catalogue | **Reuse** | Add a per-region floor read for budget pruning |
+| `opportunity-candidate-source.js` | **Reuse as pattern** | New `domain/discovery/explore-candidate-source.js` with the same contract |
+| `fare-map-optimizer.js` | **Modify (small)** | Priors with source and unit fields; stay tiers |
+| `generated-tour.js` | **Modify (small)** | `providerPlan`; parallel Explore; fallback hooks |
+| `nuitee-live-stays.js` | **Modify** | `stayStyle` (hostel types 203/264; dorm for solo opt-in); fees paid at the property in any currency, converted |
+| `ignav-quota.js` | **Generalise** | `provider-quota.js` |
 | `flight-price-memory.js` | **Modify** | `source` field |
-| `flight-provider-router-683c.js` | **Modify** | SerpApi Google Flights evidence adapter (evidence only, not bookable) |
-| `partner-links.js`, Agoda, Stay22 | **Reuse** | Links for fallback stays |
-| `providers/flights/serpapi/` (client, Explore, Flights), `providers/stays/serpapi-hotels/` | **New** | Key from Secrets Manager, canonical parameters, in-flight coalescing, quota guard, no storage |
-| `ops/serpapi/*` trial scripts | **Reuse** | Their parsing becomes the adapters' tests (with synthetic fixtures, never real responses) |
-| Price Index planning path (`PRICE_INDEX_*`) | **Replace** | With the permitted hotel model; switch the flags off (compliance) |
-| Hotel price memory from Nuitée outcomes | **Review** | Confirm with Nuitée whether learned ratios count as "use in estimates"; until then, pass or fail only |
+| `flight-provider-router-683c.js` | **Modify** | SerpApi flight evidence adapter (evidence only) |
+| `partner-links.js`, Agoda, Stay22 | **Reuse** | Fallback stay links |
+| New adapters | **New** | `providers/flights/serpapi/` (client, Explore, Deals, Flights), `providers/ground/omio/` (V2), `providers/stays/reference/` (Google Hotels or Booking.com, V2) |
+| `ops/serpapi/*` and `flight-match.mjs` | **Reuse** | Parsing and matching logic become adapter code and tests (synthetic fixtures only) |
+| Price Index planning path | **Replace** | Permitted hotel model; switch `PRICE_INDEX_*` off |
+| Hotel price memory from Nuitée outcomes | **Review** | Confirm with Nuitée whether learned ratios count as "use in estimates" |
+| The V1 beam | **Replace in V2** | DP planner (V2-012), after shadow comparison |
 
-## 16. Phased implementation proposal
+## 15. Supplier compliance
 
-Each phase is behind flags that are off by default. Each one runs offline in the harness, then in shadow mode, then for a small share of traffic, with owner approval before any production change.
+Status codes:
+- **C** confirmed in writing or by the provider's own terms;
+- **D** documented capability, permission not addressed;
+- **A** assumption;
+- **U** unresolved;
+- **P** prohibited.
 
-| Phase | Content | Depends on | Exit criterion |
-|---|---|---|---|
-| **0. Decide** (no code) | Trial A and B results; written answers from SerpApi and Nuitée; Ignav cap configured; Price Index flags off; week 1 flags enabled one by one | — | Provider roles confirmed or changed |
-| **1. Foundations** | `provider-quota.js` (generalised); SerpApi client with Secrets Manager key, canonical parameters, coalescing, 5 s timeout, circuit breaker; synthetic fixtures and unit tests; harness knobs for SerpApi latency and failure | Phase 0 | Tests pass; the harness shows no change with flags off |
-| **2. Explore discovery** | `explore-candidate-source.js`, region pruning from the fare map, registry matching, Explore priors and their own learned ratio; shadow mode first (log counts: destinations, matches, new candidates) | Phase 1; per-person answer from Trial A | In shadow: more distinct verified trips per search, no rise in p95, SerpApi use within caps |
-| **3. Accommodation** | `stayStyle` hostel preference on Nuitée; SerpApi Hotels fallback with partner links and labels | Phase 1; Trial B; Nuitée confirmation | Hostel offers classified; fallback raises shown trips without budget violations |
-| **4. Flight intelligence** | SerpApi Google Flights price labels and the Ignav-gap evidence; weekly audit sample | Phase 1; SerpApi display permission | Labels agree with Ignav prices; audit report |
-| **5. V2 integration** | Ignav calendar collector for shortlisted routes; DP planner with Explore anchors; verification planner with fallback costs; progressive delivery; stored Explore refresh only with SerpApi's written permission | Phases 2–4; V2 plan | V2 harness metrics (§11 of the V2 strategy) |
+| Provider | Display to customers | Store | Use in optimisation | ML training | Affiliate or revenue |
+|---|---|---|---|---|---|
+| Travelpayouts | C (affiliate links) | A (collector stores cached fares; confirm, V2-005) | A | U | C (Aviasales commission) |
+| Ignav | C | **C (written)**; reuse within 30 min [D] | C | U (ask) | None (links not affiliate) |
+| Nuitée live rates | C (White Label; not below the suggested selling price on public pages [D]) | **U, treat as P**: terms for live rates not reviewed | Live per search only | **P** (treat as) | C (margin commission) |
+| Nuitée Price Index | — | **P (written)** | **P (written)** | **P** | — |
+| Nuitée-derived comparisons (our Trial B percentages) | **Do not publish** | **U, treat as P**: kept local only, recommended for deletion unless confirmed | P (treat as) | P | — |
+| SerpApi (any engine) | U | U | U | U | None |
+| Google (data behind SerpApi) | Google's terms forbid automated access [D]; litigation with SerpApi ongoing | — | — | — | — |
+| SerpApi Legal US Shield | Production plan and above, up to US$2 million, US courts, lawful use only [D]; **coverage of non-Google engines U** | | | | |
+| Booking.com, Expedia, Airbnb, Omio data via SerpApi | U (underlying terms likely restrict automated collection [A]) | U | U | U | Official affiliate or partner programmes exist for Booking.com, Expedia and Omio [A, confirm]; Airbnb none known [A] |
 
-Order of value per effort: Phase 0 → 1 → 2 (largest gain: discovery) → 3 → 4 → 5.
+**Rules that follow:**
+1. Nothing from SerpApi is stored, shown, or used in planning in production until SerpApi answers in writing. A live candidate-only use of Explore is the lowest-risk use and is still to be confirmed.
+2. Nuitée data is never kept or used outside the live search that fetched it. Trial B's derived percentages stay local and unpublished.
+3. For Booking.com, Expedia and Omio, prefer their official affiliate or partner APIs for anything shown or stored. Use SerpApi only for internal evaluation.
+4. Switch `PRICE_INDEX_STORAGE` and `PRICE_INDEX_PLANNING` off in production (outstanding).
 
-## 17. Open questions and risks
+**Questions to send:**
+- **SerpApi:** storage (and for how long), display, optimisation, ML, Legal Shield scope by engine.
+- **Nuitée:** retention of derived comparisons and learned ratios, hostel and dorm display, live-rate storage terms.
+- **Travelpayouts:** stored cached fares, ML.
+- **Booking.com, Expedia, Omio:** affiliate or partner API terms for room-level data and links.
 
-| Question or risk | Effect | Settled by |
+## 16. Launch versus Recommendation V2, and the roadmap
+
+**Include at launch** (current engine, small changes, flags off until approved):
+
+| Item | Why now | Condition |
 |---|---|---|
-| Is Explore's price per person or for the party? | Cache key design and planning priors | Trial A request 4 |
-| Are the Asia and North America region ids accepted? | Coverage plan | Trial A requests 2–3 |
-| Does Google find fares Ignav lacks (low-cost carriers)? | Value of Google Flights evidence | Trial A request 5 |
-| How much of Google's hotel and hostel inventory does Nuitée sell, and at what price? | Value of the SerpApi Hotels fallback | Trial B |
-| SerpApi storage, planning and display rights; Google v. SerpApi litigation | Whether results can be shown or stored | Written answer; legal review. Production plan includes the Legal Shield (US$2 million, US courts) |
-| Nuitée's 5,000:1 search-to-book ratio at scale | Possible search charges | Monthly ratio tracking |
-| Explore adds latency | p95 | Parallel start, 5 s deadline, progressive delivery |
-| Fallback evidence that isn't live-verified | Trust in the budget claim | Never counted as verified; labelled; hidden until V2-022 decision |
+| Week 1 flags, one by one | Built and tested | Owner approval per flag |
+| Ignav spending cap; Nuitée Price Index flags off | Cost and compliance | Owner approval |
+| Explore as a live candidate source for Toronto, shadow first | Biggest discovery gain [M]; no storage needed | SerpApi's written OK for live planning use |
+| Hostel private-room preference on Nuitée | Nuitée coverage exists [M]; classifier exists | Nuitée OK on display |
+| Provider-neutral quota guard | Required before any SerpApi production call | — |
+
+**Defer to V2:**
+
+| Item | Why later |
+|---|---|
+| DP planner with multi-mode legs (Omio) and stay tiers | Needs the calendar collector and the DP prototype |
+| Dorm beds | Thin Nuitée dorm inventory [M] |
+| Hotel fallback (Google Hotels or Booking.com) | Trial B2 must show its value; display permission |
+| Google Flights price labels | Display permission; low marginal value next to Ignav [M] |
+| Deals "Surprise me" | Final trial first |
+| Stored Explore refresh | Only with SerpApi's written permission |
+
+**Not recommended:** Airbnb via SerpApi (no revenue route, terms risk). SerpApi Booking.com, Expedia or Omio for customer-facing data (use official programmes instead).
+
+**Roadmap:**
+
+| Phase | Content | Exit criterion |
+|---|---|---|
+| 0. Decide (now) | Send permission questions; run the final trial (8 requests) if approved; design Trial B2; switch Price Index flags off; Ignav cap; week 1 flags | Roles confirmed |
+| 1. Foundations | `provider-quota.js`; SerpApi client (Secrets Manager key, canonical parameters, coalescing, 5 s timeout, circuit breaker); unit fields on every quote; `providerPlan` | Tests pass; no change with flags off |
+| 2. Explore discovery (shadow → limited) | Explore candidate source, region pruning, eligibility filter, airport dedupe, per-source ratio | Shadow: more distinct verified trips per search, p95 unchanged, within caps |
+| 3. Hostel preference | `stayStyle` private rooms on Nuitée; fees paid at the property in any currency | Classified offers; no budget violations |
+| 4. V2 planner | Calendar collector; DP; verification planner; progressive delivery; stopovers | V2 harness metrics |
+| 5. V2 extensions | Omio legs; hotel fallback; dorms; Deals; price labels; stored Explore (if permitted) | Each behind its own flag and shadow test |
+
+## 17. Open questions and hypotheses
+
+| Item | Type | Settled by |
+|---|---|---|
+| Explore worldwide coverage with the remaining region ids | [A] | One request each, later |
+| Hidden-gem scoring improves engagement | [H] | V2 analytics |
+| Real round-trip prices open C$700–1,000 trips | [H] | Offline harness with Explore priors (synthetic, from shadow counts) |
+| Google Hotels or Booking.com cheaper than Nuitée for equivalent rooms | Open | Trial B2 |
+| Deals return worldwide deals from one request | [H] | Final trial request 1 |
+| Omio's price basis and coverage outside Europe | [D] party total / [A] coverage | Final trial requests 2–4 |
+| Cache hit rates by volume | [A] | Shadow mode logs |

@@ -43,7 +43,13 @@ if (!dry && !process.env.SERPAPI_API_KEY) { console.error('Set SERPAPI_API_KEY (
 let apiKey = '';
 if (!dry) {
   try { apiKey = await nuitee.getApiKey(process.env, { apiKey: process.env.NUITEE_API_KEY }); }
-  catch (e) { console.error(`Nuitée key unavailable (${e.code || e.message}). Set NUITEE_API_KEY or NUITEE_SECRET_ID. No request was made.`); process.exit(2); }
+  catch (e) {
+    // NUITEE_SECRET_ID needs @aws-sdk/client-secrets-manager. The repository has no npm dependencies:
+    // Lambda's Node.js runtime provides the AWS SDK v3, but a local machine does not.
+    const hint = e.code === 'MODULE_NOT_FOUND' ? ' The AWS SDK is not installed locally (Lambda provides it). Set NUITEE_API_KEY from the secret instead,'
+      + ' or run "npm install --no-save @aws-sdk/client-secrets-manager".' : '';
+    console.error(`Nuitée key unavailable (${e.code || e.message}).${hint} No request was made.`); process.exit(2);
+  }
   if (nuitee._internal.keyMode(apiKey) !== 'production') { console.error('A Nuitée production key is required: sandbox prices are not real. No request was made.'); process.exit(2); }
 }
 const serp = serpApiClient({ key: process.env.SERPAPI_API_KEY, max: 12, dry, label: 'accommodation' });
