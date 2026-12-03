@@ -6,7 +6,7 @@ This is research only:
 - production was not changed and nothing was deployed;
 - no subscription was bought;
 - six SerpApi requests were made on the free plan. The raw responses stay on the owner's machine under `.cache/serpapi/` (git-ignored); none is committed, stored elsewhere or used for planning;
-- the identical Ignav search and the six-request follow-up are **prepared, not run** (see "Next").
+- two further trials are **prepared, not run** (see "Next"): a six-request flight follow-up with a simultaneous Ignav search, and a twelve-request accommodation comparison against Nuitée.
 
 ## Short answer
 
@@ -25,12 +25,14 @@ What SerpApi does **not** do (unchanged):
 - its booking links are Google redirects that earn GlobeVoy nothing;
 - its terms say nothing on storing results or using them for planning or ML.
 
-**Recommendation:**
-1. Run the six-request follow-up and the one Ignav comparison search.
-2. Ask SerpApi in writing about storage and planning use.
-3. Decide on a paid plan only after both. Until SerpApi answers, use results live only.
+**Accommodation (owner decision, 3 December):** Nuitée stays the primary live accommodation provider, within its permitted use. SerpApi Google Hotels is investigated as a possible secondary provider or fallback. It cannot take bookings or earn commission itself, so its realistic role is fallback evidence when Nuitée has nothing, booked through a commission-paying partner link (Agoda or Stay22).
 
-The supplier compliance issue (Nuitée) is kept separate, at the end. A permitted hotel pricing alternative is set out there.
+**Recommendation:**
+1. Run Trial A (flights: 6 SerpApi + 1 Ignav, at the same moment) and Trial B (accommodation: 12 SerpApi searches paired with Nuitée).
+2. Ask SerpApi in writing about storage, planning use and display.
+3. Decide on a paid plan only after both. Until SerpApi answers, use results live only. SerpApi's free one-hour cache keeps live Explore costs per origin-hour, not per search.
+
+The Nuitée Price Index compliance issue is kept separate, at the end, with a permitted hotel pricing alternative.
 
 ## Measured results (first trial)
 
@@ -104,35 +106,118 @@ The region count is the biggest unknown: if the Europe and Asia requests each re
 
 **All of this assumes SerpApi permits storing and planning with Explore results.** Without written permission Explore can only run live, per customer search: 1–2 requests per search (the customer's region, plus nearby), US$0.01–0.05 per search, or about US$5–25 a month at 500 searches. Live use also adds 3–4 seconds per Explore request.
 
-## Next: follow-up test and Ignav comparison (prepared, not run)
+## Next: two prepared trials (not run)
 
-### Follow-up: at most six SerpApi requests
+Owner decisions of 3 December:
+- **Nuitée stays the primary live accommodation provider**, within its permitted use.
+- **SerpApi Hotels is investigated alongside Nuitée** as a possible secondary provider or fallback, not excluded.
+- The flight follow-up stays at six SerpApi requests; the accommodation comparison gets at most twelve more.
 
-`ops/serpapi/follow-up.mjs` (`--first-run <folder of the first trial>`, `--dry-run` to print the requests):
+Neither trial has run: no SerpApi, Ignav or Nuitée key is configured on this machine, and keys must not be pasted into chat. Both scripts refuse to start without every key they need, so no comparison is ever half-run. `--dry-run` prints every request without sending anything.
+
+### Trial A: flights (6 SerpApi requests + 1 Ignav request)
+
+`ops/serpapi/follow-up.mjs`:
 
 | # | Request | Answers |
 |---|---|---|
-| 1 | Explore, YYZ, 1-week trips, **Europe only** (`arrival_area_id=/m/02j9z`) | How many European destinations and dates one request gives |
-| 2 | Explore, YYZ, 1-week trips, **Asia only** (`arrival_area_id=/m/0j0k`) | Same for Asia. SerpApi documents no Asia id; this id is our assumption, so the request also tests it |
-| 3 | Explore, YYZ, **weekend trips** (`travel_duration=1`), no region | Short trips for small budgets, compared with the 1-week run |
-| 4 | Google Hotels, Lisbon, 10–15 Feb, **2 adults, 3+ stars, rating 4.0+**, cheapest first | Whether well-rated private-room hotels are priced and how many |
-| 5 | Hotel Price Calendar for the cheapest **private-room** hotel from 4 (3+ stars, 4.0+, no hostel/dorm in the name) | Seasonality for a hotel GlobeVoy would actually book; the calendar's price against request 4's |
-| 6 | Booking Options, **corrected**: the stored token from the first trial plus `type`, `departure_id`, `arrival_id`, `outbound_date` | Sellers, prices, link type; whether a token from hours earlier still works |
+| 1 | Explore from Toronto, **Europe** (`arrival_area_id=/m/02j9z`, SerpApi's documented example), 1-week trips, 1 adult | European destinations and dates per request |
+| 2 | Explore from Toronto, **Asia** (`/m/0j0k`, Asia's Freebase id from Wikidata; SerpApi lists no Asia example), 1-week trips | Asian coverage, and whether the id is accepted |
+| 3 | Explore from Toronto, **North America** (`/m/059g4`, from Wikidata), **weekend** trips | Short trips for small budgets |
+| 4 | Explore from Toronto, Europe, 1-week trips, **2 adults** | **Price semantics:** each destination is compared with request 1. A median ratio near 2 means the price is the party total; near 1, per person |
+| 5 | Google Flights Toronto→Lisbon one way, 10 Feb 2027, 1 adult, `no_cache=true` (fresh), **sent at the same moment as one Ignav search** for the same route, date, party and currency | Cheapest price on each side, itineraries only one side has (for example low-cost carriers), matched flights' price difference, seconds between the two |
+| 6 | Booking Options for request 5's cheapest flight, with its **fresh** token and the original search parameters | Sellers, prices, airline-direct or agency, link type |
 
-### The identical Ignav search: one request
+`ops/serpapi/compare-ignav.mjs` was removed: comparing against a day-old SerpApi search would be distorted by price movement.
 
-`ops/serpapi/compare-ignav.mjs --first-run <folder>` makes **one** Ignav one-way search (US$0.002, within the 1,000 free) with the same route, date, party and currency as the trial's Google Flights request. It matches itineraries by flight numbers and reports:
-- the cheapest price on each side and the difference;
-- the itineraries found by only one side (for example, low-cost carriers);
-- the hours between the two searches. Prices move, so a gap of more than a day makes the comparison indicative only.
+### Covering several regions without six Explore requests per customer search
 
-It was **not run**: no Ignav key is configured on this machine, and the key must not be pasted into chat. Run it where the key is already available:
+Explore covers one region per request. `arrival_area_id` takes one region or country, and SerpApi documents no map, bounding-box or pagination parameter. Ways to keep the request count low, in order of value:
+
+1. **SerpApi's own one-hour cache.** An identical request within an hour is served from SerpApi's cache and is **free and not counted**. Explore depends only on origin, region, trip length and party, not on the customer's budget. All Toronto customers in the same hour therefore share the same 3–5 regional results, so the cost scales with **active hours per origin, not with customer searches**. This keeps results live and inside SerpApi's own cache, so it needs no storage permission. Busy hours cost 3–5 requests; quiet hours cost nothing.
+2. **Only the regions the budget can reach.** GlobeVoy's own stored Ignav prices (storage permitted) give a floor fare per origin and region. At C$700 from Toronto, Asia and most of Europe are out of reach, so only nearby regions are requested. This typically halves the regions per search.
+3. **Nearby first, others on demand.** Show the nearby region at once, and request Europe or Asia only when the customer picks or scrolls to that region.
+4. **The customer's chosen trip length only.** Request weekend or 1-week results, not both.
+5. **Flights Deals as a possible one-request world view.** `google_flights_deals` takes only the origin and has no region parameter, so one request might return deals across regions. Its coverage is undocumented; test it with 1 request in the next round. Note that its `travel_duration` codes differ from Explore's (Deals: 1 = 1 week, 2 = weekend).
+6. **Stored regional results (later, only with SerpApi's written permission).** A scheduled refresh per origin, region and trip length (about 22 requests a month per origin) would remove live Explore requests altogether.
+
+Live cost per month with steps 1–4, for 500 Toronto searches: at most about 1.5 regions per search with no cache hit, but searches cluster in the evening, so roughly 300–500 requests a month. That is the free plan to Starter (US$25).
+
+### Trial B: accommodation, Nuitée against SerpApi (12 SerpApi requests)
+
+`ops/serpapi/accommodation-compare.mjs` runs the same 12 searches on both providers, **each pair at the same moment**. All use 10–14 Feb 2027 (4 nights), CAD, a Canadian guest, and 1 room:
+
+| Segment | Party | Google Hotels filter | Nuitée filter |
+|---|---|---|---|
+| Standard hotels | 2 adults | 3–4 stars, rating 4.0+ | `starRating` [3, 4] |
+| Budget hotels | 2 adults | 2 stars, rating 3.5+ | `starRating` [2] |
+| Well-rated hostels, private rooms | 2 adults | hostels (property type 14), rating 4.0+ | hostel `hotelTypeIds` |
+| Well-rated hostels, shared dorms | 1 adult | hostels (property type 14), rating 4.0+ | hostel `hotelTypeIds` |
+
+The cities are Lisbon, Mexico City and Tokyo (Europe, Latin America and Asia). That makes 3 cities × 4 segments = 12 SerpApi requests and 12 Nuitée rate searches, plus one Nuitée hotel-type lookup to find the hostel type id.
+
+What it compares, per city and segment:
+
+| Measure | Google Hotels (SerpApi) | Nuitée |
+|---|---|---|
+| Total price including tax | After-tax total where Google gives it (and how often it does) | Retail total plus fees paid at the property |
+| Inventory coverage | Priced properties | Hotels with rates, offers, and **the share of Google's properties Nuitée also sells** (matched by name) |
+| Quality | Stars, rating 4.0+ count | Stars, rating (scale detected), well-rated count |
+| Room type | Not shown in the list (only hostel names) | Shared, private or unknown, from room names |
+| Booking availability | None: links go to other sites | Bookable offer, refundable share |
+| Latency | Per request | Per request |
+| API cost | US$0.010–0.025 per request on paid plans (free plan: 250 a month) | Free within Nuitée's 5,000:1 search-to-book ratio |
+| Revenue | None from SerpApi | Commission present in the offer (margin) |
+
+**Data restrictions in the script:**
+- Raw SerpApi responses stay under `.cache/serpapi/` (git-ignored).
+- **Nuitée responses are never written to disk, and no Nuitée amount is recorded.** The summary keeps only counts, latency, flags and Nuitée's price **relative to Google's** (percent difference).
+- A Nuitée sandbox key is refused, because sandbox prices are not real.
+- Neither provider's output is used for planning.
+
+### Does Nuitée support well-rated hostels, private rooms and dorms?
+
+From Nuitée's API documentation and GlobeVoy's own code (not yet from a live search):
+
+- **Hostels as a property type: yes.** The rates search accepts `hotelTypeIds`, and `GET /data/hotelTypes` lists the types. The hostel id isn't documented, so Trial B looks it up.
+- **Well-rated: yes.** The rates search accepts `minRating`, `minReviewsCount` and `starRating`, and returns each property's rating.
+- **Private room or shared dorm: no structured field and no filter.** Nuitée returns room and rate names (for example "Bed in 6-bed mixed dormitory" or "Private double room"), `maxOccupancy`, and with `roomMapping` a mapped room id. GlobeVoy already classifies these names: `nuitee-live-stays.js` (GV-RECS-V2-STEP2) has shared-room and private-room patterns in several languages and **never picks a hostel or shared room for 2+ travellers**, and for one traveller only when no hotel is available.
+- **So an optional "well-rated hostel" preference is feasible:** filter by the hostel type and rating, then keep private or shared rooms by name. Unknown names must count as unconfirmed, not private. Trial B measures how many Nuitée hostel offers have names that can be classified.
+
+### Can Nuitée stay primary, with SerpApi as secondary or fallback?
+
+Yes, with clear limits on what SerpApi can do:
+
+| Role | Nuitée | SerpApi Google Hotels |
+|---|---|---|
+| Live price shown to the customer | **Yes** (primary) | Only as a reference ("seen elsewhere from C$…"), if SerpApi permits display |
+| Booking | **Yes**, through GlobeVoy's Nuitée White Label site | **No**: SerpApi sells no rooms. Its links are Google redirects to other sites |
+| Revenue | **Commission** through the margin GlobeVoy sets (paid weekly after checkout) | **None** directly. A fallback stay could link to the Agoda partner programme or Stay22 instead, which pay commission |
+| When Nuitée has nothing | — | **Fallback evidence**: shows the city has rooms at a known price, so the trip can still be shown, with an Agoda or Stay22 link to book |
+| Cost | Free within 5,000:1 search-to-book; the Price Index costs US$0.05 a request and may not be stored | US$0.010–0.025 a request |
+| Data use | Live only; nothing stored or used for estimates | Storage and planning use unconfirmed; live only until SerpApi answers |
+
+Rules for this setup:
+- **Nuitée first, every time.** Call SerpApi only when Nuitée returns no usable offer for a stay, or for a small price-accuracy sample.
+- **No Nuitée price is ever fed into SerpApi or kept.** The two are compared only live, inside one request.
+- **Do not show a Nuitée rate below its suggested selling price in public pages.** Nuitée treats that as a rate violation outside closed user groups (signed-in or app-only users).
+- **Fallback cost is small:** if Nuitée fails for about 1 stay in 10, that is about 50 SerpApi requests a month at 500 searches, within the free plan.
+
+Trial B decides whether the fallback is worth building: it shows how often Google has well-rated stays that Nuitée lacks, and how the prices compare.
+
+### How to run (owner's machine, from the `globevoy-serpapi` folder)
+
+Set the keys in your own terminal (never in chat or in files): `SERPAPI_API_KEY`, `ENABLE_IGNAV_FLIGHTS=true` with `IGNAV_API_KEY`, and either `NUITEE_API_KEY` (production) or `NUITEE_SECRET_ID` with an AWS session.
 
 ```powershell
-$env:ENABLE_IGNAV_FLIGHTS = "true"; $env:IGNAV_API_KEY = "<key>"; node ops/serpapi/compare-ignav.mjs --first-run .cache/serpapi/2026-12-03T04-21-18-737Z
+node ops/serpapi/follow-up.mjs
 ```
 
-Both scripts write only under `.cache/serpapi/`.
+```powershell
+node ops/serpapi/accommodation-compare.mjs
+```
+
+The free plan's 250 searches a month cover both trials (6 + 12) with plenty to spare.
 
 ## Prices and limits
 
@@ -173,7 +258,7 @@ How searches are counted:
 
 - **Discovery and flexible dates: yes for one region per request, measured.** 55 priced destinations from one request. World-wide discovery needs several regional requests; the follow-up measures Europe and Asia.
 - **Flight price accuracy: partly.** Google's calendar and flight prices agree with each other. The Ignav comparison will show whether Google finds cheaper or different flights (for example, low-cost carriers) than Ignav.
-- **Hotel prices: probably, with permission.** The calendar gives 31 after-tax nightly prices per request. Whether well-rated hotels are covered as well as hostels is the follow-up's question. **Only usable after SerpApi confirms storage and planning use.**
+- **Hotel prices: as a live secondary source, probably.** The calendar gives 31 after-tax nightly prices per request. Trial B measures whether Google covers well-rated hotels and hostels that Nuitée lacks, and how the totals compare. Stored or planning use only after SerpApi confirms it in writing.
 - **Booking revenue: no.** Neither SerpApi nor Ignav pays commission.
 
 ## Recommended setup
@@ -182,7 +267,9 @@ How searches are counted:
 |---|---|
 | Destination discovery (origin and budget, no destination) | **SerpApi Explore**, one request per region: live now; stored use only with written permission |
 | Live flight checks, booking links, six-month calendars for shortlisted routes | **Ignav** (keep) |
-| Live hotel checks | **Nuitée**, live only, nothing stored |
+| Live hotel checks and booking | **Nuitée** (primary), live only, nothing stored; commission through the White Label margin |
+| Hotel fallback when Nuitée has no usable offer | **SerpApi Google Hotels**, live, if Trial B shows it adds well-rated stays; booked via an Agoda or Stay22 link |
+| Optional well-rated hostel preference | **Nuitée** hostel type + rating filter; private or shared rooms by room name (already classified in code) |
 | Hotel price ranges for planning | **Permitted model** (below) now; SerpApi Hotels and Hotel Price Calendar later, with permission |
 | Accuracy audit, "good price" and "deal" labels | SerpApi Google Flights (price insights) and Flights Deals, a small sample |
 

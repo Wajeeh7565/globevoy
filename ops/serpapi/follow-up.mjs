@@ -1,138 +1,128 @@
-// GV-PROVIDER-RESEARCH (SerpApi) follow-up: at most SIX more SerpApi requests, chosen after reading the
-// first trial's raw responses (docs/GV-PROVIDER-SERPAPI.md, "Measured results"). Evaluation only; nothing
-// runs in production. Raw responses stay under .cache/serpapi/ (git-ignored) and must not be committed
-// or used for planning: SerpApi has not confirmed in writing that results may be stored or used that way.
+// GV-PROVIDER-RESEARCH (SerpApi) flight follow-up: at most SIX SerpApi requests plus ONE Ignav request.
+// Evaluation only; nothing runs in production. Raw SerpApi responses stay under .cache/serpapi/
+// (git-ignored). Ignav results are summarised only. Never commit either.
 //
-//   SERPAPI_API_KEY=<key> node ops/serpapi/follow-up.mjs --first-run .cache/serpapi/2026-12-03T04-21-18-737Z [--dry-run]
-//     [--from YYZ] [--city Lisbon] [--date 2027-02-10] [--nights 5] [--hotel-adults 2] [--currency CAD]
+//   SERPAPI_API_KEY=<key> ENABLE_IGNAV_FLIGHTS=true IGNAV_API_KEY=<key> node ops/serpapi/follow-up.mjs [--dry-run]
+//     [--from YYZ] [--to LIS] [--date 2027-02-10] [--currency CAD]
 //
-// The six requests:
-//   1. Explore, Europe only (arrival_area_id /m/02j9z, the example in SerpApi's documentation), 1-week trips.
-//   2. Explore, Asia only (arrival_area_id /m/0j0k; SerpApi documents no Asia example, so this id is our
-//      assumption and request 2 also tests whether it is accepted).
-//   3. Explore, weekend trips (travel_duration=1), no region: compare with the first trial's 1-week run.
-//   4. Google Hotels in --city, 3-star or better (hotel_class=3,4,5) with guest rating 4.0+ (rating=8),
-//      cheapest first, for --hotel-adults (default 2: a two-person search is priced per room, so dorm beds
-//      do not dominate the cheapest results the way they did with 1 adult).
-//   5. Hotel Price Calendar for the cheapest property from 4 that looks like a private-room hotel
-//      (3 stars or more, rating 4.0 or more, name without hostel/dorm/capsule). Skipped if none.
-//   6. Booking Options, corrected. The first trial sent booking_token with only currency/gl/hl and got
-//      HTTP 400 "Missing `departure_id` parameter." A booking_token must be sent together with the
-//      original search parameters (type, departure_id, arrival_id, outbound_date). The token comes from
-//      the first run's 2-flights-one-way.json; tokens can expire, which this request also tests.
+// The six SerpApi requests:
+//   1. Explore, Europe only (arrival_area_id /m/02j9z, SerpApi's documented example), 1-week trips, 1 adult.
+//   2. Explore, Asia only (/m/0j0k: our assumption; SerpApi documents no Asia id, so this tests it).
+//   3. Explore, North America only (/m/059g4: our assumption), weekend trips (travel_duration=1).
+//   4. Explore, Europe, 1-week trips, 2 ADULTS: compared destination by destination with request 1. A
+//      ratio near 2 means flight_price is the party total; near 1 means it is per person.
+//   5. Google Flights, --from -> --to one way on --date, 1 adult, no_cache=true (fresh), sent at the SAME
+//      moment as one Ignav one-way search for the same route, date, party and currency, so price movement
+//      does not distort the comparison.
+//   6. Booking Options for the cheapest flight of request 5, with its fresh booking_token AND the original
+//      search parameters (the first trial failed with HTTP 400 "Missing departure_id" without them).
+// The script refuses to start unless both keys are set, so the comparison is never half-run.
+import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
+import { parseArgs, serpApiClient, bytes, count, median } from './serpapi-client.mjs';
 
-const MAX_REQUESTS = 6;
-const EUROPE = '/m/02j9z', ASIA = '/m/0j0k';
-const args = Object.fromEntries(process.argv.slice(2).reduce((out, a, i, all) => {
-  if (a.startsWith('--')) out.push([a.slice(2), all[i + 1] && !all[i + 1].startsWith('--') ? all[i + 1] : true]);
-  return out;
-}, []));
-const from = String(args.from || 'YYZ'), city = String(args.city || 'Lisbon');
-const date = String(args.date || '2027-02-10'), nights = Number(args.nights || 5);
-const currency = String(args.currency || 'CAD'), hotelAdults = Number(args['hotel-adults'] || 2);
-const plus = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+const require = createRequire(import.meta.url);
+const EUROPE = '/m/02j9z', ASIA = '/m/0j0k', NORTH_AMERICA = '/m/059g4';
+const args = parseArgs();
+const from = String(args.from || 'YYZ'), to = String(args.to || 'LIS'), date = String(args.date || '2027-02-10');
+const currency = String(args.currency || 'CAD');
 const common = { currency, gl: currency === 'CAD' ? 'ca' : 'us', hl: 'en' };
-const key = process.env.SERPAPI_API_KEY;
 const dry = !!args['dry-run'];
-const firstRun = args['first-run'] ? String(args['first-run']) : null;
+const ignav = require('../../backend/services/providers/flights/ignav/ignav.js');
 
-// The booking token and route of the first run's flight search (request 2 there).
-let firstFlights = null;
-if (firstRun) {
-  try { firstFlights = JSON.parse(fs.readFileSync(path.join(firstRun, '2-flights-one-way.json'), 'utf8')); }
-  catch { console.error(`Could not read ${path.join(firstRun, '2-flights-one-way.json')}.`); process.exit(2); }
-}
-if (!dry && !key) { console.error('Set SERPAPI_API_KEY (or use --dry-run). No request was made.'); process.exit(2); }
-if (!dry && !firstFlights) { console.error('Pass --first-run <folder of the first trial> for the booking token. No request was made.'); process.exit(2); }
+if (!dry && !process.env.SERPAPI_API_KEY) { console.error('Set SERPAPI_API_KEY (or use --dry-run). No request was made.'); process.exit(2); }
+if (!dry && !ignav.configured()) { console.error('Set ENABLE_IGNAV_FLIGHTS=true and IGNAV_API_KEY so request 5 and the Ignav search run together. No request was made.'); process.exit(2); }
+const serp = serpApiClient({ key: process.env.SERPAPI_API_KEY, max: 6, dry, label: 'flight-follow-up' });
+const summary = {};
 
-let sent = 0;
-const dir = path.join('.cache', 'serpapi', new Date().toISOString().replace(/[:.]/g, '-') + '-follow-up');
-if (!dry) fs.mkdirSync(dir, { recursive: true });
-async function search(name, params) {
-  if (sent >= MAX_REQUESTS) throw new Error('Follow-up limit of six SerpApi requests reached.');
-  if (dry) { console.log(name, JSON.stringify(params)); return null; }
-  sent++;
-  const url = new URL('https://serpapi.com/search.json');
-  for (const [k, v] of Object.entries({ ...params, api_key: key })) url.searchParams.set(k, String(v));
-  const started = Date.now();
-  const res = await fetch(url);
-  const body = await res.json().catch(() => ({}));
-  const { search_metadata: meta = {}, search_parameters, ...rest } = body;
-  const ms = Date.now() - started;
-  fs.writeFileSync(path.join(dir, name + '.json'), JSON.stringify({ params, status: res.status, ms,
-    search_metadata: { status: meta.status, total_time_taken: meta.total_time_taken }, ...rest }, null, 2));
-  return { ...body, _status: res.status, _ms: ms };
-}
-const bytes = b => b ? JSON.stringify(b).length : 0;
-const count = (rows, f) => rows.reduce((a, x) => (a[f(x)] = (a[f(x)] || 0) + 1, a), {});
-
+const days = x => Math.round((Date.parse(x.end_date) - Date.parse(x.start_date)) / 864e5);
 function exploreSummary(r) {
   const d = r.destinations || [];
   const priced = d.filter(x => Number.isFinite(x.flight_price)).sort((a, b) => a.flight_price - b.flight_price);
-  const days = x => Math.round((Date.parse(x.end_date) - Date.parse(x.start_date)) / 864e5);
   return { status: r._status, ms: r._ms, error: r.error, destinations: d.length, priced: priced.length,
-    countries: count(d, x => x.country), distinctAirports: new Set(priced.map(x => x.destination_airport?.code)).size,
-    distinctStartDates: new Set(priced.map(x => x.start_date)).size, nonstop: priced.filter(x => x.number_of_stops === 0).length,
-    tripNights: count(priced, days), startMonths: count(priced, x => String(x.start_date).slice(0, 7)),
-    priceQuartiles: [0.25, 0.5, 0.75].map(q => priced[Math.floor(q * (priced.length - 1))]?.flight_price ?? null),
-    cheapest: priced.slice(0, 8).map(x => ({ name: x.name, country: x.country, price: x.flight_price, start: x.start_date,
-      end: x.end_date, stops: x.number_of_stops, airport: x.destination_airport?.code })), bytes: bytes(r) };
+    countries: count(d, x => x.country), distinctCountries: new Set(d.map(x => x.country)).size,
+    distinctAirports: new Set(priced.map(x => x.destination_airport?.code)).size, distinctStartDates: new Set(priced.map(x => x.start_date)).size,
+    nonstop: priced.filter(x => x.number_of_stops === 0).length, tripNights: count(priced, days), startMonths: count(priced, x => String(x.start_date).slice(0, 7)),
+    medianPrice: median(priced.map(x => x.flight_price)),
+    cheapest: priced.slice(0, 8).map(x => ({ name: x.name, country: x.country, price: x.flight_price, start: x.start_date, end: x.end_date,
+      stops: x.number_of_stops, airport: x.destination_airport?.code })), bytes: bytes(r) };
 }
 
-const summary = {};
-const exploreBase = { engine: 'google_travel_explore', departure_id: from, month: 0, type: 1, adults: 1, ...common };
-
-// 1-3. Explore: Europe, Asia, weekend.
-for (const [name, extra] of [['1-explore-europe', { travel_duration: 2, arrival_area_id: EUROPE }],
-  ['2-explore-asia', { travel_duration: 2, arrival_area_id: ASIA }], ['3-explore-weekend', { travel_duration: 1 }]]) {
-  const r = await search(name, { ...exploreBase, ...extra });
-  if (r) summary[name] = exploreSummary(r);
+// 1-4. Explore.
+const explore = { engine: 'google_travel_explore', departure_id: from, month: 0, type: 1, ...common };
+const results = {};
+for (const [name, extra] of [
+  ['1-explore-europe', { arrival_area_id: EUROPE, travel_duration: 2, adults: 1 }],
+  ['2-explore-asia', { arrival_area_id: ASIA, travel_duration: 2, adults: 1 }],
+  ['3-explore-north-america-weekend', { arrival_area_id: NORTH_AMERICA, travel_duration: 1, adults: 1 }],
+  ['4-explore-europe-2-adults', { arrival_area_id: EUROPE, travel_duration: 2, adults: 2 }]]) {
+  results[name] = await serp.search(name, { ...explore, ...extra });
+  if (results[name]) summary[name] = exploreSummary(results[name]);
 }
 
-// 4. Hotels: 3 stars or more, rating 4.0+, cheapest first.
-const hotels = await search('4-hotels-3star-4rating', { engine: 'google_hotels', q: `${city} hotels`, check_in_date: date,
-  check_out_date: plus(date, nights), adults: hotelAdults, hotel_class: '3,4,5', rating: 8, sort_by: 3, ...common });
-const privateRoom = h => (h.extracted_hotel_class || 0) >= 3 && (h.overall_rating || 0) >= 4 && !/hostel|dorm|capsule/i.test(h.name || '');
-const props = hotels ? (hotels.properties || []).filter(h => Number.isFinite(h.total_rate?.extracted_lowest))
-  .sort((a, b) => a.total_rate.extracted_lowest - b.total_rate.extracted_lowest) : [];
-if (hotels) summary['4-hotels-3star-4rating'] = { status: hotels._status, ms: hotels._ms, error: hotels.error,
-  properties: (hotels.properties || []).length, withTotal: props.length, privateRoomHotels: props.filter(privateRoom).length,
-  types: count(hotels.properties || [], h => h.type), classes: count(props, h => h.extracted_hotel_class ?? 'none'),
-  medianPerNight: props.map(h => h.rate_per_night?.extracted_lowest).filter(Number.isFinite).sort((a, b) => a - b)[Math.floor((props.length - 1) / 2)] ?? null,
-  cheapest: props.slice(0, 6).map(h => ({ name: h.name, total: h.total_rate.extracted_lowest, perNight: h.rate_per_night?.extracted_lowest,
-    rating: h.overall_rating, reviews: h.reviews, class: h.extracted_hotel_class, privateRoom: privateRoom(h) })), bytes: bytes(hotels) };
+// Price semantics: the same destination and dates for 1 and 2 adults.
+if (results['1-explore-europe'] && results['4-explore-europe-2-adults']) {
+  const one = new Map((results['1-explore-europe'].destinations || []).filter(x => Number.isFinite(x.flight_price)).map(x => [x.destination_id, x]));
+  const pairs = (results['4-explore-europe-2-adults'].destinations || []).filter(x => Number.isFinite(x.flight_price) && one.has(x.destination_id))
+    .map(x => ({ name: x.name, oneAdult: one.get(x.destination_id).flight_price, twoAdults: x.flight_price,
+      sameDates: one.get(x.destination_id).start_date === x.start_date && one.get(x.destination_id).end_date === x.end_date,
+      ratio: Math.round(x.flight_price / one.get(x.destination_id).flight_price * 100) / 100 }));
+  const same = pairs.filter(p => p.sameDates);
+  const m = median(same.map(p => p.ratio));
+  summary.priceSemantics = { matchedDestinations: pairs.length, sameDates: same.length, medianRatioSameDates: m,
+    verdict: m == null ? 'undetermined' : m > 1.7 ? 'flight_price is the total for the party' : m < 1.3 ? 'flight_price is per person' : 'unclear',
+    examples: same.slice(0, 8) };
+}
 
-// 5. Hotel price calendar for the cheapest private-room hotel from 4.
-const pick = props.find(privateRoom);
-if (dry || pick?.property_token) {
-  const hcal = await search('5-hotel-price-calendar', { engine: 'google_hotels_price_calendar', property_token: pick?.property_token || '<from request 4>',
-    start_date: date, end_date: plus(date, 30), adults: hotelAdults, ...common });
-  if (hcal) { const p = hcal.prices || [], v = p.map(x => x.extracted_display_price).filter(Number.isFinite);
-    summary['5-hotel-price-calendar'] = { status: hcal._status, ms: hcal._ms, error: hcal.error, hotel: pick.name, dates: p.length,
-      withAfterTax: p.filter(x => Number.isFinite(x.extracted_after_taxes_fees)).length, min: Math.min(...v), max: Math.max(...v),
-      requestedDateNightly: p.find(x => x.date === date)?.extracted_display_price ?? null,
-      request4PerNight: pick.rate_per_night?.extracted_lowest ?? null, bytes: bytes(hcal) }; }
-} else summary['5-hotel-price-calendar'] = 'skipped: request 4 found no 3-star, 4.0-rated, non-hostel property with a total';
+// 5. Google Flights and Ignav, sent together.
+const flightParams = { engine: 'google_flights', type: 2, departure_id: from, arrival_id: to, outbound_date: date, adults: 1, no_cache: true, ...common };
+const started = Date.now();
+const [flights, ign] = await Promise.all([
+  serp.search('5-flights-one-way', flightParams),
+  dry ? Promise.resolve(console.log('ignav-one-way', JSON.stringify({ origin: from, destination: to, departureDate: date, adults: 1, currency }))) :
+    ignav.searchOneWay({ origin: from, destination: to, departureDate: date, adults: 1, currency }).then(r => ({ ...r, _ms: Date.now() - started }))
+]);
+const options = flights ? [...(flights.best_flights || []), ...(flights.other_flights || [])] : [];
+if (flights) {
+  const key = f => (f.flights || []).map(s => String(s.flight_number || '').replace(/\s+/g, '')).join('+');
+  const flightNo = s => { const n = String(s.flightNumber || '').replace(/\s+/g, ''); return /^[A-Z0-9]{2}\d/.test(n) ? n : `${s.carrierCode || ''}${n}`; };
+  const google = options.map(f => ({ flights: key(f), price: f.price, minutes: f.total_duration, stops: (f.flights || []).length - 1,
+    layovers: (f.layovers || []).map(l => `${l.id} ${Math.round(l.duration / 6) / 10}h`) })).sort((a, b) => a.price - b.price);
+  const ignavRows = (ign?.itineraries || []).filter(r => r.usableFare).map(r => ({ flights: r.segments.map(flightNo).join('+'),
+    price: r.partyTotalAmount, currency: r.currency, minutes: r.durationMinutes, stops: r.stops })).sort((a, b) => a.price - b.price);
+  const matched = google.map(g => { const i = ignavRows.find(r => r.flights === g.flights);
+    return { flights: g.flights, google: g.price, ignav: i?.price ?? null, ignavMinusGooglePct: i ? Math.round((i.price / g.price - 1) * 1000) / 10 : null }; });
+  summary['5-flights-vs-ignav'] = {
+    google: { status: flights._status, ms: flights._ms, at: flights._at, itineraries: google.length, cheapest: google[0] || null,
+      priceInsights: flights.price_insights && { lowest: flights.price_insights.lowest_price, level: flights.price_insights.price_level,
+        typicalRange: flights.price_insights.typical_price_range }, bytes: bytes(flights) },
+    ignav: { ok: ign?.ok, reason: ign?.reason || null, ms: ign?._ms, itineraries: (ign?.itineraries || []).length, usable: ignavRows.length,
+      cheapest: ignavRows[0] || null },
+    secondsApart: Math.round(Math.abs(Date.parse(flights._at) - started) / 100) / 10,
+    sameItineraries: matched.filter(m => m.ignav != null).length,
+    cheapestDifferencePct: google[0] && ignavRows[0] ? Math.round((ignavRows[0].price / google[0].price - 1) * 1000) / 10 : null,
+    onlyInGoogle: matched.filter(m => m.ignav == null).map(m => `${m.flights} ${m.google}`),
+    onlyInIgnav: ignavRows.filter(r => !google.some(g => g.flights === r.flights)).map(r => `${r.flights} ${r.price}`),
+    matched
+  };
+}
 
-// 6. Booking options, sent with the original search parameters.
-const p2 = firstFlights?.params || {};
-const firstOptions = firstFlights ? [...(firstFlights.best_flights || []), ...(firstFlights.other_flights || [])] : [];
-const cheapest = firstOptions.slice().sort((a, b) => a.price - b.price)[0];
+// 6. Booking options with the fresh token and the original search parameters.
+const cheapest = options.slice().sort((a, b) => a.price - b.price)[0];
 if (dry || cheapest?.booking_token) {
-  const book = await search('6-booking-options', { engine: 'google_flights', type: p2.type ?? 2, departure_id: p2.departure_id || from,
-    arrival_id: p2.arrival_id || 'LIS', outbound_date: p2.outbound_date || date, adults: p2.adults ?? 1,
-    booking_token: cheapest?.booking_token || '<from the first run>', ...common });
+  const { no_cache, ...base } = flightParams;
+  const book = await serp.search('6-booking-options', { ...base, booking_token: cheapest?.booking_token || '<from request 5>' });
   if (book) summary['6-booking-options'] = { status: book._status, ms: book._ms, error: book.error, options: (book.booking_options || []).length,
-    firstRunPrice: cheapest.price, flights: (cheapest.flights || []).map(s => s.flight_number).join(' + '), bytes: bytes(book),
+    flight: (cheapest.flights || []).map(s => s.flight_number).join(' + '), searchPrice: cheapest.price, bytes: bytes(book),
     sellers: (book.booking_options || []).map(o => { const t = o.together || o.departing || {}; return { book_with: t.book_with, price: t.price,
       airline: !!t.airline, separate_tickets: !!o.separate_tickets, link: t.booking_request?.url ? (t.booking_request.post_data ? 'POST ' : 'GET ') +
       new URL(t.booking_request.url).host : t.booking_phone ? 'phone only' : 'none' }; }) };
-} else summary['6-booking-options'] = 'skipped: the first run has no booking token';
+} else summary['6-booking-options'] = 'skipped: request 5 returned no booking token';
 
 if (dry) process.exit(0);
-summary.requestsSent = sent;
-fs.writeFileSync(path.join(dir, 'summary.json'), JSON.stringify(summary, null, 2));
+summary.serpApiRequestsSent = serp.sent();
+summary.ignavRequestsSent = 1;
+fs.writeFileSync(path.join(serp.dir, 'summary.json'), JSON.stringify(summary, null, 2));
 console.log(JSON.stringify(summary, null, 2));
-console.log(`Sent ${sent} of at most ${MAX_REQUESTS} requests. Raw responses (local only, do not commit): ${dir}`);
+console.log(`Sent ${serp.sent()} of at most 6 SerpApi requests and 1 Ignav request. Local only, do not commit: ${serp.dir}`);
