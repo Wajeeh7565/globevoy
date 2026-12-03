@@ -23,13 +23,13 @@
     return url.toString();
   }
 
-  async function fetchJson(url, timeoutMs) {
+  async function fetchJson(url, timeoutMs, extraHeaders) {
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await fetch(url, {
         method: 'GET',
-        headers: { Accept: 'application/json' },
+        headers: { Accept: 'application/json', ...(extraHeaders || {}) },
         signal: controller.signal
       });
       const text = await response.text();
@@ -82,7 +82,25 @@
     // Trip searches price flights and hotels live and can take 20-50 s; the general
     // API timeout (20 s) cut them off and the page showed no trips.
     const timeoutMs = Number(config().generatedTourTimeoutMs || 55000);
-    return fetchJson(buildUrl('/api/generated-tour', withFarePreview(params)), timeoutMs);
+    return fetchJson(buildUrl('/api/generated-tour', withFarePreview(params)), timeoutMs, teamHeaders());
+  }
+
+  // GV-REC-V2 team testing: a team member who opted in on this browser (?gvteam=v2; ?gvteam=off undoes it) sends their
+  // sign-in token with trip searches. The backend verifies the token and its own allowlist before anything changes;
+  // the opt-in alone does nothing, and other visitors send no token (and so no extra CORS preflight).
+  const TEAM_KEY = 'globevoy.v2team', AUTH_KEY = 'globevoy.auth.session.705b-r3';
+  try {
+    const flag = new URLSearchParams(window.location.search).get('gvteam');
+    if (flag === 'v2') window.localStorage.setItem(TEAM_KEY, '1');
+    if (flag === 'off') window.localStorage.removeItem(TEAM_KEY);
+  } catch (_) {}
+  function teamHeaders() {
+    try {
+      if (window.localStorage.getItem(TEAM_KEY) !== '1') return null;
+      const s = JSON.parse(window.sessionStorage.getItem(AUTH_KEY) || 'null');
+      if (!s || !s.accessToken || !(Number(s.expiresAt) > Date.now() + 30000)) return null;
+      return { Authorization: 'Bearer ' + s.accessToken };
+    } catch (_) { return null; }
   }
 
   async function getGeneratedTourControl(params) {

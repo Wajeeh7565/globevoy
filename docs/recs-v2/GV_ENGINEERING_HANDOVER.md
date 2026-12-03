@@ -1,4 +1,4 @@
-# GlobeVoy engineering handover (3 December 2026, evening)
+# GlobeVoy engineering handover (3 December 2026, night: V2 integration)
 
 This is for the next engineer or agent (Codex or Claude) picking this up. It covers the state after checkpoint 1, the quota reactivation, the Week 1 release (V41), and the offline sprint that followed it. Read `AGENTS.md`, `docs/START_HERE.md` and `docs/recs-v2/GV_REC_CHECKPOINT_1.md` first. The checkpoint doc is on `main`, and its V41 record is on `docs/v41-deployment`.
 
@@ -41,14 +41,15 @@ This is for the next engineer or agent (Codex or Claude) picking this up. It cov
 | `feat/discovery-nonblocking` | 4841506 | 3173146 | The search never waits for SerpApi; a value- and cost-aware provider plan | GV-SERPAPI-DISCOVERY, "GV-DISCOVERY-NONBLOCKING" |
 | `feat/ignav-calendar-adapter` | 6d10760 | 4841506 | Ignav cheapest-dates adapter, matrix store, scheduled job, freshness review | `docs/releases/GV-IGNAV-CALENDAR.md` |
 | `feat/price-calibration` | fd43421 | 6d10760 | V2-011 calibration, V2-020 hotel prior, accommodation planning | `docs/releases/GV-REC-V2-CALIBRATION-AND-HOTEL-PRIOR.md` |
-| `feat/planner-v2` | (this commit) | fd43421 | V2-012 joint planner, DP versus beam experiment, this handover | `docs/releases/GV-REC-V2-PLANNER.md` |
+| `feat/planner-v2` | 776f037 | fd43421 | V2-012 joint planner, DP versus beam experiment | `docs/releases/GV-REC-V2-PLANNER.md` |
+| `feat/v2-integration` | (this PR) | 776f037 | V2-013/014/023: data, scalable search, ranking, verification planner, fallback, response mapping and `generated-tour` wiring (`PLANNER_V2` off), oracle and V1-vs-V2 benchmark, release plan, this handover | `docs/releases/GV-REC-V2-INTEGRATION.md`, `docs/recs-v2/GV_REC_V2_BENCHMARK.md`, `docs/releases/GV-REC-V2-RELEASE-PLAN.md` |
 
 The stacked branches still start from 667fa5d (the PR #226 head before the merge). Rebasing them onto `main` 5923702 should be trivial, because the merge added nothing beyond 667fa5d.
 
 **Production effect when merged:** none. Every new path is off by default:
 - **Discovery:** SerpApi discovery needs `SERPAPI_DISCOVERY` on.
 - **Calendar:** reading it needs `IGNAV_CALENDAR_READ=on` and a bucket. Collecting needs `IGNAV_CALENDAR_COLLECT=on`, `IGNAV_CALENDAR_APPROVED=true`, a bucket and an enabled schedule (the template is DISABLED).
-- **Calibration, hotel prior and planner:** nothing in the search route calls them. `PLANNER_V2` is off.
+- **Calibration, hotel prior and planner:** the search route calls V2 only when `PLANNER_V2` is `shadow` or `on`; it is off. Off is the old call, byte for byte.
 - **Flight price memory:** it now records `source`. Cached-fare behaviour is unchanged, and it is only active with `FARE_MAP_FLIGHT_CALIBRATION`.
 
 ## Key design decisions (this sprint)
@@ -89,11 +90,13 @@ The stacked branches still start from 667fa5d (the PR #226 head before the merge
 | `tests/backend/ignav-calendar.test.cjs` | 18 |
 | `tests/backend/price-calibration.test.cjs` | 11 |
 | `tests/backend/planner-v2.test.cjs` | 9 |
+| `tests/backend/planner-v2-integration.test.cjs` | 7 |
+| `tests/backend/planner-v2-oracle.test.cjs` | 2 |
 
 The backend group passes on `feat/planner-v2`: 68 commands, 0 failures. `test:repo` passes too.
 
 - **Experiment:** `node tests/performance/planner-v2-experiment.cjs` (about 1 minute, written to `.cache/planner-v2/`).
-- The comprehensive hybrid benchmark was not re-run in this sprint, by instruction. It is due at the next integrated checkpoint.
+- **V1 versus V2 benchmark:** `node tests/performance/v2-benchmark.cjs --save full` (about 20 minutes; `--quick` about 2; `--scale` for the worldwide run). Results go to `.cache/v2-benchmark/`; the summary is in `docs/recs-v2/GV_REC_V2_BENCHMARK.md`. Synthetic simulation only.
 
 ## Costs this sprint
 - **Ignav:** 20 fare requests for the reactivation smoke and 8 for the V41 smoke, about US$0.06 in total.
@@ -107,7 +110,6 @@ The backend group passes on `feat/planner-v2`: 68 commands, 0 failures. `test:re
   - publish Nuitée-relative percentages;
   - use Nuitée prices or the Price Index for estimates or ML.
 - **Next:**
-  - **Bradley–Terry preference learning** (the next major assignment): it replaces the hand-set `value(city, month)` in planner utility, and must not train on restricted supplier data.
-  - **V2-014 harness:** V1 against V2 with the real calendar (needs approved collection).
-  - **V2-013:** verification planner, with p(pass) from calibration.
-  - **Shadow wiring** of `planWithFallback` (approval needed).
+  - **V2 shadow** (owner approval): `PLANNER_V2=shadow` only; see the release plan, step 2.
+  - **Release blockers** (release plan, section 9): a run-time calibration loader from flight-price-memory observations, a permitted hotel table, a traffic split for controlled activation, real (shadow) evidence.
+  - **Bradley–Terry preference learning:** deferred by the owner. The hook is `createRanker({ model })` in `ranking.js`; it must not train on restricted supplier data.

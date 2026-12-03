@@ -1,0 +1,100 @@
+# GV-REC-V2: dark deploy, team shadow smoke, team hands-on testing
+
+Accelerated controlled testing, as the owner asked on 3 December 2026. There is no multi-day public shadow. V2 ships dark (every flag off), then turns on **only for verified team accounts**. V1 stays the engine for everyone else and V2's fallback for the team.
+
+Every step marked **APPROVAL** needs the owner's go-ahead in chat. The USD 10 Ignav dashboard limit stays as it is.
+
+## Team-only activation (how it is secured)
+- **Settings:**
+
+  | Setting | Values | Meaning |
+  |---|---|---|
+  | `PLANNER_V2_TEAM_MODE` | off (default), `shadow`, `on` | What a verified team account gets |
+  | `PLANNER_V2_TEAM_SUBS` | comma-separated SHA-256 hex | One entry per team account's Cognito `sub`, from `node ops/planner-v2/team-sub-hash.cjs <sub>`. Plain subs are ignored, so the setting never lists account ids |
+
+  `PLANNER_V2` (everyone) stays unset, which means off.
+- **The backend decides.** It verifies the request's production Cognito access token itself: the RS256 signature against the pool's published keys, plus issuer, client, scope and expiry (`production-cognito-auth.verifyAccessToken`, already used for analytics). Then it checks the hash of `sub` against the allowlist.
+  - **Nothing the browser sends can turn V2 on by itself:** no header, query parameter or flag.
+  - **Falls back to the global setting (off):** a missing, forged, expired or non-team token, or a verification timeout (1.5 s).
+- **The browser opt-in only decides whether the token is sent:**
+  - **Turn on:** visit the site once with `?gvteam=v2` while signed in. That sets `localStorage['globevoy.v2team']`, and the browser then sends the sign-in token with trip searches.
+  - **Turn off:** `?gvteam=off`.
+  - **Other visitors** send no token and get no extra CORS preflight.
+- **Per request only:** a team search never changes what anyone else gets. Results are not cached across requests, and a test covers this.
+- **Where to see it:** `diagnostics.plannerV2` (with `team: true`) in the response, and `planner-v2` log lines with `team: <12-character hash prefix>`.
+
+## Readiness facts (read-only, 3 December 2026, 12:36 UTC)
+- **Production:** `$LATEST` = V41 (`main` 5923702), CodeSha256 `mdyQZPWv…75A=`.
+  - **Settings:** 57 keys, and no `PLANNER_V2*` key.
+  - **Size:** 1,769 MB, 90 s timeout.
+  - **Function URL:** `AuthType NONE`, no AWS-side CORS (the handler answers preflight and already allows `Authorization`).
+- **V41 baseline, last 24 h:**
+  - 256 invocations;
+  - duration p50 8 ms, p95 17.0 s, maximum 28.2 s;
+  - **maximum memory used 398 MB**;
+  - 0 errors.
+  - The only `ignav-quota-unavailable` lines are from the 08:33–08:34 incident.
+- **V2 memory:** the synthetic worldwide run grew the heap by up to 540 MB, so the expected peak is under 1 GB against 1,769 MB.
+- **Opportunity Engine:** `FARE_MAP_OPPORTUNITY_CATALOGUE` is present in production, so V2's fallback is the current engine *including* the Opportunity Engine path.
+- **Release candidate:** `rc/v2-dark` (local, not pushed) = `main` 5923702 + `feat/v2-integration` e4e246f, merged cleanly.
+  - **Package:** `.cache/v42-rc-3c8d2eb.zip`, built with production accounts.
+  - **CodeSha256:** `GlEqhtBtr0v1U8MLUx2fM/M4CLZoK5XMGGeAB8mA16w=`.
+  - **Rebuild from merged `main`** before deploying. The hash will differ, and the merged one is the one to record.
+
+## Steps
+1. **Merge (APPROVAL):** the stack in order: #229 → #230 → #231 → #232 → #233 → #234 → #235 → #236 → #237 → #238.
+   - Each PR's base is the one before it.
+   - Merging bottom-up into `main` and retargeting each next PR to `main` keeps the history.
+   - #228 (the V41 record) is independent.
+   - **Expected behaviour change:** none.
+2. **Package from `main`:**
+   ```powershell
+   node ops/release/package-backend.cjs --output v42-<commit> --enable-production-accounts
+   ```
+   Then keep the V41 rollback copy; it already exists as `$LATEST` = version 41.
+3. **Deploy dark (APPROVAL: production change).**
+   ```powershell
+   aws lambda update-function-code --function-name globevoy-recommendations --zip-file fileb://.cache/v42-<commit>.zip
+   aws lambda wait function-updated --function-name globevoy-recommendations
+   aws lambda publish-version --function-name globevoy-recommendations --description "main-<commit> V2 dark"
+   ```
+   No setting changes.
+4. **Dark smoke (APPROVAL: paid):** `node ops/planner-v2/smoke.cjs --phase dark --execute`. It makes 1 guest Toronto C$3,000 search, about 8–14 Ignav requests.
+
+   **Pass:**
+   - preflight 204, and it allows `Authorization`;
+   - search 200 with trips;
+   - no `plannerV2` in the response;
+   - `--logs`: 0 errors, memory under 1 GB, duration within the V41 baseline.
+
+   **Any failure:** roll back to V41 code:
+   ```powershell
+   aws lambda update-function-code --function-name globevoy-recommendations --zip-file fileb://<v41.zip>
+   ```
+   Or re-point to version 41's code.
+5. **Team shadow (APPROVAL: configuration change).**
+   - **Settings:** add `PLANNER_V2_TEAM_MODE=shadow`, `PLANNER_V2_TEAM_SUBS=<hashes>`, `PLANNER_V2_DEADLINE_MS=4000`. Make the change revision-guarded, as for the quota setting.
+   - **Searches:** 2–3 team searches.
+     - **Either** on the site, after step 7 or with the new frontend;
+     - **or** `GV_TEAM_TOKEN=<own token> node ops/planner-v2/smoke.cjs --phase team --execute`, run by the team member in their own shell.
+   - **Pass:**
+     - V2 summary present, with `team: true` and `ok: true`;
+     - V2 `ms` within the deadline;
+     - the served result is V1's (shadow);
+     - memory under 1 GB;
+     - 0 errors;
+     - Ignav requests per search unchanged, because shadow adds none.
+6. **Frontend (APPROVAL: production website).** Release `main` through the Amplify procedure (`docs/RELEASE.md`). Customers see no change: the token is sent only after `?gvteam=v2`.
+7. **Team hands-on (APPROVAL: paid team usage).** Set `PLANNER_V2_TEAM_MODE=on`.
+   - **What the team gets:** V2's trips, checked live with Ignav flights and Nuitée hotels, with V1's pool as the fallback.
+   - **Expected cost:** about 8 Ignav requests per team search (benchmark estimate), well inside the daily cap (670) and the USD 10 dashboard limit for tens of searches a day.
+   - **Review daily:** `node ops/planner-v2/smoke.cjs --logs --minutes 1440`.
+8. **Rollback at any point:**
+   - remove `PLANNER_V2_TEAM_MODE`, or set it to `off`: the next request is pure V1;
+   - code rollback is to version 41.
+
+## What the team should test (hands-on)
+- **Origins and shapes:** several origins and budgets, one city and multi-city, flexible and fixed dates, families.
+- **Low budgets:** look for an honest explanation and budget guidance.
+- **Compare each trip's estimate with its confirmed live price.**
+- **Report:** route, dates, the `diagnostics.plannerV2` block (developer tools, Network, `generated-tour`) and anything wrong, with screenshots.

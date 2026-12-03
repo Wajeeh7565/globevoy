@@ -101,7 +101,13 @@ function fitCalibration(observations, { nowMs = Date.now(), minN = 20, priorStre
       routes: s.routes.size }));
   }
 
-  return { predict, report, refused, sources: [...sources.keys()], minN };
+  // Lowest live/plan ratio at any level of any calibrated source (for admissible lower bounds).
+  function minRatio() {
+    let m = Infinity;
+    for (const s of sources.values()) if (s.n >= minN) for (const l of [s.root, ...s.buckets.values(), ...s.routes.values()]) m = Math.min(m, Math.exp(l.mean));
+    return Number.isFinite(m) ? m : 1;
+  }
+  return { predict, report, refused, minRatio, sources: [...sources.keys()], minN };
 }
 
 // P(sum of independent lognormal components <= limit), Fenton-Wilkinson: match the sum's mean and variance with

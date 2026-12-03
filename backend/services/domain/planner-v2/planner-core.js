@@ -43,7 +43,7 @@ function quantile(m, v, z) { if (m <= 0) return 0; const s2 = Math.log(1 + v / (
 function probWithin(m, v, limit) { if (m <= 0) return 1; if (limit <= 0) return 0; const s2 = Math.log(1 + v / (m * m)); return normCdf((Math.log(limit) - (Math.log(m) - s2 / 2)) / Math.sqrt(s2)); }
 
 const DEFAULTS = Object.freeze({ maxCities: 3, minDays: 4, maxDays: 14, alpha: 0.8, limitShare: 0.9, stopPenalty: 0.25, legPenalty: 0.15,
-  beamWidth: 200, beamCostWeight: 1, maxLabels: 2e6, epsilon: 0, topN: 6, diversity: 0.35, minNightsFloor: 1, keepTop: 400 });
+  beamWidth: 200, beamCostWeight: 1, maxLabels: 2e6, epsilon: 0, deadlineAt: null, topN: 6, diversity: 0.35, minNightsFloor: 1, keepTop: 400 });
 
 // Complete trips: only the exact Pareto front (planning cost, utility) and the `keepTop` best by utility are kept,
 // which is all ranking and diversification use; millions of complete trips are never held in memory.
@@ -65,10 +65,17 @@ function concaveNights(n, depth) { let g = 0, w = 1; for (let i = 0; i < n; i++)
 function createSearch(instance, query, opts) {
   const o = { ...DEFAULTS, ...opts };
   const limit = query.budgetUsd * o.limitShare, z = invNorm(o.alpha);
-  const stats = { labels: 0, expanded: 0, dominated: 0, prunedBudget: 0, complete: 0, capped: false };
+  // truncated: null (search ran to completion) | 'label-cap' | 'deadline'. A truncated search is never exact.
+  const stats = { labels: 0, expanded: 0, dominated: 0, prunedBudget: 0, complete: 0, capped: false, truncated: null };
+  const deadlineAt = Number(o.deadlineAt) || null;
+  const outOfTime = () => { if (deadlineAt && (stats.expanded & 63) === 0 && Date.now() > deadlineAt) { stats.truncated = stats.truncated || 'deadline'; } return stats.truncated === 'deadline'; };
   const fareCache = new Map(), stayCache = new Map();
-  const fare = (a, b, d) => { const k = a + '>' + b + '@' + d; if (!fareCache.has(k)) { const f = instance.fare(a, b, d); fareCache.set(k, f ? { ...f, ...moments(f) } : null); } return fareCache.get(k); };
-  const stay = (c, d, n) => { const k = c + '@' + d + '#' + n; if (!stayCache.has(k)) { const s = instance.stay(c, d, n); stayCache.set(k, s ? { ...s, ...moments(s) } : null); } return stayCache.get(k); };
+  // Nested caches (from -> to -> date, city -> nights -> date): the hot path builds no key strings.
+  const sub = (m, k) => { let x = m.get(k); if (!x) { x = new Map(); m.set(k, x); } return x; };
+  const fare = (a, b, d) => { const m = sub(sub(fareCache, a), b); let f = m.get(d); if (f === undefined) { const r = instance.fare(a, b, d); f = r ? { ...r, ...moments(r) } : null; m.set(d, f); } return f; };
+  const stay = (c, d, n) => { const m = sub(sub(stayCache, c), n); let x = m.get(d); if (x === undefined) { const r = instance.stay(c, d, n); x = r ? { ...r, ...moments(r) } : null; m.set(d, x); } return x; };
+  const valueCache = new Map();
+  const cityValue = (c, city, month) => { const m = sub(valueCache, c); let v = m.get(month); if (v === undefined) { v = city.value(month); m.set(month, v); } return v; };
   // Admissible lower bound on what is still to pay from a city: the cheapest flight home on any date (mean, no variance).
   const homeFloor = new Map();
   const lastDate = addDays(instance.dates[instance.dates.length - 1], o.maxDays);
@@ -81,10 +88,12 @@ function createSearch(instance, query, opts) {
 
   function startLabels() {
     const out = [];
-    for (const d0 of instance.dates) for (const c of instance.neighbours(instance.origin)) {
+    // instance.startDates(city), when given, limits the first departure to some dates per city (adaptive dates);
+    // otherwise every date of the window.
+    for (const c of instance.neighbours(instance.origin)) for (const d0 of (instance.startDates ? instance.startDates(c) : instance.dates)) {
       if (!instance.cities.has(c)) continue;
       const f = fare(instance.origin, c, d0); if (!f) continue;
-      const l = { start: d0, city: c, date: d0, visited: [c], m: f.mean, v: f.variance, u: legValue(f), stops: f.stops || 0, parent: null, step: { kind: 'leg', from: instance.origin, to: c, date: d0, fare: f } };
+      const l = { start: d0, city: c, date: d0, visited: [c], vk: c, m: f.mean, v: f.variance, u: legValue(f), stops: f.stops || 0, parent: null, step: { kind: 'leg', from: instance.origin, to: c, date: d0, fare: f } };
       if (!feasibleBound(l.m, l.v, c)) { stats.prunedBudget++; continue; }
       out.push(l);
     }
@@ -93,6 +102,7 @@ function createSearch(instance, query, opts) {
 
   // All successors of an arrival label: stay n nights, then fly home (complete) or on to an unvisited city.
   function expand(l, onComplete, onLabel) {
+    if (outOfTime()) return;
     stats.expanded++;
     const city = instance.cities.get(l.city), month = l.date.slice(0, 7);
     const lo = Math.max(o.minNightsFloor, city.minNights || 1), hi = city.maxNights || 7;
@@ -100,7 +110,7 @@ function createSearch(instance, query, opts) {
       const dep = addDays(l.date, n), used = daysBetween(l.start, dep);
       if (used > o.maxDays) break;
       const s = stay(l.city, l.date, n); if (!s) continue;
-      const m1 = l.m + s.mean, v1 = l.v + s.variance, u1 = l.u + city.value(month) * concaveNights(n, city.depth || 0.85);
+      const m1 = l.m + s.mean, v1 = l.v + s.variance, u1 = l.u + cityValue(l.city, city, month) * concaveNights(n, city.depth || 0.85);
       const home = fare(l.city, instance.origin, dep);
       if (home && used >= o.minDays) {
         const m2 = m1 + home.mean, v2 = v1 + home.variance;
@@ -114,7 +124,8 @@ function createSearch(instance, query, opts) {
         const f = fare(l.city, c2, dep); if (!f) continue;
         const m2 = m1 + f.mean, v2 = v1 + f.variance;
         if (!feasibleBound(m2, v2, c2)) { stats.prunedBudget++; continue; }
-        onLabel({ start: l.start, city: c2, date: dep, visited: [...l.visited, c2], m: m2, v: v2, u: u1 + legValue(f), stops: l.stops + (f.stops || 0), parent: l,
+        const visited = [...l.visited, c2];
+        onLabel({ start: l.start, city: c2, date: dep, visited, vk: visited.length > 1 ? [...visited].sort().join(',') : c2, m: m2, v: v2, u: u1 + legValue(f), stops: l.stops + (f.stops || 0), parent: l,
           steps: [{ kind: 'stay', city: l.city, checkIn: l.date, nights: n, stay: s }, { kind: 'leg', from: l.city, to: c2, date: dep, fare: f }] });
       }
     }
@@ -125,7 +136,9 @@ function createSearch(instance, query, opts) {
 function tripFrom(label, query, s) {
   const steps = [];
   for (let l = label; l; l = l.parent) { if (l.steps) steps.unshift(...l.steps); else if (l.step) steps.unshift(l.step); }
-  const legs = steps.filter(x => x.kind === 'leg').map(x => ({ from: x.from, to: x.to, date: x.date, medianUsd: x.fare.medianUsd, mu: x.fare.mu, sd: x.fare.sd, stops: x.fare.stops ?? null, source: x.fare.source || null, estimateOnly: true, verificationRequired: true }));
+  const legs = steps.filter(x => x.kind === 'leg').map(x => ({ from: x.from, to: x.to, date: x.date, medianUsd: x.fare.medianUsd, mu: x.fare.mu, sd: x.fare.sd, stops: x.fare.stops ?? null, source: x.fare.source || null,
+    perPassengerUsd: x.fare.perPassengerUsd ?? null, durationMinutes: x.fare.durationMinutes ?? null, dateEstimated: !!x.fare.dateEstimated, mirrored: !!x.fare.mirrored, monthCheapestUsd: x.fare.monthCheapestUsd ?? null,
+    freshness: x.fare.freshness ?? null, calibrated: !!x.fare.calibrated, observedPriceUsd: x.fare.observedPriceUsd ?? null, observedAt: x.fare.observedAt ?? null, estimateOnly: true, verificationRequired: true }));
   const stays = steps.filter(x => x.kind === 'stay').map(x => ({ city: x.city, checkIn: x.checkIn, nights: x.nights, medianUsd: x.stay.medianUsd, mu: x.stay.mu, sd: x.stay.sd, tier: x.stay.tier || null, estimateOnly: true, verificationRequired: true }));
   const r = v => Math.round(v * 100) / 100;
   return { cities: stays.map(x => x.city), stays, legs, start: label.start, end: label.end, days: daysBetween(label.start, label.end), utility: Number(label.u.toFixed(4)),
@@ -171,13 +184,13 @@ function paretoDp(instance, query, opts = {}) {
   const fronts = new Map(); // key -> labels (non-dominated)
   const byDate = new Map(); // arrival date -> keys to expand (label-setting in time order: dates only increase)
   const archive = createArchive(s.o.keepTop);
-  const keyOf = l => l.city + '|' + l.date + '|' + [...l.visited].sort().join(',');
+  const keyOf = l => l.city + '|' + l.date + '|' + (l.vk ?? [...l.visited].sort().join(','));
   const minDays = s.o.minDays;
   const e = Math.max(0, Number(s.o.epsilon) || 0);
   const beats = (a, b) => daysOk(a, b, minDays) && (dominatesCost(a, b) || (a.start !== b.start && a.m === b.m && a.v === b.v && a.u === b.u));
   const covers = (a, b) => e > 0 && daysOk(a, b, minDays) && a.m <= b.m * (1 + e) && a.v <= b.v * (1 + e) ** 2 && a.u >= b.u - e * Math.max(1, Math.abs(b.u));
   function insert(l) {
-    if (stats.labels >= s.o.maxLabels) { stats.capped = true; return; }
+    if (stats.labels >= s.o.maxLabels) { stats.capped = true; stats.truncated = stats.truncated || 'label-cap'; return; }
     const k = keyOf(l), front = fronts.get(k) || [];
     if (front.some(x => beats(x, l) || covers(x, l) || (x.start === l.start && x.m === l.m && x.v === l.v && x.u === l.u))) { stats.dominated++; return; }
     const kept = front.filter(x => !beats(l, x)); stats.dominated += front.length - kept.length;
@@ -186,7 +199,7 @@ function paretoDp(instance, query, opts = {}) {
   }
   for (const l of s.startLabels()) insert(l);
   const onComplete = (l, q) => { archive.add(l, q); stats.complete++; };
-  while (byDate.size) {
+  while (byDate.size && stats.truncated !== 'deadline') {
     const d = [...byDate.keys()].sort()[0], keys = byDate.get(d); byDate.delete(d);
     for (const k of keys) { for (const l of fronts.get(k) || []) s.expand(l, onComplete, insert); fronts.delete(k); }
   }
@@ -201,7 +214,7 @@ function beamSearch(instance, query, opts = {}) {
   const archive = createArchive(s.o.keepTop);
   let layer = s.startLabels().sort((a, b) => score(b) - score(a)).slice(0, W);
   stats.labels += layer.length;
-  while (layer.length) {
+  while (layer.length && stats.truncated !== 'deadline') {
     const next = [];
     for (const l of layer) s.expand(l, (x, q) => { archive.add(x, q); stats.complete++; }, x => next.push(x));
     stats.labels += next.length;
