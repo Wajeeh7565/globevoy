@@ -9,7 +9,7 @@ Revised 3 December 2026 after Trials A and B. This is design and research only:
 **Status, 3 December (final):** the provider research phase is closed. The architecture is final and the selection tiers are in section 3a. Engineering proceeds now on everything that does not need live data from an unconfirmed source; the order and acceptance criteria are in `docs/GV-PROVIDER-IMPLEMENTATION-PLAN.md`.
 
 Two things can still move a provider between tiers. Neither blocks the work that is ready to start:
-1. the final targeted trial: Deals is approved; Omio, Booking.com and Expedia are prepared but not run. Trial B2 is designed but not run;
+1. the final targeted trial: Deals has been **measured** (one request, 3 December); Omio, Booking.com and Expedia are prepared but not run, and no further live request is planned. Trial B2 is designed but not run;
 2. written commercial-use permissions (section 15). These gate **production use of a provider's data**, not building and testing its adapter against documented response shapes.
 
 Labels used throughout:
@@ -23,6 +23,16 @@ Evidence: `docs/GV-PROVIDER-SERPAPI.md` (all trial results and the accommodation
 - `docs/recs-v2/GV_REC_V2_STRATEGY.md`;
 - the code under `backend/services`.
 
+**Relation to the 2 December Final Recommendation System Proposal** (`docs/recs-v2/GV_REC_V2_STRATEGY.md`): this design adds a provider layer to that proposal and keeps it whole. It preserves:
+- the V2 planner (GV-REC-V2-012, a DP with dominance, concave stays, chance constraint and MMR);
+- joint itinerary optimisation;
+- Ignav calendars (V2-010) and price calibration (V2-011);
+- the verification planner (V2-013);
+- stopovers (V2-021);
+- Bradley–Terry value learning from pairwise labels (V2-025).
+
+Explore, Deals, Omio and the stay references are only new inputs to those components: candidates, priors, legs and fallback evidence. Where the two documents differ, the 2 December proposal decides the engine's design, and this document decides which provider feeds it.
+
 ## 1. Summary
 
 **GlobeVoy stays the optimizer.** Providers supply candidates, prices and verification; they never choose the trip. Each provider plugs into one of the engine's three existing stages:
@@ -33,7 +43,7 @@ customer search (origin, total budget, party, dates window, preferences)
  ├─ 1. CANDIDATES  which destinations and legs are worth planning
  │     fare map + opportunity catalogue (Travelpayouts, stored, free)         [existing]
  │     SerpApi Explore, regions the budget can reach, in parallel             [launch candidate]
- │     Google Flights Deals for "Surprise me"                                  [after final trial]
+ │     Google Flights Deals: worldwide supplementary candidates + "Surprise me" [measured; optional]
  │
  ├─ 2. JOINT PLANNING  destinations × dates × nights × transport mode × stay tier, within the budget
  │     fare-map-optimizer today → V2 dynamic programme over (city, day)        [existing → V2]
@@ -71,7 +81,7 @@ customer search (origin, total budget, party, dates window, preferences)
 |---|---|---|---|---|---|---|---|---|---|
 | **Travelpayouts** | Free base layer for every origin; affiliate flight links | In production | ~1,000 destinations per origin-month [M, existing] | Offline | Free | No | Aviasales commission [D] | Stored today; terms to confirm (V2-005) | **Keep** |
 | **SerpApi Explore** | Live discovery for the top origins, one request per reachable region | Europe 53, Asia 44, North America weekend 57 priced destinations; party totals [M] | Worldwide in 4–7 regional requests [M/A] | 2.6–6.5 s [M] | US$0.010–0.025 per request; SerpApi cache free | No | None | Storage, optimisation, display unconfirmed | **Launch candidate**, live only, after SerpApi's answer |
-| **Google Flights Deals** | "Surprise me" and special opportunities | Not yet | Origin only; worldwide unknown | Unknown | Same | No | None | Same as SerpApi | **Final trial**, then decide |
+| **Google Flights Deals** | Supplementary worldwide discovery; "Surprise me" | 30 deals, 22 countries, 5 continents in one request; median C$850; 7 of 30 two-stop [M] | Worldwide from one origin, a curated sample of about 30 [M] | **0.94 s** [M] | Same; one canonical request per origin-hour shares the cache | No | None | Same as SerpApi | **Optional after launch** |
 | **Ignav** | Calendars (V2-010), live verification, booking links | Matched Google on 6 of 8 itineraries and the cheapest price [M] | Global airlines | 3.3 s [M] | US$0.002 per request | Links | None | Storage permitted in writing [C] | **Keep (core)** |
 | **SerpApi Google Flights** | Price insight labels; audit sample | Same cheapest as Ignav; 61 days of history [M] | Global | 2.9 s [M]; Booking Options 7 s | Same | No (redirects) | None | Display unconfirmed | **Defer** to V2 (labels), audit only |
 | **Nuitée** | **Primary** live accommodation and booking | 171 in-segment properties in 3 cities; hostel types 203 and 264; few dorms [M] | Global | 5.9 s average, 11.4 s maximum [M] | Free within 5,000:1 search-to-book [D] | **Yes** (White Label) | Commission (margin) [D] | Live only; Price Index never stored or used [C, written] | **Keep (primary)** |
@@ -86,7 +96,7 @@ customer search (origin, total budget, party, dates window, preferences)
 | Tier | Providers | What it means |
 |---|---|---|
 | **Essential for soft launch** | Travelpayouts (fare map, affiliate links); Ignav (verification, calendars, quota-capped); Nuitée (primary live stays and booking, private rooms, Price Index off) | Already integrated; launch work is hardening, caps and compliance flags |
-| **Optional after launch** (each behind its own flag and shadow test) | SerpApi Explore (live candidates for Toronto, then the top origins); Google Flights Deals ("Surprise me"); Nuitée hostel private-room preference | Adapters built now; switched on when SerpApi's or Nuitée's written answer allows the use |
+| **Optional after launch** (each behind its own flag and shadow test) | SerpApi Explore (live candidates for Toronto, then the top origins); Google Flights Deals (supplementary worldwide candidates and "Surprise me"); Nuitée hostel private-room preference | Adapters built now; switched on when SerpApi's or Nuitée's written answer allows the use |
 | **Recommendation V2** | Omio (ground legs in the multi-city planner); Booking.com (room-level stay reference and dorm/private evidence; production through its official affiliate or partner API); Expedia Hotels (second stay reference); Google Hotels (labelled fallback after Trial B2); Google Flights price labels | Kept in the architecture; adapters and planner support built against documented shapes and synthetic fixtures; live use after evaluation permission and Trial B2 |
 | **Not recommended** | Airbnb via SerpApi; any SerpApi Booking.com, Expedia or Omio data shown to customers or stored (use the official programmes); the Nuitée Price Index | No revenue route, terms risk, or prohibited in writing |
 
@@ -217,7 +227,8 @@ Today: p95 about 16 s. V2 target: first card within 4 s (progressive delivery, V
 - Explore surfaces lesser-known places with prices (Egilsstaðir, Charlottetown, Tbilisi, Kazan) [M].
 - **Hidden-gem score** = value for money × (1 − popularity), using registry popularity and GlobeVoy's own search analytics [H].
 - Diversity across countries and regions through MMR (V2) and week 1's stable seed and route dedupe.
-- **Deals** feed a separate "special opportunity" slot, not the main ranking.
+- **Deals** [M] add destinations Explore's regional requests miss: only 5 of 18 European deal airports were among Explore's 53 priced European airports, and Deals reached Africa, the Maldives and Australia in one request. Deal destinations enter the **same candidate pipeline** as Explore and the fare map. They are planned with hotels within the budget and ranked on total trip value and affordability like any other candidate. They also feed "Surprise me".
+- **The reported discount is never a ranking signal and never presented as savings.** `average_price` is Google's own undocumented reference. GlobeVoy verifies every price live and ranks on the whole trip's fit to the budget. At most, a sourced label may be shown ("Google Flights reports this fare is below its usual price"), only with SerpApi's display permission.
 
 **Hostel preference:**
 
@@ -231,7 +242,7 @@ Today: p95 about 16 s. V2 target: first card within 4 s (progressive delivery, V
 
 **Launch configuration** (no Omio; fallbacks deferred):
 - **Explore:** 1.5 regions per search after budget pruning, 1-adult canonical requests. SerpApi cache hit rate rises with volume [A]: 0% at 100 searches, 20% at 500, 35% at 1,000, 60% at 5,000, 70% at 10,000.
-- **Deals:** 0.05 per search.
+- **Deals:** one canonical request per origin shared through SerpApi's one-hour cache, budgeted at 0.05 per search (at most 24 per origin a day) [M: 1 request gives 30 deals].
 - **Ignav:** 5 live requests per search, 20% cache hits, US$0.002 each. Plus calendars: about 3,500 requests a month for Toronto; 5 origins at 5,000 searches; 10 origins at 10,000.
 - **Nuitée:** about 4 rate searches per search, free within 5,000:1.
 
@@ -370,7 +381,6 @@ Status codes:
 | Dorm beds | Thin Nuitée dorm inventory [M] |
 | Hotel fallback (Google Hotels or Booking.com) | Trial B2 must show its value; display permission |
 | Google Flights price labels | Display permission; low marginal value next to Ignav [M] |
-| Deals "Surprise me" | Final trial first |
 | Stored Explore refresh | Only with SerpApi's written permission |
 
 **Not recommended:** Airbnb via SerpApi (no revenue route, terms risk). SerpApi Booking.com, Expedia or Omio for customer-facing data (use official programmes instead).
@@ -379,12 +389,12 @@ Status codes:
 
 | Phase | Content | Exit criterion |
 |---|---|---|
-| 0. Decide (now) | Send permission questions (in parallel; engineering does not wait); run the Deals request; switch Price Index flags off; Ignav cap; week 1 flags | Roles confirmed |
+| 0. Decide (now) | Send permission questions (in parallel; engineering does not wait); switch Price Index flags off; Ignav cap; week 1 flags. Research closed (Deals measured) | Roles confirmed |
 | 1. Foundations | `provider-quota.js`; SerpApi client (Secrets Manager key, canonical parameters, coalescing, 5 s timeout, circuit breaker); unit fields on every quote; `providerPlan` | Tests pass; no change with flags off |
-| 2. Explore discovery (shadow → limited) | Explore candidate source, region pruning, eligibility filter, airport dedupe, per-source ratio | Shadow: more distinct verified trips per search, p95 unchanged, within caps |
+| 2. Explore and Deals discovery (shadow → limited) | Explore and Deals candidate sources, region pruning, eligibility filter, airport dedupe, per-source ratio | Shadow: more distinct verified trips per search, p95 unchanged, within caps |
 | 3. Hostel preference | `stayStyle` private rooms on Nuitée; fees paid at the property in any currency | Classified offers; no budget violations |
 | 4. V2 planner | Calendar collector; DP; verification planner; progressive delivery; stopovers | V2 harness metrics |
-| 5. V2 extensions | Omio legs; hotel fallback; dorms; Deals; price labels; stored Explore (if permitted) | Each behind its own flag and shadow test |
+| 5. V2 extensions | Omio legs; hotel fallback; dorms; price labels; stored Explore (if permitted) | Each behind its own flag and shadow test |
 
 ## 17. Open questions and hypotheses
 
@@ -394,6 +404,8 @@ Status codes:
 | Hidden-gem scoring improves engagement | [H] | V2 analytics |
 | Real round-trip prices open C$700–1,000 trips | [H] | Offline harness with Explore priors (synthetic, from shadow counts) |
 | Google Hotels or Booking.com cheaper than Nuitée for equivalent rooms | Open | Trial B2 |
-| Deals return worldwide deals from one request | [H] | Final trial request 1 |
+| Deals return worldwide deals from one request | **Settled [M]**: 30 deals, 22 countries, 5 continents | Final trial request 1 (3 December) |
+| Deals prices are party totals | [A] (Explore is [M]) | Shadow mode with the real party; Ignav re-verification |
+| Deals destinations verify at the shown price | [H] | Shadow mode: Ignav pass rate for Deals candidates |
 | Omio's price basis and coverage outside Europe | [D] party total / [A] coverage | Final trial requests 2–4 |
 | Cache hit rates by volume | [A] | Shadow mode logs |

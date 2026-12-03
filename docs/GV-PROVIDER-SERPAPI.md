@@ -7,14 +7,17 @@ First prepared on 3 December 2026 for the meeting on 4 December. Updated the sam
 | First trial | 04:21 | 6 SerpApi |
 | Trial A, flights | 04:49 | 6 SerpApi + 1 Ignav |
 | Trial B, accommodation | 04:56 | 12 SerpApi + 12 Nuitée + 1 Nuitée hotel-type lookup |
+| Final trial, Google Flights Deals | 05:42 | 1 SerpApi |
 
 This is research only:
 - production was not changed and nothing was deployed;
-- no subscription was bought: 24 of the free plan's 250 monthly searches are used;
+- no subscription was bought: 25 of the free plan's 250 monthly searches are used;
 - raw responses stay on the owner's machine under `.cache/serpapi/` (git-ignored); none is committed, stored elsewhere or used for planning;
 - Nuitée responses and amounts were never written down (see "Supplier data handling").
 
-A final targeted trial (7 requests, run per provider: Flights Deals 1, Omio 3, Booking.com 2, Expedia 1) is **prepared**. Deals is approved to run; the others wait for their evaluation to be permitted. Airbnb was dropped. The research phase is closed: further work is engineering (`docs/GV-PROVIDER-IMPLEMENTATION-PLAN.md`).
+**The provider research phase is closed (3 December 2026).** The last live request was the approved Google Flights Deals request. Omio, Booking.com and Expedia remain prepared (`--only omio | booking | expedia`) but are not run, and no further live request is planned. Airbnb was dropped. Further work is engineering: see `docs/GV-PROVIDER-IMPLEMENTATION-PLAN.md`.
+
+This research adds a provider layer to the 2 December Final Recommendation System Proposal (`docs/recs-v2/GV_REC_V2_STRATEGY.md`) and changes none of it: the V2 planner, joint itinerary optimisation, Ignav calendars, price calibration and Bradley–Terry value learning all stand.
 
 The architecture, provider matrix, costs and roadmap are in `docs/GV-PROVIDER-HYBRID-DESIGN.md`.
 
@@ -32,7 +35,8 @@ How to read this report:
    - **Coverage:** Nuitée has useful private-room hostel coverage (hostel types 203 and 264) but few shared dorms.
    - **Overlap:** name matching found only 24 of Google's 216 properties in Nuitée's results. That's a lower bound.
 4. **Nuitée stays primary.** SerpApi Google Hotels or Booking.com remain candidates for a labelled fallback after a corrected comparison.
-5. **No new commercial permissions exist yet** for SerpApi data: storage, display, optimisation and ML are all unconfirmed. Launch use depends on SerpApi's written answer; engineering that does not touch live SerpApi data proceeds now.
+5. **Google Flights Deals gives a worldwide view in one request** (measured): 30 deals in 22 countries on five continents in 0.94 s. It is useful both as supplementary discovery and for "Surprise me". Its "discount" compares Google's price with Google's own "average price"; that is not verified savings, and GlobeVoy ranks by total trip affordability, not discount.
+6. **No new commercial permissions exist yet** for SerpApi data: storage, display, optimisation and ML are all unconfirmed. Launch use depends on SerpApi's written answer; engineering that does not touch live SerpApi data proceeds now.
 
 ## Measured results (first trial)
 
@@ -190,7 +194,7 @@ Lisbon, Mexico City and Tokyo; 10–14 Feb 2027; 4 segments; each pair sent at t
 
 The workaround you used (reading the secret with the AWS CLI into `NUITEE_API_KEY`) is right. The trial script now says this in its error message, with the alternative `npm install --no-save @aws-sdk/client-secrets-manager`. No production change is needed. `docs/GV-ACCOUNT-705C.md` already recommends vendoring pinned SDK clients in release packages.
 
-## Additional SerpApi engines (documented, not yet measured)
+## Additional SerpApi engines (documented; Deals measured in the next section)
 
 | Engine | One request gives (documented) | Price basis | Booking | Official alternative and affiliate | Integration effort | Fit for GlobeVoy |
 |---|---|---|---|---|---|---|
@@ -205,7 +209,38 @@ Common points:
 - SerpApi doesn't say whether the Legal US Shield covers non-Google engines. Ask before use.
 - Each underlying site has its own terms, which likely restrict automated collection (**assumption**). Official affiliate or partner APIs from Omio, Booking.com and Expedia are the lower-risk route for anything shown to customers or stored.
 
-## Final targeted trial (prepared per provider; not run)
+## Final trial: Google Flights Deals (measured)
+
+One request on 3 December 2026 at 05:42 UTC (`--only deals`): from YYZ, round trips, 1 adult, CAD. The raw response stays local (`.cache/serpapi/2026-12-03T05-42-09-867Z-final-trial-deals`).
+
+| Measure | Result |
+|---|---|
+| HTTP / time / size | 200 / **940 ms** / 37.6 KB |
+| Deals | **30**, all from YYZ |
+| Countries | **22**, on five continents: Europe 18, the Americas 8, Africa 2, Asia 1, Oceania 1 |
+| Price range, median | C$585–1,570; median **C$850**. 5 deals under C$700 and 23 under C$1,000 |
+| Reported discount | 33–61%; median **36%** |
+| Stops | 5 nonstop, 18 one-stop, **7 two-stop** |
+| Trip length | 6–9 nights (6: 10, 7: 11, 8: 3, 9: 6) |
+| Departure dates | 10 Dec 2026 to 15 May 2027 |
+| Fields | `price`, `average_price`, `discount_percentage`, `outbound_date`, `return_date`, `departure_airport_code`, `arrival_airport_code`, `flight_duration` (minutes), `stops`, `airline`, `airline_code`, `flight_link`, `serpapi_flight_link`, `thumbnail`, `description`, `highlights`, `destination_id` |
+
+Examples, each a 1-adult round trip from YYZ:
+- Praia (Cape Verde): C$984, against a reported average of C$2,501, 1 stop.
+- Samaná (Dominican Republic): C$625, against C$1,138, nonstop.
+- Malé (Maldives): C$1,273, against C$2,313, 1 stop.
+
+**What this shows:**
+- **Worldwide in one request.** Explore needs one request per region (about 4–7 per origin). Deals spans every continent in one. Only 5 of its 18 European airports (SVQ, KEF, LIS, HAM, MLA) are among the 53 airports Explore's Europe request priced. So Deals adds destinations, notably long-haul and less obvious ones: Praia, Samaná, Knock, Menorca, Montenegro.
+- **It is a sample, not a market.** 30 deals, selected by Google for their discount, with fixed dates. It cannot answer "where can I go for C$900 in March" the way Explore and the fare map can.
+- **The discount is Google's claim, not verified savings.** `average_price` is Google's own reference and is undocumented. GlobeVoy never shows it as savings, never ranks by it, and verifies every price live with Ignav before showing a trip. If it is shown at all, it is as a label citing the source ("Google Flights reports this fare is below its usual price"), subject to SerpApi's display permission.
+- **Quality filtering is needed.** 7 of 30 have two stops; the layover rule and Explore's stop and duration filters apply. Destinations still pass the entry-eligibility and travel-advisory filters (for example Caracas).
+- **Price basis.** The request was for 1 adult; given Explore's measured party totals, the price is assumed to be a party total. That is unverified for Deals, and every shown price is re-verified with the real party.
+- **Cost.** One canonical request per origin shares SerpApi's free one-hour cache across every customer in that hour: at most 24 requests per origin per day, far fewer in practice. That is within the cost projections in the hybrid design (section 10).
+
+**Role:** a supplementary worldwide candidate source, merged into the same candidate pipeline as Explore and the fare map, and the input for "Surprise me". It is optional after launch, behind its own flag and shadow test.
+
+## Final targeted trial (run per provider; Deals done, the rest prepared)
 
 `ops/serpapi/final-trial.mjs`, at most **7** requests. Airbnb was dropped by owner decision (3 December). Each provider runs on its own with `--only`, so a mode can be run as soon as its evaluation is permitted.
 
@@ -227,7 +262,7 @@ The script:
 | 7 | `expedia` | Expedia Hotels | Lisbon, 2 adults, cheapest first, rating 8+ | Totals and their tax basis |
 
 **Status (3 December):**
-- **Deals:** approved by the owners on condition that the search is permitted, and ready to run. SerpApi's terms allow API searches, and the result is used for evaluation only: nothing is stored beyond the local cache, shown or used for planning.
+- **Deals:** approved and **run** (1 request, results above). The result is used for evaluation only: nothing is stored beyond the local cache, shown or used for planning.
 - **Omio, Booking.com, Expedia:** prepared and dry-run only. They are not run until their evaluation is permitted. Development does not wait for them: their adapters can be built against SerpApi's documented response shapes and synthetic fixtures (see `docs/GV-PROVIDER-IMPLEMENTATION-PLAN.md`).
 
 Hotel dates match Trial B (10–14 Feb 2027). Omio routes can be changed with `--omio-from` and `--omio-to` (the ids appear in omio.com search links). The dry run of every mode was validated with nothing sent.
@@ -235,7 +270,7 @@ Hotel dates match Trial B (10–14 Feb 2027). Omio routes can be changed with `-
 Commands. Run each one from the repository root, in a PowerShell window where you have set `$env:SERPAPI_API_KEY` yourself; a live run never prints the key. Add `--dry-run` instead of `--live` to see the requests without sending them.
 
 ```powershell
-node ops/serpapi/final-trial.mjs --only deals --live      # 1 request (approved)
+node ops/serpapi/final-trial.mjs --only deals --live      # 1 request (run on 3 December)
 node ops/serpapi/final-trial.mjs --only omio --live       # 3 requests (not yet approved)
 node ops/serpapi/final-trial.mjs --only booking --live    # 2 requests (not yet approved)
 node ops/serpapi/final-trial.mjs --only expedia --live    # 1 request (not yet approved)

@@ -1,9 +1,16 @@
 # GV-PROVIDER-IMPLEMENTATION-PLAN: implementation sequence for approval
 
-3 December 2026. The provider research phase is closed. This plan turns the hybrid architecture into engineering tasks. Sources:
+3 December 2026. The provider research phase is closed: the last live request was the approved Google Flights Deals request, and no further live request is planned. This plan turns the hybrid architecture into engineering tasks. Sources:
 - architecture: `docs/GV-PROVIDER-HYBRID-DESIGN.md`;
 - evidence: `docs/GV-PROVIDER-SERPAPI.md`;
 - V2 task ids (GV-REC-V2-0xx): `docs/recs-v2/GV_REC_V2_STRATEGY.md` on `gv-rec-week1`.
+
+**This plan implements the 2 December Final Recommendation System Proposal** (`GV_REC_V2_STRATEGY.md`) unchanged, and adds the provider work around it:
+- the V2 planner (V2-012);
+- joint itinerary optimisation;
+- Ignav calendars (V2-010) and price calibration (V2-011);
+- the verification planner (V2-013);
+- Bradley–Terry value learning (V2-025).
 
 **Principle: supplier correspondence never blocks engineering.** Every adapter is built and tested against documented response shapes and **synthetic fixtures** (never raw supplier responses). Every new behaviour ships **behind a flag that is off**. What a supplier answer gates is only the step that switches a provider's data on in production: showing it, storing it, planning with it, or training on it.
 
@@ -50,8 +57,8 @@ Branch `gv-rec-week1` (f20a9ab) is kept apart from this branch. Everything is bu
 | 3.2 | Explore adapter: normalise to `{destination, airport, dates, nights, price, unit: 'party-total', stops, duration, source: 'serpapi-explore'}`; airport dedupe (FLL case); entry-eligibility filter | **Now** | Synthetic fixtures based on the documented schema and the field list we measured; party-total unit enforced; the Russia/Belarus and FLL cases covered |
 | 3.3 | `domain/discovery/explore-candidate-source.js`, same contract as `opportunity-candidate-source.js`; region pruning by budget (stored fare-map floors) | **Now** | Offline harness: C$700 from Toronto requests only reachable regions; candidates merge without duplicates |
 | 3.4 | `providerPlan(search, state)`: a pure function choosing providers by origin, budget, party, trip length, quota and health | **Now** | Table-driven tests; the plan is logged with each search |
-| 3.5 | Deals adapter for a "special opportunity" slot | **Now** (shape from the docs; Deals run approved) | Synthetic fixtures; refined once the approved Deals request is measured |
-| 3.6 | Shadow mode in production for Toronto: Explore called, counts logged, nothing shown or stored | Owner + Supplier (SerpApi: planning use) | More distinct verifiable destinations per search; p95 unchanged; within caps |
+| 3.5 | Deals adapter and candidate source: supplementary worldwide candidates (same pipeline as Explore) plus "Surprise me"; `average_price` and `discount_percentage` kept as Google-reported metadata, never used for ranking or shown as savings | **Now** (fields measured on 3 December) | Synthetic fixtures with the 17 measured fields; candidates ranked on total trip value within budget; layover and eligibility filters applied; a test proves the discount does not change ranking |
+| 3.6 | Shadow mode in production for Toronto: Explore and Deals called, counts and Ignav pass rates logged, nothing shown or stored | Owner + Supplier (SerpApi: planning use) | More distinct verifiable destinations per search; p95 unchanged; within caps |
 | 3.7 | Live candidates (shown after Ignav verification) | Owner + Supplier | Shadow targets met for 2 weeks; 0 budget violations |
 
 ### W4. Flexible-date optimisation
@@ -110,7 +117,7 @@ Branch `gv-rec-week1` (f20a9ab) is kept apart from this branch. Everything is bu
 
 | Sprint (2 weeks) | Work | Can start without supplier answers? |
 |---|---|---|
-| **1** | 5.1 Price Index off; 2.1 Ignav cap; 1.1–1.3 rollout; 2.2–2.3 quota guard; 6.1 units on quotes; run the approved Deals request | Yes (owner approvals only) |
+| **1** | 5.1 Price Index off; 2.1 Ignav cap; 1.1–1.3 rollout; 2.2–2.3 quota guard; 6.1 units on quotes | Yes (owner approvals only) |
 | **2** | 1.4–1.6 rollout; 3.1–3.4 SerpApi client, Explore adapter, candidate source, `providerPlan`; 5.3–5.4 hostel style and fees; 7.1 provenance tags | Yes |
 | **3** | 4.1–4.3 flexible dates, calendar collector, calibration; 5.2 hotel prior; 6.2–6.3 DP prototype and harness; 3.5 Deals adapter | Yes |
 | **4** | 6.4–6.5 verification planner, stopovers; 5.5 stay-reference interface; 8.1–8.3 Omio interface, adapter, mapping; 7.2–7.4 analytics, labels, hidden gems | Yes |
@@ -132,5 +139,4 @@ Everything in sprints 1–4 proceeds without a supplier response. Supplier answe
 1. This sequence, and starting sprints 1–2.
 2. Week 1 rollout (W1) one flag at a time.
 3. Switching the Price Index flags off (5.1) and configuring the Ignav cap (2.1).
-4. Running the approved Deals request (owner-run; `node ops/serpapi/final-trial.mjs --only deals --live`).
-5. Sending the permission questions in parallel (they gate only sprint 5+).
+4. Sending the permission questions in parallel (they gate only sprint 5+).
