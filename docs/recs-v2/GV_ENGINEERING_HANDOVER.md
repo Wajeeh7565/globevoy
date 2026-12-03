@@ -1,94 +1,113 @@
-# GlobeVoy engineering handover (3 December 2026)
+# GlobeVoy engineering handover (3 December 2026, evening)
 
-This is for the next engineer or agent (Codex or Claude) picking this up. It covers the state after checkpoint 1, the V40 quota hotfix and the Task 2–6 sprint. Read `AGENTS.md`, `docs/START_HERE.md` and `docs/recs-v2/GV_REC_CHECKPOINT_1.md` (on `gv-rec-week1`) first.
+This is for the next engineer or agent (Codex or Claude) picking this up. It covers the state after checkpoint 1, the quota reactivation, the Week 1 release (V41), and the offline sprint that followed it. Read `AGENTS.md`, `docs/START_HERE.md` and `docs/recs-v2/GV_REC_CHECKPOINT_1.md` first. The checkpoint doc is on `main`, and its V41 record is on `docs/v41-deployment`.
 
-## Production (unchanged by this sprint)
-- **Lambda:** `globevoy-recommendations` (us-east-2) serves `$LATEST` = **V40**, which is `main` e3643d8 (PR #227, the Ignav quota concurrency hotfix).
-  - CodeSha256 `/quFrx1qFWsXU5t+hT8ptHYM47YGj+q46a6WqIOxK+Q=`.
-  - Settings: 57 keys, hash `46ff1e59dae50f92`.
-- **Ignav quota:** `IGNAV_QUOTA_ENABLED=off`. The other `IGNAV_QUOTA_*` keys are in place, and the stop row `IGNAVSTOP#globevoy-ignav-production` is enabled with fingerprint `b6a56fc7…`.
-  - Reactivation steps are in `docs/releases/GV-IGNAV-QUOTA-CONCURRENCY.md`. Reactivation needs owner approval.
-- **Rollback:** V39 zip in `globevoy-week1/.cache/rollback-pre-checkpoint1/`, V40 zip in `globevoy-v40/.cache/`.
-- **Owner's Ignav dashboard limit:** USD 10. Do not change it.
+## Production
+- **Lambda:** `globevoy-recommendations` (us-east-2) serves `$LATEST` = **version 41**, which is `main` 5923702 (PR #226, Week 1).
+  - **Code:** CodeSha256 `mdyQZPWvMWF7ZbXsusF52dez3KTygGLP8hXjTvJZ75A=`. Deployed 10:33 UTC, 3 December.
+  - **Settings:** 57 keys, hash `371847fdb5f3f5fa`. Every Week 1 setting is absent (off).
+- **Ignav quota:** `IGNAV_QUOTA_ENABLED=on` since 10:30 UTC, 3 December (owner approval).
+  - **Ledger:** reconciled with logged use before switching on. After the V41 smoke: billing period 2026-12-01 at 416, day 2026-12-03 at 135.
+  - **Stop row:** `IGNAVSTOP#globevoy-ignav-production` is enabled, fingerprint `b6a56fc7…`.
+  - **Dashboard limit:** the owner's Ignav dashboard limit (USD 10, about 5,000 requests) is below the ledger's 10,000 cap and is the binding outer limit. Do not change it.
+- **Rollback:**
+  - **Code:** the V40 zip, `globevoy-v40/.cache/v40-e3643d8.zip`, CodeSha256 `/quFrx…+Q=`.
+  - **Quota:** `IGNAV_QUOTA_ENABLED=off`.
+  - Do not roll back to V39 while the cap is on.
 
-## Waiting for the owner (nothing here may be done without approval)
-1. **Merge PR #226** (`gv-rec-week1`, 667fa5d; reconciled with the hotfix and keeps the purpose caps). Deploy it as **V41**, with V40 as rollback, then activate Week 1 using `ops/release/activate-week1.cjs`:
-   - **Steps:** dedupe-stable, then member-fill, then layover-rule.
-   - **Keep off:** short trips.
-   - **Package:** `globevoy-week1/.cache/week1-preview-667fa5d.zip`.
-2. **Re-enable the Ignav quota** on V40 or V41 (the steps are in the hotfix doc).
-3. **SerpApi:** written permission for planning, storage and display; then settings, key and a shadow run (`docs/releases/GV-SERPAPI-DISCOVERY.md`).
-4. **Ignav calendar:**
-   - Confirm the flexible-search response fields from Ignav's documentation (a free read).
-   - Then add a store, a schedule and a purpose cap (`docs/releases/GV-IGNAV-CALENDAR.md`).
+## Waiting (time or the owner)
+1. **Step C acceptance**, 24 h, until about 10:35 UTC on 4 December:
+   - 0 new errors;
+   - p95 latency and Ignav requests per search no worse;
+   - quota outcomes only `ok`.
+2. **Step D**, `dedupe-stable`:
+   - `node ops/release/activate-week1.cjs --step dedupe-stable --dry-run --expected-code mdyQZPWvMWF7ZbXsusF52dez3KTygGLP8hXjTvJZ75A= --approved` first;
+   - then `--activate`;
+   - then hold 48 h.
+3. **Checkpoint 2:** `member-fill`, then `layover-rule`, one at a time. **Short trips stay off.**
+4. **Step A** (Price Index off): awaiting the owner's decision. Do not touch it.
+5. **SerpApi:** written permission, then settings and a shadow run. **Paid Ignav calendar collection:** approval (`docs/releases/GV-IGNAV-CALENDAR.md`, "Remaining"). **V2 planner shadow mode:** approval.
 
-## Branches (stacked; each is one task; none merged; all pushed)
+## Branches (stacked; each is one task; all pushed; none merged unless noted)
 | Branch | Head | Builds on | Task | Doc |
 |---|---|---|---|---|
-| `gv-rec-week1` (PR #226) | 667fa5d | main e3643d8 | Week 1 + hotfix reconciliation | `docs/recs-v2/GV_REC_CHECKPOINT_1.md` |
+| `gv-rec-week1` (PR #226) | **merged** as 5923702 | main | Week 1 | `docs/recs-v2/GV_REC_CHECKPOINT_1.md` |
+| `docs/v41-deployment` | e9e3dd3 | main 5923702 | V41 deployment record (step C) | checkpoint doc, section 5 |
 | `feat/provider-spend-guard` | 72ff948 | 667fa5d | Shared Ignav and SerpApi spending guard | `docs/releases/GV-PROVIDER-SPEND-GUARD.md` |
 | `feat/price-basis` | 139be50 | 72ff948 | Price-basis normalisation | `docs/releases/GV-PRICE-BASIS.md` |
-| `feat/serpapi-discovery` | dc2a3b6 | 139be50 | Explore and Deals discovery, `providerPlan`, optimizer `discoveryRows` | `docs/releases/GV-SERPAPI-DISCOVERY.md` |
+| `feat/serpapi-discovery` | dc2a3b6 | 139be50 | Explore and Deals discovery | `docs/releases/GV-SERPAPI-DISCOVERY.md` |
 | `feat/ignav-calendar` | b5a2160 | dc2a3b6 | Calendar matrix, priorities, collector | `docs/releases/GV-IGNAV-CALENDAR.md` |
-| `feat/hybrid-benchmark` | see `git log` | ec17a44 | Six-engine offline benchmark and this handover | `docs/recs-v2/GV_HYBRID_BENCHMARK.md` |
+| `feat/hybrid-benchmark` | 3173146 | b5a2160 | Six-engine offline benchmark | `docs/recs-v2/GV_HYBRID_BENCHMARK.md` |
+| `feat/discovery-nonblocking` | 4841506 | 3173146 | The search never waits for SerpApi; a value- and cost-aware provider plan | GV-SERPAPI-DISCOVERY, "GV-DISCOVERY-NONBLOCKING" |
+| `feat/ignav-calendar-adapter` | 6d10760 | 4841506 | Ignav cheapest-dates adapter, matrix store, scheduled job, freshness review | `docs/releases/GV-IGNAV-CALENDAR.md` |
+| `feat/price-calibration` | fd43421 | 6d10760 | V2-011 calibration, V2-020 hotel prior, accommodation planning | `docs/releases/GV-REC-V2-CALIBRATION-AND-HOTEL-PRIOR.md` |
+| `feat/planner-v2` | (this commit) | fd43421 | V2-012 joint planner, DP versus beam experiment, this handover | `docs/releases/GV-REC-V2-PLANNER.md` |
 
-- **Merging:** merge in this order, opening one PR per branch against the previous one, or against `main` after each merge.
-- **Production effect when merged:** none, because every new path is behind a flag that is off by default:
-  - `fare-map-optimizer.js` only reads `options.discoveryRows` when a caller passes it.
-  - `generated-tour.js` passes it only when `SERPAPI_DISCOVERY` or `IGNAV_CALENDAR_READ` is on.
+The stacked branches still start from 667fa5d (the PR #226 head before the merge). Rebasing them onto `main` 5923702 should be trivial, because the merge added nothing beyond 667fa5d.
 
-## Key design decisions
-- **Spending guard:**
-  - One engine (`providers/shared/provider-quota.js`) with a spec per provider.
-  - The Ignav spec keeps its settings, rows, reasons and production fingerprint (pinned in a test).
-  - **New controls:** an hourly cap (part of the fingerprint only when set), a `<P>KILL=on` kill switch that needs no store, per-search caps (`createSearchSpend`) and attribution (`createSpendLedger`).
-- **Price basis:** `domain/pricing/price-basis.js` makes the basis explicit.
-  - A party total is never multiplied, and results are stamped so normalising twice is idempotent.
-  - A total for another party is rejected, not rescaled.
-  - Unknown semantics give a conservative range and are never verified.
-  - Production pricing (`traveller-pricing.js`) is unchanged, and its party rules are reused.
-- **Discovery, never verification:**
-  - Explore, Deals and calendar rows enter the optimizer as `estimateOnly` fares with their own `source`.
-  - Their legs are `ESTIMATED` and still go through the same live Ignav and Nuitée checks.
-  - Ranking stays the optimizer's total vacation value, and Deals' discount is metadata only.
-- **Canonical one-adult USD SerpApi requests:** a one-adult price is a per-passenger estimate (Explore prices are measured party totals). This maximises SerpApi's shared one-hour cache.
-- **Round-trip split:** each round-trip price becomes two one-way rows at half the price each. This is an estimate, and Ignav prices each leg.
-- **Calendar:**
-  - One matrix for outbound, return and intercity pairs, so the V2 joint planner can use `lookup` and `datesFor`.
-  - The Ignav source refuses every request until its fields are confirmed.
+**Production effect when merged:** none. Every new path is off by default:
+- **Discovery:** SerpApi discovery needs `SERPAPI_DISCOVERY` on.
+- **Calendar:** reading it needs `IGNAV_CALENDAR_READ=on` and a bucket. Collecting needs `IGNAV_CALENDAR_COLLECT=on`, `IGNAV_CALENDAR_APPROVED=true`, a bucket and an enabled schedule (the template is DISABLED).
+- **Calibration, hotel prior and planner:** nothing in the search route calls them. `PLANNER_V2` is off.
+- **Flight price memory:** it now records `source`. Cached-fare behaviour is unchanged, and it is only active with `FARE_MAP_FLIGHT_CALIBRATION`.
 
-## Tests added (all registered in `scripts/run-tests.mjs`)
-| File | Group | Tests |
-|---|---|---|
-| `tests/backend/provider-spend-guard.test.cjs` | backend | 12 |
-| `tests/backend/price-basis.test.cjs` | backend | 10 |
-| `tests/backend/serpapi-discovery.test.cjs` | backend | 11 |
-| `tests/backend/ignav-calendar.test.cjs` | backend | 9 |
-| `tests/performance/hybrid-benchmark.test.cjs` | performance | 2 |
+## Key design decisions (this sprint)
+- **Explore latency:**
+  - The optimizer no longer waits for SerpApi on its first reads. Discovery rows that arrive later join the next depth.
+  - An optional bounded wait (`discoveryWaitMs`, at most 5 s) and an optional second pass (`SERPAPI_DISCOVERY_SECOND_PASS=on`) exist.
+  - Providers are chosen by expected new destinations per region, against the per-search dollar cap and a minimum budget for Deals.
+- **Calendar contract:** taken from Ignav's public OpenAPI (`POST /api/fares/cheapest-dates`), not assumed.
+  - The response gives no stops and no duration, so they stay null and the `max_stops` sent is the bound.
+  - Non-USD prices and `no_price` dates are rejected.
+  - Each request is charged as a fare with purpose `calendar`.
+- **Freshness:**
+  - **Stale is a planning estimate**, with a 10% margin and the observed price kept, never an observation.
+  - **The 28-day optimizer limit is a ceiling;** in practice rows older than twice their policy age (14 days for near months) are dropped first.
+- **Calibration:**
+  - Sources are never pooled.
+  - Means shrink route to bucket.
+  - The source mean is not shrunk toward 1.0: that understated live prices in testing.
+  - Fewer than 20 observations: no claim.
+- **Hotel prior:**
+  - Built only from licensed tables or GlobeVoy's own constants; restricted sources are refused in code.
+  - Every tier of a city comes from the same evidence.
+  - Seasonality from Ignav fares is a bounded proxy.
+- **Accommodation:**
+  - Rooms come from the traveller rules, and totals go through price-basis.
+  - Dorm beds are offered only when asked for, and only for adults.
+  - Taxes are estimated at 12% when unknown, and say so.
+- **Planner:**
+  - Pareto DP over (city, date, visited set), with dominance on cost, variance, utility and days. It is never "cheapest per city and date".
+  - The experiment: the beam misses the optimum in 37–50% of runs even at width 1,600. Exact DP takes 0.3–1.5 s for up to 3 cities, and 4 cities on large instances needs a smaller neighbour set or a cap.
 
-- The existing Ignav quota tests (19) pass unchanged.
-- `npm test` passed on `dc2a3b6` (97 commands, 0 failures).
-- The backend group (66 commands), the performance group and `test:repo` pass on the final branch.
-- **Self-review fix (b5a2160):** calendar rows were subject to the 3-day cached-fare age limit. They are now accepted up to 28 days old, following the calendar's own freshness policy.
+## Tests (all registered in `scripts/run-tests.mjs`, backend group)
+| File | Tests |
+|---|---|
+| `tests/backend/provider-spend-guard.test.cjs` | 12 |
+| `tests/backend/price-basis.test.cjs` | 10 |
+| `tests/backend/serpapi-discovery.test.cjs` | 13 |
+| `tests/backend/ignav-calendar.test.cjs` | 18 |
+| `tests/backend/price-calibration.test.cjs` | 11 |
+| `tests/backend/planner-v2.test.cjs` | 9 |
 
-## Offline benchmark (simulation only, see `GV_HYBRID_BENCHMARK.md`)
-- **Calendar:** availability 0.83 → 0.86; at C$800, 0.13 → 0.25; for families, 0.67 → 0.75; about +US$0.002 a search.
-- **Explore and Deals:** more destinations, no simulated availability gain. Up to +US$0.03 a search with no SerpApi cache.
-- **Explore latency:** adds about 4.5 s. Fix this before any shadow run.
-- **Hybrid:** estimated US$0.062 a search against US$0.022 today.
+The backend group passes on `feat/planner-v2`: 68 commands, 0 failures. `test:repo` passes too.
+
+- **Experiment:** `node tests/performance/planner-v2-experiment.cjs` (about 1 minute, written to `.cache/planner-v2/`).
+- The comprehensive hybrid benchmark was not re-run in this sprint, by instruction. It is due at the next integrated checkpoint.
+
+## Costs this sprint
+- **Ignav:** 20 fare requests for the reactivation smoke and 8 for the V41 smoke, about US$0.06 in total.
+- **No other spend:** no SerpApi requests, no Ignav calendar requests, no new AWS resources.
 
 ## How to continue
-- Work from `feat/hybrid-benchmark`, which contains everything. Run `node scripts/run-tests.mjs backend` and `npm run test:repo`.
-- **Benchmark:**
-  - Quick run: `node tests/performance/hybrid-benchmark.cjs --quick`, about 1 minute.
-  - Full run: `node tests/performance/hybrid-benchmark.cjs --save name`, about 3 minutes, written to `.cache/`, which is never committed.
+- Work from `feat/planner-v2`, which contains everything. Run `node scripts/run-tests.mjs backend` and `npm run test:repo`.
 - **Never:**
   - commit `.cache/`, credentials or raw supplier responses;
   - run live supplier calls, merges, deploys or setting changes without the owner's approval;
-  - publish Nuitée-relative percentages.
-- **Next engineering priorities (offline):**
-  - fix the Explore latency risk (do not wait for discovery on the first reads);
-  - the V2 joint planner prototype (GV-REC-V2-012) on the calendar matrix;
-  - calibration of discovery priors against live prices (V2-011);
-  - the hotel prior (V2-020);
-  - Bradley–Terry preference learning, kept as an objective.
+  - publish Nuitée-relative percentages;
+  - use Nuitée prices or the Price Index for estimates or ML.
+- **Next:**
+  - **Bradley–Terry preference learning** (the next major assignment): it replaces the hand-set `value(city, month)` in planner utility, and must not train on restricted supplier data.
+  - **V2-014 harness:** V1 against V2 with the real calendar (needs approved collection).
+  - **V2-013:** verification planner, with p(pass) from calibration.
+  - **Shadow wiring** of `planWithFallback` (approval needed).
