@@ -113,6 +113,22 @@ Branch `gv-rec-week1` (f20a9ab) is kept apart from this branch. Everything is bu
 | 8.4 | Omio live evaluation (`--only omio`, 3 requests) | Owner + Supplier (evaluation permission) | Price semantics and coverage measured |
 | 8.5 | Omio in production via its official affiliate or partner route | Supplier | Links and data within the programme's terms |
 
+## Owner priority order after checkpoint 1 (3 December 2026)
+
+Checkpoint 1 (`docs/recs-v2/GV_REC_CHECKPOINT_1.md` on `gv-rec-week1`) covers W1 and the Ignav spending cap (2.1). After it, work proceeds in this order, one branch per item, each measured against the acceptance criteria above:
+
+| Priority | Work | Plan items |
+|---|---|---|
+| 1 | Shared provider spending guard | 2.2–2.4 |
+| 2 | Price-basis normalisation (party, room, bed) | 6.1, 5.5 (unit handling) |
+| 3 | SerpApi Explore and Flights Deals adapters | 3.1–3.5 |
+| 4 | Ignav calendar collector | 4.2–4.3 (V2-010, V2-011) |
+| 5 | Hotel and hostel improvements | 5.2–5.4 |
+| 6 | V2 joint optimisation planner | 4.1, 6.2–6.5 (V2-012–014, V2-021) |
+| 7 | Bradley–Terry ML recommendation ranking | 7.1–7.4 (V2-025) |
+
+No further live provider testing or subscription purchase is part of this sequence. The 2 December proposal stays the design authority for items 4, 6 and 7.
+
 ## Sequence
 
 | Sprint (2 weeks) | Work | Can start without supplier answers? |
