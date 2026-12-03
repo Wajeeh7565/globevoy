@@ -88,7 +88,7 @@ function applyRule(result, rule) {
   }
   let cheapest = accepted[0] || null;
   const direct = accepted.find(fare => stopsOf(fare) === 0);
-  if (cheapest && direct && direct !== cheapest && direct.partyTotalAmount <= cheapest.partyTotalAmount * (1 + rule.directPremiumPct / 100)) cheapest = direct;
+  if (cheapest && direct && direct !== cheapest && direct.partyTotalAmount * 100 <= cheapest.partyTotalAmount * (100 + rule.directPremiumPct)) cheapest = direct;
   return { ...result, cheapest, layoverRule: { ...rule, rejected, stopoverOpportunities: stopovers.filter(Boolean).slice(0, 3) } };
 }
 

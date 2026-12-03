@@ -24,6 +24,7 @@ const groups = {
     ['node', '--test', 'tests/backend/providers-ignav-agoda-id.test.cjs'],
     ['node', '--test', 'tests/backend/ignav-live-fares.test.cjs'],
     ['node', '--test', 'tests/backend/flight-quality-rule.test.cjs'],
+    ['node', '--test', 'tests/backend/layover-rule-scenarios.test.cjs'],
     ['node', '--test', 'tests/backend/nuitee-live-stays.test.cjs'],
     ['node', '--test', 'tests/backend/jinko-compare.test.cjs'],
     ['node', '--test', 'tests/backend/fare-map-best-use.test.cjs'],
