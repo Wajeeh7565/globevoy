@@ -36,10 +36,26 @@ Every step marked **APPROVAL** needs the owner's go-ahead in chat. The USD 10 Ig
   - The only `ignav-quota-unavailable` lines are from the 08:33–08:34 incident.
 - **V2 memory:** the synthetic worldwide run grew the heap by up to 540 MB, so the expected peak is under 1 GB against 1,769 MB.
 - **Opportunity Engine:** `FARE_MAP_OPPORTUNITY_CATALOGUE` is present in production, so V2's fallback is the current engine *including* the Opportunity Engine path.
-- **Release candidate:** `rc/v2-dark` (local, not pushed) = `main` 5923702 + `feat/v2-integration` e4e246f, merged cleanly.
+- **Release candidate (superseded by the record below):** `rc/v2-dark` (local, not pushed) = `main` 5923702 + `feat/v2-integration` e4e246f, merged cleanly.
   - **Package:** `.cache/v42-rc-3c8d2eb.zip`, built with production accounts.
   - **CodeSha256:** `GlEqhtBtr0v1U8MLUx2fM/M4CLZoK5XMGGeAB8mA16w=`.
   - **Rebuild from merged `main`** before deploying. The hash will differ, and the merged one is the one to record.
+
+## Progress record
+
+| Step | Status | When (UTC, 3 Dec 2026) |
+|---|---|---|
+| 1. Merge #229–#238 | **Done** (owner approved): merge commits, `main` = da87f29 | 12:43–12:53 |
+| 2. Package from `main` | **Done**: `v42-da87f29.zip`, 4,506 files, production accounts included, handler `src/lambda.handler` | 12:54 |
+| 3. Deploy dark | **Done** (owner approved): **version 42**, CodeSha256 `596oS6IOFQGcUxWETqolKLcXeFcAH1eqXFWtcQrcNiA=`, revision-guarded upload; settings unchanged (57 keys, no `PLANNER_V2*`) | 12:55 |
+| 4. Dark smoke | **Pass** (owner approved, 1 paid search) | 12:55 |
+| 5–7 | Not started: each needs its own approval | — |
+
+**Dark smoke results (step 4):**
+- **Preflight:** 204; allows `Authorization`; origin `https://globevoy.com`.
+- **Search:** 200, 2 trips, both from the current engine (`fare-map-beam`), no `plannerV2` in the response, 16.3 s at the client.
+- **Logs:** 2 invocations, 0 errors; search duration 16.0 s (V41 24 h p95: 17.0 s); peak memory **316 MB** (V41: 398 MB) of 1,769 MB; no `planner-v2` lines.
+- **Rollback, if needed:** version 41 (`mdyQZPWv…75A=`), still published.
 
 ## Steps
 1. **Merge (APPROVAL):** the stack in order: #229 → #230 → #231 → #232 → #233 → #234 → #235 → #236 → #237 → #238.
