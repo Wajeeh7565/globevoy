@@ -4,6 +4,7 @@
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
+const { gunzipSync } = require('node:zlib');
 const vm = require('node:vm');
 const { performance } = require('node:perf_hooks');
 globalThis.fetch = () => { throw new Error('Offline replay forbids network requests'); };
@@ -74,6 +75,25 @@ function synthetic(origin) {
     ]};
 }
 
+function historical(file) {
+  const snapshot=JSON.parse(gunzipSync(fs.readFileSync(file)));
+  const now=Date.parse(snapshot.takenAt);
+  if(snapshot.kind!=='globevoy-fare-snapshot'||!Number.isFinite(now)) throw new Error('Expected a timestamped fare-map snapshot');
+  // Allowlist flight-only input sections. Hotel indices and memory never reach the solver.
+  const buckets=new Map();
+  for(const section of [snapshot.partitions,snapshot.dates]) for(const rows of Object.values(section||{})) for(const r of rows) {
+    if(!['2027-01','2027-02'].includes(r.month))continue;
+    const age=now-Date.parse(r.observedAt), maxAge=r.source==='travelpayouts-month-matrix'?7:14;
+    if(!(age>=0&&age<=maxAge*day))continue;
+    if(!buckets.has(r.origin))buckets.set(r.origin,[]);
+    buckets.get(r.origin).push(r);
+  }
+  const queries=synthetic('YTO').queries;
+  return ['YTO','YVR','LON'].filter(origin=>buckets.has(origin)).map(origin=>({
+    evidence:'historical fare-map only, '+snapshot.takenAt, origin, now, root:buckets.get(origin), calendar:[], buckets, queries
+  }));
+}
+
 function quality(row,now) {
   if(!row || row.mirrored || row.dateEstimated || row.syntheticEstimate || row.observedAtKnown===false || row.freshness==='stale') return false;
   const age = now-Date.parse(row.observedAt);
@@ -108,12 +128,13 @@ function witness(panel, origin, cities, opts, depart, from, to, budget, adults) 
 const ARM = [
   {id:'24/0', reserve:0}, {id:'22/2',reserve:2}, {id:'20/4',reserve:4}, {id:'18/6',reserve:6},
   {id:'adaptive',adaptive:true}, {id:'neighbour-only',reserve:0,neighbour:true},
-  {id:'date-only',reserve:0,date:true}, {id:'guarded',adaptive:true,neighbour:true,date:true}
+  {id:'date-only',reserve:0,date:true}, {id:'guarded',adaptive:true,neighbour:true,date:true},
+  {id:'production-date',reserve:0,productionDate:true}
 ];
 function uniqueDayRows(rows) { return new Set(rows.map(r=>r.departureDate)).size; }
 function measure(fixture,q,arm,fixedVerifier) {
   const t0=performance.now();
-  const { origin,now,root,calendar,partitions }=fixture;
+  const { origin,now,root,calendar,partitions,buckets }=fixture;
   const query={...q,origin:origin==='YTO'?'Toronto (YTO)':origin,maxStops:2,currency:'USD'};
   const pq=plannerQuery(query,{nowMs:now,env:{}});
   const {dates,opts,budgetUsd}=pq;
@@ -155,7 +176,8 @@ function measure(fixture,q,arm,fixedVerifier) {
   }
   for(const code of price){if(picked.size===24)break;picked.add(code);}
   const base=new Set(price.slice(0,24));
-  const loaded=[...root,...calendar,...partitions.filter(r=>picked.has(r.origin)&&months.includes(r.month))];
+  const onwardRows=buckets?[...picked].flatMap(c=>buckets.get(c)||[]):partitions.filter(r=>picked.has(r.origin));
+  const loaded=[...root,...calendar,...onwardRows.filter(r=>months.includes(r.month))];
   const active=book(origin,now,loaded.filter(r=>months.includes(r.month)));
   const panel=index(loaded,now);
   const inst=buildInstance({origin,dates,fareBook:active,catalogue:cat,hotelPrior:createHotelPrior({baseNightly:()=>72}),
@@ -183,8 +205,9 @@ function measure(fixture,q,arm,fixedVerifier) {
     return view;
   };
   const intakeMs=performance.now()-t0;
-  const result=search(inst,{budgetUsd},{...opts,deadlineMs:5000,datesPerMonth:dates.length>14&&!arm.date?4:0});
-  assert.equal(result.scope.truncated,null);
+  const result=search(inst,{budgetUsd},{...opts,deadlineMs:5000,datesPerMonth:dates.length>14&&!arm.date?4:0,
+    dateEvidenceGuard:arm.productionDate===true&&!pq.fixedDates});
+  if(!buckets)assert.equal(result.scope.truncated,null);
   assert.ok(result.all.every(t=>t.planningUsd<=result.limitUsd+.01 && t.stays.every(s=>s.nights>=cities.get(s.city).minNights)));
   assert.equal(picked.size,Math.min(price.length,24));
   const trips=result.all;
@@ -202,8 +225,12 @@ function measure(fixture,q,arm,fixedVerifier) {
     exactFirstTwo:p.order.slice(0,2).filter(exact).length,checks:p.order.length,estimatedPasses:p.expectedPasses});
   for(const p of [prev,next])assert.ok(p.sends<=20&&p.order.length<=8);
   return {origin,query:q.id,arm:arm.id,reads:(picked.size+1)*months.length,
+    evidenceSwaps:result.scope.dateEvidenceSwaps??0,
+    truncated:result.scope.truncated,
     reserveUsed:[...picked].filter(c=>!base.has(c)),sets:new Set(trips.map(groupKey)).size,
     multiSets:new Set(trips.filter(t=>t.cities.length>1).map(groupKey)).size,exactMultiSets:new Set(trips.filter(t=>t.cities.length>1&&exact(t)).map(groupKey)).size,
+    exactMultiSetKeys:[...new Set(trips.filter(t=>t.cities.length>1&&exact(t)).map(groupKey))].sort(),
+    exactItineraryKeys:[...new Set(trips.filter(exact).map(t=>t.legs.map(l=>key(l.from,l.to,l.date)).join('|')))].sort(),
     singles:trips.filter(t=>t.cities.length===1).length,multis:trips.filter(t=>t.cities.length>1).length,
     exact:trips.filter(exact).length,exactMulti:trips.filter(t=>t.cities.length>1&&exact(t)).length,
     mirrored:trips.filter(t=>t.legs.some(l=>l.mirrored)).length,
@@ -236,6 +263,16 @@ assert.equal(probe(probeLegs,400),false);
 assert.equal(probe(probeLegs.slice(0,2)),false);
 assert.equal(probe([probeLegs[0],{...probeLegs[1],departureDate:'2027-01-06'},probeLegs[2]]),false);
 assert.equal(probe([probeLegs[0],{...probeLegs[1],durationMinutes:550},probeLegs[2]]),false);
-const fixtures=fixtureFile?JSON.parse(fs.readFileSync(fixtureFile,'utf8')):[test,synthetic('YUL')];
-const cases=fixtures.flatMap(f=>f.queries.flatMap(q=>ARM.map(a=>measure(f,q,a,fixed))));
-console.log(JSON.stringify({fix:FIX,evidence:fixtures.map(f=>f.evidence),cases},null,2));
+const fromSnapshot=fixtureFile==='--snapshot';
+const fixtures=fromSnapshot?historical(process.argv[3]):fixtureFile?JSON.parse(fs.readFileSync(fixtureFile,'utf8')):[test,synthetic('YUL')];
+const arms=fromSnapshot?ARM.filter(a=>a.id==='24/0'||a.productionDate):ARM;
+const cases=fixtures.flatMap(f=>f.queries.flatMap(q=>arms.map(a=>measure(f,q,a,fixed))));
+// Conservative offline upper bound for a reserve: compare both already-computed
+// arms and reject swaps that lose any exact affordable pair. No extra reads in serving.
+const gatewayProtection=fromSnapshot?[]:cases.filter(c=>c.arm==='24/0').map(base=>{
+  const alt=cases.find(c=>c.origin===base.origin&&c.query===base.query&&c.arm==='adaptive');
+  const alternative=new Set(alt.exactItineraryKeys);
+  const lost=base.exactItineraryKeys.filter(k=>!alternative.has(k)).length;
+  return {origin:base.origin,query:base.query,lost,accepted:lost===0&&alt.exactMultiSets>base.exactMultiSets};
+});
+console.log(JSON.stringify({fix:FIX,evidence:fixtures.map(f=>f.evidence),cases,gatewayProtection},null,2));
