@@ -189,9 +189,27 @@ test('lambda: an operator calendar-job event reaches the job, which refuses with
   } finally { if (saved === undefined) Reflect.deleteProperty(process.env, 'IGNAV_CALENDAR_BUCKET'); else process.env.IGNAV_CALENDAR_BUCKET = saved; }
 });
 
-test('calendar origin: a plain city resolves to the fare map code; a bracketed code is used as given', () => {
+// GV-CALENDAR-ORIGIN-KEY: the calendar job stores the matrix under the fare map's city code (storeOrigin YTO), so the
+// search must read the same key. Before this fix "Toronto (YYZ)" (the search form's value) read YYZ and found nothing
+// (V45 validation, 4 Dec 2026: 0 calendar cells in every team search).
+test('calendar origin: the fare map city code, also for a bracketed airport; the bracketed code only when unresolved', () => {
   const { _calendarOriginCode: code } = require('../../backend/services/domain/tours/generated-tour');
   assert.equal(code({ origin: 'Toronto' }), 'YTO');
-  assert.equal(code({ origin: 'Toronto (YYZ)' }), 'YYZ');
+  assert.equal(code({ origin: 'Toronto (YYZ)' }), 'YTO', 'the search form value reads the stored YTO matrix');
+  assert.equal(code({ origin: 'Toronto (YTZ)' }), 'YTO');
+  assert.equal(code({ origin: 'New York (JFK)' }), 'NYC');
+  assert.equal(code({ origin: 'Nowhere (ZZZ)' }), 'ZZZ', 'an unresolved origin keeps its bracketed code');
   assert.equal(code({ origin: 'Nowhere at all' }), '');
+});
+
+test('calendar origin: a matrix the job stored under storeOrigin YTO is the one a "Toronto (YYZ)" search loads', async () => {
+  const { _calendarOriginCode: code } = require('../../backend/services/domain/tours/generated-tour');
+  const { calendarStore, memoryBackend } = require('../../backend/services/domain/calendar/calendar-store');
+  const { createCalendarMatrix } = require('../../backend/services/domain/calendar/calendar-matrix');
+  const store = calendarStore(memoryBackend(), { prefix: 'fare-calendar' });
+  const m = createCalendarMatrix();
+  m.put({ from: 'YYZ', to: 'LIS', date: '2027-01-10', priceUsd: 400, observedAt: '2026-12-04T05:14:06.196Z', source: 'ignav-calendar' });
+  await store.save('YTO', m, null);
+  const loaded = await store.load(code({ origin: 'Toronto (YYZ)' }));
+  assert.equal(loaded.matrix.size(), 1, 'the search reads the key the job wrote');
 });
