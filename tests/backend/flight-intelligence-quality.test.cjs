@@ -54,6 +54,10 @@ const arm = (ranked, pool = ranked) => ({ ranked, pool, scope: { truncated: null
 
 test('recommendation quality needs a newly joined complete trip and can improve the same destination', () => {
   const baseline = trip(), faster = trip({ out: '02', minutes: 390, usd: 520 }), fresh = trip({ city: 'OPO' });
+  faster.experience.alternativeDimensions.flightChoices[0] = [{
+    minutes: 360, stops: 0, departure: Date.parse(day + 'T10:00Z'), arrival: Date.parse(day + 'T16:00Z'),
+    legs: [{ key: '03' }],
+  }];
   const result = { price:arm([baseline]), connectivity:arm([faster]), interest:arm([baseline]), combined:arm([faster], [faster, fresh]) };
   const scenario = { id: 'replay', season: 'winter', interests: ['history', 'beach'], result, limit: 600, alpha: 0.8 };
   const baselineCells = baseline.legs.map(cell);
@@ -64,6 +68,8 @@ test('recommendation quality needs a newly joined complete trip and can improve 
   assert.equal(better.commonDestinationDeltas[0].modeledUsd, 20);
   assert.equal(better.top[0].requestedInterestCoverage, 0.5);
   assert.ok(better.top[0].lodgingUpgrades[0].fitsBudget);
+  assert.equal(better.top[0].flightUpgradeLeads[0].minutesSaved, 30);
+  assert.equal(better.top[0].flightUpgradeLeads[0].offerPrice, null);
   assert.equal(better.rankingNdcg, null);
   const judged = evaluateQuality([scenario], { baselineCells, topK: 1,
     gradesByScenario: { replay: { [candidateId(baseline)]: 1, [candidateId(faster)]: 3 } } });

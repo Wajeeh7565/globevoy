@@ -28,7 +28,7 @@ function features(t, { limit, alpha, requested }) {
   const themes = [...new Set(matched.flat())].sort();
   const choices = t.experience.alternativeDimensions.flightChoices;
   return {
-    id: candidateId(t), destinations: t.cities, nightsByCity: t.stays.map(s => s.nights),
+    id: candidateId(t), start: t.start, homeArrival: t.end, destinations: t.cities, nightsByCity: t.stays.map(s => s.nights),
     destinationCount: t.stays.length, interestRelevantDestinations: matched.filter(m => m.length).length,
     themes, requestedInterestCoverage: requested.length ? themes.length / requested.length : null,
     elapsedMinutes: journeys.reduce((sum, j) => sum + j.minutes, 0), connections: layovers.length, layoverMinutes: layovers,
@@ -37,9 +37,10 @@ function features(t, { limit, alpha, requested }) {
     fullLocalDays: t.experience.fullLocalDays,
     modeledUsd: t.planningUsd, budgetHeadroomUsd: round(limit - t.planningUsd),
     lodgingUpgrades: accommodation(t, limit, alpha),
-    fasterScheduleLeads: choices.flatMap((alternatives, i) => alternatives.filter(j => j.minutes < journeys[i].minutes ||
+    flightUpgradeLeads: choices.flatMap((alternatives, i) => alternatives.filter(j => j.minutes < journeys[i].minutes ||
       j.stops < journeys[i].stops).map(j => ({ leg: i + 1, minutesSaved: journeys[i].minutes - j.minutes,
-      connectionsSaved: journeys[i].stops - j.stops, offerPrice: null }))),
+      connectionsSaved: journeys[i].stops - j.stops, departureUtc: new Date(j.departure).toISOString(),
+      arrivalUtc: new Date(j.arrival).toISOString(), operatingKeys: j.legs.map(f => f.key), offerPrice: null }))),
   };
 }
 
