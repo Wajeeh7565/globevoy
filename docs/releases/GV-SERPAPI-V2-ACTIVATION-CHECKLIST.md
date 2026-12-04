@@ -1,17 +1,18 @@
 # GV-SERPAPI-V2: activation checklist (owner approval required at every step)
 
-**Status:** prepared on 4 December 2026, brought up to date with V46 the same day. **No activation step has been done.**
+**Status:** prepared on 4 December 2026, brought up to date with V47 (FIX-4) the same day. **No activation step has been done.**
 - SerpApi stays disabled until the owner approves each step.
-- Code: PR #248, merged with main at V46 (`cc59f80`); `npm test` passes (109 commands). Design: `GV-SERPAPI-V2-INTEGRATION.md`.
+- Code: PR #248, merged with main at V47 (`c9bdf18`: FIX-4 and the V46 roadmap); `npm test` passes (110 commands). The one conflict, in `planner-v2/v2-optimizer.js`, keeps both SerpApi and FIX-4. Design: `GV-SERPAPI-V2-INTEGRATION.md`.
 - SerpApi is requested only at step 6.
 
 **Proposed pilot (for separate owner approval):** at most **9 SerpApi requests, about US$0.15** at the guard's estimate: 3 team searches × at most 3 requests each (the per-search cap). Details in step 6.
 
 **Prerequisites:**
 - [ ] PR #248 is merged and deployed as its own Lambda version, after review.
-  - The previous version (V46, Lambda version 46) stays published for rollback.
-  - With SerpApi off, the deployed behaviour is the same as V46 (tests).
+  - The previous version (V47, Lambda version 47) stays published for rollback.
+  - With SerpApi off, the deployed behaviour is the same as V47 (tests).
 - [x] The calendar origin-key fix (PR #251) is deployed: V46, Lambda version 46, 4 December 2026.
+- [x] FIX-4 (PR #256, V2 stay lengths and the final itinerary guard) is deployed: V47, Lambda version 47, 4 December 2026, and passed its controlled validation (a multi-city trip was shown).
   - Team searches now load 2,610 calendar cells, so a SerpApi test measures SerpApi on top of the calendar, not instead of it.
 - [ ] The written permission scope is recorded in `GV-SERPAPI-V2-INTEGRATION.md`, section 4, covering:
   - planning per search;
@@ -86,7 +87,7 @@
 
 **Pass:**
 - SerpApi rows reach the fare book (`fareBook.serpapi > 0`) in at least 2 of 3 searches.
-- Median `serpapiWaitedMs` ≤ 3 s, and total latency ≤ V46 median + 3 s.
+- Median `serpapiWaitedMs` ≤ 3 s, and total latency ≤ V47 median (25.6 s) + 3 s.
 - No budget violation; live verification unchanged.
 - Guard counters equal the SerpApi requests sent.
 - No refusal reasons other than the per-search cap.

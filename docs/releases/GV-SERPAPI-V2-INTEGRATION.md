@@ -3,7 +3,7 @@
 **Status:** implemented and tested offline, 4 December 2026. **SerpApi stays disabled.**
 - No key, secret, setting, IAM policy or stop row exists.
 - No SerpApi request was made for this work. The earlier research and trials are reused and were not repeated.
-- **Code baseline:** this branch includes `main` at V46 (`cc59f80`: FIX-3 and the calendar origin-key fix).
+- **Code baseline:** this branch includes `main` at V47 (`c9bdf18`: FIX-3, the calendar origin-key fix and FIX-4).
 - **Inventory:** `GV-SERPAPI-V2-INTEGRATION-READINESS.md`.
 - **Activation:** `GV-SERPAPI-V2-ACTIVATION-CHECKLIST.md` (section 5 below is the summary), each step approved by the owner. It also needs the written permission scope in section 4.
 
@@ -69,7 +69,7 @@
 - **Acceptance:**
   - median wait ≤ 3 s;
   - no more than one search in three with `arrived: false`;
-  - total latency within V46's median plus 3 s.
+  - total latency within V47's median (25.6 s) plus 3 s.
 - If acceptance fails, lower `PLANNER_V2_SERPAPI_WAIT_MS`; no deploy is needed.
 
 ## 3. Out of scope and unchanged
@@ -129,7 +129,7 @@
 
 None of these affects Ignav, Nuitée or the calendar.
 
-**Code:** publish the previous Lambda version (V46 = version 46). This PR's code is inert while SerpApi is off:
+**Code:** publish the previous Lambda version (V47 = version 47). This PR's code is inert while SerpApi is off:
 - the client refuses before any request;
 - V2 without SerpApi rows behaves exactly as V46 (test).
 
