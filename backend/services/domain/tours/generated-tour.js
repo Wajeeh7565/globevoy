@@ -3608,11 +3608,14 @@ async function getFareMapGeneratedTour(query,options) {
 }
 // The calendar matrix is stored per origin airport code. The site sends a plain city ("Toronto"), so the code is
 // resolved the way the planners resolve the origin (the fare map's code for that city, e.g. YTO for Toronto); a code
-// in brackets ("Toronto (YYZ)") is used as given.
+// in brackets is used only when the origin does not resolve to a fare-map city.
+// GV-CALENDAR-ORIGIN-KEY (V45 validation, 4 Dec 2026): the calendar job stores a matrix under the fare map's city code
+// (storeOrigin, YTO for Toronto). The search form sends "Toronto (YYZ)", and the bracketed airport used to win, so
+// production read YYZ/matrix.json.gz, found nothing and planned every team search with no calendar cells.
 function calendarOriginCode(query={}){
-  const given=String(query.origin||'').match(/\(([A-Z]{3})\)/)?.[1];if(given)return given;
+  const given=String(query.origin||'').match(/\(([A-Z]{3})\)/)?.[1]||'';
   try{const opt=require('../fare-map/fare-map-optimizer');const origin=require('../routing/global-route-graph').resolveAnyOrigin(query.origin||query.originCode);
-    if(!origin)return '';return opt._internal.code(opt._originRegistryRow(opt._internal.rows(),origin))||origin.airportCode||'';}catch(_){return '';}
+    if(!origin)return given;return opt._internal.code(opt._originRegistryRow(opt._internal.rows(),origin))||given||origin.airportCode||'';}catch(_){return given;}
 }
 // GV-IGNAV-CALENDAR: one cached matrix loader per bucket and prefix in each Lambda instance.
 const calendarLoaders=new Map();
