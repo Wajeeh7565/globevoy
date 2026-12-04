@@ -14,11 +14,16 @@ Three changes can each alter Planner V2's trips:
 If SerpApi were switched on in the same validation as the others, its contribution could not be told apart. The pilot therefore runs alone, against a baseline taken from the same code.
 
 ## 2. Order
-1. **V48 phase A** (flight quality) and, if approved, **phase B** (date pass). See `GV-REC-V2-DATEPASS-ACTIVATION.md` (PR from `ops/datepass-activation`).
-2. **Baseline:** the last accepted phase, with its two or three searches and their logs. No new searches are needed if the pilot runs within 24 hours of it. Otherwise, rerun the same searches without SerpApi first: this costs Ignav and Nuitée only, within that phase's allowance.
+1. **V48 validation** (flight quality, deployed as Lambda version 48 on 4 December 2026) and, if accepted, the **date pass** (`GV-REC-V2-DATEPASS-ACTIVATION.md`). SerpApi stays off throughout.
+2. **Matched baseline:** the pilot's own three searches, run with SerpApi off immediately before the pilot (the same day, ideally within the hour).
+   - **Budgets:** C$1,500, C$2,500 and C$3,000, the same three as the pilot.
+   - **Same search:** Toronto, 1 adult, flexible dates, balanced pace, team V2.
+   - **Same code and settings:** the same Lambda version and settings as the pilot, except SerpApi. The date pass and flight quality are exactly as accepted.
+   - **Reuse:** an earlier validation's searches are not a baseline unless all of these match. The V48 phases ran only C$2,500 and C$3,000, so the C$1,500 baseline must be run in any case.
+   - **Spend:** Ignav and Nuitée only, approved with the pilot (at most 30 Ignav and 15 Nuitée requests for the three baseline searches).
 3. **Pilot:** checklist sections 1–5, which set up the quota, secret, guard and Explore setting. Then section 6.
    - **Searches:** 3 team searches at C$1,500, C$2,500 and C$3,000, at most 3 SerpApi requests each.
-   - **Spend:** at most **9 SerpApi requests (about US$0.15)**.
+   - **SerpApi spend:** at most **9 requests (about US$0.15)**.
    - **Settings:** the date pass and flight quality stay exactly as in the baseline.
 4. **Rollback** (checklist section 7) right after the third search, unless the owner approves keeping Explore on.
 
@@ -31,7 +36,20 @@ If SerpApi were switched on in the same validation as the others, its contributi
 | Verification order | `order` | `order` | trips that SerpApi rows moved into the first round |
 | Live / planned on SerpApi-planned legs | n/a | Ignav live on the same legs | the measured ratio against the provisional 1.3 (sd 0.4) |
 | Latency | total, `loadMs` | `serpapiWaitedMs`, total | added wait; pass ≤ 3 s median |
-| Spend | 0 | guard counters = requests sent | ≤ 9 |
+| SerpApi spend | 0 | guard counters = requests sent | ≤ 9 |
+
+### Provider spending, accounted separately
+Each provider is counted on its own, per search and in total, for the baseline and the pilot. They are never added into one figure.
+
+| Provider | Source of the count | Cross-check | Limit |
+|---|---|---|---|
+| SerpApi | the SerpApi spending guard's counters | `verification.usage` and usage events; the SerpApi dashboard | ≤ 9 (pilot only; 0 in the baseline) |
+| Ignav | `verification.usage.ignav.sends` per search | the Ignav quota ledger (billing and daily records), read before and after each set | approved separately (baseline and pilot) |
+| Nuitée | `verification.usage.nuitee.sends` per search | — | approved separately (baseline and pilot) |
+
+- **Reported:** SerpApi requests and their estimated cost; Ignav requests and their estimated cost; Nuitée requests (count only).
+- **Additional Ignav cost:** if SerpApi rows change which trips are checked, the pilot's Ignav sends can differ from the baseline's. That difference is reported as SerpApi's indirect Ignav cost, not as SerpApi spend.
+- **Nuitée figures:** only counts and our own planned and live totals. Nuitée-relative percentages are not published.
 
 **Caveat:** the baseline and pilot searches run minutes to hours apart, so calendar, date-pass and live prices can move between them. Differences in shapes and order are reported as observed, not as causal estimates. Only the SerpApi-planned legs' live/planned ratio is a direct measurement.
 
