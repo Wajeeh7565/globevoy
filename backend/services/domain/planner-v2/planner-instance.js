@@ -7,6 +7,7 @@
 //             spread. Stops: the source's stops, else the calendar's max_stops.
 //   stays     accommodation-plan.planStay from the hotel prior (rooms and occupancy from the traveller rules).
 //   cities    catalogue entries { code, countryCode, value(month), minNights, maxNights, depth, ... }.
+//   stayRule  optional { minNights(prev, city, next, inFare, outFare, inDate) } (FIX-4): the guard's minimum nights.
 //   neighbours the `neighbourCount` cheapest priced destinations from each city among the candidate cities, so the
 //             expansion never wanders through pairs with no price.
 const { normalizeParty } = require('../pricing/traveller-pricing');
@@ -16,7 +17,7 @@ const { createFareBook } = require('./fare-book');
 const SD = { default: 0.25, stale: 0.1, estimatedDate: 0.15, mirrored: 0.15 };
 
 function buildInstance({ origin, dates, matrix, fareBook, catalogue, hotelPrior, calibration = null, query = {}, nowMs = Date.now(),
-  neighbourCount = 10, minTier = 'budget', allowDorm = false, sources = null } = {}) {
+  neighbourCount = 10, minTier = 'budget', allowDorm = false, sources = null, stayRule = null } = {}) {
   const book = fareBook || createFareBook({ nowMs }).addCalendar(matrix);
   const party = normalizeParty(query);
   const allow = sources ? new Set(sources) : null; // restrict to some sources (benchmark variants, provider failures)
@@ -67,7 +68,8 @@ function buildInstance({ origin, dates, matrix, fareBook, catalogue, hotelPrior,
   // calibration ratio, never above 1).
   const ratioFloor = Math.min(1, calibration?.minRatio ? calibration.minRatio() : 1);
   const fareFloor = (code, dir) => book.floor(code, dir) * party.flightFareUnits * ratioFloor;
-  const api = { origin, dates, cities, fare, stay, neighbours, restrict, fareFloor, party, query, book, stats, hotelPrior, neighbourCount };
+  // stayRule (GV-REC-V2-FIX-4, planner-v2/feasibility.js): the final guard's minimum nights per stop; null = none.
+  const api = { origin, dates, cities, fare, stay, neighbours, restrict, fareFloor, party, query, book, stats, hotelPrior, neighbourCount, stayRule };
   return api;
 }
 
