@@ -4,6 +4,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const store = require('../fare-map/fare-map-store');
 const ignav = require('../../providers/flights/ignav/ignav');
 const { record } = require('../../providers/flights/ignav/ignav-usage');
+const { keepForSelection } = require('./flight-quality-rule');
 
 const TTL_MS = 15 * 60 * 1000;
 const MAX_OBSERVATION_AGE_MS = 3 * 60 * 60 * 1000;
@@ -34,7 +35,7 @@ function resign(result, env) {
 
 function trim(result) {
   const strip = fare => { if (!fare) return fare; const { bookingProof, ...rest } = fare; return rest; };
-  return { ...result, cheapest: strip(result.cheapest), itineraries: (result.itineraries || []).slice(0, MAX_ITINERARIES).map(strip) };
+  return { ...result, cheapest: strip(result.cheapest), itineraries: keepForSelection(result.itineraries || [], MAX_ITINERARIES).map(strip) };
 }
 
 function remember(key, entry) {
