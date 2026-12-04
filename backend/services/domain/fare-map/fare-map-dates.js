@@ -95,4 +95,30 @@ async function readRouteDates(origin, destination, months, options = {}) {
   return got.map(g => g?.Item).filter(Boolean).filter(i => Number(i?.ttl?.N || 0) > nowS).flatMap(fromRouteItem).sort((a, b) => a.departureDate.localeCompare(b.departureDate));
 }
 
-module.exports = { ENDPOINT, TTL_DAYS, fetchRouteDates, readRouteDates, toDateRecords, toItem, fromItem, toRouteItem, fromRouteItem, pack, unpack };
+// GV-REC-V2-DATEPASS: every route stored for one origin and month (one Query on pk "D#<ORIGIN>#<YYYY-MM>", at most
+// `limit` items, one page). A partition holds one item per route (about 1 KB; 100-230 routes measured for European
+// cities on 4 Dec 2026), so the default 250 reads it whole in one page; options.diagnostics.truncated counts cut partitions.
+// Each record keeps its own direction (origin -> sk), the item's observation time, and the provider's stops and
+// duration. Items past their TTL, observed in the future or observed more than TTL_DAYS ago are dropped; so are dates
+// before today. Never mirrored, never moved to another date here.
+async function readDatePassFrom(origin, m, options = {}) {
+  const store = require('./fare-map-store');
+  const table = store.tableName(options.env);
+  const o = code(origin), mm = month(m);
+  if (!table || !o || !mm) return [];
+  const db = options.dynamo || store._internal.client(options), cmd = store._internal.cmd;
+  const nowMs = options.nowMs ?? Date.now(), nowS = Math.floor(nowMs / 1000), today = new Date(nowMs).toISOString().slice(0, 10);
+  const res = await db.send(cmd('QueryCommand', { TableName: table, KeyConditionExpression: 'pk = :pk', ExpressionAttributeValues: { ':pk': { S: `D#${o}#${mm}` } },
+    Limit: Math.max(1, Math.min(400, Number(options.limit) || 250)) }), { abortSignal: options.abortSignal });
+  if (res?.LastEvaluatedKey && options.diagnostics) options.diagnostics.truncated = (options.diagnostics.truncated || 0) + 1;
+  const out = [];
+  for (const i of res?.Items || []) {
+    if (!(Number(i?.ttl?.N || 0) > nowS)) continue;
+    const observed = Date.parse(i?.observedAt?.S);
+    if (!Number.isFinite(observed) || observed > nowMs + 60000 || observed < nowMs - TTL_DAYS * 86400000) continue;
+    for (const r of fromRouteItem(i)) if (r.departureDate >= today && code(r.destination) && r.destination !== o) out.push(r);
+  }
+  return out;
+}
+
+module.exports = { ENDPOINT, TTL_DAYS, fetchRouteDates, readRouteDates, readDatePassFrom, toDateRecords, toItem, fromItem, toRouteItem, fromRouteItem, pack, unpack };
