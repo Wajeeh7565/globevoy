@@ -68,8 +68,13 @@ function createFareBook({ nowMs = Date.now(), alias = c => c, maxStaleFactor = 2
           freshness: stale ? 'stale' : 'fresh', dateEstimated: false });
         remember(from, to, observed); stats.calendar++; continue;
       }
+      // GV-REC-V2-DATEPASS: Travelpayouts date-pass rows (month-matrix, D# partitions): a cached observation on that
+      // exact date and in that direction, with the provider's stops and duration. Same rank as a cached row observed
+      // on that date; their own source name, so their use and accuracy can be measured apart.
       const serp = String(r.source || '').startsWith('serpapi-');
-      const base = { source: serp ? r.source : 'travelpayouts-cached', priceUsd: price, observedPriceUsd: price, stops: Number.isFinite(r.stops) ? r.stops : null,
+      const datePass = r.source === 'travelpayouts-month-matrix' || r.source === 'travelpayouts-date-pass';
+      if (datePass) stats.datePass = (stats.datePass || 0) + 1;
+      const base = { source: serp ? r.source : datePass ? 'travelpayouts-date-pass' : 'travelpayouts-cached', priceUsd: price, observedPriceUsd: price, stops: Number.isFinite(r.stops) ? r.stops : null,
         durationMinutes: Number.isFinite(r.durationMinutes) ? r.durationMinutes : null, observedAt: r.observedAt || null, freshness: 'fresh', dateEstimated: false };
       offer(`${from}>${to}@${date}`, serp ? { ...base, kind: 'serpapi', estimateKind: 'split-round-trip' } : { ...base, kind: 'cached-exact' });
       if (!serp) { const mk = `${from}>${to}@${date.slice(0, 7)}`; const cur = monthly.get(mk); if (!cur || price < cur.priceUsd) monthly.set(mk, { ...base, departureDate: date }); }
