@@ -74,7 +74,7 @@ async function loadBook({ query, options, env, originCode, homeCodes, dates, max
   // are all North American, so V2 had no European intercity legs. The date pass is read, in its own small budget, for
   // the European cities the origin reaches (cheapest first: their intercity legs are the multi-city gap), then the
   // origin itself (more departure dates), then the other cities already read. Bounded by PLANNER_V2_DATE_PASS_READS
-  // partition reads (default 24, one Query of at most 100 items each; a date-pass partition holds about 30 routes) and
+  // partition reads (default 24, one Query of at most 250 items each) and
   // the same deadline. Rows keep their own source, freshness and direction (fare-book, travelpayouts-date-pass).
   const datePass = { on: String(env.PLANNER_V2_DATE_PASS || '').trim().toLowerCase() === 'on' || !!options.readDatePass, partitions: 0, failed: 0, rows: 0, cities: 0, european: 0 };
   if (datePass.on && Date.now() < deadlineAt) {
