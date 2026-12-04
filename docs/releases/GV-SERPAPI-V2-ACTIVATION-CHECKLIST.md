@@ -74,6 +74,8 @@
 
 ## 6. Test (the only SerpApi spend)
 
+Run as its own experiment, after the V48 flight-quality and date-pass phases, with their settings unchanged: see `GV-SERPAPI-V2-PILOT-EXPERIMENT.md` for the baseline and what is measured.
+
 | | Limit |
 |---|---|
 | Searches | 3 team searches, Toronto, one adult, flexible dates (C$1,500, C$2,500, C$3,000), at least 2 minutes apart, with the team opt-in (`?gvteam=v2`) |
