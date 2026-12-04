@@ -24,11 +24,19 @@ Work on stages 2–4 does not start until stage 1 is validated. Architecture dec
 - **Effect seen offline:**
   - With the calendar, budget-feasible multi-city trips appear at C$2,500 and C$3,000. Toronto at C$3,000 has 287 two-city and 176 three-city trips, against 0 three-city trips before.
   - Calendar legs are planned at their observed price, without the 1.89 cached-fare calibration.
+- **V45 released (4 December 2026; `docs/releases/GV-REC-V2-V45-RELEASE.md`):**
+  - GV-REC-V2-HANDS-ON-FIX-3 (verification priority with hotel prefetch, completion factor 0.9) is merged and published as Lambda version 45; V44 (version 44) is kept for rollback.
+- **V45 controlled validation (4 December 2026; `docs/releases/GV-REC-V2-V45-VALIDATION.md`):**
+  - 22 of the 40 approved Ignav requests used.
+  - Two V2 team searches against V44: time-limit outcomes 2 → 0, median latency 26.3 s → 18.5 s, Nuitée timeouts 1 → 0.
+  - Multi-city in V2 slots stayed at 0 of 4. The searches read **no calendar cells** (a storage-key mismatch, YYZ against YTO), and an offline replay shows this, not the 0.9 factor, kept multi-city trips out. The 0.9 factor is kept.
+  - The C$1,500 search ran without the team opt-in and so did not use V2.
+- **Offline replay dataset for Codex** (Toronto cached fares and the Ignav calendar; outside Git, no restricted data).
+- **SerpApi integration implemented, disabled (PR #248):** fail-closed spending guard, key in Secrets Manager, team only, its own kill switch, provisional calibration, per-leg sources and a bounded SerpApi wait. Not merged or activated.
 
 ### Now
-- **GV-REC-V2-HANDS-ON-FIX-3** (in review). With hotel prefetch, the live-check order gives high-scoring multi-city trips a fair chance; it had kept them out.
-- Then three controlled searches (C$1,500, C$2,500 and C$3,000) after release approval.
-- The fix report also records that the restricted Nuitée Price Index is still on for the current engine's hotel estimates. Turning it off is an owner decision.
+- **Calendar origin-key fix** (`fix/calendar-origin-key`, offline): team searches read the stored Toronto matrix. After approval: deploy, then repeat the C$2,500 and C$3,000 team searches to measure the calendar effect live.
+- The restricted Nuitée Price Index is still on for the current engine's hotel estimates. Turning it off is an owner decision.
 
 ### Then: Mehdi's discovery intelligence (no new provider cost)
 This is the decision of 4 December 2026, after the owner, Mehdi and three AI research reports discussed price-independent flight intelligence.
@@ -43,10 +51,10 @@ This is the decision of 4 December 2026, after the owner, Mehdi and three AI res
 - **Implementation:** these become terms in V2's existing utility. There is no separate engine and no ML at this stage.
 - **Price is not ignored:** the budget, the protected limit and live verification stay hard rules. The signals change which trips are considered and in what order, never whether a trip fits.
 
-### Then: SerpApi integration
-- SerpApi's permission has been granted (owner, 4 December 2026).
-- The integration is its own task, with its own key handling, spending guard and approval: `docs/releases/GV-REC-V2-HYBRID-ACTIVATION.md`, step 5.
-- It stays disabled until that task is approved.
+### Then: SerpApi activation
+- SerpApi's permission has been granted (owner, 4 December 2026). The written scope still has to be recorded before activation (`docs/releases/GV-SERPAPI-V2-INTEGRATION.md`, section 4).
+- Code: PR #248 (disabled). Activation follows `docs/releases/GV-SERPAPI-V2-ACTIVATION-CHECKLIST.md`, each step approved; test budget at most 9 requests (about US$0.15).
+- Best measured after the calendar fix, so calendar and SerpApi effects can be separated.
 
 ### Exit criteria
 Exit criteria are measured on a few controlled team searches, not a synthetic benchmark. The targets are the measurable V2 acceptance targets of the 2 December 2026 proposal (`docs/recs-v2/GV_REC_V2_STRATEGY.md`), kept where they apply to Hybrid V2:
