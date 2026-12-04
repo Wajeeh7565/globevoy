@@ -117,3 +117,18 @@ test('hybrid team gate marks the search as a team search for the SerpApi client;
   for (const o of [{}, { plannerV2Mode: 'on' }]) assert.equal(gate(misconfigured, o).SERPAPI_TEAM_SEARCH, '', 'a marker in the configuration is cleared for public searches');
   assert.equal(misconfigured.SERPAPI_TEAM_SEARCH, 'on', 'the shared environment is not changed');
 });
+
+test('activation helper: guard status, fingerprint and a closed stop row; misconfiguration is listed; no secret printed', () => {
+  const { check } = require('../../ops/serpapi/guard-fingerprint.cjs');
+  const quota = require('../../backend/services/providers/flights/serpapi/serpapi-quota');
+  const env = { SERPAPI_QUOTA_ENABLED: 'on', SERPAPI_QUOTA_APPROVED: 'true', SERPAPI_CONTROL_TABLE: 'control-table', SERPAPI_QUOTA_ACCOUNT: 'globevoy-serpapi-production',
+    SERPAPI_QUOTA_PERIOD: 'monthly', SERPAPI_QUOTA_PERIOD_START: '2026-12-01T00:00:00Z', SERPAPI_QUOTA_DAILY: '20', SERPAPI_QUOTA_HOURLY: '10', SERPAPI_QUOTA_BILLING: '250',
+    SERPAPI_QUOTA_EXPLORE_UNITS: '1', SERPAPI_QUOTA_DEALS_UNITS: '1', SERPAPI_QUOTA_WARN_PERCENT: '50,80,95', SERPAPI_SECRET_ID: 'globevoy/serpapi' };
+  const r = check(env);
+  assert.deepEqual([r.ok, r.problems], [true, []]);
+  assert.equal(r.fingerprint, quota._internal.config(env).fingerprint);
+  assert.deepEqual(r.stopRowClosed.Item, { pk: { S: 'SERPAPISTOP#globevoy-serpapi-production' }, sk: { S: 'control' }, configuration: { S: r.fingerprint }, enabled: { BOOL: false } });
+  const bad = check({ ...env, SERPAPI_QUOTA_HOURLY: '', SERPAPI_API_KEY: 'plain-secret-value', SERPAPI_TEAM_SEARCH: 'on', SERPAPI_DISCOVERY: 'on' });
+  assert.equal(bad.ok, false); assert.equal(bad.problems.length, 4);
+  assert.ok(!JSON.stringify(bad).includes('plain-secret-value'), 'secret values are never printed');
+});

@@ -5,7 +5,7 @@
 - No SerpApi request was made for this work. The earlier research and trials are reused and were not repeated.
 - **Code baseline:** this branch includes `main` at V45 (`edd9378`, FIX-3).
 - **Inventory:** `GV-SERPAPI-V2-INTEGRATION-READINESS.md`.
-- **Activation:** in the order of section 5, each step approved by the owner. It also needs the written permission scope in section 4.
+- **Activation:** `GV-SERPAPI-V2-ACTIVATION-CHECKLIST.md` (section 5 below is the summary), each step approved by the owner. It also needs the written permission scope in section 4.
 
 ## 1. What changed
 
@@ -140,7 +140,7 @@ None of these affects Ignav, Nuitée or the calendar.
 
 | Suite | Tests |
 |---|---|
-| `serpapi-v2-integration` (new) | 6 |
+| `serpapi-v2-integration` (new) | 7 |
 | `serpapi-discovery` | 15 |
 | `provider-spend-guard` | 13 |
 | `planner-v2-integration` | 7 |
