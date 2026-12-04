@@ -169,8 +169,12 @@ function measure(run, pool, verification, wanted, rankMs, elapsedMs) {
   const chosen = verification.order.map(t => describe(t, run, wanted));
   const interestKnown = chosen.reduce((sum, t) => sum + t.interest.known, 0);
   const allHours = chosen.flatMap(t => t.usableHours);
-  return { eligibleDestinations: run.ctx.cities.size, discoveredDestinations: new Set(pool.flatMap(t => t.cities)).size,
-    orderedCombinations: new Set(pool.map(ordered)).size, unorderedCombinations: new Set(pool.map(unordered)).size,
+  const unique = {
+    eligible: [...run.ctx.cities.keys()].sort(), discovered: [...new Set(pool.flatMap(t => t.cities))].sort(),
+    ordered: [...new Set(pool.map(ordered))].sort(), unordered: [...new Set(pool.map(unordered))].sort(),
+  };
+  return { eligibleDestinations: unique.eligible.length, discoveredDestinations: unique.discovered.length,
+    orderedCombinations: unique.ordered.length, unorderedCombinations: unique.unordered.length, unique,
     feasibleCandidates: pool.length, shapes, cheapestUsd: priceFloor(pool)?.planningUsd ?? null,
     eligibilityScope: run.scope, searchMs: ROUND(run.searchMs), rankMs: ROUND(rankMs), elapsedMs: ROUND(elapsedMs),
     verification: { ...concentration(verification.order), checks: verification.order.length, sends: verification.sends,
@@ -253,18 +257,28 @@ function main() {
         ['collector-admitted', 'outbound-partition-not-observed', 'direct-return-market-not-observed', 'route-depth-below-threshold-in-sample',
           'collector-partition-outside-shared-envelope'].includes(v)).length, admitted: x.dynamic.length };
     });
-  } else report.scenarios = cases.map(q => {
-    const passes = [0, 1, 2].map(i => scenario(data, q, i));
-    const median = samples => [...samples].sort((a, b) => a - b)[1];
-    const output = passes[1];
-    output.intakeMs = median(passes.map(r => r.intakeMs));
-    for (const [name, arm] of Object.entries(output.arms)) {
-      const runs = passes.map(r => r.arms[name]);
-      for (const metric of ['searchMs', 'rankMs', 'elapsedMs']) arm[metric] = median(runs.map(r => r[metric]));
-      arm.stableCandidateCounts = runs.every(r => r.feasibleCandidates === arm.feasibleCandidates && !r.eligibilityScope.truncated);
-    }
-    return output;
-  });
+  } else {
+    report.scenarios = cases.map(q => {
+      const passes = [0, 1, 2].map(i => scenario(data, q, i));
+      const median = samples => [...samples].sort((a, b) => a - b)[1];
+      const output = passes[1];
+      output.intakeMs = median(passes.map(r => r.intakeMs));
+      for (const [name, arm] of Object.entries(output.arms)) {
+        const runs = passes.map(r => r.arms[name]);
+        for (const metric of ['searchMs', 'rankMs', 'elapsedMs']) arm[metric] = median(runs.map(r => r[metric]));
+        arm.stableCandidateCounts = runs.every(r => r.feasibleCandidates === arm.feasibleCandidates && !r.eligibilityScope.truncated);
+      }
+      return output;
+    });
+    report.aggregate = Object.fromEntries(Object.keys(report.scenarios[0].arms).map(name => {
+      const arms = report.scenarios.map(s => s.arms[name]);
+      const sizes = Object.fromEntries(['eligible', 'discovered', 'ordered', 'unordered'].map(key =>
+        [key, new Set(arms.flatMap(a => a.unique[key])).size]));
+      const selected = arms.flatMap(a => a.verification.chosen.map(t => ({ cities: t.route.split('>') })));
+      return [name, { ...sizes, selection: concentration(selected),
+        checks: arms.reduce((sum, a) => sum + a.verification.checks, 0), sends: arms.reduce((sum, a) => sum + a.verification.sends, 0) }];
+    }));
+  }
   console.log(JSON.stringify(report, null, 2));
 }
 

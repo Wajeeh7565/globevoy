@@ -10,6 +10,8 @@ node --test tests/backend/destination-coverage.test.cjs
 
 The first command compares four arms for C$1,500, C$2,500 and C$4,000, with January and February 2027 departures. The independent comparisons share an observation cutoff, the previous 72 hours of eligible observations in that snapshot, lodging models, modeled budgets and shared FIX-4. The code holds four start dates per gateway-month, three stays maximum, 400,000 search labels and a 2.3-second search budget per search. Each arm uses the same 24 incumbent affordability partitions and the same bounded file-only collector supplement. Verification is a plan with up to eight checks and 20 unique modeled sends. D can only use C's planned sends or fewer.
 
+The historical comparison uses the monthly collector replay partitions under the default date-pass-off configuration. It does not query the optional date-pass reader or combine the November partition snapshot with the December handoff.
+
 - **A** uses the normal registry V2 catalogue, chance-constrained solver, ranker and verification plan on the shared input.
 - **B** limits the candidate catalogue to the observed root and onward collector frontier. Reviewed records keep their existing intelligence. Compatible collector-only cities use their own evidence and conservative stay ranges.
 - **C** searches the union and retains feasible A options at the same or a lower estimate. The four-date cap applies to the combined pool.
