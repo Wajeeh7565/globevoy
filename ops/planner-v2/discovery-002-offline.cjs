@@ -129,10 +129,16 @@ const ARM = [
   {id:'24/0', reserve:0}, {id:'22/2',reserve:2}, {id:'20/4',reserve:4}, {id:'18/6',reserve:6},
   {id:'adaptive',adaptive:true}, {id:'neighbour-only',reserve:0,neighbour:true},
   {id:'date-only',reserve:0,date:true}, {id:'guarded',adaptive:true,neighbour:true,date:true},
-  {id:'production-date',reserve:0,productionDate:true}
+  {id:'production-date',reserve:0,productionDate:true}, {id:'regional-proxy',reserve:0,productionDate:true,proxy:true}
 ];
+function distanceKm(a,b) {
+  const rad=x=>x*Math.PI/180;
+  const delta=Math.sin(rad(a.latitude-b.latitude)/2)**2+
+    Math.cos(rad(a.latitude))*Math.cos(rad(b.latitude))*Math.sin(rad(a.longitude-b.longitude)/2)**2;
+  return 12742*Math.asin(Math.sqrt(Math.min(1,delta)));
+}
 function uniqueDayRows(rows) { return new Set(rows.map(r=>r.departureDate)).size; }
-function measure(fixture,q,arm,fixedVerifier) {
+function measure(fixture,q,arm,fixedVerifier,cityCatalogue=catalogue) {
   const t0=performance.now();
   const { origin,now,root,calendar,partitions,buckets }=fixture;
   const query={...q,origin:origin==='YTO'?'Toronto (YTO)':origin,maxStops:2,currency:'USD'};
@@ -142,7 +148,7 @@ function measure(fixture,q,arm,fixedVerifier) {
   const months=[...new Set(range(dates[0],daysInScope).map(d=>d.slice(0,7)))];
   const rootBook=book(origin,now,[...calendar,...root.filter(r=>months.includes(r.month))]);
   const wanted=wantedThemes(query);
-  const cat=catalogue({exclude:[origin],wanted});
+  const cat=cityCatalogue({exclude:[origin],wanted});
   const cities=new Map(cat.map(c=>[c.code,c]));
   const lead=rootBook.coverage(origin);
   const known=index([...root,...calendar],now);
@@ -178,6 +184,7 @@ function measure(fixture,q,arm,fixedVerifier) {
   const base=new Set(price.slice(0,24));
   const onwardRows=buckets?[...picked].flatMap(c=>buckets.get(c)||[]):partitions.filter(r=>picked.has(r.origin));
   const loaded=[...root,...calendar,...onwardRows.filter(r=>months.includes(r.month))];
+  const populatedReadKeys=new Set([...root,...onwardRows].filter(r=>months.includes(r.month)).map(r=>r.origin+'#'+r.month)).size;
   const active=book(origin,now,loaded.filter(r=>months.includes(r.month)));
   const panel=index(loaded,now);
   const inst=buildInstance({origin,dates,fareBook:active,catalogue:cat,hotelPrior:createHotelPrior({baseNightly:()=>72}),
@@ -205,13 +212,17 @@ function measure(fixture,q,arm,fixedVerifier) {
     return view;
   };
   const intakeMs=performance.now()-t0;
+  const filteredCalendar=new Set(calendar.filter(r=>r.observedAtKnown===true&&Number.isFinite(r.maxStops)&&r.maxStops<=1)
+    .map(r=>key(r.origin,r.destination,r.departureDate)));
+  const offlineRegionalProxy=arm.proxy ? (a,b,d,hop)=>hop.source==='ignav-calendar'&&hop.durationMinutes==null&&
+    filteredCalendar.has(key(a,b,d))&&distanceKm(cities.get(a),cities.get(b))<=1500 : undefined;
   const result=search(inst,{budgetUsd},{...opts,deadlineMs:5000,datesPerMonth:dates.length>14&&!arm.date?4:0,
-    dateEvidenceGuard:arm.productionDate===true&&!pq.fixedDates});
+    dateEvidenceGuard:arm.productionDate===true&&!pq.fixedDates,offlineRegionalProxy});
   if(!buckets)assert.equal(result.scope.truncated,null);
   assert.ok(result.all.every(t=>t.planningUsd<=result.limitUsd+.01 && t.stays.every(s=>s.nights>=cities.get(s.city).minNights)));
   assert.equal(picked.size,Math.min(price.length,24));
   const trips=result.all;
-  const exact=t=>t.legs.every(l=>!l.mirrored&&!l.dateEstimated&&quality({...l,departureDate:l.date},now)&&panel.exact.has(key(l.from,l.to,l.date)));
+  const exact=t=>t.legs.every(l=>!l.mirrored&&!l.dateEstimated&&active.evidence(l.from,l.to,l.date)==='observed');
   const cityCodes=[...new Set(trips.flatMap(t=>t.cities))];
   const ranker=createRanker(), home=catalogue({codes:[origin]})[0];
   const ctx={cities,limitUsd:result.limitUsd,originCountry:home?.countryCode,originPos:home,party:inst.party};
@@ -226,22 +237,28 @@ function measure(fixture,q,arm,fixedVerifier) {
   for(const p of [prev,next])assert.ok(p.sends<=20&&p.order.length<=8);
   return {origin,query:q.id,arm:arm.id,reads:(picked.size+1)*months.length,
     evidenceSwaps:result.scope.dateEvidenceSwaps??0,
+    populatedReadKeys,
     truncated:result.scope.truncated,
-    reserveUsed:[...picked].filter(c=>!base.has(c)),sets:new Set(trips.map(groupKey)).size,
+    reserveUsed:[...picked].filter(c=>!base.has(c)),removedReads:[...base].filter(c=>!picked.has(c)),sets:new Set(trips.map(groupKey)).size,
     multiSets:new Set(trips.filter(t=>t.cities.length>1).map(groupKey)).size,exactMultiSets:new Set(trips.filter(t=>t.cities.length>1&&exact(t)).map(groupKey)).size,
     exactMultiSetKeys:[...new Set(trips.filter(t=>t.cities.length>1&&exact(t)).map(groupKey))].sort(),
     exactItineraryKeys:[...new Set(trips.filter(exact).map(t=>t.legs.map(l=>key(l.from,l.to,l.date)).join('|')))].sort(),
     singles:trips.filter(t=>t.cities.length===1).length,multis:trips.filter(t=>t.cities.length>1).length,
     exact:trips.filter(exact).length,exactMulti:trips.filter(t=>t.cities.length>1&&exact(t)).length,
+    calendarExactMulti:trips.filter(t=>t.cities.length>1&&exact(t)&&t.legs.some(l=>l.source==='ignav-calendar')).length,
     mirrored:trips.filter(t=>t.legs.some(l=>l.mirrored)).length,
     cheapest:trips.length?Math.min(...trips.map(t=>t.planningUsd)):null,
     cities:cityCodes.length,countries:new Set(cityCodes.map(c=>cities.get(c).countryCode)).size,
     interest:round(mean(ranked.flatMap(t=>t.cities.map(c=>fit(cities.get(c),wanted))))),
+    rankedDetails:ranked.slice(0,3).map(t=>({cities:t.cities,planningUsd:t.planningUsd})),
     gateway:round(mean([...picked].map(c=>features.get(c)?.gateway??0))),
     sampleFeatures:[...picked].slice(-4).map(c=>({code:c,...features.get(c)})),
     intakeMs:round(intakeMs),elapsedMs:round(performance.now()-t0),old:summarize(prev),fix3:summarize(next)};
 }
 
+if(require.main!==module) {
+  module.exports={measure,loadFix,ARM};
+} else {
 const fixed=loadFix();
 const history=catalogue({codes:['LIS']})[0];
 assert.equal(fit(history,['history']),.5);
@@ -276,3 +293,4 @@ const gatewayProtection=fromSnapshot?[]:cases.filter(c=>c.arm==='24/0').map(base
   return {origin:base.origin,query:base.query,lost,accepted:lost===0&&alt.exactMultiSets>base.exactMultiSets};
 });
 console.log(JSON.stringify({fix:FIX,evidence:fixtures.map(f=>f.evidence),cases,gatewayProtection},null,2));
+}

@@ -43,7 +43,10 @@ function createDateSelector(instance, options, limit, deadlineAt) {
         if (!inTime()) return false;
         if (!observed(code,to,hopDate)) continue;
         const hop=fare(code,to,hopDate);
-        if (!hop || !Number.isFinite(hop.durationMinutes) || hop.durationMinutes>360 || !Number.isFinite(hop.stops) || hop.stops>1) continue;
+        if (!hop) continue;
+        const measured = Number.isFinite(hop.durationMinutes) && hop.durationMinutes<=360 && Number.isFinite(hop.stops) && hop.stops<=1;
+        // Offline-only sensitivity for route calendars without measured duration.
+        if (!measured && !options.offlineRegionalProxy?.(code,to,hopDate,hop)) continue;
         for (const m of durations(to,options.maxDays-n)) {
           if (!inTime()) return false;
           if (n+m<options.minDays) continue;
