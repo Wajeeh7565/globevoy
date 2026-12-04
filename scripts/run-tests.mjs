@@ -66,6 +66,7 @@ const groups = {
     ['node', '--test', 'tests/backend/planner-v2-hands-on-fixes.test.cjs'],
     ['node', '--test', 'tests/backend/planner-v2-hands-on-fixes-2.test.cjs'],
     ['node', '--test', 'tests/backend/planner-v2-hands-on-fixes-3.test.cjs'],
+    ['node', '--test', 'tests/backend/flight-intelligence.test.cjs'],
     ['node', '--test', 'tests/backend/planner-v2-validation-report.test.cjs'],
     ['node', '--test', 'tests/backend/booking-evidence.test.cjs'],
     ['node', '--test', 'tests/backend/fare-map-full-pass.test.cjs'],
