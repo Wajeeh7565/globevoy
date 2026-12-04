@@ -83,7 +83,7 @@ test('runV2: calendar, cached and SerpApi rows together; SerpApi calibrated prov
   }
   const s = v2.summary(run);
   assert.ok(s.planned.length > 0 && s.planned.every(p => Array.isArray(p.sources) && p.sources.length >= 2 && p.sources.every(x => typeof x === 'string')));
-  assert.equal(s.serpapi.arrived, true);
+  assert.deepEqual(s.serpapi, { waitedMs: run.serpapi.waitedMs, arrived: true, rows: 4 }, 'the logged summary has no premature late flag');
 });
 
 test('runV2: SerpApi has its own bounded wait; late rows are dropped; calendar rows never wait for SerpApi', async () => {
@@ -113,4 +113,7 @@ test('hybrid team gate marks the search as a team search for the SerpApi client;
   assert.equal(gate(env, { plannerV2Mode: 'on', plannerV2Team: 'hash' }).SERPAPI_TEAM_SEARCH, 'on');
   for (const o of [{}, { plannerV2Mode: 'on' }, { plannerV2Mode: 'shadow', plannerV2Team: 'hash' }]) assert.equal(gate(env, o).SERPAPI_TEAM_SEARCH, undefined);
   assert.equal(gate({ SERPAPI_EXPLORE: 'on' }, { plannerV2Mode: 'on', plannerV2Team: 'hash' }).SERPAPI_TEAM_SEARCH, undefined, 'hybrid off: not marked');
+  const misconfigured = { ...env, SERPAPI_TEAM_SEARCH: 'on' };
+  for (const o of [{}, { plannerV2Mode: 'on' }]) assert.equal(gate(misconfigured, o).SERPAPI_TEAM_SEARCH, '', 'a marker in the configuration is cleared for public searches');
+  assert.equal(misconfigured.SERPAPI_TEAM_SEARCH, 'on', 'the shared environment is not changed');
 });

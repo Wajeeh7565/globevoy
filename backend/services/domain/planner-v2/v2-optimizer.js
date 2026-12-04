@@ -153,7 +153,7 @@ function summary(v2) {
   if (!v2?.ok) return { ok: false, reason: v2?.reason || v2?.error || 'no-result' };
   return { ok: true, ms: v2.ms, timings: v2.timings, optimality: v2.scope.optimality, truncated: v2.scope.truncated, destinations: v2.scope.destinations, admissible: v2.scope.admissible,
     searchedCities: v2.scope.searchedCities, ranked: v2.ranked.length, toVerify: v2.order.length, cause: v2.fallback.diagnosis.cause, guidance: v2.fallback.guidance,
-    calibration: v2.calibration || null, fareBook: v2.fareBook || null, ...(v2.serpapi ? { serpapi: { waitedMs: v2.serpapi.waitedMs, arrived: v2.serpapi.arrived, rows: v2.serpapi.rows, late: v2.serpapi.late } } : {}), shapes: v2.shapes || null, onwardCities: v2.onwardCities ?? null,
+    calibration: v2.calibration || null, fareBook: v2.fareBook || null, ...(v2.serpapi ? { serpapi: { waitedMs: v2.serpapi.waitedMs, arrived: v2.serpapi.arrived, rows: v2.serpapi.rows } } : {}), shapes: v2.shapes || null, onwardCities: v2.onwardCities ?? null,
     verification: v2.verification || null,
     planned: v2.order.slice(0, 8).map(t => ({ route: t.cities.join('>'), start: t.start, days: t.days, p50Usd: t.p50Usd, planningUsd: t.planningUsd, pWithinLimit: t.pWithinLimit, rankingScore: t.ranking?.score ?? null,
       // GV-SERPAPI-V2: the price source of each planned leg (cached, calendar, SerpApi), so the validation report can tie

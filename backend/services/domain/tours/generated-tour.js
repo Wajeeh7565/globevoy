@@ -3630,7 +3630,10 @@ function hybridInputEnv(env,options={}){
   const on=String(env?.PLANNER_V2_TEAM_HYBRID||'').trim().toLowerCase()==='on'&&options.plannerV2Mode==='on'&&!!options.plannerV2Team;
   // SERPAPI_TEAM_SEARCH marks the search as a verified team search for the SerpApi client (GV-SERPAPI-V2), which refuses
   // every other request. It is never a Lambda setting.
-  return on?{...env,SERPAPI_DISCOVERY:'on',IGNAV_CALENDAR_READ:'on',SERPAPI_TEAM_SEARCH:'on'}:env;
+  // Defence in depth: a marker found in the configuration itself is cleared for every other search, so a mistaken
+  // setting can never open SerpApi to public searches.
+  if(on)return {...env,SERPAPI_DISCOVERY:'on',IGNAV_CALENDAR_READ:'on',SERPAPI_TEAM_SEARCH:'on'};
+  return env&&String(env.SERPAPI_TEAM_SEARCH??'')!==''?{...env,SERPAPI_TEAM_SEARCH:''}:env;
 }
 function currentOrPlannerV2(optimizer,query,optimizerOptions,env,teamMode,teamHash){
   const v2=require('../planner-v2/planner');
@@ -3666,7 +3669,7 @@ async function getFareMapGeneratedTourCore(query,options) {
   // SerpApi discovery and calendar reading are switched on as if SERPAPI_DISCOVERY=on and IGNAV_CALENDAR_READ=on, so
   // the complete hybrid V2 can be tested while every other search is unchanged. The sources, key, bucket, quota and
   // per-search spending caps must still be configured; nothing is enabled without them.
-  const inputEnv=hybridInputEnv(opportunityEnv,options),hybridTeam=inputEnv!==opportunityEnv;
+  const inputEnv=hybridInputEnv(opportunityEnv,options),hybridTeam=inputEnv.SERPAPI_TEAM_SEARCH==='on';
   const serpDiscovery=require('../discovery/serpapi-discovery');let discoveryInfo=null;
   let serpRows=null,calendarRowsP=null;
   if(serpDiscovery.enabled(inputEnv))optimizerOptions.discoveryRows=serpRows=serpDiscovery.forQuery(query,{env:inputEnv,searchSpend:options.searchSpend,spendLedger:options.spendLedger,client:options.serpapiClient}).then(r=>{discoveryInfo=r;return r.rows;});
