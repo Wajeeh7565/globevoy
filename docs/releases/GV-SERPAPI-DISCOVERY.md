@@ -3,7 +3,7 @@
 **Status:**
 - Offline, and off by default.
 - No live SerpApi request has been made by this work; the provider research phase is closed.
-- Before launch, SerpApi must confirm in writing that we may use its data for planning, storage and display (docs/GV-PROVIDER-SERPAPI.md). Switching it on also needs owner approval.
+- Before launch, SerpApi must confirm in writing that we may use its data for planning, storage and display (docs/releases/GV-SERPAPI-V2-INTEGRATION.md, section 4; research on branch gv-provider-serpapi). Switching it on also needs owner approval.
 
 ## What it does
 - Explore and Deals add **estimated** candidate fares to the fare-map optimizer's reads.

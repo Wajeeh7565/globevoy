@@ -1,6 +1,6 @@
 'use strict';
 // GV-SERPAPI-DISCOVERY: offline tests. All SerpApi bodies here are SYNTHETIC, built from the documented field
-// lists (docs/GV-PROVIDER-SERPAPI.md); no recorded response is used or committed. No network.
+// lists (research on branch gv-provider-serpapi, summarised in docs/releases/GV-SERPAPI-V2-INTEGRATION-READINESS.md); no recorded response is used or committed. No network.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createSerpApiClient } = require('../../backend/services/providers/flights/serpapi/serpapi-client');

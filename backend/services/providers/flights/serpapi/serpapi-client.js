@@ -5,7 +5,7 @@
 // one-hour cache is shared by identical searches), in-flight coalescing, a hard timeout (default 5 s,
 // SERPAPI_TIMEOUT_MS), and a circuit breaker (3 consecutive failures -> skipped for 60 s).
 // Errors never throw: the caller gets { ok:false, reason } and the search continues on today's path.
-// Responses are not stored: the commercial permission for storage is unconfirmed (docs/GV-PROVIDER-SERPAPI.md).
+// Responses are not stored: the commercial permission for storage is unconfirmed (docs/releases/GV-SERPAPI-V2-INTEGRATION.md, section 4).
 // The API key is read through getKey() and never appears in logs or results. Default (GV-SERPAPI-V2): AWS Secrets
 // Manager via SERPAPI_SECRET_ID (serpapi-secret.js); a key placed in the configuration (SERPAPI_API_KEY) is refused.
 // GV-SERPAPI-V2 gates, in order, before any request (all fail closed):

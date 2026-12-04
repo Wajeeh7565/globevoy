@@ -1,6 +1,6 @@
 # GV-SERPAPI-V2: readiness for SerpApi in Hybrid V2 (inventory for the next assignment)
 
-**Status:** inventory only, 4 December 2026. SerpApi stays disabled.
+**Status:** inventory, 4 December 2026. Gaps 1-4 are now closed by the integration (`GV-SERPAPI-V2-INTEGRATION.md`); SerpApi stays disabled.
 - Nothing is changed here, no key or setting exists, and no request was made.
 - The earlier research and trials are reused, not repeated.
 - **Prerequisite:** the V45 baseline is validated first (`GV-REC-V2-V45-RELEASE.md`).
@@ -36,7 +36,7 @@
 | Cost per request | about US$0.010–0.025 (Developer plan). The guard's estimate is US$0.015 |
 | Free-plan use | 25 of the free plan's 250 monthly searches used |
 
-`GV-SERPAPI-DISCOVERY.md` links to `docs/GV-PROVIDER-SERPAPI.md`, which exists only on that unmerged branch. That branch, or a summary of it, should reach `main` with the integration PR.
+Resolved in the integration: references to `docs/GV-PROVIDER-SERPAPI.md` (which exists only on that unmerged branch) now point to `GV-SERPAPI-V2-INTEGRATION.md`, which records the permission scope; the research stays on its branch.
 
 ## 2. Required settings (each set by the owner, in this order)
 
