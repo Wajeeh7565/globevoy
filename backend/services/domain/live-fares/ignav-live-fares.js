@@ -151,7 +151,8 @@ async function applyIgnavLiveFares(tour = {}, query = {}, options = {}) {
   // Tests that inject fetchFn without a cache option keep calling Ignav directly.
   const counter = { calls: 0, cacheHits: 0 }, usage = {};
   const search = options.fareCache === false || (options.fetchFn && options.fareCache !== true) ? ignav.searchOneWay : searchOneWayCached;
-  const rule = layoverRule(env);
+  // GV-REC-V2-V48: on by default for Planner V2's live checks (options.flightQuality === 'planner-v2').
+  const rule = layoverRule(env, { defaultOn: options.flightQuality === 'planner-v2' });
   const results = (await Promise.all(tasks.map(task => search({
     origin: task.origin, destination: task.destination, departureDate: task.departureDate,
     adults: party.adults, children: party.children, currency
@@ -162,7 +163,11 @@ async function applyIgnavLiveFares(tour = {}, query = {}, options = {}) {
   // GV-REC-WEEK1: connections of 24 h or more found on any leg, kept as possible stopovers (not shown as flights).
   const stopoverOpportunities = rule ? results.flatMap((r, i) => (r?.layoverRule?.stopoverOpportunities || [])
     .map(o => ({ ...o, origin: tasks[i].origin, destination: tasks[i].destination, departureDate: tasks[i].departureDate }))) : [];
-  const summaryBase = { ...baseSummary, ...(stopoverOpportunities.length ? { stopoverOpportunities } : {}), maxFlightLegs: limit, attempted: true, providerRequests: counter.calls, cacheHits: counter.cacheHits, usage, requiredFlightLegCount: tasks.length, currency };
+  const flightQuality = rule ? { version: 'GV-REC-V2-V48', scope: String(env.FARE_MAP_LAYOVER_RULE || '').trim().toLowerCase() === 'on' ? 'all' : 'planner-v2',
+    maxStops: rule.maxStops, maxConnectionMin: rule.maxConnectionMin, directPremiumPct: rule.directPremiumPct,
+    legs: results.map((r, i) => ({ origin: tasks[i].origin, destination: tasks[i].destination, departureDate: tasks[i].departureDate,
+      rejected: r?.layoverRule?.rejected || null, ...(r?.layoverRule?.alternatives || {}) })) } : null;
+  const summaryBase = { ...baseSummary, ...(flightQuality ? { flightQuality } : {}), ...(stopoverOpportunities.length ? { stopoverOpportunities } : {}), maxFlightLegs: limit, attempted: true, providerRequests: counter.calls, cacheHits: counter.cacheHits, usage, requiredFlightLegCount: tasks.length, currency };
   const failedLegs = failed.map(({ r, task }) => ({ origin: task.origin, destination: task.destination, departureDate: task.departureDate,
     reason: !r.ok ? r.reason : !r.cheapest ? (r.layoverRule ? 'no-fare-within-layover-rule' : 'no-verified-fare') : 'currency-mismatch' }));
   // Per-leg: legs with a verified fare in the requested currency get live evidence;
