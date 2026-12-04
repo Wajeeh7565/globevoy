@@ -4,8 +4,9 @@
 // Ignav control table: rows are prefixed SERPAPI# and SERPAPISTOP#, so they never collide).
 // One SerpApi search = one unit by default (SERPAPI_QUOTA_EXPLORE_UNITS, SERPAPI_QUOTA_DEALS_UNITS).
 // Purposes: discovery (search-time Explore/Deals), surprise (Surprise Me), prefetch (scheduled warm-up).
-// Disabled by default: with SERPAPI_QUOTA_ENABLED unset the guard does not touch DynamoDB, but the SerpApi
-// client itself stays off unless its own feature flags are on (see serpapi-client.js).
+// Fail-closed (GV-SERPAPI-V2): every SerpApi request is refused unless SERPAPI_QUOTA_ENABLED=on and the guard is fully
+// configured with daily, hourly (SERPAPI_QUOTA_HOURLY) and monthly billing limits (SERPAPI_QUOTA_PERIOD=monthly) and
+// its stop row. SERPAPI_QUOTA_KILL=on refuses everything at once. Ignav's guard is unchanged.
 const { record } = require('./serpapi-usage');
 const { createProviderQuota } = require('../../shared/provider-quota');
 
@@ -17,7 +18,8 @@ const SERPAPI_SPEC = {
   purposeOf: (endpoint, options) => ['surprise', 'prefetch'].includes(options.quotaPurpose) ? options.quotaPurpose : 'discovery',
   // Estimate for attribution only (about USD 0.015 a search on the Developer plan); override with
   // SERPAPI_QUOTA_UNIT_MICRO_USD. Not a billing figure.
-  defaultUnitMicroUsd: 15000
+  defaultUnitMicroUsd: 15000,
+  failClosed: { hourly: true, period: 'monthly' }
 };
 
 const guard = createProviderQuota(SERPAPI_SPEC);

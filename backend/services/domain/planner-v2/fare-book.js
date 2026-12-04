@@ -6,9 +6,12 @@
 // Every price is one adult, one way, USD (the sources' own basis after price-basis normalisation upstream).
 //
 // Precedence for a (from, to, date), best first, so a fresher, date-exact observation always wins:
-//   1 fresh calendar cell   2 SerpApi row on that date   3 cached row observed on that date
-//   4 stale calendar cell (+10% planning margin)   5 cached month-cheapest moved to another date (x1.3, as the
-//   current engine plans an estimated date; flagged dateEstimated)
+//   1 fresh calendar cell   2 cached row observed on that date   3 stale calendar cell (+10% planning margin)
+//   4 SerpApi row on that date   5 cached month-cheapest moved to another date (x1.3, as the current engine plans an
+//   estimated date; flagged dateEstimated)
+// GV-SERPAPI-V2: a SerpApi row is half of a Google round-trip price (estimateKind 'split-round-trip'), not an observed
+// one-way fare in that direction, so it ranks below every directional observation for the same leg and date and only
+// fills legs that no observed fare covers. It still beats a month-cheapest moved to another date.
 //   6 return-flight coverage (`home` set): a flight home from a city with no observed return is planned from the
 //     outbound direction on that date (home > city) x MIRROR (1.15), flagged mirrored and dateEstimated, as the
 //     current engine plans mirrored returns. Cached data is filed by origin, so most destinations have no
@@ -16,7 +19,7 @@
 // Codes: the planner's codes (fare-map metro codes such as YTO). `alias` maps provider airport codes (YYZ) to them.
 const { maxAgeMs } = require('../calendar/calendar-matrix');
 const DATE_BUFFER = 1.3, STALE_MARGIN = 0.1, MIRROR = 1.15;
-const RANK = { 'calendar-fresh': 1, serpapi: 2, 'cached-exact': 3, 'calendar-stale': 4, 'cached-month': 5 };
+const RANK = { 'calendar-fresh': 1, 'cached-exact': 2, 'calendar-stale': 3, serpapi: 4, 'cached-month': 5 };
 
 function createFareBook({ nowMs = Date.now(), alias = c => c, maxStaleFactor = 2, home = null } = {}) {
   const exact = new Map();   // from>to@date -> best candidate
@@ -68,7 +71,7 @@ function createFareBook({ nowMs = Date.now(), alias = c => c, maxStaleFactor = 2
       const serp = String(r.source || '').startsWith('serpapi-');
       const base = { source: serp ? r.source : 'travelpayouts-cached', priceUsd: price, observedPriceUsd: price, stops: Number.isFinite(r.stops) ? r.stops : null,
         durationMinutes: Number.isFinite(r.durationMinutes) ? r.durationMinutes : null, observedAt: r.observedAt || null, freshness: 'fresh', dateEstimated: false };
-      offer(`${from}>${to}@${date}`, { ...base, kind: serp ? 'serpapi' : 'cached-exact' });
+      offer(`${from}>${to}@${date}`, serp ? { ...base, kind: 'serpapi', estimateKind: 'split-round-trip' } : { ...base, kind: 'cached-exact' });
       if (!serp) { const mk = `${from}>${to}@${date.slice(0, 7)}`; const cur = monthly.get(mk); if (!cur || price < cur.priceUsd) monthly.set(mk, { ...base, departureDate: date }); }
       remember(from, to, price); serp ? stats.serpapi++ : stats.cached++;
     }
@@ -78,7 +81,7 @@ function createFareBook({ nowMs = Date.now(), alias = c => c, maxStaleFactor = 2
   // Best estimate for one adult on that date, or null.
   function lookup(from, to, date) {
     const hit = exact.get(`${from}>${to}@${date}`);
-    if (hit && RANK[hit.kind] <= RANK['calendar-stale']) return hit;
+    if (hit && RANK[hit.kind] <= RANK.serpapi) return hit;
     const m = monthly.get(`${from}>${to}@${date.slice(0, 7)}`);
     const moved = m && date >= today ? { ...m, kind: 'cached-month', priceUsd: m.priceUsd * DATE_BUFFER, dateEstimated: true, monthCheapestUsd: m.priceUsd } : null;
     const own = hit || moved;

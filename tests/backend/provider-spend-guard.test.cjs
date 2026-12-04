@@ -16,7 +16,7 @@ const IGNAV_ENV = {
 const SERP_ENV = {
   SERPAPI_QUOTA_ENABLED: 'on', SERPAPI_QUOTA_APPROVED: 'true', SERPAPI_CONTROL_TABLE: 'quota-test', SERPAPI_QUOTA_ACCOUNT: 'offline-serp',
   SERPAPI_QUOTA_PERIOD: 'monthly', SERPAPI_QUOTA_PERIOD_START: '2027-01-31T09:00:00Z', SERPAPI_QUOTA_DAILY: '30', SERPAPI_QUOTA_BILLING: '1000',
-  SERPAPI_QUOTA_EXPLORE_UNITS: '1', SERPAPI_QUOTA_DEALS_UNITS: '1', SERPAPI_QUOTA_WARN_PERCENT: '80'
+  SERPAPI_QUOTA_EXPLORE_UNITS: '1', SERPAPI_QUOTA_DEALS_UNITS: '1', SERPAPI_QUOTA_WARN_PERCENT: '80', SERPAPI_QUOTA_HOURLY: '30'
 };
 
 // Stop rows are keyed by pk; each holds the fingerprint it accepts. Counter rows hold `used`.
@@ -72,9 +72,20 @@ test('malformed settings fail closed for both providers', async () => {
   assert.equal((await serpapi.reserve('flights', { env: SERP_ENV, quotaDynamo: neverCalled })).reason, 'serpapi-quota-unconfigured');
 });
 
-test('disabled guard allows without touching the store (unchanged Ignav behaviour)', async () => {
+test('disabled guard: Ignav allows without touching the store (unchanged); SerpApi refuses (fail-closed, GV-SERPAPI-V2)', async () => {
   assert.deepEqual(await ignav.reserve('fare', { env: {}, quotaDynamo: neverCalled }), { ok: true });
-  assert.deepEqual(await serpapi.reserve('deals', { env: {}, quotaDynamo: neverCalled }), { ok: true });
+  assert.deepEqual(await serpapi.reserve('deals', { env: {}, quotaDynamo: neverCalled }), { ok: false, reason: 'serpapi-quota-not-enabled' });
+  assert.deepEqual(await serpapi.reserve('explore', { env: { ...SERP_ENV, SERPAPI_QUOTA_ENABLED: 'off' }, quotaDynamo: neverCalled }), { ok: false, reason: 'serpapi-quota-not-enabled' });
+});
+
+test('SerpApi fail-closed: hourly and monthly billing limits are required; Ignav may still omit them', async () => {
+  const { SERPAPI_QUOTA_HOURLY, ...noHourly } = SERP_ENV;
+  for (const env of [noHourly, { ...SERP_ENV, SERPAPI_QUOTA_PERIOD: '30' }, { ...SERP_ENV, SERPAPI_QUOTA_APPROVED: 'false' }, { ...SERP_ENV, SERPAPI_CONTROL_TABLE: '' }])
+    assert.deepEqual(await serpapi.reserve('explore', { env, quotaDynamo: neverCalled, quotaClock: () => NOW }), { ok: false, reason: 'serpapi-quota-unconfigured' });
+  assert.ok(!('IGNAV_QUOTA_HOURLY' in IGNAV_ENV));
+  const db = store({ stops: { 'IGNAVSTOP#offline-account': ignav._internal.config(IGNAV_ENV).fingerprint } });
+  assert.equal((await ignav.reserve('fare', { env: IGNAV_ENV, quotaDynamo: db, quotaClock: () => NOW })).ok, true, 'Ignav without an hourly cap is unchanged');
+  assert.equal((await serpapi.reserve('explore', { env: SERP_ENV, quotaDynamo: serpDb(), quotaClock: () => NOW })).ok, true, 'fully configured SerpApi reserves');
 });
 
 test('kill switch refuses at once, enabled or not, without the store', async () => {
@@ -140,8 +151,8 @@ test('per-search caps: refused locally, released when the ledger refuses', async
   assert.equal((await serpapi.reserve('explore', o)).ok, true);
   assert.equal((await serpapi.reserve('explore', o)).reason, 'serpapi-quota-exhausted');
   assert.equal(spend.used.serpapi, 1, 'a refused reservation gives its search allowance back');
-  assert.equal((await serpapi.reserve('deals', { ...o, env: {} })).ok, true, 'disabled ledger still honours the search cap');
-  assert.equal((await serpapi.reserve('deals', { ...o, env: {} })).reason, 'serpapi-quota-search-cap');
+  assert.equal((await serpapi.reserve('deals', { ...o, env: {} })).reason, 'serpapi-quota-not-enabled', 'a disabled SerpApi ledger refuses (fail-closed)');
+  assert.equal(spend.used.serpapi, 1, 'a fail-closed refusal takes no search allowance');
   assert.equal(db.transactions, 2, 'the search cap is checked before the store');
   assert.equal((await ignav.reserve('fare', { env: {}, searchSpend: spend })).ok, true);
   assert.equal((await ignav.reserve('fare', { env: {}, searchSpend: spend })).reason, 'ignav-quota-search-cap');

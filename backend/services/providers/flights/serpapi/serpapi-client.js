@@ -6,8 +6,18 @@
 // SERPAPI_TIMEOUT_MS), and a circuit breaker (3 consecutive failures -> skipped for 60 s).
 // Errors never throw: the caller gets { ok:false, reason } and the search continues on today's path.
 // Responses are not stored: the commercial permission for storage is unconfirmed (docs/GV-PROVIDER-SERPAPI.md).
-// The API key is read through getKey() (default: SERPAPI_API_KEY) and never appears in logs or results.
+// The API key is read through getKey() and never appears in logs or results. Default (GV-SERPAPI-V2): AWS Secrets
+// Manager via SERPAPI_SECRET_ID (serpapi-secret.js); a key placed in the configuration (SERPAPI_API_KEY) is refused.
+// GV-SERPAPI-V2 gates, in order, before any request (all fail closed):
+//   SERPAPI_KILL=on                  provider kill switch (no store, no request)
+//   the engine's own flag            SERPAPI_EXPLORE / SERPAPI_DEALS
+//   team scope                       only searches the team gate marked (SERPAPI_TEAM_SEARCH=on, set per search by
+//                                    generated-tour hybridInputEnv for a verified team V2 search). Public use needs a
+//                                    code change and a separate approval.
+//   no plain key                     SERPAPI_API_KEY in the configuration is refused
+//   the spending guard               serpapi-quota.js, fail-closed: enabled, daily + hourly + monthly limits, stop row
 const quota = require('./serpapi-quota');
+const { getSerpApiKey } = require('./serpapi-secret');
 const { record } = require('./serpapi-usage');
 
 const ENGINES = { google_travel_explore: { flag: 'SERPAPI_EXPLORE', endpoint: 'explore' }, google_flights_deals: { flag: 'SERPAPI_DEALS', endpoint: 'deals' } };
@@ -23,7 +33,8 @@ function canonical(engine, params) {
 function createSerpApiClient(deps = {}) {
   const fetchImpl = deps.fetch || globalThis.fetch;
   const clock = deps.clock || Date.now;
-  const getKey = deps.getKey || (env => env.SERPAPI_API_KEY);
+  const getKey = deps.getKey || (env => getSerpApiKey(env));
+  const reserve = deps.reserve || quota.reserve;
   const inFlight = new Map();
   const breaker = { failures: 0, openUntil: 0 };
   const health = () => ({ open: clock() < breaker.openUntil, failures: breaker.failures });
@@ -53,13 +64,16 @@ function createSerpApiClient(deps = {}) {
     const env = options.env || process.env;
     const spec = ENGINES[engine];
     if (!spec) return { ok: false, reason: 'serpapi-engine-unsupported' };
+    if (on(env, 'SERPAPI_KILL')) return { ok: false, reason: 'serpapi-killed' };
     if (!on(env, spec.flag)) return { ok: false, reason: 'serpapi-feature-off' };
+    if (!on(env, 'SERPAPI_TEAM_SEARCH')) return { ok: false, reason: 'serpapi-not-team' };
+    if (!deps.getKey && String(env.SERPAPI_API_KEY || '').trim()) return { ok: false, reason: 'serpapi-plain-key-refused' };
     if (health().open) return { ok: false, reason: 'serpapi-circuit-open' };
     const p = canonical(engine, params);
     const id = JSON.stringify(p);
     if (inFlight.has(id)) return inFlight.get(id);
     const work = (async () => {
-      const reservation = await quota.reserve(spec.endpoint, { ...options, env });
+      const reservation = await reserve(spec.endpoint, { ...options, env });
       if (!reservation.ok) { record({ ...options, env }, 'blocked', { endpoint: spec.endpoint, outcome: reservation.reason }); return { ok: false, reason: reservation.reason }; }
       const timeoutMs = Math.min(Number(env.SERPAPI_TIMEOUT_MS) > 0 ? Number(env.SERPAPI_TIMEOUT_MS) : 5000, 10000);
       const result = await send(p, env, timeoutMs, options.signal);
