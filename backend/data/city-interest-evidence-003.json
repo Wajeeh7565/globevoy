@@ -1,0 +1,30 @@
+{
+  "asOf": "2026-12-04",
+  "evidence": [
+    {"cityId":"lisbon-pt","theme":"family","subject":"Oceanário de Lisboa","sourceUrl":"https://oceanario.pt/en/","confidence":"documented-place"},
+    {"cityId":"porto-pt","theme":"history","subject":"Historic Centre of Porto and Luiz I Bridge","sourceUrl":"https://whc.unesco.org/en/list/755/","confidence":"documented-place"},
+    {"cityId":"coimbra-pt","theme":"history","subject":"University of Coimbra, Alta and Sofia","sourceUrl":"https://whc.unesco.org/en/list/1387/","confidence":"documented-place"},
+    {"cityId":"amsterdam-nl","theme":"family","subject":"NEMO Science Museum","sourceUrl":"https://www.iamsterdam.com/en/whats-on/calendar/museums-and-galleries/museums/nemo-science-museum","confidence":"documented-place"},
+    {"cityId":"brussels-be","theme":"history","subject":"Historic centre itinerary","sourceUrl":"https://www.visit.brussels/en/visitors/plan-your-trip/a-legendary-stay-for-history-buffs/day-1-exploring-the-historical-centre","confidence":"documented-place"},
+    {"cityId":"bruges-be","theme":"history","subject":"Historic Centre of Brugge","sourceUrl":"https://whc.unesco.org/en/list/996/","confidence":"documented-place"},
+    {"cityId":"paris-fr","theme":"shopping","subject":"Paris department stores","sourceUrl":"https://parisjetaime.com/eng/article/department-stores-in-paris-a145","confidence":"documented-place"},
+    {"cityId":"lyon-fr","theme":"history","subject":"Lyon World Heritage districts","sourceUrl":"https://en.visiterlyon.com/discover/not-to-be-missed-in-lyon/lyon-world-unesco-heritage","confidence":"documented-place"},
+    {"cityId":"nice-fr","theme":"history","subject":"Winter resort town heritage","sourceUrl":"https://whc.unesco.org/en/list/1635/","confidence":"documented-place"},
+    {"cityId":"bordeaux-fr","theme":"history","subject":"Bordeaux, Port of the Moon","sourceUrl":"https://whc.unesco.org/en/list/1256/","confidence":"documented-place"},
+    {"cityId":"barcelona-es","theme":"shopping","subject":"Barcelona shopping districts","sourceUrl":"https://www.spain.info/en/discover-spain/shopping-cities-spain/","confidence":"documented-place"},
+    {"cityId":"madrid-es","theme":"shopping","subject":"Madrid shopping districts","sourceUrl":"https://www.spain.info/en/discover-spain/shopping-cities-spain/","confidence":"documented-place"},
+    {"cityId":"valencia-es","theme":"family","subject":"City of Arts and Sciences and Oceanogràfic","sourceUrl":"https://www.spain.info/en/places-of-interest/city-arts-sciences/","confidence":"documented-place"},
+    {"cityId":"seville-es","theme":"history","subject":"Cathedral, Alcázar and Archivo de Indias","sourceUrl":"https://whc.unesco.org/en/list/383/","confidence":"documented-place"},
+    {"cityId":"rome-it","theme":"history","subject":"Historic Centre of Rome","sourceUrl":"https://whc.unesco.org/en/list/91/","confidence":"documented-place"},
+    {"cityId":"florence-it","theme":"history","subject":"Historic Centre of Florence","sourceUrl":"https://whc.unesco.org/en/list/174/","confidence":"documented-place"},
+    {"cityId":"venice-it","theme":"history","subject":"Venice and its Lagoon","sourceUrl":"https://whc.unesco.org/en/list/394/","confidence":"documented-place"},
+    {"cityId":"bologna-it","theme":"history","subject":"The Porticoes of Bologna","sourceUrl":"https://whc.unesco.org/en/list/1650/","confidence":"documented-place"},
+    {"cityId":"montreal-ca","theme":"family","subject":"Biodôme at Espace pour la vie","sourceUrl":"https://espacepourlavie.ca/en/biodome","confidence":"documented-place"},
+    {"cityId":"toronto-ca","theme":"family","subject":"Ripley’s Aquarium of Canada","sourceUrl":"https://www.ripleyaquariums.com/canada/","confidence":"documented-place"},
+    {"cityId":"ottawa-ca","theme":"history","subject":"Parliament buildings visitor tours","sourceUrl":"https://visit.parl.ca/","confidence":"documented-place"},
+    {"cityId":"quebec-city-ca","theme":"history","subject":"Historic District of Old Québec","sourceUrl":"https://whc.unesco.org/en/list/300/","confidence":"documented-place"},
+    {"cityId":"boston-us","theme":"history","subject":"Freedom Trail tours","sourceUrl":"https://www.thefreedomtrail.org/tours","confidence":"documented-place"},
+    {"cityId":"portland-us-pdx","theme":"adventure","subject":"Forest Park hiking trails","sourceUrl":"https://www.portland.gov/parks/forest-park","confidence":"documented-place"},
+    {"cityId":"portland-us-pdx","theme":"shopping","subject":"Portland Saturday Market","sourceUrl":"https://www.travelportland.com/attractions/portland-saturday-market/","confidence":"documented-place"}
+  ]
+}
