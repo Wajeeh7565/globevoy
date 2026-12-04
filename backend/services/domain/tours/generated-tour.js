@@ -3802,7 +3802,7 @@ async function getFareMapGeneratedTourCore(query,options) {
   const ignav=require('../../providers/flights/ignav/ignav');
   if(ignav.configured(options.env||process.env)){
     let checked;
-    try{checked=await (options.applyIgnavLiveFares||applyIgnavLiveFares)(selected,query,{...usageOptions,verification})}
+    try{checked=await (options.applyIgnavLiveFares||applyIgnavLiveFares)(selected,query,{...usageOptions,verification,...(candidateTour?.selectionSource==='planner-v2'?{flightQuality:'planner-v2'}:{})})}
     catch{checked={summary:{applied:false,reason:'provider-unavailable'}}}
     ignavSummary=checked?.summary||{applied:false,reason:'provider-invalid-response'};
     verificationSummaries[attemptIndex]=ignavSummary;
@@ -3814,6 +3814,10 @@ async function getFareMapGeneratedTourCore(query,options) {
       verification.attempt.live.currency=currency;
       verification.attempt.flightOutcome=ignavSummary.reason||'ok';
       verification.attempt.flightOutcomes=ignavSummary.failedLegs?.map(leg=>leg.reason);
+      // GV-REC-V2-V48: per leg, what the flight-quality rule chose against the cheapest itinerary of any shape.
+      if(ignavSummary.flightQuality)verification.attempt.flightQuality=ignavSummary.flightQuality.legs.map(l=>({leg:l.origin+'>'+l.destination,
+        chosen:l.chosen?[l.chosen.amount,l.chosen.stops,l.chosen.durationMinutes]:null,cheapestAny:l.cheapestAny?[l.cheapestAny.amount,l.cheapestAny.stops,l.cheapestAny.durationMinutes,l.cheapestAny.verdict]:null,
+        premium:l.qualityPremium,rejected:l.rejected}));
       // Pilot: its protected amount. Shared budget elsewhere: 90% of the entered budget in the
       // query currency (confirmed flights alone above it can never fit; skips hotel sends).
       const protectedMinor=pilot?pilot.protectedMinor:Math.floor((require('../live-fares/verification-session').budgetMinor(query)||Infinity)*9/10);
@@ -4288,7 +4292,7 @@ async function getFareMapGeneratedTourCore(query,options) {
       batch.forEach((t,i)=>{checkedReason.set(tripKey(t),require('../opportunities/verification-failure-scope').routeReason(results[i]));
         {const a=results[i]?.verification?.attempt;verifiedLog.push({route:tripKey(t),engine:engineOf(t),...(isV2(t)?{v2Rank:t.plannerV2?.v2Rank??null}:{poolRank:t.poolRank??null}),
           outcome:results[i]?.reason||'ok',plannedUsd:Math.round(Number(t.estimatedTotalUsd)||0)||null,liveTotalMinor:a?.live?.totalMinor??null,liveCurrency:a?.live?.currency||null,
-          ...(a?.guard?{guard:a.guard}:{}),...(isV2(t)&&t.plannerV2?.nights?{plannedNights:t.plannerV2.nights}:{})});}
+          ...(a?.guard?{guard:a.guard}:{}),...(a?.flightQuality?{flightQuality:a.flightQuality}:{}),...(isV2(t)&&t.plannerV2?.nights?{plannedNights:t.plannerV2.nights}:{})});}
         // GV-AVAILABILITY-002 recovery: the cheapest trip whose flights and every stay were priced
         // live but came in over the protected limit (informational only; never shown as a trip).
         const live=results[i]?.verification?.attempt?.live;
