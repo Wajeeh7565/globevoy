@@ -1,4 +1,4 @@
-# GlobeVoy development roadmap (owner decision, 3 December 2026; updated 4 December 2026)
+# GlobeVoy development roadmap (owner decision, 3 December 2026; updated 4 December 2026, after V48)
 
 **Governing specification:** the 3 December 2026 business discussion with Mehdi and the five flight-intelligence research reports of 3 December 2026 (listed at the end of stage 1).
 
@@ -35,15 +35,42 @@ Work on stages 2–4 does not start until stage 1 is validated. Architecture dec
   - Team searches now load the 2,610 Toronto calendar cells, and multi-city trips reach V2's live slots.
   - Validation: `docs/releases/GV-REC-V2-V46-VALIDATION.md`.
 - **Offline replay dataset for Codex** (Toronto cached fares and the Ignav calendar; outside Git, no restricted data).
-- **SerpApi integration implemented, disabled (PR #248):** fail-closed spending guard, key in Secrets Manager, team only, its own kill switch, provisional calibration, per-leg sources and a bounded SerpApi wait. Merged with main at V46; not merged into main or activated.
+- **SerpApi integration implemented, disabled (PR #248):** fail-closed spending guard, key in Secrets Manager, team only, its own kill switch, provisional calibration, per-leg sources and a bounded SerpApi wait. Brought up to date with main at V48 (`b22992f`): it keeps the date-pass and flight-quality changes, and 113 test commands pass. Not merged into main or activated.
+- **V47 released and validated (4 December 2026; `GV-REC-V2-V47-VALIDATION.md`):**
+  - FIX-4 (PR #256): Planner V2 and the final itinerary guard share one feasibility policy. Lambda version 47.
+  - The first V2 multi-city trip passed every check and was shown: Porto→Madrid at C$3,000.
+  - It exposed the 19 h Porto→Madrid leg.
+- **V48 released (4 December 2026; `GV-REC-V2-V48-VALIDATION.md`; Lambda version 48, main `e11f3a2`):**
+  - **Flight quality (PR #260):** V2 live checks apply the agreed layover rule:
+    - at most 1 stop;
+    - connections of 4–24 h rejected, and 24 h or more treated as a stopover;
+    - a direct flight preferred within 15%.
+  - **Validated live:** no shown V2 leg breaks the rule. Porto→Madrid now takes the C$85 nonstop instead of the 19 h connection. Quality cost C$72 on 3 of 14 legs. The current engine is unchanged.
+  - **Date-pass reader (PR #257) and its activation step (PR #261):** merged, off by default.
+- **Date pass, controlled activation (4 December 2026): rolled back, off.**
+  - **Contribution:** 36,998 extra fare rows. Six of six live checks passed, including two multi-city trips: Lisbon→Paris was shown at C$3,000.
+  - **Why it was rolled back:** two documented criteria were not met.
+    - No multi-city trip reached a live slot at C$2,500. This was also true without the date pass.
+    - The Mexico City first-round check could not be evaluated: the results page's 30-minute failed-route memory skipped it.
+  - Re-activation needs owner approval and a clean repeat.
 
 #### Now
-- **Multi-city trips fail the final itinerary guard after live flights** (V46 validation): V2 sets stay lengths from each city's own minimum, while the guard requires 2, 3 or 4 nights per stop from the flight distance and the live flight's duration, after an overnight arrival has removed a night. The proposed fix aligns V2's stay lengths with the guard's rule (a feasibility rule, not a ranking-weight change). Owner approval needed before implementation and deployment.
-- The restricted Nuitée Price Index is still on for the current engine's hotel estimates. Turning it off is an owner decision.
+- **Destination coverage and diversity:** the milestone below.
+- **V2 archive diversity:**
+  - The archive keeps the top 400 trips by utility, so three-city trips crowd out two-city trips. At C$3,000, feasible two-city trips fell from 437 to 242 offline (294 to 205 live) when the date pass added three-city trips.
+  - **Proposed:** a per-shape and per-route archive quota, measured offline before any live run.
+- **Multi-city reach at C$2,500:** no multi-city trip reaches V2's 2 live slots in either V48 phase.
+- **Nuitée rate timeouts at 12 s** emptied the V48 C$3,000 page (3 of 8 requests). This is a hotel-provider reliability item, separate from flight quality.
+- **Validation method:** clear the results page's failed-route memory, or use a fresh session, between phases. Otherwise one phase's failures are skipped in the next.
+- **Owner decision:** the restricted Nuitée Price Index is still on for the current engine's hotel estimates. Turning it off is the owner's call.
 
 #### Then: SerpApi activation
 - SerpApi's permission has been granted (owner, 4 December 2026). The written scope still has to be recorded before activation (`docs/releases/GV-SERPAPI-V2-INTEGRATION.md`, section 4).
-- Code: PR #248 (disabled). Activation follows `docs/releases/GV-SERPAPI-V2-ACTIVATION-CHECKLIST.md`, each step approved; pilot at most 9 requests (about US$0.15).
+- **Code:** PR #248 (disabled, current with V48). Activation follows `docs/releases/GV-SERPAPI-V2-ACTIVATION-CHECKLIST.md`, with each step approved.
+- **Pilot:** at most 9 requests (about US$0.15), run as its own experiment (PR #262):
+  - a matched baseline with SerpApi off, at the same three budgets (C$1,500, C$2,500, C$3,000), on the same code and settings;
+  - SerpApi, Ignav and Nuitée spending counted separately.
+- **Status:** SerpApi stays disabled until separately approved. No SerpApi request has been made.
 
 ### Track B: flight intelligence layer (Mehdi's direction; Codex implements it separately)
 **Purpose:** choose trips for what the network and the traveller make possible, not only for cached price. Price stays a constraint and a calibrated estimate: the budget, the protected limit and live verification remain hard rules. The intelligence changes which trips are considered and in what order, never whether a trip fits.
@@ -55,9 +82,19 @@ Work on stages 2–4 does not start until stage 1 is validated. Architecture dec
 | B3 | **Direct and indirect connectivity** | Nonstop reach, one-stop reach through hubs, and connection feasibility per origin and month | B1, plus stops on cached and calendar fares as a fallback | Partial: stops from cached and calendar fares only |
 | B4 | **Practical long-haul reach** | Long-haul destinations whose schedule and trip length allow useful time there (minimum nights by flight duration, overnight arrivals) | B1 and B3; the route-feasibility travel-burden rule | Not started. The V46 guard finding shows this rule must be shared by discovery and the final guard |
 | B5 | **Seasonal route intelligence** | Which routes operate in which months, and seasonal-only services | B1 snapshots by season; cache and calendar months as a weak proxy | Proxy only (cache and calendar months) |
-| B6 | **Dynamic Group 1 gateways and Group 2 destinations** | Origin- and month-specific gateway, anchor and gem roles, replacing static labels | B2–B5, `backend/data/grouped-city-foundation.json`, ground links | Codex investigating |
+| B6 | **Dynamic Group 1 gateways and Group 2 destinations** | Origin- and month-specific gateway, anchor and gem roles, replacing static labels | B2–B5, `backend/data/grouped-city-foundation.json`, ground links | Codex investigating; destination admission reviewed (PRs #263, #264) |
 | B7 | **Customer-interest-driven tour generation** | Candidate tours built from the traveller's interests (theme scores, extended beyond the current 6 themes) through a gateway to matching secondary cities | `city-intelligence-510c.json`, B6 | Codex investigating |
-| B8 | **Integration into the Hybrid V2 optimizer** | B2–B7 as named terms and candidate sources in V2's existing utility and candidate pool; no separate engine and no ML at this stage | V2 optimizer | Not started; Codex's offline benchmark (the replay dataset) comes first |
+| B8 | **Integration into the Hybrid V2 optimizer** | B2–B7 as named terms and candidate sources in V2's existing utility and candidate pool; no separate engine and no ML at this stage | V2 optimizer | Not started; Codex's offline benchmark comes first (PR #259) |
+
+**Codex progress (4 December 2026), all offline with no provider spend:**
+- **Flight Intelligence 004 (PR #259, in review):** offline flight evidence and a recommendation quality review. It is compatible with V48 and keeps exact upgrade timing.
+- **GV-003 winter benchmark:** the priority cells are recorded in the acquisition manifest.
+  - The Toronto↔Winnipeg prices are fresh, but their schedule instances are missing.
+  - Lisbon→Porto is 4.3 h outside the 72 h benchmark window.
+  - Barcelona→Toronto is unconfirmed.
+  - Calendar requests return prices only and cannot fill these gaps.
+- **Destination coverage (PRs #263 and #264):** a source review of V1 and V2 admission, an offline collector replay and a diversity replay. Claude's production audit is PR #265.
+- **OAG data:** it does not go to Claude without written authorization.
 
 **Finding that stands:** every day of all 30 calendar pairs had a price, so the share of priced days cannot measure frequency on busy routes. Frequency (B2) needs schedule data.
 
@@ -72,6 +109,33 @@ Schedule acquisition is no longer deferred under the no-new-provider-cost assump
 - The 3 December 2026 business discussion with Mehdi (owner's records).
 - Five research reports of 3 December 2026: GlobeVoy V2 Flight Discovery Architecture; GlobeVoy V2 — Price-Independent Flight Intelligence, Personalized Travel Discovery and Intelligent Tour Optimization (PDF and Markdown editions); GlobeVoy V2 – Flight Intelligence Research Report; Discovering trips beyond the fare cache (research brief).
 - The earlier internal gateway audit: `docs/GV-RESEARCH-702F-OPEN-SOURCE-FLIGHT-GATEWAY-AUDIT.md`.
+
+### Milestone: destination coverage and diversity (added 4 December 2026, V48)
+**Why:** the production audit (`docs/recs-v2/GV-REC-V2-V48-DESTINATION-COVERAGE-PRODUCTION.md`, PR #265) shows that useful destinations are lost before ranking. It also shows that displayed trips are concentrated: Mexico City was displayed 90 times in 271 Toronto searches. Better pricing and flight intelligence cannot help destinations that never enter the pool.
+
+**Where destinations are lost (Toronto, production):**
+
+| Stage | Loss |
+|---|---|
+| Registry | 534 estimate-only and 53 gateway-transfer cities; 413 eligible |
+| Collector | 163 eligible cities have no Toronto fare, and nothing is cached after July 2027 |
+| Missing return | 46 eligible cities (returns are never mirrored) |
+| Pool | 72 eligible cities with fares both ways never reached a stored top 20 |
+| Verification selection | 84 candidate cities were never checked |
+| Live verification | 27 checked cities never passed (mostly the final guard and budget) |
+
+**Work (each item approved separately; no eligibility change yet):**
+1. Collector destination list: add the eligible cities with no Toronto fare, and extend the horizon beyond July 2027.
+2. Review the 29 dynamic destinations with a return fare and hotel supply, and the 40 estimate-only cities with a return fare, for registry promotion. This needs the production audit and owner approval.
+3. V2 archive diversity: a per-shape and per-route quota (see Track A, Now).
+4. Verification diversity: route and city novelty in slot selection, so one city does not dominate.
+5. Identity: code-based joins use the stable city ID. The registry code YYZ also names Niagara Falls.
+
+**Exit criteria (measured offline with the coverage dataset, then on controlled team searches):**
+- Eligible Toronto destinations with outbound and return fares: up from 201, with a target set after item 1.
+- Distinct cities and routes displayed: reported per budget, and no single city in more than a set share of pages.
+- Two-city and single-city trips preserved when three-city trips are added: no strong route lost to the archive cap.
+- No eligibility flag or registry row changes without owner approval.
 
 ### Exit criteria
 Exit criteria are measured on a few controlled team searches, not a synthetic benchmark. The targets are the measurable V2 acceptance targets of the 2 December 2026 proposal (`docs/recs-v2/GV_REC_V2_STRATEGY.md`), kept where they apply to Hybrid V2:
