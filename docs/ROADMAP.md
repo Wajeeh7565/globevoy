@@ -1,17 +1,23 @@
 # GlobeVoy development roadmap (owner decision, 3 December 2026; updated 4 December 2026)
 
+**Governing specification:** the 3 December 2026 business discussion with Mehdi and the five flight-intelligence research reports of 3 December 2026 (listed at the end of stage 1).
+
 | # | Stage | Status |
 |---|---|---|
-| 1 | **Complete Hybrid V2**: cached fares, Ignav calendars, Mehdi's discovery intelligence, the approved SerpApi integration and live hotel verification | **In progress, the only active stage** |
+| 1 | **Complete Hybrid V2 with flight intelligence**: cached fares, Ignav calendars, the approved SerpApi integration and live hotel verification (track A), plus the schedule-backed flight intelligence layer (track B): schedules, frequency and airline diversity, connectivity, long-haul reach, seasonality, dynamic Group 1 gateways and Group 2 destinations, and interest-driven tours, integrated into the V2 optimizer | **In progress, the only active stage** |
 | 2 | **Four-option customer psychology strategy**: Maximum Savings, Balanced Experience, Comfort Upgrade and Maximum Adventure, through deterministic multi-objective optimisation and value-based ranking | Planned; not started |
 | 3 | **Soft launch and customer data collection**: preferences, chosen experiences, clicks and bookings | Planned |
 | 4 | **Bradley–Terry and advanced ML**: learned ranking weights, personalised ranking, preference learning, upgrade prediction | Planned. The only ML before stage 3 data exists is the optional offline Bradley–Terry experiment below |
 
 Work on stages 2–4 does not start until stage 1 is validated. Architecture decisions in stage 1 should leave room for stage 2 without redesign (see the last section).
 
-## Stage 1: Hybrid V2 (current)
+**Stage 1 is not complete because Ignav and SerpApi work.** Live pricing (track A) decides whether a trip can be offered. The flight intelligence layer (track B) decides which trips are worth considering. Both tracks must meet the exit criteria below.
 
-### Done
+## Stage 1: Hybrid V2 with flight intelligence (current)
+
+### Track A: pricing and live verification
+
+#### Done
 - V2 planner and team-only testing (the owner's account).
 - The flight calibration setting (global `travelpayouts-cached:1.89:0.35`, kept for now).
 - The V2 live-check lane, hotel prefetch and team deadline (V44).
@@ -21,40 +27,51 @@ Work on stages 2–4 does not start until stage 1 is validated. Architecture dec
   - 90 requests (about US$0.18), giving 30 directed pairs and 2,610 cells for Toronto, December 2026 to February 2027;
   - V2 reads the calendar for the owner's account only (`PLANNER_V2_TEAM_HYBRID`);
   - collection is off again, and no schedule is enabled.
-- **Effect seen offline:**
-  - With the calendar, budget-feasible multi-city trips appear at C$2,500 and C$3,000. Toronto at C$3,000 has 287 two-city and 176 three-city trips, against 0 three-city trips before.
   - Calendar legs are planned at their observed price, without the 1.89 cached-fare calibration.
-- **V45 released (4 December 2026; `docs/releases/GV-REC-V2-V45-RELEASE.md`):**
-  - GV-REC-V2-HANDS-ON-FIX-3 (verification priority with hotel prefetch, completion factor 0.9) is merged and published as Lambda version 45; V44 (version 44) is kept for rollback.
-- **V45 controlled validation (4 December 2026; `docs/releases/GV-REC-V2-V45-VALIDATION.md`):**
-  - 22 of the 40 approved Ignav requests used.
-  - Two V2 team searches against V44: time-limit outcomes 2 → 0, median latency 26.3 s → 18.5 s, Nuitée timeouts 1 → 0.
-  - Multi-city in V2 slots stayed at 0 of 4. The searches read **no calendar cells** (a storage-key mismatch, YYZ against YTO), and an offline replay shows this, not the 0.9 factor, kept multi-city trips out. The 0.9 factor is kept.
-  - The C$1,500 search ran without the team opt-in and so did not use V2.
+- **V45 released and validated (4 December 2026; `GV-REC-V2-V45-RELEASE.md`, `GV-REC-V2-V45-VALIDATION.md`):**
+  - FIX-3 (verification priority with hotel prefetch, completion factor 0.9), Lambda version 45.
+  - Against V44: time-limit outcomes 2 → 0, median latency 26.3 s → 18.5 s, Nuitée timeouts 1 → 0. The searches read no calendar cells (YYZ against YTO storage key).
+- **V46 released (4 December 2026):** the calendar origin-key fix (PR #251), Lambda version 46; V45 kept for rollback.
+  - Team searches now load the 2,610 Toronto calendar cells, and multi-city trips reach V2's live slots.
+  - Validation: `docs/releases/GV-REC-V2-V46-VALIDATION.md`.
 - **Offline replay dataset for Codex** (Toronto cached fares and the Ignav calendar; outside Git, no restricted data).
-- **SerpApi integration implemented, disabled (PR #248):** fail-closed spending guard, key in Secrets Manager, team only, its own kill switch, provisional calibration, per-leg sources and a bounded SerpApi wait. Not merged or activated.
+- **SerpApi integration implemented, disabled (PR #248):** fail-closed spending guard, key in Secrets Manager, team only, its own kill switch, provisional calibration, per-leg sources and a bounded SerpApi wait. Merged with main at V46; not merged into main or activated.
 
-### Now
-- **Calendar origin-key fix** (`fix/calendar-origin-key`, offline): team searches read the stored Toronto matrix. After approval: deploy, then repeat the C$2,500 and C$3,000 team searches to measure the calendar effect live.
+#### Now
+- **Multi-city trips fail the final itinerary guard after live flights** (V46 validation): V2 sets stay lengths from each city's own minimum, while the guard requires 2, 3 or 4 nights per stop from the flight distance and the live flight's duration, after an overnight arrival has removed a night. The proposed fix aligns V2's stay lengths with the guard's rule (a feasibility rule, not a ranking-weight change). Owner approval needed before implementation and deployment.
 - The restricted Nuitée Price Index is still on for the current engine's hotel estimates. Turning it off is an owner decision.
 
-### Then: Mehdi's discovery intelligence (no new provider cost)
-This is the decision of 4 December 2026, after the owner, Mehdi and three AI research reports discussed price-independent flight intelligence.
-- **Purpose:** choose trips for what they offer, not only for price. This also targets V2's single-city bias.
-- **Codex** is investigating destination discovery, city intelligence, dynamic gateway selection and candidate generation, separately from the V2 verification work.
-- **Signals:**
-  - **Connectivity:** nonstop or not, from the stops on cached and calendar fares.
-  - **Frequency.** Finding from the calendar activation: every day of all 30 collected pairs had a price. On busy routes, the share of priced days therefore cannot establish how often a route flies. Frequency needs a different source, such as schedule data (a later purchase decision) or a better proxy; until then it is not used as a signal.
-  - **Seasonality:** the months a route appears in the cache and the calendar.
-  - **Multi-city potential:** how many good nearby cities a gateway reaches in our data (Group 1 gateways leading to Group 2 gems).
-  - **Destination interest:** the theme scores and gateway strength in `backend/data/grouped-city-foundation.json`.
-- **Implementation:** these become terms in V2's existing utility. There is no separate engine and no ML at this stage.
-- **Price is not ignored:** the budget, the protected limit and live verification stay hard rules. The signals change which trips are considered and in what order, never whether a trip fits.
-
-### Then: SerpApi activation
+#### Then: SerpApi activation
 - SerpApi's permission has been granted (owner, 4 December 2026). The written scope still has to be recorded before activation (`docs/releases/GV-SERPAPI-V2-INTEGRATION.md`, section 4).
-- Code: PR #248 (disabled). Activation follows `docs/releases/GV-SERPAPI-V2-ACTIVATION-CHECKLIST.md`, each step approved; test budget at most 9 requests (about US$0.15).
-- Best measured after the calendar fix, so calendar and SerpApi effects can be separated.
+- Code: PR #248 (disabled). Activation follows `docs/releases/GV-SERPAPI-V2-ACTIVATION-CHECKLIST.md`, each step approved; pilot at most 9 requests (about US$0.15).
+
+### Track B: flight intelligence layer (Mehdi's direction; Codex implements it separately)
+**Purpose:** choose trips for what the network and the traveller make possible, not only for cached price. Price stays a constraint and a calibrated estimate: the budget, the protected limit and live verification remain hard rules. The intelligence changes which trips are considered and in what order, never whether a trip fits.
+
+| # | Item | What it delivers | Data | Status |
+|---|---|---|---|---|
+| B1 | **Flight schedule acquisition** | A dated future-schedule snapshot (routes, operating airlines, weekly frequency, operating days, effective dates) for Toronto and its candidate gateways | A schedule provider (pilot below); cached fares cannot establish schedules | Not started. Pilot proposed for owner approval |
+| B2 | **Scheduled frequency and operating-airline diversity** | Weekly departures and the number of operating airlines per route and month | B1. Travelpayouts airline and flight number fields (currently discarded) give a partial airline signal only | Not started; depends on B1 |
+| B3 | **Direct and indirect connectivity** | Nonstop reach, one-stop reach through hubs, and connection feasibility per origin and month | B1, plus stops on cached and calendar fares as a fallback | Partial: stops from cached and calendar fares only |
+| B4 | **Practical long-haul reach** | Long-haul destinations whose schedule and trip length allow useful time there (minimum nights by flight duration, overnight arrivals) | B1 and B3; the route-feasibility travel-burden rule | Not started. The V46 guard finding shows this rule must be shared by discovery and the final guard |
+| B5 | **Seasonal route intelligence** | Which routes operate in which months, and seasonal-only services | B1 snapshots by season; cache and calendar months as a weak proxy | Proxy only (cache and calendar months) |
+| B6 | **Dynamic Group 1 gateways and Group 2 destinations** | Origin- and month-specific gateway, anchor and gem roles, replacing static labels | B2–B5, `backend/data/grouped-city-foundation.json`, ground links | Codex investigating |
+| B7 | **Customer-interest-driven tour generation** | Candidate tours built from the traveller's interests (theme scores, extended beyond the current 6 themes) through a gateway to matching secondary cities | `city-intelligence-510c.json`, B6 | Codex investigating |
+| B8 | **Integration into the Hybrid V2 optimizer** | B2–B7 as named terms and candidate sources in V2's existing utility and candidate pool; no separate engine and no ML at this stage | V2 optimizer | Not started; Codex's offline benchmark (the replay dataset) comes first |
+
+**Finding that stands:** every day of all 30 calendar pairs had a price, so the share of priced days cannot measure frequency on busy routes. Frequency (B2) needs schedule data.
+
+#### Schedule data pilot (proposal for owner approval; not started)
+Schedule acquisition is no longer deferred under the no-new-provider-cost assumption. All five reports name a forward schedule snapshot as the single most valuable addition, and low-cost options exist.
+- **Proposal:** one month of a low-cost schedule API for Toronto and its candidate gateways, about 30–50 origin-gateway routes, stored as a private snapshot (no per-search calls).
+- **Candidates and published prices (reports of 3 December 2026; to be re-checked before purchase):** AeroDataBox (from US$19 a month), Aviationstack (about US$50 a month). OAG's free developer tier (1,000 requests in 30 days) can check accuracy on a sample. OAG and Cirium enterprise feeds are postponed until the pilot shows a need.
+- **Spend cap:** at most about US$50 for the pilot month, approved separately; licence terms (internal storage and precomputation) checked before purchase.
+- **Measured:** route and frequency coverage against published airline schedules for known routes, and whether gateway and tour candidates improve in the replay benchmark.
+
+#### Sources (governing specification)
+- The 3 December 2026 business discussion with Mehdi (owner's records).
+- Five research reports of 3 December 2026: GlobeVoy V2 Flight Discovery Architecture; GlobeVoy V2 — Price-Independent Flight Intelligence, Personalized Travel Discovery and Intelligent Tour Optimization (PDF and Markdown editions); GlobeVoy V2 – Flight Intelligence Research Report; Discovering trips beyond the fare cache (research brief).
+- The earlier internal gateway audit: `docs/GV-RESEARCH-702F-OPEN-SOURCE-FLIGHT-GATEWAY-AUDIT.md`.
 
 ### Exit criteria
 Exit criteria are measured on a few controlled team searches, not a synthetic benchmark. The targets are the measurable V2 acceptance targets of the 2 December 2026 proposal (`docs/recs-v2/GV_REC_V2_STRATEGY.md`), kept where they apply to Hybrid V2:
@@ -73,6 +90,17 @@ Exit criteria are measured on a few controlled team searches, not a synthetic be
 | p95 latency to first card | about 16 s | ≤ 4 s (progressive); all checks done ≤ 15 s |
 | Ignav sends per search | 6–10 | ≤ 10 |
 | Supplier compliance | — | Restricted Nuitée paths unused (automated test) |
+
+**Track B criteria (flight intelligence):**
+
+| Criterion | Target |
+|---|---|
+| Schedule coverage | Toronto's candidate gateways covered by a dated schedule snapshot, checked against published airline schedules on a sample |
+| Frequency and airline diversity | Taken from schedule data, not from cached-fare counts |
+| Gateway and destination roles | Group 1 and Group 2 roles computed per origin and month, not static labels |
+| Interest-driven tours | Candidate tours generated from traveller interests and reaching the V2 candidate pool |
+| Integration | The signals are named terms in V2's utility and candidate pool, measured in the replay benchmark against price-first discovery |
+| Feasibility | Discovery and the final itinerary guard apply the same minimum-night and travel-burden rules |
 
 - **Also required:** provider spend stays within the caps (the Ignav quota caps and the US$10 dashboard limit).
 - **Latency:** the 15 s figure assumed progressive delivery. The current page waits for its checks, with a 22 s team deadline, so the latency target is reviewed together with progressive delivery and is not met by raising deadlines.
@@ -96,6 +124,7 @@ Exit criteria are measured on a few controlled team searches, not a synthetic be
   - redistributing spend between flights and hotels;
   - meaningful upgrades for small extra cost.
 - **Budget flexibility:** only with the customer's explicit consent. The existing rule stands: never silently exceed the budget or relax a requirement.
+- **Transparent incremental value:** each option above the cheapest shows what the extra money buys (for example, +C$170 for a nonstop flight and a better-reviewed hotel), so the customer compares options by value.
 - **Objective:** customer satisfaction, booking conversion and affiliate revenue, not simply higher spending.
 - **Technical principle:**
   - one shared candidate pool, optimised for several objectives;
