@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { catalogue, preferenceFit, wantedThemes, effectiveStayLimits } = require('../../backend/services/domain/planner-v2/city-catalogue');
 const { records } = require('../../backend/data/grouped-city-foundation.json');
 const { evidence } = require('../../backend/data/city-interest-evidence-003.json');
+const { createRanker } = require('../../backend/services/domain/planner-v2/ranking');
 
 test('explicit PDX profile alias leaves Portland Maine distinct', () => {
   const rows = catalogue({codes:['PDX','PWM']});
@@ -49,5 +50,20 @@ test('effective nights preserve registry fallback and do not change catalogue sc
     const f = foundation.get(c.cityId);
     assert.equal(c.minNights,f.recommendedMinNights,c.cityId);
     assert.equal(c.maxNights,f.recommendedMaxNights,c.cityId);
+  }
+});
+
+test('a sourced interest can break an otherwise equal affordable ranking for each pilot theme', () => {
+  const ranker = createRanker();
+  for (const theme of ['history','adventure','family','shopping']) {
+    const fact = evidence.find(item => item.theme === theme);
+    const city = { countryCode: 'CA', hotelQuality: .6, attractiveness: .6, minNights: 2, maxNights: 6 };
+    const make = code => ({key:code,start:'2027-01-05',cities:[code],p50Usd:800,planningUsd:900,pWithinLimit:.9,
+      legs:[{stops:0,durationMinutes:120}],stays:[{city:code,nights:4}]});
+    const fit = preferenceFit({},[theme],[fact]);
+    const ctx = {limitUsd:1000,cities:new Map([['AAA',{...city,preferenceFit:1}],['ZZZ',{...city,preferenceFit:fit}]])};
+    const [best, other] = ranker.rank([make('AAA'),make('ZZZ')],ctx);
+    assert.equal(best.key,'ZZZ',theme);
+    assert.equal(best.planningUsd,other.planningUsd);
   }
 });

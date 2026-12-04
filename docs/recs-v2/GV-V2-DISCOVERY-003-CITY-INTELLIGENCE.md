@@ -7,3 +7,7 @@ The legacy profile `portland-us` now joins to planner ID `portland-us-pdx`. Port
 **Stay audit.** For the 442 eligible city IDs that directly join the grouped foundation, effective min and max nights both match the foundation recommendations. The remaining canonical/legacy PDX mismatch is an identity issue. The planner previously checked for `fare-map-optimizer._internal.stayLimits`, which the fare-map optimizer does not export. This branch makes the actually used registry rule explicit (defaults 2–7, max 10, min clamped to max). It retains the existing effective limits and does not replace them with the broader fare-map function's different max/default behavior.
 
 Regression checks cover alias isolation, null versus zero, duplicates, qualitative facts, source provenance, pilot and catalogue sizes, and stay parity. Release and ranking can be reviewed independently from the date guard.
+
+## Discovery 004 integration check
+
+Rebased as an isolated city changeset onto main at `edd9378`. On 12 paired Toronto comparisons (history, adventure, family and shopping crossed with three budget/party profiles), the top-three plans, cheapest modeled plan and planned check counts were unchanged. The test uses an identical modeled lodging prior because the authorized snapshot is flights-only. A controlled equal-cost ranking test confirms that a sourced entry can decide a tie for each theme. This supports correctness and a narrowly scoped evidence fix. It does not establish relevance lift on the current supplier coverage.
