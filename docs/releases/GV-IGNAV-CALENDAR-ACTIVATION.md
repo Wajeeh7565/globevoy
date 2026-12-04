@@ -72,3 +72,24 @@ The job runs inside `globevoy-recommendations` when an operator invokes it direc
 ## Not covered here
 - SerpApi activation: written permission, key, spending guard, and `PLANNER_V2_DEADLINE_MS=7000` (see `GV-REC-V2-HYBRID-ACTIVATION.md`, step 5).
 - A recurring schedule, and public release.
+
+## Record: activation, 4 December 2026 (owner approval of 3 December: storage, restricted permissions, the 100-request cap and up to 90 requests)
+- **A, storage:**
+  - Stack `globevoy-ignav-calendar-storage` created from `ops/ignav/calendar-storage-template.yml`.
+  - Bucket `globevoy-fare-calendar-<account suffix>`: public access blocked, AES256 encryption, versioning on.
+  - `CalendarAccessPolicy` attached to the `globevoy-recommendations` execution role.
+  - Settings `IGNAV_CALENDAR_BUCKET` and `IGNAV_CALENDAR_PREFIX=fare-calendar` set.
+- **B, cap:** `IGNAV_QUOTA_PURPOSE_CAPS=calendar:100`.
+  - Before writing, the Ignav quota configuration was checked: it is still valid and its fingerprint is unchanged, so the ledger's stop row still matches.
+  - Every setting change was revision-guarded, and all other settings were unchanged.
+- **C, collection:** 90 Ignav cheapest-dates requests in total (about US$0.18 at US$0.002). All 90 returned HTTP 200, with no Ignav refusals and no ledger refusals.
+  - **Run C1:** 18 requests, 531 cells.
+  - **Run C2:** 72 requests, sent in three invocations: 42, then 18, then 12.
+  - **Safety guard:** each of the first two C2 invocations stopped early because the Lambda's own runaway guard (`IGNAV_MAX_PER_MINUTE`, 60 per minute per instance) refused 4 requests in all. Nothing was sent or charged for them. The last 12 were sent after the minute had passed. This is the guard working as designed. For larger runs, use `maxRequests` of 50 or fewer per minute.
+  - **Result:** matrix `fare-calendar/YTO/matrix.json.gz` with 30 directed pairs and 2,610 cells, 87 days each, from 4 December 2026 to 28 February 2027.
+  - **Pairs:** Toronto to and from Lisbon, Porto, Madrid, Barcelona, Málaga, Casablanca, Fort Lauderdale and Winnipeg, plus 14 intercity pairs.
+  - **Finding for the discovery-signals work:** every day of every pair had a price. On these busy routes the share of priced days cannot tell route frequency apart.
+  - `IGNAV_CALENDAR_COLLECT` and `IGNAV_CALENDAR_APPROVED` were removed afterwards. The schedule template stays DISABLED, and `IGNAV_CALENDAR_ON_DEMAND` stays unset.
+- **D, reading:** `PLANNER_V2_TEAM_HYBRID=on`.
+  - Only a verified team V2 search reads the calendar.
+  - `SERPAPI_DISCOVERY` and `IGNAV_CALENDAR_READ` stay unset globally, and no SerpApi setting or key exists.
