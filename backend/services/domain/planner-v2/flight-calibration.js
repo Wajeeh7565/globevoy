@@ -13,7 +13,11 @@
 //   sd      log-scale spread of that ratio (0.05-1, default 0.35)
 // Unset, empty or invalid: no calibration (V2 plans exactly as before). Sources not listed stay uncalibrated.
 // Restricted sources (Nuitee, LiteAPI, the Price Index) are refused: this calibrates flights only.
+// GV-REC-V2-DATEPASS: travelpayouts-date-pass (Travelpayouts month-matrix rows) is the same provider cache as
+// travelpayouts-cached, so it inherits that row unless the setting lists it on its own. Planning it uncalibrated would
+// make Travelpayouts fares look cheaper only because they came through the date pass.
 const RESTRICTED = /nuitee|liteapi|price-?index/i;
+const INHERITS = { 'travelpayouts-date-pass': 'travelpayouts-cached' };
 
 function parse(text) {
   const out = new Map();
@@ -35,7 +39,7 @@ function fromSetting(text) {
     kind: 'setting',
     sources: Object.fromEntries(table),
     predict({ source, planUsd }) {
-      const row = table.get(String(source || ''));
+      const s = String(source || ''), row = table.get(s) || (INHERITS[s] ? table.get(INHERITS[s]) : null);
       const plan = Number(planUsd);
       if (!row || !(plan > 0)) return null;
       return { mu: Math.log(plan * row.ratio), sd: row.sd };

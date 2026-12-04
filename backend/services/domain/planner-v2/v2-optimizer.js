@@ -52,7 +52,7 @@ function plannerQuery(query, { nowMs, env }) {
   return { budgetUsd, dates, opts: { maxCities, minDays, maxDays }, exactCities: exact, fixedDates: !!query.departureDate };
 }
 
-async function loadBook({ query, options, env, originCode, homeCodes, dates, maxDays, nowMs, deadlineAt }) {
+async function loadBook({ query, options, env, originCode, homeCodes, dates, maxDays, nowMs, deadlineAt, familyOf = () => null }) {
   const book = createFareBook({ nowMs, home: originCode, alias: c => (homeCodes.has(c) ? originCode : c) });
   const read = options.readRoutes || ((o, m) => store.readRoutesFrom(o, m, { env, dynamo: options.dynamo, maxPages: 2, limit: 1000, nowMs, includeDated: true }));
   const last = iso(Date.parse(dates.at(-1)) + maxDays * DAY), months = [];
@@ -68,6 +68,29 @@ async function loadBook({ query, options, env, originCode, homeCodes, dates, max
   // Onward and return legs: the cheapest-reached cities' own partitions (bounded: PLANNER_V2_CITY_READS, default 24).
   const next = book.coverage(originCode).slice(0, num(env.PLANNER_V2_CITY_READS, 24, 0, 120)).map(x => x.to);
   if (Date.now() < deadlineAt) await readAll(next);
+  // GV-REC-V2-DATEPASS (PLANNER_V2_DATE_PASS=on; default off): the fare collector's free date pass (Travelpayouts
+  // month-matrix rows, D# partitions) gives daily, directional prices with stops and duration for each city's cheapest
+  // routes. The 24 fare-map city reads above are unchanged; they go to the cheapest-reached cities, which from Toronto
+  // are all North American, so V2 had no European intercity legs. The date pass is read, in its own small budget, for
+  // the European cities the origin reaches (cheapest first: their intercity legs are the multi-city gap), then the
+  // origin itself (more departure dates), then the other cities already read. Bounded by PLANNER_V2_DATE_PASS_READS
+  // partition reads (default 24, one Query of at most 250 items each) and
+  // the same deadline. Rows keep their own source, freshness and direction (fare-book, travelpayouts-date-pass).
+  const datePass = { on: String(env.PLANNER_V2_DATE_PASS || '').trim().toLowerCase() === 'on' || !!options.readDatePass, partitions: 0, failed: 0, rows: 0, cities: 0, european: 0 };
+  if (datePass.on && Date.now() < deadlineAt) {
+    const readDp = options.readDatePass || ((o, m) => require('../fare-map/fare-map-dates').readDatePassFrom(o, m, { env, dynamo: options.dynamo, nowMs, diagnostics: datePass }));
+    // European cities with an observed flight home first (a multi-city trip needs one; these are the cities V2 can
+    // close a trip from), each group cheapest first.
+    const reached = book.coverage(originCode).map(x => x.to).filter(c => c !== originCode && familyOf(c) === 'europe');
+    const homeBound = c => book.coverage(c).some(x => x.to === originCode);
+    const eu = [...reached.filter(homeBound), ...reached.filter(c => !homeBound(c))];
+    const codes = [...new Set([...eu, originCode, ...next])], cap = num(env.PLANNER_V2_DATE_PASS_READS, 24, 0, 60);
+    const jobs = [];
+    for (const c of codes) { if (jobs.length + months.length > cap) break; datePass.cities++; if (familyOf(c) === 'europe') datePass.european++; for (const m of months) jobs.push([c, m]); }
+    await Promise.all(jobs.map(([c, m]) => timed(Promise.resolve(readDp(c, m)).catch(() => { datePass.failed++; return []; }))
+      .then(rows => { datePass.partitions++; datePass.rows += (rows || []).length; book.addRows(rows || []); })));
+  }
+  reads.datePass = datePass;
   return { book, reads, months };
 }
 
@@ -80,10 +103,11 @@ async function runV2(query, options = {}) {
   const originCode = I.code(originRow) || origin.airportCode;
   const homeCodes = new Set([originCode, origin.airportCode, ...(originRow?.unifiedRegistry?.origin?.airportCodes || [])].filter(Boolean));
   const pq = plannerQuery(query, { nowMs, env });
-  const { book, reads } = await loadBook({ query, options, env, originCode, homeCodes, dates: pq.dates, maxDays: pq.opts.maxDays, nowMs, deadlineAt: t0 + (deadlineAt - t0) * 0.5 });
-  const tLoad = Date.now() - t0;
   const cat = catalogue({ exclude: [...homeCodes], wanted: wantedThemes(query) });
   const cities = new Map(cat.map(c => [c.code, c]));
+  const { book, reads } = await loadBook({ query, options, env, originCode, homeCodes, dates: pq.dates, maxDays: pq.opts.maxDays, nowMs, deadlineAt: t0 + (deadlineAt - t0) * 0.5,
+    familyOf: c => cities.get(c)?.family || null });
+  const tLoad = Date.now() - t0;
   const hotelPrior = options.hotelPrior || createHotelPrior({ baseNightly: c => graph._internal.nightlyUsd(c.row) });
   const minTier = query.hotelMinStars >= 4 ? 'comfort' : query.hotelMinStars >= 3 ? 'standard' : (env.PLANNER_V2_MIN_TIER || 'standard');
   const calibration = options.calibration || flightCalibration.fromSetting(env.PLANNER_V2_FLIGHT_CALIBRATION);
