@@ -35,6 +35,7 @@ function toTour(trip, { cities, query, accommodationProvider = null, now = Date.
   tour.selectionSource = 'planner-v2';
   tour.plannerV2 = { key: trip.key, utility: trip.utility, p10Usd: trip.p10Usd, p50Usd: trip.p50Usd, p90Usd: trip.p90Usd, planningUsd: trip.planningUsd,
     pWithinLimit: trip.pWithinLimit, rankingScore: trip.ranking?.score ?? null, foundBy: trip.foundBy || null, estimateOnly: true,
+    nights: (trip.stays || []).map(s => s.nights), ...(trip.feasibility ? { expectedLiveNights: trip.feasibility.nights } : {}),
     // Every flight leg already priced at the calibrated live/plan ratio (PLANNER_V2_FLIGHT_CALIBRATION): the live-check
     // ordering must not add its own flight margin on top (verification-session projectedLive).
     flightsCalibrated: trip.legs.length > 0 && trip.legs.every(l => l.calibrated === true),

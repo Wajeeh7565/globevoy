@@ -3884,7 +3884,13 @@ async function getFareMapGeneratedTourCore(query,options) {
     visual.fareMap={...(chosen.fareMap||{}),arrivalDatesVerified:flights.arrivalVerified,hotelDatesRequireVerification:!flights.arrivalVerified};
     tripWords(visual,candidateTour);
     const guard=evaluateTour(visual,query);
-    if(!guard.accepted||recommendationEligibility(guard.tour,query).hardBlocked||visual.itineraryDatePlan?.consistent===false)return {stage:'itinerary',reason:'fare-map-final-business-or-date-guard',guardReasons:guard.reasons||[],dateConsistent:visual.itineraryDatePlan?.consistent};
+    const hardBlocked=recommendationEligibility(guard.tour,query).hardBlocked;
+    if(!guard.accepted||hardBlocked||visual.itineraryDatePlan?.consistent===false){
+      // GV-REC-V2-FIX-4: record which part failed (guard rules and per-stop nights, eligibility, date plan); V46 logs did not.
+      const guardDiagnostics={...require('../routing/route-feasibility').diagnose(guard),eligibilityBlocked:!!hardBlocked,dateConsistent:visual.itineraryDatePlan?.consistent??null};
+      if(verification)verification.attempt.guard=guardDiagnostics;
+      return {stage:'itinerary',reason:'fare-map-final-business-or-date-guard',guardReasons:guard.reasons||[],dateConsistent:visual.itineraryDatePlan?.consistent,guard:guardDiagnostics};
+    }
     let tour=guard.tour;
     if(strict||needsExpansionVerification(candidateTour)){
       if(!flights.arrivalVerified)return {reason:'fare-map-flights-not-all-live',tour};
@@ -4291,7 +4297,8 @@ async function getFareMapGeneratedTourCore(query,options) {
       // "Show other trips" can still show it.
       batch.forEach((t,i)=>{checkedReason.set(tripKey(t),require('../opportunities/verification-failure-scope').routeReason(results[i]));
         {const a=results[i]?.verification?.attempt;verifiedLog.push({route:tripKey(t),engine:engineOf(t),...(isV2(t)?{v2Rank:t.plannerV2?.v2Rank??null}:{poolRank:t.poolRank??null}),
-          outcome:results[i]?.reason||'ok',plannedUsd:Math.round(Number(t.estimatedTotalUsd)||0)||null,liveTotalMinor:a?.live?.totalMinor??null,liveCurrency:a?.live?.currency||null});}
+          outcome:results[i]?.reason||'ok',plannedUsd:Math.round(Number(t.estimatedTotalUsd)||0)||null,liveTotalMinor:a?.live?.totalMinor??null,liveCurrency:a?.live?.currency||null,
+          ...(a?.guard?{guard:a.guard}:{}),...(isV2(t)&&t.plannerV2?.nights?{plannedNights:t.plannerV2.nights}:{})});}
         // GV-AVAILABILITY-002 recovery: the cheapest trip whose flights and every stay were priced
         // live but came in over the protected limit (informational only; never shown as a trip).
         const live=results[i]?.verification?.attempt?.live;

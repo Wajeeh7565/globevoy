@@ -26,6 +26,7 @@ const fallback = require('./fallback-explorer');
 const { toTour } = require('./tour-mapper');
 const { mode } = require('./planner');
 const flightCalibration = require('./flight-calibration');
+const feasibility = require('./feasibility');
 const I = opt._internal, DAY = 86400000;
 const iso = ms => new Date(ms).toISOString().slice(0, 10);
 const num = (v, d, lo, hi) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
@@ -113,8 +114,12 @@ async function runV2(query, options = {}) {
   const baseCalibration = options.calibration || flightCalibration.fromSetting(env.PLANNER_V2_FLIGHT_CALIBRATION);
   // SerpApi rows are never planned uncalibrated (provisional priors); a search without them is unchanged.
   const calibration = book.stats.serpapi > 0 ? flightCalibration.withProvisional(baseCalibration) : baseCalibration;
+  // GV-REC-V2-FIX-4: the final itinerary guard's rules, applied in the search (stay lengths) and to complete trips.
+  // PLANNER_V2_GUARD_FEASIBILITY=off restores the V46 behaviour (benchmarks only).
+  const feas = feasibility.createFeasibility({ originCode, originRow, cities, enabled: options.guardFeasibility ?? feasibility.enabledFor(env),
+    assumedLongHaulStops: feasibility.assumedStopsFor(env), ...(options.feasibilityOptions || {}) });
   const make = (over = {}) => buildInstance({ origin: over.origin || originCode, dates: pq.dates, fareBook: book, catalogue: cat, hotelPrior, calibration,
-    query, nowMs, minTier: over.minTier || minTier, allowDorm: !!over.allowDorm });
+    query, nowMs, minTier: over.minTier || minTier, allowDorm: !!over.allowDorm, stayRule: over.origin && over.origin !== originCode ? null : feas.stayRule });
   // Windows longer than two weeks: the first departure is limited to the 4 cheapest dates per city and month.
   const run = (q, o = {}, over = {}) => plannerSearch(make(over), { budgetUsd: over.budgetUsd || pq.budgetUsd }, { ...pq.opts, ...o, deadlineMs: Math.max(100, deadlineAt - Date.now() - 200),
     datesPerMonth: pq.dates.length > 14 ? 4 : 0 });
@@ -126,7 +131,9 @@ async function runV2(query, options = {}) {
   const fb = options.fallback === false ? { diagnosis: fallback.diagnose(result, { coverage, providerFailure: !!options.providerFailure, quotaExhausted: !!options.quotaExhausted }), automatic: [], approval: [], limiting: [], guidance: null } : fallback.explore({ query, result, run, opts: { ...pq.opts, minTier, limitShare: 0.9, budgetUsd: pq.budgetUsd }, coverage, providerFailure: !!options.providerFailure,
     quotaExhausted: !!options.quotaExhausted, deadlineAt: deadlineAt - 100 });
   const tFallback = Date.now() - tS - tSearch;
-  const fits = [...result.all.filter(t => t.planningUsd <= result.limitUsd), ...fb.automatic];
+  // Within the limit, then the guard as the live check will apply it (FIX-4): a trip it would reject is never offered.
+  const within = [...result.all.filter(t => t.planningUsd <= result.limitUsd), ...fb.automatic];
+  const fits = within.filter(t => { const c = feas.check(t); if (c.skipped) return true; t.feasibility = { nights: c.nights, offsets: c.offsets }; if (!c.ok) t.guardReasons = c.reasons; return c.ok; });
   const ranker = createRanker();
   const ctx = { limitUsd: result.limitUsd, originCountry: String(originRow?.unifiedRegistry?.countryCode || '').toUpperCase() || null,
     originPos: originRow ? { latitude: originRow.unifiedRegistry.latitude, longitude: originRow.unifiedRegistry.longitude } : null, cities, party: make().party };
@@ -142,10 +149,10 @@ async function runV2(query, options = {}) {
   // Trip shapes the search found within the limit at the planner's confidence: count, best utility and cheapest planned
   // price per number of cities (GV-REC-V2: why V2 proposes mostly single-city trips), and how many cities had an onward leg.
   const shapes = {}; for (const t of result.all) { const k = String(t.cities.length), s = shapes[k] || (shapes[k] = { found: 0, fits: 0, bestUtility: null, cheapestUsd: null });
-    s.found++; if (t.planningUsd <= result.limitUsd) s.fits++; if (s.bestUtility == null || t.utility > s.bestUtility) s.bestUtility = t.utility;
+    s.found++; if (t.planningUsd <= result.limitUsd) { s.fits++; if (feas.enabled && !t.guardReasons) s.guardOk = (s.guardOk || 0) + 1; } if (s.bestUtility == null || t.utility > s.bestUtility) s.bestUtility = t.utility;
     if (s.cheapestUsd == null || t.planningUsd < s.cheapestUsd) s.cheapestUsd = Math.round(t.planningUsd); }
   const onward = cat.filter(c => book.coverage(c.code).some(x => x.to !== originCode && cities.has(x.to))).length;
-  return { ok: true, ms: Date.now() - t0, timings: { loadMs: tLoad, searchMs: tSearch, fallbackMs: tFallback, ...(serpapi ? { serpapiWaitedMs: serpapi.waitedMs } : {}) }, serpapi, ranked, order, verification: { model: vplan.model, sends: vplan.sends }, scope: result.scope, shapes, onwardCities: onward, limitUsd: result.limitUsd, fallback: fb, reads, coverage, fareBook: book.stats, cities, originCode,
+  return { ok: true, ms: Date.now() - t0, timings: { loadMs: tLoad, searchMs: tSearch, fallbackMs: tFallback, ...(serpapi ? { serpapiWaitedMs: serpapi.waitedMs } : {}) }, serpapi, ranked, order, verification: { model: vplan.model, sends: vplan.sends }, feasibility: feas.enabled ? { ...feas.stats } : { enabled: false }, scope: result.scope, shapes, onwardCities: onward, limitUsd: result.limitUsd, fallback: fb, reads, coverage, fareBook: book.stats, cities, originCode,
     calibration: calibration ? { ...(calibration.kind === 'setting' ? { kind: 'setting', sources: calibration.sources } : { kind: 'fitted' }), ...(calibration.provisional ? { provisional: calibration.provisional } : {}) } : null };
 }
 
@@ -154,8 +161,8 @@ function summary(v2) {
   return { ok: true, ms: v2.ms, timings: v2.timings, optimality: v2.scope.optimality, truncated: v2.scope.truncated, destinations: v2.scope.destinations, admissible: v2.scope.admissible,
     searchedCities: v2.scope.searchedCities, ranked: v2.ranked.length, toVerify: v2.order.length, cause: v2.fallback.diagnosis.cause, guidance: v2.fallback.guidance,
     calibration: v2.calibration || null, fareBook: v2.fareBook || null, ...(v2.serpapi ? { serpapi: { waitedMs: v2.serpapi.waitedMs, arrived: v2.serpapi.arrived, rows: v2.serpapi.rows } } : {}), shapes: v2.shapes || null, onwardCities: v2.onwardCities ?? null,
-    verification: v2.verification || null,
-    planned: v2.order.slice(0, 8).map(t => ({ route: t.cities.join('>'), start: t.start, days: t.days, p50Usd: t.p50Usd, planningUsd: t.planningUsd, pWithinLimit: t.pWithinLimit, rankingScore: t.ranking?.score ?? null,
+    verification: v2.verification || null, feasibility: v2.feasibility || null,
+    planned: v2.order.slice(0, 8).map(t => ({ route: t.cities.join('>'), start: t.start, days: t.days, nights: t.stays.map(x => x.nights), p50Usd: t.p50Usd, planningUsd: t.planningUsd, pWithinLimit: t.pWithinLimit, rankingScore: t.ranking?.score ?? null,
       // GV-SERPAPI-V2: the price source of each planned leg (cached, calendar, SerpApi), so the validation report can tie
       // live outcomes to the source that priced the plan.
       sources: (t.legs || []).map(l => l.source || null) })),
