@@ -5,6 +5,7 @@
 // routes before the deterministic/LLM curator can choose one.
 
 const GUARD_VERSION = 'GV-CONTROL-667D';
+const stayBurden = require('./stay-burden');
 
 function truthy(value) {
   return String(value || '').trim().toLowerCase() === 'true';
@@ -417,14 +418,12 @@ function stopTravelProfiles(tour = {}, distances = []) {
     const outboundHours = estimateLegTravelHours(legs[index + 1] || {}, outboundDistanceKm);
     const maxDistanceKm = Math.max(inboundDistanceKm, outboundDistanceKm);
     const maxTravelHours = Math.max(inboundHours, outboundHours);
-    const ultraLongHaul = maxDistanceKm >= 6500 || maxTravelHours >= 13;
-    const longHaul = ultraLongHaul || maxDistanceKm >= 3000 || maxTravelHours >= 8.5;
-    const minimumNights = ultraLongHaul ? 4 : longHaul ? 3 : 2;
+    // GV-REC-V2-FIX-4: the tiers and the usable-time rule live in stay-burden.js, shared with Planner V2.
+    const { ultraLongHaul, longHaul, minimumNights, minimumUsefulHours } = stayBurden.tier(maxDistanceKm, maxTravelHours);
     const nights = Math.max(0, number(stop.nights, 0));
     // Arrival and departure travel do not consume the full door-to-door burden
     // inside the destination, but they do remove meaningful usable time.
-    const usableHours = Math.max(0, nights * 24 - inboundHours * 0.58 - outboundHours * 0.42);
-    const minimumUsefulHours = ultraLongHaul ? 56 : longHaul ? 44 : 30;
+    const usableHours = stayBurden.usableHours(nights, inboundHours, outboundHours);
     return {
       city: cityName(stop),
       nights,
@@ -568,6 +567,15 @@ function evaluateTour(tour = {}, query = {}) {
   };
 }
 
+// GV-REC-V2-FIX-4: why the guard rejected a tour, without place names: the rule codes and, per stop (in trip order),
+// the nights against the tier minimum and the journeys that set it. Logged with each live check the guard rejects.
+function diagnose(result = {}) {
+  const rules = [...new Set((result.reasons || []).map(r => String(r).split(':')[0]))];
+  const stops = (result.metrics?.stopTravelProfiles || []).map(p => ({ nights: p.nights, minimumNights: p.minimumNights, usableHours: p.usableHours,
+    minimumUsefulHours: p.minimumUsefulHours, inboundHours: p.inboundHours, outboundHours: p.outboundHours, inboundKm: p.inboundDistanceKm, outboundKm: p.outboundDistanceKm }));
+  return { accepted: !!result.accepted, rules, stops, nights: result.metrics?.nights ?? null, travelBurdenRatio: result.metrics?.travelBurdenRatio ?? null };
+}
+
 function guardCandidateTours(tours = [], query = {}) {
   const list = Array.isArray(tours) ? tours.filter(Boolean) : [];
   if (!guardEnabled()) {
@@ -609,6 +617,7 @@ module.exports = {
   maxStopsForTrip,
   normalizeAirportIntegrity,
   evaluateTour,
+  diagnose,
   guardCandidateTours,
   _internal: {
     haversineKm,

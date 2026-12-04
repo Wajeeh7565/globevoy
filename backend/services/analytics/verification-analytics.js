@@ -23,6 +23,15 @@ const month = value => typeof value === 'string' && /^\d{4}-\d{2}$/.test(value) 
 const ROOM_REJECTION_REASONS = ['hostel-property', 'shared-room', 'property-class-unconfirmed',
   'occupancy-mismatch', 'private-room-unconfirmed'];
 
+// GV-REC-V2-FIX-4: the final itinerary guard's reasons for a rejected check: rule codes and per-stop numbers only.
+const finite = v => (Number.isFinite(Number(v)) ? Math.round(Number(v) * 10) / 10 : null);
+function guardRecord(g) {
+  return { rules: (g.rules || []).map(code).filter(Boolean).slice(0, 12), eligibilityBlocked: !!g.eligibilityBlocked,
+    dateConsistent: typeof g.dateConsistent === 'boolean' ? g.dateConsistent : null, nights: finite(g.nights),
+    stops: (g.stops || []).slice(0, 6).map(s => ({ nights: finite(s.nights), minimumNights: finite(s.minimumNights), usableHours: finite(s.usableHours),
+      minimumUsefulHours: finite(s.minimumUsefulHours), inboundHours: finite(s.inboundHours), outboundHours: finite(s.outboundHours) })) };
+}
+
 function privateRoomRejections(rows) {
   return rows?.slice(0, 4).map(row => ({
     stop: row.stop,
@@ -77,7 +86,8 @@ function invocation({ event, context, query, env, algorithmVersion, searchId, st
         sends: row.sends, shown: row.shown,
         live: { currency: row.live.currency, confirmedFlightMinor: row.live.confirmedFlightMinor,
           allStaysQuoted: row.live.allStaysQuoted, ...(stays ? { hotelsUsd: row.live.hotelsUsd, totalMinor: row.live.totalMinor } : {}) },
-        ...(stays ? { firstLiveHotelsUsd: row.firstLiveHotelsUsd, finalLive: row.finalLive } : {})
+        ...(stays ? { firstLiveHotelsUsd: row.firstLiveHotelsUsd, finalLive: row.finalLive } : {}),
+        ...(row.guard ? { guard: guardRecord(row.guard) } : {})
       }))
     }
   };

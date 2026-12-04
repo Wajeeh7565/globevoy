@@ -93,7 +93,7 @@ function createSearch(instance, query, opts) {
     for (const c of instance.neighbours(instance.origin)) for (const d0 of (instance.startDates ? instance.startDates(c) : instance.dates)) {
       if (!instance.cities.has(c)) continue;
       const f = fare(instance.origin, c, d0); if (!f) continue;
-      const l = { start: d0, city: c, date: d0, visited: [c], vk: c, m: f.mean, v: f.variance, u: legValue(f), stops: f.stops || 0, parent: null, step: { kind: 'leg', from: instance.origin, to: c, date: d0, fare: f } };
+      const l = { start: d0, city: c, date: d0, visited: [c], vk: c, m: f.mean, v: f.variance, u: legValue(f), stops: f.stops || 0, parent: null, prev: instance.origin, inFare: f, step: { kind: 'leg', from: instance.origin, to: c, date: d0, fare: f } };
       if (!feasibleBound(l.m, l.v, c)) { stats.prunedBudget++; continue; }
       out.push(l);
     }
@@ -106,13 +106,19 @@ function createSearch(instance, query, opts) {
     stats.expanded++;
     const city = instance.cities.get(l.city), month = l.date.slice(0, 7);
     const lo = Math.max(o.minNightsFloor, city.minNights || 1), hi = city.maxNights || 7;
+    // GV-REC-V2-FIX-4: instance.stayRule (planner-v2/feasibility.js) gives the fewest nights the final itinerary guard
+    // accepts for this stop, given the flights into and out of it and an overnight arrival. A stay below it is skipped
+    // (the search lengthens the stay instead); without a rule, behaviour is unchanged.
+    const rule = instance.stayRule || null, needCache = rule ? new Map() : null;
+    const need = (to, f) => { const k = to + '|' + (f.stops ?? '?') + '|' + (f.durationMinutes || ''); let x = needCache.get(k);
+      if (x === undefined) { x = rule.minNights(l.prev, l.city, to, l.inFare, f, l.date); needCache.set(k, x); } return x; };
     for (let n = lo; n <= hi; n++) {
       const dep = addDays(l.date, n), used = daysBetween(l.start, dep);
       if (used > o.maxDays) break;
       const s = stay(l.city, l.date, n); if (!s) continue;
       const m1 = l.m + s.mean, v1 = l.v + s.variance, u1 = l.u + cityValue(l.city, city, month) * concaveNights(n, city.depth || 0.85);
       const home = fare(l.city, instance.origin, dep);
-      if (home && used >= o.minDays) {
+      if (home && used >= o.minDays && (!rule || n >= need(instance.origin, home))) {
         const m2 = m1 + home.mean, v2 = v1 + home.variance;
         const q2 = quantile(m2, v2, z);
         if (q2 <= limit) onComplete({ ...l, m: m2, v: v2, u: u1 + legValue(home), stops: l.stops + (home.stops || 0), end: dep, parent: l, steps: [{ kind: 'stay', city: l.city, checkIn: l.date, nights: n, stay: s }, { kind: 'leg', from: l.city, to: instance.origin, date: dep, fare: home }] }, q2);
@@ -122,10 +128,11 @@ function createSearch(instance, query, opts) {
       for (const c2 of instance.neighbours(l.city)) {
         if (c2 === instance.origin || l.visited.includes(c2) || !instance.cities.has(c2)) continue;
         const f = fare(l.city, c2, dep); if (!f) continue;
+        if (rule && n < need(c2, f)) continue;
         const m2 = m1 + f.mean, v2 = v1 + f.variance;
         if (!feasibleBound(m2, v2, c2)) { stats.prunedBudget++; continue; }
         const visited = [...l.visited, c2];
-        onLabel({ start: l.start, city: c2, date: dep, visited, vk: visited.length > 1 ? [...visited].sort().join(',') : c2, m: m2, v: v2, u: u1 + legValue(f), stops: l.stops + (f.stops || 0), parent: l,
+        onLabel({ start: l.start, city: c2, date: dep, visited, vk: visited.length > 1 ? [...visited].sort().join(',') : c2, m: m2, v: v2, u: u1 + legValue(f), stops: l.stops + (f.stops || 0), parent: l, prev: l.city, inFare: f,
           steps: [{ kind: 'stay', city: l.city, checkIn: l.date, nights: n, stay: s }, { kind: 'leg', from: l.city, to: c2, date: dep, fare: f }] });
       }
     }
@@ -184,7 +191,8 @@ function paretoDp(instance, query, opts = {}) {
   const fronts = new Map(); // key -> labels (non-dominated)
   const byDate = new Map(); // arrival date -> keys to expand (label-setting in time order: dates only increase)
   const archive = createArchive(s.o.keepTop);
-  const keyOf = l => l.city + '|' + l.date + '|' + (l.vk ?? [...l.visited].sort().join(','));
+  // With a stay rule (FIX-4) the arrival's previous city is part of the state: it sets the next stay's minimum nights.
+  const keyOf = l => l.city + '|' + l.date + '|' + (l.vk ?? [...l.visited].sort().join(',')) + (instance.stayRule ? '|' + l.prev : '');
   const minDays = s.o.minDays;
   const e = Math.max(0, Number(s.o.epsilon) || 0);
   const beats = (a, b) => daysOk(a, b, minDays) && (dominatesCost(a, b) || (a.start !== b.start && a.m === b.m && a.v === b.v && a.u === b.u));
