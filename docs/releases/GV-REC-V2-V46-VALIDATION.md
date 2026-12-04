@@ -122,7 +122,7 @@ This also serves the roadmap's practical long-haul reach item (B4): discovery an
 
 **Hotels, V2 checks, planned against live totals:**
 - median ratio 1.04, range 0.74–1.27;
-- the Fort Lauderdale and Winnipeg stays carry the widest gaps.
+- the widest gaps are Chicago (0.74), Winnipeg (0.77) and one Fort Lauderdale stay (1.27).
 - Kept internal (calibration only).
 
 ## 7. Decisions and open items
