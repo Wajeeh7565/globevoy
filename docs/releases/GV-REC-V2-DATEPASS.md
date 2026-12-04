@@ -123,3 +123,47 @@
   1. owner approval;
   2. a release with `PLANNER_V2_DATE_PASS=on` for the team account;
   3. a controlled validation like V47's.
+
+## 7. V48 review (4 December 2026)
+Measured read-only against production data. No provider request; the feature stays off.
+
+**Read allowance:** 24 partition Queries per search, one page each, at most 250 items.
+- **Measured cost:** **119.5 read units per search** in total, for the 24 Lisbon, Málaga, Porto, Barcelona, Madrid and Paris partitions for December–March (`ReturnConsumedCapacity`).
+  - Per partition: 1.5 (Porto, March) to 11.5 (Barcelona, December).
+  - That is about 1 MB read per search.
+- **Price:** the table is on-demand, so this is a few thousandths of a cent per search. The fare-map reads are unchanged (same cities, same partitions).
+
+**Truncation:**
+- Only Paris for December is cut: 316 routes, 250 read. The 66 routes alphabetically last are not read, and the cut is logged (`truncated`).
+- Every other partition is under 250, the largest being 231.
+- The limit stays at 250. Raising it to 400 would cost about 3 more read units for that one partition. That is an option for activation, not needed for the European cities read first.
+
+**Freshness:** the reader drops rows that are:
+- observed more than 7 days ago;
+- observed in the future;
+- past their TTL;
+- for a date before today.
+
+The collector writes a 7-day TTL, so the two agree. This is the planner's rule. A benchmark that needs 72-hour evidence (Codex GV-003) must filter by `observedAt` itself. Example: the Lisbon→Porto 18 January row is fresh for planning but 76 h old at the benchmark cutoff.
+
+**Calibration:**
+- **Matched pairs:** 30 date-pass cells (26 routes) for the same directed route and date as an Ignav live result in the 4 December live cache.
+- **Live ÷ date pass:** median 1.21 with the cheapest itinerary, and 1.30 under the flight-quality rule (GV-REC-V2-V48). The geometric mean is 1.46 with a log standard deviation of 0.53. 22 of 28 pairs are at or below 1.89.
+- **Conclusion:** the inherited 1.89 ratio is conservative for these intercity legs, so plans are not optimistic. The sample is too small to fit a separate ratio. Keep inheritance and fit `travelpayouts-date-pass` separately once the flight-price memory holds enough observations.
+
+**Affordability slots:** in the replay, the incumbent affordable single-city trips stay in the first verification round.
+
+| Budget | With the date pass |
+|---|---|
+| C$2,500 | Mexico City is second (3 of 20 sends). |
+| C$3,000 | Fort Lauderdale is second and Mexico City third. All four ordered trips fit in 18 of 20 sends: Porto>Madrid>Lisbon 7, Fort Lauderdale 3, Mexico City 3, Porto>Barcelona 5. |
+
+The date pass changes which multi-city trip leads; it does not take a confident affordable trip's slot.
+
+**Flight selection:**
+- Date-pass legs carry stops and duration. In the replay, all 16 are nonstop.
+- With the V48 flight-quality rule, the live check of such a leg selects an acceptable itinerary, normally the nonstop. Plan and live price now describe the same kind of flight.
+- In V47 the plan used a calendar cell (at most one stop, connection length unknown) and the live check took a 16 h 45 min connection.
+- The date pass does not by itself change the live choice; the rule does.
+
+**Activation:** keep `PLANNER_V2_DATE_PASS` unset until a controlled validation is approved. Run that validation with the flight-quality rule in the same release, so the multi-city trips it adds are checked with the quality rule.
