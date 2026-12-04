@@ -134,14 +134,18 @@ async function runV2(query, options = {}) {
   // One date per destination set in the live-check order (hands-on test, 3 Dec 2026: Winnipeg on four dates took four
   // of five places). The best-ranked date of each set is kept; the other dates stay in `ranked`.
   const distinct = []; { const seen = new Set(); for (const t of ranked) { const k = [...t.cities].sort().join(','); if (!seen.has(k)) { seen.add(k); distinct.push(t); } } }
-  const order = verificationPlanner.plan(distinct, { maxChecks: 8, maxSends: num(env.PLANNER_V2_MAX_SENDS, 20, 4, 60), similarity: ranker.similarity, ctx }).order;
+  // Hotel prefetch (PLANNER_V2_HOTEL_PREFETCH=on) starts every stay's hotel request with the check, so extra stays cost
+  // little time; the order is planned with that model (GV-REC-V2-HANDS-ON-FIX-3). Caps are unchanged.
+  const hotelPrefetch = String(env.PLANNER_V2_HOTEL_PREFETCH || '').trim().toLowerCase() === 'on';
+  const vplan = verificationPlanner.plan(distinct, { maxChecks: 8, maxSends: num(env.PLANNER_V2_MAX_SENDS, 20, 4, 60), similarity: ranker.similarity, ctx, hotelPrefetch });
+  const order = vplan.order;
   // Trip shapes the search found within the limit at the planner's confidence: count, best utility and cheapest planned
   // price per number of cities (GV-REC-V2: why V2 proposes mostly single-city trips), and how many cities had an onward leg.
   const shapes = {}; for (const t of result.all) { const k = String(t.cities.length), s = shapes[k] || (shapes[k] = { found: 0, fits: 0, bestUtility: null, cheapestUsd: null });
     s.found++; if (t.planningUsd <= result.limitUsd) s.fits++; if (s.bestUtility == null || t.utility > s.bestUtility) s.bestUtility = t.utility;
     if (s.cheapestUsd == null || t.planningUsd < s.cheapestUsd) s.cheapestUsd = Math.round(t.planningUsd); }
   const onward = cat.filter(c => book.coverage(c.code).some(x => x.to !== originCode && cities.has(x.to))).length;
-  return { ok: true, ms: Date.now() - t0, timings: { loadMs: tLoad, searchMs: tSearch, fallbackMs: tFallback, ...(serpapi ? { serpapiWaitedMs: serpapi.waitedMs } : {}) }, serpapi, ranked, order, scope: result.scope, shapes, onwardCities: onward, limitUsd: result.limitUsd, fallback: fb, reads, coverage, fareBook: book.stats, cities, originCode,
+  return { ok: true, ms: Date.now() - t0, timings: { loadMs: tLoad, searchMs: tSearch, fallbackMs: tFallback, ...(serpapi ? { serpapiWaitedMs: serpapi.waitedMs } : {}) }, serpapi, ranked, order, verification: { model: vplan.model, sends: vplan.sends }, scope: result.scope, shapes, onwardCities: onward, limitUsd: result.limitUsd, fallback: fb, reads, coverage, fareBook: book.stats, cities, originCode,
     calibration: calibration ? { ...(calibration.kind === 'setting' ? { kind: 'setting', sources: calibration.sources } : { kind: 'fitted' }), ...(calibration.provisional ? { provisional: calibration.provisional } : {}) } : null };
 }
 
@@ -150,6 +154,7 @@ function summary(v2) {
   return { ok: true, ms: v2.ms, timings: v2.timings, optimality: v2.scope.optimality, truncated: v2.scope.truncated, destinations: v2.scope.destinations, admissible: v2.scope.admissible,
     searchedCities: v2.scope.searchedCities, ranked: v2.ranked.length, toVerify: v2.order.length, cause: v2.fallback.diagnosis.cause, guidance: v2.fallback.guidance,
     calibration: v2.calibration || null, fareBook: v2.fareBook || null, ...(v2.serpapi ? { serpapi: { waitedMs: v2.serpapi.waitedMs, arrived: v2.serpapi.arrived, rows: v2.serpapi.rows, late: v2.serpapi.late } } : {}), shapes: v2.shapes || null, onwardCities: v2.onwardCities ?? null,
+    verification: v2.verification || null,
     planned: v2.order.slice(0, 8).map(t => ({ route: t.cities.join('>'), start: t.start, days: t.days, p50Usd: t.p50Usd, planningUsd: t.planningUsd, pWithinLimit: t.pWithinLimit, rankingScore: t.ranking?.score ?? null,
       // GV-SERPAPI-V2: the price source of each planned leg (cached, calendar, SerpApi), so the validation report can tie
       // live outcomes to the source that priced the plan.

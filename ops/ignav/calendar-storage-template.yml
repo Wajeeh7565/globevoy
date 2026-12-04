@@ -1,0 +1,92 @@
+# GV-IGNAV-CALENDAR: storage for the fare calendar matrix and the recommendations Lambda's access to it.
+# NOT DEPLOYED. Deploying it is an infrastructure change and needs the owner's approval
+# (docs/releases/GV-IGNAV-CALENDAR-ACTIVATION.md). It creates no schedule and sends no Ignav request.
+#
+# What it creates:
+#   - a private, encrypted, versioned bucket (public access blocked, TLS only); old object versions expire after 30 days
+#   - one managed policy attached to the Lambda's existing execution role, limited to <Prefix>/ in that bucket:
+#       s3:GetObject, s3:PutObject  the matrix files (<Prefix>/<ORIGIN>/matrix.json.gz; conditional writes use ETags)
+#       s3:ListBucket on <Prefix>/  so a missing matrix reads as 404 (the store then starts an empty matrix) and not 403
+#   Nothing else: no delete permission, no other prefix, no other bucket.
+#
+# Deploy (after approval), with the role name read from the function configuration:
+#   aws cloudformation deploy --region us-east-2 --stack-name globevoy-ignav-calendar-storage \
+#     --template-file ops/ignav/calendar-storage-template.yml --capabilities CAPABILITY_NAMED_IAM \
+#     --parameter-overrides BucketName=<name> LambdaRoleName=<role>
+# Then set IGNAV_CALENDAR_BUCKET=<name> and IGNAV_CALENDAR_PREFIX=fare-calendar on globevoy-recommendations.
+# Rollback: remove the two settings (searches stop reading at once), then delete the stack. The bucket is retained.
+AWSTemplateFormatVersion: '2010-09-09'
+Description: GlobeVoy Ignav fare calendar storage (bucket + least-privilege Lambda access)
+Parameters:
+  BucketName:
+    Type: String
+    AllowedPattern: '^[a-z0-9][a-z0-9.-]{2,62}$'
+    Description: Globally unique bucket name, e.g. globevoy-fare-calendar-<account-suffix>
+  LambdaRoleName:
+    Type: String
+    AllowedPattern: '^[A-Za-z0-9+=,.@_-]{1,64}$'
+    Description: Name (not ARN) of the globevoy-recommendations execution role
+  Prefix:
+    Type: String
+    Default: fare-calendar
+    AllowedPattern: '^[a-z0-9-]{1,40}$'
+Resources:
+  CalendarBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Ref BucketName
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      VersioningConfiguration: { Status: Enabled }
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-old-matrix-versions
+            Status: Enabled
+            NoncurrentVersionExpiration: { NoncurrentDays: 30 }
+            AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 }
+      Tags:
+        - { Key: project, Value: globevoy }
+        - { Key: component, Value: ignav-calendar }
+  CalendarBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref CalendarBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: TlsOnly
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt CalendarBucket.Arn, !Sub '${CalendarBucket.Arn}/*']
+            Condition: { Bool: { 'aws:SecureTransport': 'false' } }
+  CalendarAccessPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: globevoy-recommendations reads and writes the Ignav fare calendar matrix only.
+      Roles: [!Ref LambdaRoleName]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: CalendarObjects
+            Effect: Allow
+            Action: ['s3:GetObject', 's3:PutObject']
+            Resource: !Sub '${CalendarBucket.Arn}/${Prefix}/*'
+          - Sid: CalendarListForNotFound
+            Effect: Allow
+            Action: 's3:ListBucket'
+            Resource: !GetAtt CalendarBucket.Arn
+            Condition: { StringLike: { 's3:prefix': [!Sub '${Prefix}/*'] } }
+Outputs:
+  BucketName: { Value: !Ref CalendarBucket }
+  Prefix: { Value: !Ref Prefix }

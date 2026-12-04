@@ -1,6 +1,6 @@
 # GV-REC-V2 hybrid test: controlled activation of Ignav calendars and SerpApi (plan)
 
-**Status:** prepared, not activated. No bucket, setting, schedule or key has been created or changed, and no paid request has been sent. Each step below needs the owner's approval. SerpApi also needs SerpApi's written permission for planning use, which has not been given.
+**Status:** prepared, not activated. Storage, permissions and the collection plan in detail: `GV-IGNAV-CALENDAR-ACTIVATION.md` and `ops/ignav/calendar-storage-template.yml`. No bucket, setting, schedule or key has been created or changed, and no paid request has been sent. Each step below needs the owner's approval. SerpApi also needs SerpApi's written permission for planning use, which has not been given.
 
 **Goal:** test the complete hybrid V2 for the owner's account only:
 - cached Travelpayouts fares (calibrated 1.89×);
