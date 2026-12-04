@@ -182,7 +182,7 @@ function run(file, cacheFile, cityFactsFile, quality = false) {
     }).filter(c=>c.minNights<=(c.maxNights||7));
     const instance=buildInstance({ origin:'YTO',dates,fareBook:book,catalogue:cities,nowMs:clock,query,
       hotelPrior:createHotelPrior({baseNightly:()=>dataset.hotelPrior.nightlyUsd}),
-      calibration:fromSetting('travelpayouts-cached:1.89:0.35;travelpayouts-date-pass:1.89:0.35'),minTier:'standard' });
+      calibration:fromSetting('travelpayouts-cached:1.89:0.35,travelpayouts-date-pass:1.89:0.35'),minTier:'standard' });
     const options={minDays,maxDays,maxCities:2,maxTravelStops:quality ? 1 : 0,minNightsFloor:floor,deadlineMs:3000,maxLabels:400000};
     const home=catalogue({codes:['YTO']})[0];
     const feasibility=winterOnly || quality ? createFeasibility({ originCode:'YTO', originRow:home?.row, cities:instance.cities }) : null;
