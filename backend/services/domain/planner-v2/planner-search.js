@@ -21,6 +21,7 @@
 //      'truncated'               a stage was cut (deadline or label cap); results are the best found, not optimal
 //    Nothing that is restricted or truncated is ever reported as globally optimal.
 const core = require('./planner-core');
+const { createDateSelector } = require('./date-evidence');
 const { quantile } = core._internal;
 const DAY = 86400000;
 const addDays = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);
@@ -69,7 +70,12 @@ function search(instance, query, options = {}) {
   const pruned = b.size - survivors.length;
   survivors.sort((x, y) => (y[1].bestValue / y[1].lb) - (x[1].bestValue / x[1].lb) || (x[0] < y[0] ? -1 : 1));
   const ranked = survivors.map(([c]) => c);
-  const startDates = o.datesPerMonth > 0 ? (c => [...b.get(c).starts.values()].flatMap(list => list.sort((x, y) => x[1] - y[1]).slice(0, o.datesPerMonth).map(x => x[0])).sort()) : null;
+  const datesFor = o.datesPerMonth > 0 ? c => [...b.get(c).starts.values()]
+    .map(list => list.sort((x,y) => x[1]-y[1]).map(([date]) => date)) : null;
+  const startDates = datesFor ? c => datesFor(c).flatMap(days => days.slice(0,o.datesPerMonth)).sort() : null;
+  // Share the evaluation allowance across progressive stages.
+  const evidenceDeadline = Math.min(deadlineAt - 100, Date.now() + 60);
+  const swappedStarts = o.dateEvidenceGuard && datesFor ? new Set() : null;
   const stages = [], all = new Map();
   let lastFull = null, cut = null;
   const sizes = [...o.stages.filter(n => n < ranked.length), ranked.length].filter((n, i, a) => n > 0 && a.indexOf(n) === i);
@@ -85,6 +91,19 @@ function search(instance, query, options = {}) {
       if (j > si) { si = j; n = sizes[j]; } }
     const cand = ranked.slice(0, n);
     const view = { ...inst.restrict(cand, o.neighbourCount), fare: inst.fare, stay: inst.stay, ...(startDates ? { startDates } : {}) };
+    if (swappedStarts && Date.now() < evidenceDeadline) {
+      const select = createDateSelector(view, o, limit, evidenceDeadline);
+      const selectedByCity = new Map();
+      view.startDates = c => {
+        if (!selectedByCity.has(c)) selectedByCity.set(c, datesFor(c).flatMap(days => {
+          const selected = select(c, days, o.datesPerMonth);
+          const added=selected.find(date=>!days.slice(0,o.datesPerMonth).includes(date));
+          if (added) swappedStarts.add(c+':'+added);
+          return selected;
+        }).sort());
+        return selectedByCity.get(c);
+      };
+    }
     const run = (o.algorithm === 'beam' ? core.beamSearch : core.paretoDp)(view, query, { ...o, deadlineAt });
     const stage = { cities: n, algorithm: run.algorithm, ms: run.ms, labels: run.stats.labels, truncated: run.stats.truncated, trips: run.stats.trips };
     let used = run;
@@ -105,7 +124,8 @@ function search(instance, query, options = {}) {
   const byShape = {}; for (const t of trips) { const k = t.cities.length; if (!byShape[k] || t.utility > byShape[k].utility) byShape[k] = t; }
   return { ms: Date.now() - t0, best, all: trips, byShape, pareto: core.paretoFront(trips), limitUsd: Math.round(limit * 100) / 100, alpha: o.alpha,
     scope: { optimality, truncated: cut, destinations: b.size, admissible: ranked.length, prunedByBound: pruned, searchedCities: lastFull ?? (stages.at(-1)?.cities || 0),
-      neighbourCount: o.neighbourCount, datesPerMonth: o.datesPerMonth || 'all', windowDays: instance.dates.length, stages, deadlineMs: o.deadlineMs } };
+      neighbourCount: o.neighbourCount, datesPerMonth: o.datesPerMonth || 'all', windowDays: instance.dates.length, stages, deadlineMs: o.deadlineMs,
+      ...(swappedStarts ? { dateEvidenceSwaps: swappedStarts.size } : {}) } };
 }
 
 module.exports = { search, bounds, memoise };

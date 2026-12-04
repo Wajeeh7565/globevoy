@@ -233,4 +233,4 @@ function finish(trips, instance, s, stats, t0, algorithm) {
     best, byShape, pareto: paretoFront(all), recommended: diversify(all, instance, s.o.topN, s.o.diversity), all };
 }
 
-module.exports = { paretoDp, beamSearch, paretoFront, diversify, DEFAULTS, _internal: { quantile, probWithin, concaveNights, addDays, daysBetween, dominates } };
+module.exports = { paretoDp, beamSearch, paretoFront, diversify, DEFAULTS, _internal: { quantile, invNorm, moments, probWithin, concaveNights, addDays, daysBetween, dominates } };

@@ -90,7 +90,8 @@ async function runV2(query, options = {}) {
     query, nowMs, minTier: over.minTier || minTier, allowDorm: !!over.allowDorm });
   // Windows longer than two weeks: the first departure is limited to the 4 cheapest dates per city and month.
   const run = (q, o = {}, over = {}) => plannerSearch(make(over), { budgetUsd: over.budgetUsd || pq.budgetUsd }, { ...pq.opts, ...o, deadlineMs: Math.max(100, deadlineAt - Date.now() - 200),
-    datesPerMonth: pq.dates.length > 14 ? 4 : 0 });
+    datesPerMonth: pq.dates.length > 14 ? 4 : 0,
+    dateEvidenceGuard: !pq.fixedDates && String(env.PLANNER_V2_DATE_EVIDENCE_GUARD || '').trim().toLowerCase() === 'on' });
   const tS = Date.now(), result = run(query); const tSearch = Date.now() - tS;
   if (pq.exactCities) result.all = result.all.filter(t => t.cities.length === pq.exactCities);
   const coverage = book.coverage(originCode).length;
@@ -121,6 +122,7 @@ async function runV2(query, options = {}) {
 function summary(v2) {
   if (!v2?.ok) return { ok: false, reason: v2?.reason || v2?.error || 'no-result' };
   return { ok: true, ms: v2.ms, timings: v2.timings, optimality: v2.scope.optimality, truncated: v2.scope.truncated, destinations: v2.scope.destinations, admissible: v2.scope.admissible,
+    ...(v2.scope.dateEvidenceSwaps == null ? {} : { dateEvidenceSwaps: v2.scope.dateEvidenceSwaps }),
     searchedCities: v2.scope.searchedCities, ranked: v2.ranked.length, toVerify: v2.order.length, cause: v2.fallback.diagnosis.cause, guidance: v2.fallback.guidance,
     calibration: v2.calibration || null, fareBook: v2.fareBook || null, shapes: v2.shapes || null, onwardCities: v2.onwardCities ?? null,
     planned: v2.order.slice(0, 8).map(t => ({ route: t.cities.join('>'), start: t.start, days: t.days, p50Usd: t.p50Usd, planningUsd: t.planningUsd, pWithinLimit: t.pWithinLimit, rankingScore: t.ranking?.score ?? null })),

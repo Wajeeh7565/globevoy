@@ -20,6 +20,8 @@ const RANK = { 'calendar-fresh': 1, serpapi: 2, 'cached-exact': 3, 'calendar-sta
 
 function createFareBook({ nowMs = Date.now(), alias = c => c, maxStaleFactor = 2, home = null } = {}) {
   const exact = new Map();   // from>to@date -> best candidate
+  const inferred = new WeakSet();
+  const staleInputs = new WeakSet();
   const monthly = new Map(); // from>to@YYYY-MM -> cheapest cached row
   const pairs = new Map();   // from -> Map(to -> [prices])
   const stats = { calendar: 0, serpapi: 0, cached: 0, rejected: 0 };
@@ -27,7 +29,9 @@ function createFareBook({ nowMs = Date.now(), alias = c => c, maxStaleFactor = 2
   const today = new Date(nowMs).toISOString().slice(0, 10);
   const remember = (from, to, price) => {
     if (!(minIn.get(to) <= price)) minIn.set(to, price); if (!(minOut.get(from) <= price)) minOut.set(from, price); if (!pairs.has(from)) pairs.set(from, new Map()); const m = pairs.get(from); if (!m.has(to)) m.set(to, []); m.get(to).push(price); };
-  function offer(key, cand) {
+  function offer(key, cand, inferredInput = false, staleInput = false) {
+    if (inferredInput) inferred.add(cand);
+    if (staleInput) staleInputs.add(cand);
     const cur = exact.get(key);
     if (!cur || RANK[cand.kind] < RANK[cur.kind] || (RANK[cand.kind] === RANK[cur.kind] && cand.priceUsd < cur.priceUsd)) exact.set(key, cand);
   }
@@ -41,7 +45,7 @@ function createFareBook({ nowMs = Date.now(), alias = c => c, maxStaleFactor = 2
       const from = alias(c.from), to = alias(c.to);
       offer(`${from}>${to}@${c.date}`, { kind: stale ? 'calendar-stale' : 'calendar-fresh', source: 'ignav-calendar', priceUsd: c.priceUsd * (stale ? 1 + STALE_MARGIN : 1),
         observedPriceUsd: c.priceUsd, stops: Number.isFinite(c.stops) ? c.stops : Number.isFinite(c.maxStops) ? c.maxStops : null, durationMinutes: c.durationMinutes ?? null,
-        observedAt: c.observedAt, freshness: stale ? 'stale' : 'fresh', dateEstimated: false });
+        observedAt: c.observedAt, freshness: stale ? 'stale' : 'fresh', dateEstimated: false }, c.observedAtKnown === false);
       remember(from, to, c.priceUsd); stats.calendar++;
     }
     return api;
@@ -54,6 +58,7 @@ function createFareBook({ nowMs = Date.now(), alias = c => c, maxStaleFactor = 2
       if (!(price > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date < today || !r.origin || !r.destination) { stats.rejected++; continue; }
       const from = alias(r.origin), to = alias(r.destination);
       if (from === to) { stats.rejected++; continue; }
+      const inferredInput = r.dateEstimated === true || r.mirrored === true || r.syntheticEstimate === true || r.observedAtKnown === false;
       // Calendar cells loaded from the bucket arrive as rows (calendar-collector calendarRows, merged into the search's
       // discovery rows): kept as Ignav calendar prices with their freshness, exactly as addCalendar would, so they are
       // never taken for cached Travelpayouts fares (whose calibration would mark them up). priceUsd already carries the
@@ -62,13 +67,15 @@ function createFareBook({ nowMs = Date.now(), alias = c => c, maxStaleFactor = 2
         const stale = r.freshness === 'stale' || r.stale === true, observed = Number(r.observedPriceUsd) > 0 ? Number(r.observedPriceUsd) : price;
         offer(`${from}>${to}@${date}`, { kind: stale ? 'calendar-stale' : 'calendar-fresh', source: 'ignav-calendar', priceUsd: price, observedPriceUsd: observed,
           stops: Number.isFinite(r.stops) ? r.stops : null, durationMinutes: Number.isFinite(r.durationMinutes) ? r.durationMinutes : null, observedAt: r.observedAt || null,
-          freshness: stale ? 'stale' : 'fresh', dateEstimated: false });
+          freshness: stale ? 'stale' : 'fresh', dateEstimated: false }, inferredInput);
         remember(from, to, observed); stats.calendar++; continue;
       }
       const serp = String(r.source || '').startsWith('serpapi-');
       const base = { source: serp ? r.source : 'travelpayouts-cached', priceUsd: price, observedPriceUsd: price, stops: Number.isFinite(r.stops) ? r.stops : null,
         durationMinutes: Number.isFinite(r.durationMinutes) ? r.durationMinutes : null, observedAt: r.observedAt || null, freshness: 'fresh', dateEstimated: false };
-      offer(`${from}>${to}@${date}`, { ...base, kind: serp ? 'serpapi' : 'cached-exact' });
+      offer(`${from}>${to}@${date}`, { ...base, kind: serp ? 'serpapi' : 'cached-exact' },
+        inferredInput || !['travelpayouts-cached','travelpayouts-month-matrix'].includes(r.source),
+        r.freshness === 'stale' || r.stale === true);
       if (!serp) { const mk = `${from}>${to}@${date.slice(0, 7)}`; const cur = monthly.get(mk); if (!cur || price < cur.priceUsd) monthly.set(mk, { ...base, departureDate: date }); }
       remember(from, to, price); serp ? stats.serpapi++ : stats.cached++;
     }
@@ -87,6 +94,17 @@ function createFareBook({ nowMs = Date.now(), alias = c => c, maxStaleFactor = 2
     return back ? { ...back, kind: 'mirrored', priceUsd: back.priceUsd * MIRROR, mirrored: true, dateEstimated: true, monthCheapestUsd: back.monthCheapestUsd || back.priceUsd } : null;
   }
 
+  function evidence(from,to,date) {
+    const cell=lookup(from,to,date);
+    if (!cell) return 'missing';
+    if (cell.mirrored) return 'mirrored';
+    const age=nowMs-Date.parse(cell.observedAt);
+    if (cell.kind==='calendar-stale' || staleInputs.has(cell)) return 'stale';
+    if (inferred.has(cell) || cell.dateEstimated || cell.kind==='serpapi' || !Number.isFinite(age) || age<0) return 'inferred';
+    const maxAge=cell.kind==='calendar-fresh' ? maxAgeMs(date,nowMs) : 3*86400000;
+    return age>maxAge ? 'stale' : 'observed';
+  }
+
   // Destinations priced from `from`, cheapest median first (for neighbour selection).
   function coverage(from) {
     const out = [];
@@ -97,7 +115,7 @@ function createFareBook({ nowMs = Date.now(), alias = c => c, maxStaleFactor = 2
   const rawMin = (a, b) => { const l = pairs.get(a)?.get(b); return l ? Math.min(...l) : Infinity; };
   const floor = (code, dir) => { const f = (dir === 'in' ? minIn : minOut).get(code) ?? Infinity;
     return dir === 'out' && home && code !== home ? Math.min(f, rawMin(home, code) * MIRROR) : f; };
-  const api = { addCalendar, addRows, lookup, coverage, floor, stats, origins: () => [...pairs.keys()] };
+  const api = { addCalendar, addRows, lookup, evidence, coverage, floor, stats, origins: () => [...pairs.keys()] };
   return api;
 }
 
