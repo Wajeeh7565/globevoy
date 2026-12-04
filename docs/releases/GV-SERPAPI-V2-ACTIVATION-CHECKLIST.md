@@ -1,16 +1,18 @@
 # GV-SERPAPI-V2: activation checklist (owner approval required at every step)
 
-**Status:** prepared on 4 December 2026. **Nothing here has been done.**
+**Status:** prepared on 4 December 2026, brought up to date with V46 the same day. **No activation step has been done.**
 - SerpApi stays disabled until the owner approves each step.
-- Code: PR #248. Design: `GV-SERPAPI-V2-INTEGRATION.md`.
+- Code: PR #248, merged with main at V46 (`cc59f80`); `npm test` passes (109 commands). Design: `GV-SERPAPI-V2-INTEGRATION.md`.
 - SerpApi is requested only at step 6.
+
+**Proposed pilot (for separate owner approval):** at most **9 SerpApi requests, about US$0.15** at the guard's estimate: 3 team searches × at most 3 requests each (the per-search cap). Details in step 6.
 
 **Prerequisites:**
 - [ ] PR #248 is merged and deployed as its own Lambda version, after review.
-  - The previous version stays published for rollback.
-  - With SerpApi off, the deployed behaviour is the same as V45 (tests).
-- [ ] The calendar origin-key fix (`fix/calendar-origin-key`) is deployed first, or at the same time.
-  - This lets the test separate calendar and SerpApi effects.
+  - The previous version (V46, Lambda version 46) stays published for rollback.
+  - With SerpApi off, the deployed behaviour is the same as V46 (tests).
+- [x] The calendar origin-key fix (PR #251) is deployed: V46, Lambda version 46, 4 December 2026.
+  - Team searches now load 2,610 calendar cells, so a SerpApi test measures SerpApi on top of the calendar, not instead of it.
 - [ ] The written permission scope is recorded in `GV-SERPAPI-V2-INTEGRATION.md`, section 4, covering:
   - planning per search;
   - holding responses in memory within one search;
@@ -75,7 +77,7 @@
 |---|---|
 | Searches | 3 team searches, Toronto, one adult, flexible dates (C$1,500, C$2,500, C$3,000), at least 2 minutes apart, with the team opt-in (`?gvteam=v2`) |
 | SerpApi requests | at most 3 per search (per-search cap), **at most 9 in total, about US$0.15** at the guard's estimate |
-| Ignav | as in V45: at most 40 requests for the three |
+| Ignav | as in the V45 and V46 validations: at most 40 requests for the three |
 
 **Read with:**
 - `ops/planner-v2/validation-report.cjs`, which reports `calendar.serpapi`, `serpapiWait` and `legSources`;
@@ -84,7 +86,7 @@
 
 **Pass:**
 - SerpApi rows reach the fare book (`fareBook.serpapi > 0`) in at least 2 of 3 searches.
-- Median `serpapiWaitedMs` ≤ 3 s, and total latency ≤ V45 median + 3 s.
+- Median `serpapiWaitedMs` ≤ 3 s, and total latency ≤ V46 median + 3 s.
 - No budget violation; live verification unchanged.
 - Guard counters equal the SerpApi requests sent.
 - No refusal reasons other than the per-search cap.

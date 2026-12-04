@@ -3,7 +3,7 @@
 **Status:** implemented and tested offline, 4 December 2026. **SerpApi stays disabled.**
 - No key, secret, setting, IAM policy or stop row exists.
 - No SerpApi request was made for this work. The earlier research and trials are reused and were not repeated.
-- **Code baseline:** this branch includes `main` at V45 (`edd9378`, FIX-3).
+- **Code baseline:** this branch includes `main` at V46 (`cc59f80`: FIX-3 and the calendar origin-key fix).
 - **Inventory:** `GV-SERPAPI-V2-INTEGRATION-READINESS.md`.
 - **Activation:** `GV-SERPAPI-V2-ACTIVATION-CHECKLIST.md` (section 5 below is the summary), each step approved by the owner. It also needs the written permission scope in section 4.
 
@@ -69,7 +69,7 @@
 - **Acceptance:**
   - median wait ≤ 3 s;
   - no more than one search in three with `arrived: false`;
-  - total latency within V45's median plus 3 s.
+  - total latency within V46's median plus 3 s.
 - If acceptance fails, lower `PLANNER_V2_SERPAPI_WAIT_MS`; no deploy is needed.
 
 ## 3. Out of scope and unchanged
@@ -112,7 +112,7 @@
 | 2 | IAM: attach `ops/serpapi/quota-policy-template.yml` and `ops/serpapi/secret-policy-template.yml` to the Lambda role | Policy simulator or a dry read |
 | 3 | The owner creates the secret (for example `globevoy/serpapi`) in the console and sets `SERPAPI_SECRET_ID`. No `SERPAPI_API_KEY` | Readiness check: key from Secrets Manager |
 | 4 | `SERPAPI_EXPLORE=on`. Leave Deals off. Leave `SERPAPI_DISCOVERY` unset. Leave `PLANNER_V2_DEADLINE_MS=4000`. Needs the written scope from section 4 | Readiness check |
-| 5 | 2–3 team searches (Toronto; same budgets as the V45 validation), at least 2 minutes apart | `validation-report.cjs`: `calendar.serpapi`, `serpapiWait`, `legSources`, live/plan by source; `diagnostics.serpapiDiscovery` |
+| 5 | 2–3 team searches (Toronto; same budgets as the V45 and V46 validations), at least 2 minutes apart | `validation-report.cjs`: `calendar.serpapi`, `serpapiWait`, `legSources`, live/plan by source; `diagnostics.serpapiDiscovery` |
 
 **Test budget:**
 - At most 3 Explore requests per search, through the per-search cap of US$0.05.
@@ -129,9 +129,9 @@
 
 None of these affects Ignav, Nuitée or the calendar.
 
-**Code:** publish the previous Lambda version (V45 = version 45). This PR's code is inert while SerpApi is off:
+**Code:** publish the previous Lambda version (V46 = version 46). This PR's code is inert while SerpApi is off:
 - the client refuses before any request;
-- V2 without SerpApi rows behaves exactly as V45 (test).
+- V2 without SerpApi rows behaves exactly as V46 (test).
 
 ## 7. Checks
 - `npm run test:repo`: pass.
