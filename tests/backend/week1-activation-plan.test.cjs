@@ -41,3 +41,11 @@ test('checkpoint 2 steps are separate, one key each', () => {
   assert.deepEqual(plan(PROD, 'member-fill', 'activate').changed, ['FARE_MAP_MEMBER_FILL']);
   assert.deepEqual(plan(PROD, 'layover-rule', 'activate').changed, ['FARE_MAP_LAYOVER_RULE']);
 });
+
+test('GV-REC-V2-V48: the date-pass step changes one key and rolls back exactly', () => {
+  const on = plan(PROD, 'v2-date-pass', 'activate');
+  assert.deepEqual(on.changed, ['PLANNER_V2_DATE_PASS']);
+  assert.equal(on.next.PLANNER_V2_DATE_PASS, 'on');
+  assert.deepEqual(plan(on.next, 'v2-date-pass', 'deactivate').next, PROD);
+  assert.ok(!('PLANNER_V2_DATE_PASS_READS' in STEPS['v2-date-pass']), 'the read allowance keeps its default (24)');
+});

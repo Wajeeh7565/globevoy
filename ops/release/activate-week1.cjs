@@ -17,7 +17,10 @@ const STEPS = {
   'dedupe-stable': { FARE_MAP_DEDUPE_ROUTES: 'on', FARE_MAP_STABLE_RESULTS: 'on' },
   // Checkpoint 2, one at a time after step D has held for 48 h.
   'member-fill': { FARE_MAP_MEMBER_FILL: 'initial' },
-  'layover-rule': { FARE_MAP_LAYOVER_RULE: 'on' }
+  'layover-rule': { FARE_MAP_LAYOVER_RULE: 'on' },
+  // GV-REC-V2-V48: Planner V2 reads the fare collector's date pass (team V2 searches only; V2 runs for no one else).
+  // Owner approval and a controlled validation first (docs/releases/GV-REC-V2-DATEPASS-ACTIVATION.md).
+  'v2-date-pass': { PLANNER_V2_DATE_PASS: 'on' }
 };
 const FORBIDDEN_ON = ['FARE_MAP_SHORT_TRIPS'];
 
