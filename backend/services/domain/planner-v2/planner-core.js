@@ -1,4 +1,5 @@
 'use strict';
+const { createBoundedArchive, tripSummary } = require('./candidate-archive');
 // GV-REC-V2-012: joint trip planner. Chooses destinations, the number of cities (1..maxCities), their order, the
 // departure and return dates, every intercity date and the nights in each city together, pricing flights and stays
 // as distributions and keeping a trip only if P(total <= limit) >= alpha (chance constraint).
@@ -58,6 +59,19 @@ function createArchive(keepTop) {
   }
   const labels = () => { const set = new Set([...top.sort((a, b) => b.u - a.u).slice(0, keepTop), ...front]); return [...set]; };
   return { add, labels };
+}
+
+function archiveFor(instance, query, search) {
+  const { archivePolicy, archiveAccept, archiveThemes = [], keepTop } = search.o;
+  if (!archivePolicy) return createArchive(keepTop);
+  return createBoundedArchive({ capacity: keepTop, policy: archivePolicy, summarize(label) {
+    const trip = tripFrom(label, query, search);
+    if (archiveAccept && !archiveAccept(trip)) {
+      search.stats.archiveRejected = (search.stats.archiveRejected || 0) + 1;
+      return null;
+    }
+    return tripSummary(trip, instance.cities, archiveThemes);
+  } });
 }
 
 function concaveNights(n, depth) { let g = 0, w = 1; for (let i = 0; i < n; i++) { g += w; w *= depth; } return g; }
@@ -190,7 +204,7 @@ function paretoDp(instance, query, opts = {}) {
   const s = createSearch(instance, query, opts), { stats } = s;
   const fronts = new Map(); // key -> labels (non-dominated)
   const byDate = new Map(); // arrival date -> keys to expand (label-setting in time order: dates only increase)
-  const archive = createArchive(s.o.keepTop);
+  const archive = archiveFor(instance, query, s);
   // With a stay rule (FIX-4) the arrival's previous city is part of the state: it sets the next stay's minimum nights.
   const keyOf = l => l.city + '|' + l.date + '|' + (l.vk ?? [...l.visited].sort().join(',')) + (instance.stayRule ? '|' + l.prev : '');
   const minDays = s.o.minDays;
@@ -219,7 +233,7 @@ function beamSearch(instance, query, opts = {}) {
   const t0 = Date.now();
   const s = createSearch(instance, query, opts), { stats } = s, W = s.o.beamWidth;
   const score = l => l.u - s.o.beamCostWeight * (quantile(l.m, l.v, s.z) / s.limit) * 10;
-  const archive = createArchive(s.o.keepTop);
+  const archive = archiveFor(instance, query, s);
   let layer = s.startLabels().sort((a, b) => score(b) - score(a)).slice(0, W);
   stats.labels += layer.length;
   while (layer.length && stats.truncated !== 'deadline') {
