@@ -8,6 +8,7 @@ const { sendsOf } = require('../planner-v2/verification-planner');
 const sum = values => values.reduce((a, b) => a + b, 0);
 const cheaper = (a, b) => a.planningUsd - b.planningUsd || key(a).localeCompare(key(b));
 const compareKnown = (a, b) => (a ?? Infinity) === (b ?? Infinity) ? 0 : (a ?? Infinity) < (b ?? Infinity) ? -1 : 1;
+const compareWhenKnown = (a, b) => a != null && b != null ? a - b : 0;
 const airportSet = cities => [...cities].sort().join('|');
 const getSets = trips => new Set(trips.flatMap(t => t.cities));
 
@@ -24,15 +25,18 @@ function addBriefEvidence(trip, cities, brief) {
   const documentedStops = documented.filter(x => x.size).length;
   const matchedThemes = new Set(documented.flatMap(s => [...s]));
   const coherent = stops.length === 1 || (!unknownGeography && !longOnward && hasRegionEvidence && !crossRegion);
-  const documentedTravel = trip.assessment.travel.scheduledMinutes ?? trip.assessment.travel.observedOrScheduledMinutes;
+  const travel = trip.assessment.travel;
+  const documentedTravel = travel.scheduledMinutes ?? travel.observedOrScheduledMinutes;
   const countries = new Set(stops.map(c => c.countryCode).filter(Boolean));
+  const qualifiedProperties = stops.map(c => c.hotelSupply?.good3to4Stars ?? null);
   return { ...trip, briefFit: { geographyOk, coherent, crossRegion, unknownGeography, longOnward, distances,
     regions: [...new Set(regions.filter(Boolean))], countries: [...countries],
     requestedRegions: brief.regions ?? [], regionPreferenceMet: geographyOk,
     requestedCountries: brief.minCountries ?? 1, countryPreferenceMet: countries.size >= (brief.minCountries ?? 1),
     documentedThemes: [...matchedThemes], documentedStops, documentedTravel,
-    usefulHours: sum(trip.assessment.travel.usefulHours), hotelChanges: trip.assessment.travel.hotelChanges,
-    qualifiedProperties: stops.map(c => c.hotelSupply?.good3to4Stars ?? null),
+    usefulHours: sum(travel.usefulHours), hotelChanges: travel.hotelChanges, connections: travel.connections,
+    returnMinutes: travel.return?.minutes ?? null, flexibleDepartureDays: travel.flexibleDepartureDays,
+    qualifiedProperties, lodgingSupplySupported: qualifiedProperties.every(Number.isFinite) ? qualifiedProperties.every(n => n >= 5) : null,
   } };
 }
 
@@ -42,6 +46,12 @@ function fits(t, limit) {
 const comparableInterest = (a, b) => b.briefFit.documentedThemes.length - a.briefFit.documentedThemes.length ||
   b.briefFit.documentedStops - a.briefFit.documentedStops || (b.assessment.interests.score ?? -1) - (a.assessment.interests.score ?? -1);
 const briefEligible = t => t.briefFit.geographyOk && t.briefFit.coherent && t.briefFit.documentedThemes.length > 0;
+
+function travelPreference(a, b) {
+  const x = a.briefFit, y = b.briefFit;
+  return compareKnown(x.documentedTravel, y.documentedTravel) || compareWhenKnown(x.connections, y.connections) ||
+    compareWhenKnown(x.returnMinutes, y.returnMinutes) || compareWhenKnown(y.flexibleDepartureDays, x.flexibleDepartureDays);
+}
 
 function improvements(reference, pool) {
   if (!reference) return { comfort: null, adventure: null };
@@ -61,7 +71,8 @@ function improvements(reference, pool) {
     const added = t.cities.filter(c => !reference.cities.includes(c));
     // Every stop needs its own sourced relevance and shared feasibility has already
     // checked minimum nights. The comparison also keeps time at retained stops.
-    return added.length > 0 && t.cities.length > reference.cities.length && t.briefFit.documentedStops === t.cities.length &&
+    return added.length > 0 && t.cities.length > reference.cities.length &&
+      t.briefFit.hotelChanges <= current.hotelChanges + 1 && t.briefFit.documentedStops === t.cities.length &&
       reference.cities.every(c => t.cities.includes(c) &&
         t.assessment.travel.usefulHours[t.cities.indexOf(c)] + 12 >= travel.usefulHours[reference.cities.indexOf(c)]) &&
       t.briefFit.usefulHours >= current.usefulHours && (!current.requestedCountries || t.briefFit.countries.length >= current.countries.length);
@@ -73,9 +84,10 @@ function recommend(options, { limitUsd, submittedUsd, flexiblePool, flexibleLimi
   const affordable = options.filter(t => fits(t, limitUsd));
   const savings = [...affordable].sort(cheaper)[0] ?? null;
   const balance = (a, b) => Number(b.briefFit.countryPreferenceMet) - Number(a.briefFit.countryPreferenceMet) ||
-    (mode === 'travel-first' ? compareKnown(a.briefFit.documentedTravel, b.briefFit.documentedTravel) || comparableInterest(a, b) :
-      comparableInterest(a, b) || compareKnown(a.briefFit.documentedTravel, b.briefFit.documentedTravel)) ||
-    b.briefFit.usefulHours - a.briefFit.usefulHours || cheaper(a, b);
+    (mode === 'travel-first' ? travelPreference(a, b) || comparableInterest(a, b) : comparableInterest(a, b) || travelPreference(a, b)) ||
+    b.briefFit.usefulHours - a.briefFit.usefulHours ||
+    compareWhenKnown(b.briefFit.lodgingSupplySupported, a.briefFit.lodgingSupplySupported) ||
+    a.briefFit.hotelChanges - b.briefFit.hotelChanges || cheaper(a, b);
   const balanced = affordable.filter(briefEligible).sort(balance)[0] ?? null;
   const strict = improvements(balanced, affordable);
   const overBudget = flexiblePool && flexibleLimitUsd > submittedUsd ?
