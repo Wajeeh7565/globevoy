@@ -14,11 +14,19 @@ Three changes can each alter Planner V2's trips:
 If SerpApi were switched on in the same validation as the others, its contribution could not be told apart. The pilot therefore runs alone, against a baseline taken from the same code.
 
 ## 2. Order
-1. **V48 validation** (flight quality, deployed as Lambda version 48 on 4 December 2026) and, if accepted, the **date pass** (`GV-REC-V2-DATEPASS-ACTIVATION.md`). SerpApi stays off throughout.
+1. **V48 validation**, done on 4 December 2026:
+   - flight quality is deployed as Lambda version 48;
+   - the date pass was rolled back and is **off** (`GV-REC-V2-V48-VALIDATION.md`).
+
+   **Isolation (V49):**
+   - the baseline and the pilot both run with the date pass off, unless the owner re-activates it before the baseline;
+   - no calendar collection runs that day;
+   - SerpApi stays off until step 3.
 2. **Matched baseline:** the pilot's own three searches, run with SerpApi off immediately before the pilot (the same day, ideally within the hour).
    - **Budgets:** C$1,500, C$2,500 and C$3,000, the same three as the pilot.
    - **Same search:** Toronto, 1 adult, flexible dates, balanced pace, team V2.
    - **Same code and settings:** the same Lambda version and settings as the pilot, except SerpApi. The date pass and flight quality are exactly as accepted.
+   - **Fresh browser session for every search:** the results page remembers failed routes for 30 minutes and sends them as `failedRoutes`. That confounded the V48 phase C comparison. Use a new private window per search, or clear the `globevoy.results.*` session keys.
    - **Reuse:** an earlier validation's searches are not a baseline unless all of these match. The V48 phases ran only C$2,500 and C$3,000, so the C$1,500 baseline must be run in any case.
    - **Spend:** Ignav and Nuitée only, approved with the pilot (at most 30 Ignav and 15 Nuitée requests for the three baseline searches).
 3. **Pilot:** checklist sections 1–5, which set up the quota, secret, guard and Explore setting. Then section 6.
@@ -62,3 +70,22 @@ Each provider is counted on its own, per search and in total, for the baseline a
 
   Then apply rollback 1 (`SERPAPI_KILL=on`).
 - **The provisional 1.3 ratio** changes only after more SerpApi-planned legs have been measured. Nine requests are a check, not a calibration.
+
+## 5. V49 readiness check (4 December 2026)
+**Branches:** PR #248 (`feat/serpapi-v2-integration`) and this pilot branch (PR #262) were merged with `main` at V48 (`e11f3a2`). Both merged without conflicts.
+
+**Guards re-checked in the merged code.** The SerpApi client refuses before any request when:
+- `SERPAPI_KILL=on`;
+- the engine's own setting is off;
+- the search is not a verified team search (`SERPAPI_TEAM_SEARCH` is set per search by the team gate and cleared for every other search);
+- a plain `SERPAPI_API_KEY` is configured;
+- the circuit is open;
+- the quota guard refuses. The guard has its own `SERPAPI_QUOTA_KILL` and stop row.
+
+None of these depends on Ignav, Nuitée or the calendar switches.
+
+**Tests:** `serpapi-discovery` 15, `serpapi-v2-integration` 7 and `planner-v2-serpapi-datepass` 3 all pass. The backend group passes.
+
+**Still disabled:** no SerpApi setting, secret or request exists.
+
+**Waiting for the owner:** the written permission record in `GV-SERPAPI-V2-INTEGRATION.md`, section 4.
