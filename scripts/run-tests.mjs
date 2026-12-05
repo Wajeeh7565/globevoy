@@ -75,6 +75,7 @@ const groups = {
     ['node', '--test', 'tests/backend/fare-map-city-expansion.test.cjs'],
     ['node', '--test', 'tests/backend/fare-map.test.cjs'],
     ['node', '--test', 'tests/backend/fare-map-optimizer.test.cjs'],
+    ['node', '--test', 'tests/backend/fare-map-agoda-keys.test.cjs'],
     ['node', '--test', 'tests/backend/six-month-optimizer.test.cjs'],
     ['node', '--test', 'tests/backend/generated-tour-planning-dates.test.cjs'],
     ['node', '--test', 'tests/backend/server-http.test.cjs'],

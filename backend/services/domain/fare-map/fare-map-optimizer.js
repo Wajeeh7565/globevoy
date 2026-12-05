@@ -252,9 +252,12 @@ function dynamicRows(base=rows(),catalogue=require('../../../data/global-destina
 // (default 5) well-reviewed 3-4 star properties: an airstrip town or a city with one
 // guesthouse is reachable but is not a stay to recommend.
 let accommodationIndex=null;
+// GV-REC-V2-V49: six markets are filed under their metropolitan code (YUL->YMQ, PEK->BJS, PVG->SHA, DCA->WAS, KEF->REK,
+// DSS->DKR); the explicit city-identity mapping is in agoda-summary-keys.js.
+const {summaryKey:agodaSummaryKey}=require('./agoda-summary-keys');
 function cityAccommodation(row){
  if(!accommodationIndex){try{const f=require('../../../data/agoda-city-accommodation-summary.json'),k=f.fields;accommodationIndex=new Map(Object.entries(f.cities).map(([c,v])=>[c,Object.fromEntries(k.map((n,i)=>[n,v[i]]))]));}catch{accommodationIndex=new Map();}}
- return accommodationIndex.get(String(code(row)||'').toUpperCase())||null;
+ const key=agodaSummaryKey(row,code(row));return key?accommodationIndex.get(key)||null:null;
 }
 function isDynamic(row){return row?.dynamicDestination===true||row?.unifiedRegistry?.dynamicDestination===true;}
 // GV-RECS-BEAM-002 (FARE_MAP_BEAM_TARGET=on, off by default): a cost-only beam keeps the
