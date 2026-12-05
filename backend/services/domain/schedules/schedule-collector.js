@@ -1,0 +1,183 @@
+'use strict';
+
+// GV-REC-V2-V49 task D: provider-independent schedule collection layer. NOT wired to the Lambda, a schedule or AWS.
+//
+// Plans airport x local-date windows (12 h by default, split further where a DST change would make a window longer
+// than the provider's maximum), then collects them through a provider adapter with:
+//   - a ledger of requests, API units and money, counted separately and per UTC month, plus per-window status
+//     (the ledger is what makes a run resumable: a window already "ok" is never requested again);
+//   - caps on requests, units and US$ per month, checked before every send (retries included);
+//   - a kill switch (SCHEDULE_COLLECT_KILL=on) read before every send;
+//   - a dry run by default. Sending needs SCHEDULE_COLLECT=on in the environment AND approved: true from the caller;
+//   - a rate limiter (minimum interval between sends);
+//   - bounded retries for 429, 5xx and transport errors only, each retry counted;
+//   - partial-coverage tracking: every planned window ends ok, empty, failed or skipped, with a reason.
+// An empty window (no flights, HTTP 204) is coverage, not proof that a route does not operate.
+
+const { localToUtc, wall, validZone } = require('./schedule-normalize');
+
+const DAY = 86400000;
+const on = (env, name) => String(env?.[name] || '').trim().toLowerCase() === 'on';
+
+function dates(from, to) {
+  const out = [];
+  for (let t = Date.parse(from + 'T00:00:00Z'); t <= Date.parse(to + 'T00:00:00Z'); t += DAY) out.push(new Date(t).toISOString().slice(0, 10));
+  return out;
+}
+const addMinutes = (local, minutes) => new Date(Date.parse(local + ':00Z') + minutes * 60000).toISOString().slice(0, 16);
+
+// Windows cover each local day [00:00, 24:00) without overlap. The request's toLocal is the window end minus one
+// minute (the provider range is inclusive); windowStartUtc/windowEndUtc are the half-open UTC interval.
+function planWindows({ airports, fromDate, toDate, windowHours = 12, maxHours = 12 }) {
+  if (!(windowHours > 0 && windowHours <= maxHours && 24 % windowHours === 0)) throw new Error('windowHours must divide 24 and be at most ' + maxHours);
+  const windows = [];
+  for (const a of airports) {
+    if (!/^[A-Z]{3}$/.test(a.code || '') || !validZone(a.timeZone)) throw new Error(`airport ${a.code}: IATA code and IANA time zone required`);
+    for (const d of dates(fromDate, toDate)) {
+      const cuts = [];
+      for (let h = 0; h < 24; h += windowHours) cuts.push([h, h + windowHours]);
+      const queue = cuts.map(([s, e]) => [addMinutes(d + 'T00:00', s * 60), addMinutes(d + 'T00:00', e * 60)]);
+      while (queue.length) {
+        const [startLocal, endLocal] = queue.shift();
+        const startUtc = localToUtc(startLocal, a.timeZone), endUtc = localToUtc(endLocal, a.timeZone);
+        if ((endUtc - startUtc) / 3600000 > maxHours) {
+          const mid = addMinutes(startLocal, Math.round((Date.parse(endLocal + 'Z') - Date.parse(startLocal + 'Z')) / 120000));
+          queue.unshift([startLocal, mid], [mid, endLocal]);
+          continue;
+        }
+        windows.push({ key: `${a.code}|${startLocal}`, airport: a.code, timeZone: a.timeZone, localDate: d,
+          fromLocal: startLocal, toLocal: addMinutes(endLocal, -1),
+          windowStartUtc: new Date(startUtc).toISOString(), windowEndUtc: new Date(endUtc).toISOString() });
+      }
+    }
+  }
+  return windows;
+}
+
+// Ledger state is plain JSON; `store` persists it ({ load(), save(state) }). memoryStore() is for tests and dry runs.
+function memoryStore(initial = null) { let s = initial; return { load: () => s, save: v => { s = JSON.parse(JSON.stringify(v)); } }; }
+function createLedger(store) {
+  const state = store.load() || { schema: 'gv-schedule-ledger-v1', months: {}, windows: {} };
+  const month = ms => new Date(ms).toISOString().slice(0, 7);
+  return {
+    state,
+    totals: ms => state.months[month(ms)] || { requests: 0, units: 0, usd: 0, unitsUnknown: 0 },
+    count(ms, use) {
+      const m = state.months[month(ms)] ||= { requests: 0, units: 0, usd: 0, unitsUnknown: 0 };
+      m.requests += 1;
+      if (use.units == null) m.unitsUnknown += 1; else m.units += use.units;
+      if (use.usd != null) m.usd = Number((m.usd + use.usd).toFixed(6));
+    },
+    window: key => state.windows[key] || null,
+    mark(key, row) { state.windows[key] = { ...(state.windows[key] || {}), ...row }; },
+    save: () => store.save(state)
+  };
+}
+
+function capCheck(totals, use, caps) {
+  if (caps.maxRequests != null && totals.requests + 1 > caps.maxRequests) return 'request-cap';
+  if (caps.maxUnits != null && (use.units == null || totals.units + use.units > caps.maxUnits)) return use.units == null ? 'units-unknown' : 'unit-cap';
+  if (caps.maxUsd != null && (use.usd == null || totals.usd + use.usd > caps.maxUsd + 1e-9)) return use.usd == null ? 'price-unknown' : 'usd-cap';
+  return null;
+}
+
+function createRateLimiter({ minIntervalMs = 1000, now = Date.now, sleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
+  let last = -Infinity;
+  return async () => { const wait = last + minIntervalMs - now(); if (wait > 0) await sleep(wait); last = now(); };
+}
+
+function estimate(windows, ledger, use, { minIntervalMs = 1000 } = {}) {
+  const pending = windows.filter(w => !['ok', 'empty'].includes(ledger.window(w.key)?.status));
+  return {
+    windows: windows.length, alreadyCollected: windows.length - pending.length, requests: pending.length,
+    units: use.units == null ? null : pending.length * use.units, usd: use.usd == null ? null : Number((pending.length * use.usd).toFixed(4)),
+    minDurationSeconds: Math.round(pending.length * minIntervalMs / 1000)
+  };
+}
+
+async function collect(options) {
+  const { windows, adapter, fetch: fetchImpl, keyHeaders = {}, env = process.env, ledger, caps = {}, use, approved = false,
+    maxRetries = 2, backoffMs = 2000, now = Date.now, sleep = ms => new Promise(r => setTimeout(r, ms)), limiter = createRateLimiter({ now, sleep }),
+    saveCapture = async () => {}, baseUrl } = options;
+  const plan = estimate(windows, ledger, use, options);
+  const send = on(env, 'SCHEDULE_COLLECT') && approved === true && options.dryRun !== true;
+  if (!send) return { dryRun: true, reason: options.dryRun === true ? 'dry-run' : !on(env, 'SCHEDULE_COLLECT') ? 'collection-off' : 'not-approved', plan };
+  if (typeof fetchImpl !== 'function') throw new Error('fetch required');
+  const result = { dryRun: false, plan, sent: 0, retries: 0, ok: 0, empty: 0, failed: 0, skipped: 0, stoppedBy: null };
+  for (const w of windows) {
+    if (['ok', 'empty'].includes(ledger.window(w.key)?.status)) continue;
+    if (result.stoppedBy) { ledger.mark(w.key, { status: 'skipped', reason: result.stoppedBy }); result.skipped++; continue; }
+    let attempt = 0, done = false;
+    while (!done) {
+      if (on(env, 'SCHEDULE_COLLECT_KILL')) { result.stoppedBy = 'kill-switch'; break; }
+      const capped = capCheck(ledger.totals(now()), use, caps);
+      if (capped) { result.stoppedBy = capped; break; }
+      await limiter();
+      ledger.count(now(), use); result.sent++; if (attempt > 0) result.retries++;
+      const fetchedAt = new Date(now()).toISOString();
+      let status = null, body = null, error = null;
+      try {
+        const res = await fetchImpl(adapter.fidsUrl({ airport: w.airport, fromLocal: w.fromLocal, toLocal: w.toLocal, baseUrl }), { method: 'GET', redirect: 'error', headers: { accept: 'application/json', ...keyHeaders } });
+        status = res.status;
+        if (status === 200) body = JSON.parse(await res.text());
+      } catch (e) { error = e?.code || e?.name || 'transport-error'; }
+      if (status === 200 && body) {
+        const records = ['departures', 'arrivals'].reduce((n, k) => n + (Array.isArray(body[k]) ? body[k].length : 0), 0);
+        await saveCapture({ window: w, response: body, fetchedAt });
+        ledger.mark(w.key, { status: records ? 'ok' : 'empty', records, fetchedAt, attempts: attempt + 1, airport: w.airport, localDate: w.localDate });
+        result[records ? 'ok' : 'empty']++; done = true;
+      } else if (status === 204) {
+        ledger.mark(w.key, { status: 'empty', records: 0, fetchedAt, attempts: attempt + 1, airport: w.airport, localDate: w.localDate });
+        result.empty++; done = true;
+      } else if ((status === 429 || status >= 500 || error) && attempt < maxRetries) {
+        attempt++; await sleep(backoffMs * attempt);
+      } else {
+        ledger.mark(w.key, { status: 'failed', reason: error || `http-${status}`, fetchedAt, attempts: attempt + 1, airport: w.airport, localDate: w.localDate });
+        result.failed++; done = true;
+      }
+      ledger.save();
+    }
+    if (!done) { ledger.mark(w.key, { status: 'skipped', reason: result.stoppedBy }); result.skipped++; ledger.save(); }
+  }
+  result.coverage = coverage(windows, ledger);
+  return result;
+}
+
+// Per airport and local date: planned windows and how many were collected. Partial days are reported, not hidden.
+function coverage(windows, ledger) {
+  const days = new Map();
+  for (const w of windows) {
+    const k = w.airport + '|' + w.localDate, s = ledger.window(w.key)?.status || 'pending';
+    const d = days.get(k) || { airport: w.airport, localDate: w.localDate, planned: 0, collected: 0, failed: 0, skipped: 0, pending: 0 };
+    d.planned++;
+    if (s === 'ok' || s === 'empty') d.collected++; else if (s === 'failed') d.failed++; else if (s === 'skipped') d.skipped++; else d.pending++;
+    days.set(k, d);
+  }
+  const list = [...days.values()].map(d => ({ ...d, complete: d.collected === d.planned }));
+  return { airportDays: list.length, complete: list.filter(d => d.complete).length, partial: list.filter(d => !d.complete && d.collected > 0).length, missing: list.filter(d => d.collected === 0).length, days: list };
+}
+
+// Owner-schedule packet (gv-adb-offline-v1) for Codex's normaliser. Airports need a planner market and an IANA zone;
+// endpoints with no market are left out and counted, so Codex's adapter reports them as unresolved.
+function toOwnerPacket({ captures, asOf, from, to, marketFor, identitySource = 'globevoy-registry-airport-code' }) {
+  const airports = new Map(), unresolved = new Set();
+  const addAirport = (code, zone, country) => {
+    if (!code || airports.has(code) || unresolved.has(code)) return;
+    const city = marketFor(code);
+    if (!city || !validZone(zone)) { unresolved.add(code); return; }
+    airports.set(code, { code, city, timezone: zone, identitySource, ...(country ? { countryCode: country } : {}) });
+  };
+  for (const c of captures) {
+    addAirport(c.window.airport, c.window.timeZone, null);
+    for (const side of ['departures', 'arrivals']) for (const f of c.response?.[side] || []) {
+      for (const p of [f.departure?.airport, f.arrival?.airport]) if (p?.iata) addAirport(p.iata, p.timeZone, p.countryCode);
+    }
+  }
+  return {
+    packet: { schema: 'gv-adb-offline-v1', authorizedOffline: true, asOf, from, to, airports: [...airports.values()],
+      captures: captures.map(c => ({ response: c.response, fetchedAt: c.fetchedAt, airport: c.window.airport, windowStartUtc: c.window.windowStartUtc, windowEndUtc: c.window.windowEndUtc })) },
+    unresolvedAirports: [...unresolved].sort()
+  };
+}
+
+module.exports = { planWindows, memoryStore, createLedger, createRateLimiter, estimate, collect, coverage, toOwnerPacket, _internal: { capCheck, dates, wall } };
