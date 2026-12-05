@@ -8,7 +8,9 @@ const summary = require('../../backend/data/agoda-city-accommodation-summary.jso
 const { rows, code, eligible, cityAccommodation, hotelQuality, cityTierCap, dynamicRows } = optimizer._internal;
 
 const AFFECTED = { 'montreal-ca': ['YUL', 'YMQ'], 'beijing-cn': ['PEK', 'BJS'], 'shanghai-cn': ['PVG', 'SHA'],
-  'washington-d-c-us': ['DCA', 'WAS'], 'reykjavik-is': ['KEF', 'REK'], 'dakar-sn': ['DSS', 'DKR'] };
+  'washington-d-c-us': ['DCA', 'WAS'], 'reykjavik-is': ['KEF', 'REK'], 'dakar-sn': ['DSS', 'DKR'],
+  // GV-REC-V2-V50
+  'alexandria-eg': ['HBE', 'ALY'], 'medan-id': ['KNO', 'MES'] };
 const byCity = new Map(rows().map(r => [r.unifiedRegistry?.cityId, r]));
 const entry = key => Object.fromEntries(summary.fields.map((f, i) => [f, summary.cities[key][i]]));
 const withEnv = (vars, fn) => { const old = {}; for (const k of Object.keys(vars)) { old[k] = process.env[k]; process.env[k] = vars[k]; }
@@ -24,11 +26,12 @@ test('the mapping is explicit and validated: eligible markets with no own entry,
     assert.equal(summary.cities[market], undefined, `${market} has its own entry; a mapping would hide it`);
     assert.ok(Array.isArray(summary.cities[key]), `${key} missing from the summary`);
   }
-  assert.equal(new Set(Object.values(keys.SUMMARY_KEY_BY_CITY)).size, 6, 'one summary key per city');
+  assert.equal(new Set(Object.values(keys.SUMMARY_KEY_BY_CITY)).size, 8, 'one summary key per city');
 });
 
 test('affected cities read their metropolitan entry: supply, quality and stay-tier cap', () => {
-  const expectedCap = { 'montreal-ca': 1, 'beijing-cn': 1, 'shanghai-cn': 1.5, 'washington-d-c-us': 1.5, 'reykjavik-is': 1, 'dakar-sn': 0 };
+  const expectedCap = { 'montreal-ca': 1, 'beijing-cn': 1, 'shanghai-cn': 1.5, 'washington-d-c-us': 1.5, 'reykjavik-is': 1, 'dakar-sn': 0,
+    'alexandria-eg': 0, 'medan-id': 1 };
   for (const [cityId, [, key]] of Object.entries(AFFECTED)) {
     const row = byCity.get(cityId);
     assert.deepEqual(cityAccommodation(row), entry(key), cityId);
