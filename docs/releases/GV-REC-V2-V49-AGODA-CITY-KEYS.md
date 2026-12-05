@@ -68,7 +68,12 @@ The optimizer keys fare candidates by market code (`fare-map-optimizer.js`, cand
   - every unaffected city;
   - the Saint-Louis collision;
   - rollback.
-- `npm run test:repo` and the backend group.
+- `npm run test:repo` and the backend group (79 commands) pass.
+- **One existing assertion changed (for review).** `planner-v2-hands-on-fixes.test.cjs` compared the cheapest trip in the calibrated and uncalibrated runs' top 12.
+  - Those are different trip sets ranked by utility, so their minimums are not ordered.
+  - With Montreal's real hotel supply, the uncalibrated top 12 replaces a single-city New York trip (US$935) with Montreal combinations (from US$1,282). The calibrated run is unchanged (from US$1,095). No trip got cheaper.
+  - The test's stated intent is now checked exactly on every leg: calibrated legs at planning price × 1.89, uncalibrated legs at planning price.
+  - It passes both with the fix and with `FARE_MAP_AGODA_CITY_KEYS=off`.
 
 ## Deployment and rollback
 - **Deploy:** the standard revision-guarded deploy. No setting is needed.
