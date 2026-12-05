@@ -3,7 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createBoundedArchive } = require('../../backend/services/domain/planner-v2/candidate-archive');
-const { select } = require('../../backend/services/domain/planner-v2/diverse-verification');
+const { select, selectHubBalanced } = require('../../backend/services/domain/planner-v2/diverse-verification');
 const { open } = require('../../ops/planner-v2/v49-replay.cjs');
 const { review } = require('../../ops/planner-v2/v49-admission-review.cjs');
 const make = (key, route, size, utility, cost, interest = null, comfort = null) => ({ key, route, size, utility, cost, interest, comfort });
@@ -50,6 +50,28 @@ test('historical date-pass and monthly observations share one source cutoff', ()
   const old = { ...recent, observedAt: '2026-11-25T09:00Z' };
   const data = open(Buffer.from(JSON.stringify({ takenAt: '2026-11-29T06:00Z', partitions: {}, dates: { a: [recent, late, old] } })));
   assert.deepEqual(data.dates, [recent]);
+});
+
+test('hub rebalancing keeps the cheapest anchor and each selected shape under the original caps', () => {
+  const starts = '2027-01-12';
+  const anchor = trip(['AAA'], starts, 0.95, 500);
+  const repeat = trip(['AAA', 'BBB'], starts, 0.99, 750);
+  const alternative = trip(['CCC', 'DDD'], starts, 0.875, 900, 0.88);
+  const excluded = trip(['EEE', 'FFF'], starts, 1.03, 850, 0.79);
+  repeat.interestCoverage = { known: 2, score: 4 };
+  alternative.interestCoverage = { known: 2, score: 3.5 };
+  const knobs = { limitUsd: 1000, maxChecks: 2, maxSends: 8, similarities: (a, b) => b === alternative ? 1 : 0 };
+  const rows = [anchor, repeat, alternative, excluded];
+  const prior = select(rows, knobs), improved = selectHubBalanced(rows, knobs);
+  assert.deepEqual(prior.order, [anchor, repeat]);
+  assert.deepEqual(improved.order, [anchor, alternative]);
+  assert.deepEqual(selectHubBalanced([...rows].reverse(), knobs).order, improved.order);
+  assert.equal(improved.exchanges, 1);
+  assert.equal(improved.affordabilityProtected, true);
+  assert.ok(improved.sends <= knobs.maxSends);
+  assert.deepEqual(selectHubBalanced(rows, { ...knobs, maxSends: 7 }).order, prior.order);
+  alternative.interestCoverage = { known: 1, score: 3.5 };
+  assert.deepEqual(selectHubBalanced(rows, knobs).order, prior.order);
 });
 
 test('YYZ remains the Toronto market and a Niagara stay requires a separate sourced transfer', () => {
