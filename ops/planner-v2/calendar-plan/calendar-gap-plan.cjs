@@ -74,7 +74,17 @@ function buildPlan({ origin, originAirport, markets, evidence, months, nowMs, co
     const e = cal?.get(from + '>' + to)?.get(month);
     return !!e && e.cells > 0 && Number.isFinite(Date.parse(e.newestObservedAt)) && nowMs - Date.parse(e.newestObservedAt) <= freshDays * 86400000;
   };
-  const dests = markets.filter(m => m.market !== origin);
+  // One request per market and per request airport: cities that share a market code (Durham and Raleigh on RDU) or an
+  // airport are requested once, and an airport without airline service is never requested.
+  const dests = [], skipped = [], seenMarket = new Set(), seenAirport = new Map();
+  for (const m of markets) {
+    if (m.market === origin) continue;
+    const airport = requestAirport(m).airport;
+    if (seenMarket.has(m.market)) { skipped.push({ market: m.market, cityId: m.cityId || null, reason: 'duplicate-market-code' }); continue; }
+    if (seenAirport.has(airport)) { skipped.push({ market: m.market, cityId: m.cityId || null, reason: 'shares-request-airport', with: seenAirport.get(airport) }); continue; }
+    if (NO_AIRLINE_SERVICE.has(airport)) { skipped.push({ market: m.market, cityId: m.cityId || null, reason: 'no-airline-service', airport }); continue; }
+    seenMarket.add(m.market); seenAirport.set(airport, m.market); dests.push(m);
+  }
   const neigh = neighbourMap(dests);
   const jobs = [], unknown = [], perMarket = [];
   for (const m of dests) {
@@ -140,6 +150,7 @@ function buildPlan({ origin, originAirport, markets, evidence, months, nowMs, co
     const A = byMarket.get(p.a), B = byMarket.get(p.b);
     for (const [x, y] of [[A, B], [B, A]]) for (const month of months) {
       const from = requestAirport(x).airport, to = requestAirport(y).airport;
+      if (from === to || NO_AIRLINE_SERVICE.has(from) || NO_AIRLINE_SERVICE.has(to)) continue;
       if (fresh(evidence.calendar, from, to, month)) continue;
       intercityJobs.push({ from, to, month, direction: 'intercity', pair: p.a + '+' + p.b, km: p.km, priority: p.score, tier: 'intercity' });
     }
@@ -150,7 +161,7 @@ function buildPlan({ origin, originAirport, markets, evidence, months, nowMs, co
   const count = (list, f) => list.reduce((acc, j) => { const k = f(j); acc[k] = (acc[k] || 0) + 1; return acc; }, {});
   return {
     origin, originAirport, months, costPerRequestUsd,
-    markets: { total: dests.length, byStatus, multiAirport: perMarket.filter(r => r.multiAirport).length },
+    markets: { total: dests.length, byStatus, multiAirport: perMarket.filter(r => r.multiAirport).length, skipped },
     gaps: { requests: gaps.length, usd: usd(gaps.length), byDirection: count(gaps, j => j.direction), byMonth: count(gaps, j => j.month), byStatus: count(gaps, j => perMarket.find(r => r.market === j.market).status) },
     checkStore: { requests: unknown.length, usd: usd(unknown.length), byEvidence: count(unknown, j => j.evidence), note: evidence.storeReturns ? 'return months read from the store: stale or missing rows only' : 'return months known only as a count; check the store when the run is built (upper bound)' },
     airportOverrides: perMarket.filter(r => r.airportOverride).map(r => ({ market: r.market, airport: r.airport, registryPreferredAirport: r.registryPreferredAirport, reason: r.airportOverride })),
@@ -192,22 +203,23 @@ function monthlyBudget({ purposeCap = 1500, collect = 0, weeks = 4.35 }) {
   return { purposeCap, collect, refresh, refreshPerWeek: Math.floor(refresh / weeks), fits: collect <= purposeCap };
 }
 
-// Request airport for a market. The registry's preferred airport is wrong for some markets (closed, or without the
-// long-haul service a YYZ calendar needs). An override is used only if it is one of the market's own airports.
-const REQUEST_AIRPORT_OVERRIDES = Object.freeze({
-  PEK: { airport: 'PEK', reason: 'preferred NAY (Beijing Nanyuan) closed in 2019' },
-  DSS: { airport: 'DSS', reason: 'preferred DKR (Dakar Senghor) closed to airline service in 2017' },
-  DTT: { airport: 'DTW', reason: 'preferred DET (Detroit City) has no scheduled airline service' },
-  BUH: { airport: 'OTP', reason: 'preferred BBU (Bucharest Baneasa) has no scheduled airline service' },
-  ORL: { airport: 'MCO', reason: 'ORL is Orlando Executive (no airline service); MCO is the commercial airport' },
-  PVG: { airport: 'PVG', reason: 'preferred SHA (Hongqiao) is domestic-led; YYZ service is to PVG' },
-  ROM: { airport: 'FCO', reason: 'preferred CIA (Ciampino) has low-cost short-haul only; YYZ service is to FCO' },
-  MIL: { airport: 'MXP', reason: 'preferred BGY (Bergamo) has low-cost short-haul only; long-haul is at MXP' },
-  BUE: { airport: 'EZE', reason: 'preferred AEP (Aeroparque) is domestic and regional; international long-haul is at EZE' },
-  TCI: { airport: 'TFS', reason: 'preferred TFN (Tenerife North) is mainly domestic; international service is at TFS' }
-});
+// Request airport for a market. The registry's preferred airport is wrong for some markets (closed, without airline
+// service, or without the long-haul service a YYZ calendar needs). The corrections are shared with the route graph
+// (backend/services/domain/routing/airport-corrections.js, keyed by stable cityId), so live checks and the calendar
+// ask for the same airport. A correction is used only if it is one of the market's own airports.
+const { AIRPORT_CORRECTIONS } = require('../../../backend/services/domain/routing/airport-corrections');
+// Airports that must never be requested: closed or without scheduled airline service.
+const NO_AIRLINE_SERVICE = Object.freeze(new Set(['NAY', 'DKR', 'DET', 'ORL', 'BBU', 'YIP']));
+let correctionsByMarket = null;
+function marketCorrections() {
+  if (correctionsByMarket) return correctionsByMarket;
+  const I = require('../../../backend/services/domain/fare-map/fare-map-optimizer')._internal;
+  correctionsByMarket = {};
+  for (const r of I.rows()) { const c = AIRPORT_CORRECTIONS[r.unifiedRegistry?.cityId]; if (c) correctionsByMarket[I.code(r)] = c; }
+  return correctionsByMarket;
+}
 function requestAirport(m) {
-  const o = REQUEST_AIRPORT_OVERRIDES[m.market];
+  const o = (m.cityId && AIRPORT_CORRECTIONS[m.cityId]) || marketCorrections()[m.market];
   const own = new Set([...(m.airports || []), m.market]);
   if (o && own.has(o.airport)) return { airport: o.airport, overridden: (m.preferredAirport || m.market) !== o.airport, reason: o.reason };
   return { airport: m.preferredAirport || m.market, overridden: false, reason: null };
@@ -230,4 +242,4 @@ function refreshLoad({ pairMonthsByMonthsAhead }) {
   return round(perMonth, 0);
 }
 
-module.exports = { buildPlan, schedule, monthlyBudget, invocationEvents, requestAirport, refreshLoad, marketPriority, neighbourMap, km, DEFAULT_COST_USD, LIMITS, REQUEST_AIRPORT_OVERRIDES };
+module.exports = { buildPlan, schedule, monthlyBudget, invocationEvents, requestAirport, refreshLoad, marketPriority, neighbourMap, km, DEFAULT_COST_USD, LIMITS, NO_AIRLINE_SERVICE };

@@ -16,6 +16,7 @@ const { loadGroupedCityFoundation } = require('../../../data/grouped-city-founda
 const { attachTourPresentation, currencyToUsdRate } = require('../pricing/budget-presentation');
 const { fetchTravelpayoutsCandidates } = require('../../providers/flights/travelpayouts/travelpayouts');
 const { normalizeParty, providerFarePartyTotalUsd } = require('../pricing/traveller-pricing');
+const airportCorrections = require('./airport-corrections');
 const {
   evaluateTour,
   maxStopsForTrip,
@@ -275,6 +276,9 @@ function preferredAirport(row = {}) {
   const name = normalize(row.canonicalCityName);
   const cityCode = upper(row.cityCode || row.providerMetroCode);
   const airports = (row.flightableAirportCodes || []).map(upper).filter(Boolean);
+  // GV-REC-V2-V50: validated corrections for closed or unsuitable primary airports (airport-corrections.js).
+  const corrected = airportCorrections.correctedAirport(row, airports);
+  if (corrected) return corrected;
   if ((name === 'toronto' || cityCode === 'YTO') && airports.includes('YYZ')) return 'YYZ';
   if ((name === 'tehran' || cityCode === 'THR') && airports.includes('IKA')) return 'IKA';
   if ((name === 'montreal' || cityCode === 'YMQ') && airports.includes('YUL')) return 'YUL';
