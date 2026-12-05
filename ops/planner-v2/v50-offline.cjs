@@ -82,7 +82,8 @@ function priceTimed(lead, { instance, feasibility, ctx }, fareRows, cutoff) {
     const rows = fareRows.get(routeKey(j.from, j.to, j.departureDate)) ?? [];
     const observedByCutoff = j.legs.every(f => f.provenance.some(s => s.observedOn && s.observedOn <= cutoffDay && !s.observationUnknown));
     const matched = observedByCutoff && prior && !prior.mirrored && !prior.dateEstimated && rows.some(row =>
-      row.scope === 'airport' && row.fareBasisCompatible === true && inCohort(row, cutoff) && matchesJourney(row, j) &&
+      row.scope === 'airport' && row.fareBasisCompatible === true && Number.isInteger(row.actualStops) &&
+      inCohort(row, cutoff) && matchesJourney(row, j) &&
       equivalentSource(row.source, prior.source) && prior.perPassengerUsd === row.priceUsd && prior.observedAt === row.observedAt);
     if (!matched) missing.push(routeKey(j.from, j.to, j.departureDate));
     else legs.push({ ...prior, from: j.from, to: j.to, date: j.departureDate, durationMinutes: j.minutes, stops: j.stops,
@@ -144,7 +145,7 @@ function summarize(pool, order, limitUsd) {
     hotelQualityVerified: 0, hardBudgetViolations: pool.filter(t => t.planningUsd > limitUsd || t.pWithinLimit < alpha).length };
 }
 
-async function scenario(data, graph, observed, [budget, month, interests, nights], archive = null) {
+async function scenario(data, graph, observed, [budget, month, interests, nights], archive = null, replay = {}) {
   const began = performance.now(), memory = process.memoryUsage().heapUsed;
   const readFares = new Map();
   function capture(map, origin, month) {
@@ -152,16 +153,19 @@ async function scenario(data, graph, observed, [budget, month, interests, nights
     for (const row of rows) rowsIn(readFares, routeKey(row.origin, row.destination, row.departureDate)).push(row);
     return rows;
   }
-  const env = { PLANNER_V2: 'on', PLANNER_V2_HOTEL_PREFETCH: 'on', PLANNER_V2_FLIGHT_CALIBRATION: 'travelpayouts-cached:1.89:0.35' };
-  const query = { origin: 'Toronto (YYZ)', budget, month, adults: 1, currency: 'CAD', themes: interests.join(','), ...(nights ? { nights } : {}) };
+  const env = { PLANNER_V2: 'on', PLANNER_V2_HOTEL_PREFETCH: 'on', PLANNER_V2_FLIGHT_CALIBRATION: 'travelpayouts-cached:1.89:0.35',
+    ...replay.env };
+  const query = { origin: 'Toronto (YYZ)', budget, month, adults: 1, currency: 'CAD', themes: interests.join(','), ...(nights ? { nights } : {}),
+    ...replay.query };
   let inputs;
   const controls = { now: data.cutoff, env, readRoutes: (o, m) => capture(data.monthly, o, m),
     ...(data.dated.size ? { readDatePass: (o, m) => capture(data.dated, o, m) } : {}) };
-  const baseline = await runV2(query, { ...controls, observePlan: x => { inputs = x; } });
+  const baseline = await (replay.runtime?.runV2 ?? runV2)(query, { ...controls, observePlan: x => { inputs = x; } });
   assert.ok(baseline.ok && inputs);
   const { fits, ctx, feasibility, query: parsed } = inputs;
   const cities = ctx.cities, origin = catalogue({ codes: [home] })[0];
-  const profiles = new Map([...cities].map(([code, c]) => [code, interestProfile(c, sourceFacts)]));
+  const facts = [...sourceFacts, ...(replay.staticInterestEvidence ?? [])];
+  const profiles = new Map([...cities].map(([code, c]) => [code, interestProfile(c, facts)]));
   const ranker = createRanker();
   const grade = (t, more = {}) => ({ ...assess(t, { feasibility, cities, interests, profiles, ...more }),
     experimentRank: ranker.score(t, ctx).score });
@@ -173,11 +177,12 @@ async function scenario(data, graph, observed, [budget, month, interests, nights
   const departures = parsed.dates.filter(d => d >= graph.from && d <= graph.to);
   const longHaul = gatewayInventory(graph, departures, cities, origin);
   const gatewayDates = new Map(longHaul.map(r => [r.market, new Set(r.datedDays.slice(0, parsed.dates.length > 14 ? 4 : undefined))]));
-  const leads = discover({ graph, dates: departures, cities, home: origin, interests, ground: regional.ground, evidence: sourceFacts,
+  const leads = discover({ graph, dates: departures, cities, home: origin, interests, ground: regional.ground, evidence: facts,
     ...parsed.opts, maxConnect: 239, includeUnconfirmed: false,
     firstLeg: j => j.legs[0].from === 'YYZ' && gatewayDates.get(j.to)?.has(j.departureDate),
     returnLeg: j => j.legs.at(-1).to === 'YYZ',
-    onward: j => (cities.get(j.from)?.family && cities.get(j.from).family === cities.get(j.to)?.family) || j.minutes <= 240,
+    onward: j => replay.regionalJourney ? replay.regionalJourney(j, cities) :
+      (cities.get(j.from)?.family && cities.get(j.from).family === cities.get(j.to)?.family) || j.minutes <= 240,
     onCandidate(lead) {
       const result = priceTimed(lead, inputs, readFares, data.cutoff);
       if (result.trip) priced.push(grade(result.trip, { excursions: lead.candidate.stays.flatMap(s => s.excursionLeads),
@@ -221,9 +226,10 @@ async function scenario(data, graph, observed, [budget, month, interests, nights
   const archiveArm = archive ? await experimental(archive, {
     env: { ...env, PLANNER_V2_BALANCED_ARCHIVE_TEAM: 'on' }, plannerV2Team: 'offline-review',
   }) : null;
-  const metroOff = await experimental({ runV2 }, { env: { ...env, FARE_MAP_AGODA_CITY_KEYS: 'off' } });
+  const metroOff = replay.skipAgodaAblation ? null : await experimental({ runV2 }, { env: { ...env, FARE_MAP_AGODA_CITY_KEYS: 'off' } });
   const hybrid = archiveArm?.assessed ? mergeCandidates([...price, ...archiveArm.assessed], experience) : pool;
   const hybridOrder = archiveArm?.assessed ? (experience.length ? candidatePlan(hybrid) : archiveArm.order) : ordinary;
+  replay.observe?.({ price, hybrid, incumbentOrder, hybridOrder, portfolioCandidates: pool, cities, ctx, parsed, inputs, leads });
   const portfolio = rebalance(hybridOrder, hybrid, ctx.limitUsd);
   const choices = optionsFromPool(hybrid, ctx.limitUsd), sensitivity = optionsFromPool(hybrid, ctx.limitUsd, 'travel-first');
   const selected = Object.fromEntries(Object.entries(choices).map(([role, value]) => [role,
@@ -232,7 +238,7 @@ async function scenario(data, graph, observed, [budget, month, interests, nights
     reads: baseline.reads, plannerScope: baseline.scope, baseline: { ...summarize(price, incumbentOrder, ctx.limitUsd),
       excludedRelaxedFallbackCandidates: fits.length - price.length, excludedRelaxedFallbackChecks: baseline.order.length - incumbentOrder.length,
       submittedBudgetViolationsBeforeProtection: fits.filter(t => t.planningUsd > parsed.budgetUsd).length },
-    optimizedArchive: archiveArm?.report ?? null, accommodationMetroOff: metroOff.report,
+    optimizedArchive: archiveArm?.report ?? null, accommodationMetroOff: metroOff?.report ?? null,
     improvedAdmission: { status: 'awaits-authorized-row-level-export' },
     scheduleDiscovery: { status: Date.parse(graph.asOf) > data.cutoff ? 'published-evidence-after-fare-cutoff' :
       departures.length ? 'published-window-partial' : 'outside-held-public-window',
