@@ -104,6 +104,18 @@
 
 **Action:** record the text or a reference (date, sender, plan) in this section. Activation step 4 waits for it.
 
+**Permission record** (filled in by the owner; as of 4 December 2026 the grant has been reported but not supplied):
+
+| Field | Value |
+|---|---|
+| Date of the grant | — |
+| From (SerpApi contact or support ticket reference) | — |
+| SerpApi plan and monthly searches | — |
+| Covers planning use per search (row 1) | — |
+| Covers in-search holding and SerpApi's one-hour cache (row 2) | — |
+| Covers request counts in logs and analytics without prices (row 3) | — |
+| Where the original is kept (not in Git if it contains account details) | — |
+
 ## 5. Activation procedure (each step approved by the owner; SerpApi requests only from step 5)
 
 | Step | Change | Check |
