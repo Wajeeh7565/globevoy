@@ -114,7 +114,7 @@ exports.handler = async function handler(event, context = {}) {
   // GV-IGNAV-CALENDAR: operator-invoked calendar collection ({"globevoyJob":"ignav-calendar"}), never an HTTP route.
   // It refuses unless IGNAV_CALENDAR_COLLECT=on, IGNAV_CALENDAR_APPROVED=true and a bucket are set; dryRun sends nothing.
   const calendarJob = require('./services/domain/calendar/calendar-job');
-  if (calendarJob.isCalendarJobEvent(event)) return calendarJob.handler(event);
+  if (calendarJob.isCalendarJobEvent(event)) return calendarJob.handler(event, { getRemainingTimeInMillis: context.getRemainingTimeInMillis?.bind(context) });
   const providerCompare = require('./services/domain/live-fares/provider-compare');
   if (providerCompare.isProviderCompareEvent(event)) return providerCompare.runProviderCompare(event);
   const fareMapRoutes = require('./services/domain/fare-map/fare-map-routes-report');
