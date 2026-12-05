@@ -12,6 +12,7 @@
 
 const worldwide701A = require('../../../cities/registry/worldwide-city-registry-701a');
 const { classifyRateResponse } = require('./nuitee-rate-outcome');
+const rateDeadline = require('./nuitee-rate-deadline');
 
 const VERSION = 'GV-LIVE-712'; // Successor to GV-HOTEL-708C; existing route/flag retained.
 const RATE_URL = 'https://api.liteapi.travel/v3.0/hotels/rates';
@@ -333,12 +334,21 @@ async function getApiKey(env = process.env, options = {}) {
 async function postJson(url, body, apiKey, options = {}) {
   const fetchImpl = options.fetch || globalThis.fetch;
   if (typeof fetchImpl !== 'function') throw new Error('fetch-unavailable');
-  const requestBody = JSON.stringify(body);
+  let timeoutMs = finite(options.timeoutMs, TIMEOUT_MS) || TIMEOUT_MS;
+  let sendBody = body, providerTimeoutS = null;
+  // NUITEE_RATE_DEADLINE=on (off by default): see nuitee-rate-deadline.js. Decided before any send is counted.
+  if (url === RATE_URL && rateDeadline.on(options.env || process.env)) {
+    const plan = rateDeadline.planRateAttempt({ clientTimeoutMs: timeoutMs, remainingMs: options.verification?.remainingMs?.() ?? null, requestedProviderS: finite(body?.timeout, rateDeadline.MAX_PROVIDER_S) });
+    if (!plan.send) throw Object.assign(new Error(plan.reason), { code: plan.reason });
+    timeoutMs = plan.clientMs; providerTimeoutS = plan.providerS;
+    sendBody = { ...body, timeout: plan.providerS };
+  }
+  const requestBody = JSON.stringify(sendBody);
   const send = options.verification?.beginSend('nuitee');
   if (send?.blocked) throw Object.assign(new Error(send.blocked), { code: send.blocked });
   const controller = new AbortController();
   const signal = options.verification ? AbortSignal.any([controller.signal, options.verification.signal]) : controller.signal;
-  const timer = setTimeout(() => controller.abort(), finite(options.timeoutMs, TIMEOUT_MS) || TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   const started = Date.now();
   try {
     // Count at the transport boundary, including attempts that time out or fail
@@ -357,7 +367,8 @@ async function postJson(url, body, apiKey, options = {}) {
     if (text) {
       try { payload = JSON.parse(text); } catch (_) { payload = null; }
     }
-    const result = { status: response.status, latencyMs: Date.now() - started, payload };
+    const result = { status: response.status, latencyMs: Date.now() - started, payload, responseBytes: Buffer.byteLength(text || '') };
+    if (providerTimeoutS != null) result.providerTimeoutS = providerTimeoutS;
     if (url === RATE_URL) result.rateFailure = classifyRateResponse(result);
     send?.finish?.('response', result.rateFailure);
     return result;

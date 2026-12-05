@@ -3924,6 +3924,8 @@ async function getFareMapGeneratedTourCore(query,options) {
         const total=priced?.tour?.displayBudget?.lineItems?.exactTotal;
         verification.attempt.live.totalMinor=Number.isFinite(total)?Math.round(total*100):null;
         verification.attempt.stayOutcomes=(priced?.diagnostics?.nuiteeLiveStays?.rows||[]).map(row=>row.reason||'ok');
+        // V49 rate-deadline experiment: hotel and offer counts per stay (counts only).
+        verification.attempt.stayAvailability=(priced?.diagnostics?.nuiteeLiveStays?.rows||[]).map(row=>({hotels:row.hotelsReturned??null,offers:row.offersReturned??null,usable:row.usableOffers??null,providerTimeoutS:row.providerTimeoutS??null}));
       }
       const observed=String(env.HOTEL_MEMORY_SKIP_FALLBACK||'').trim().toLowerCase()==='on'?firstObserved:(priced?.diagnostics?.nuiteeHotelObservations||[]);
       if(observed.length&&!verification?.signal.aborted){diagnostics.hotelObservations=(diagnostics.hotelObservations||0)+observed.length;try{await hotelMemory.record(observed,{...searchOptions,env:searchOptions.env||options.env});}catch(_){}}
