@@ -1,7 +1,8 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { spawnSync } = require('node:child_process');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
 const { readFileSync } = require('node:fs');
 const { gunzipSync } = require('node:zlib');
 const { runV2 } = require('../../backend/services/domain/planner-v2/v2-optimizer');
@@ -63,13 +64,21 @@ async function main() {
   const [, , file, name, mode] = process.argv;
   if (!file) throw new Error('Usage: archive-load-replay.cjs <authorized historical gzip>');
   if (name) return child(file, name, mode);
-  const modes = ['off', 'shadow', 'team'], rows = [];
-  for (const s of samples) for (let i = 0; i < 3; i++) for (let j = 0; j < modes.length; j++) {
-    const m = modes[(i + j) % modes.length];
-    const task = spawnSync(process.execPath, ['--expose-gc', __filename, file, s.name, m], { encoding: 'utf8', timeout: 30000 });
-    if (task.status !== 0) throw new Error(task.stderr || String(task.error));
-    rows.push({ ...JSON.parse(task.stdout), repetition: i + 1 });
+  const repetitions = Number(process.env.V50_REPETITIONS ?? 3);
+  const contention = Number(process.env.V50_WORKERS ?? 1);
+  assert.ok(Number.isInteger(repetitions) && repetitions >= 1 && repetitions <= 10);
+  assert.ok([1, 2].includes(contention));
+  const modes = ['off', 'shadow', 'team'], rows = [], runChild = promisify(execFile);
+  const jobs = samples.flatMap(s => Array.from({ length: repetitions }, (_, i) => modes.map((_, j) =>
+    ({ name: s.name, arm: modes[(i + j) % modes.length], repetition: i + 1 }))).flat());
+  async function worker() {
+    for (let next; (next = jobs.shift());) {
+      const { stdout } = await runChild(process.execPath, ['--expose-gc', __filename, file, next.name, next.arm], { timeout: 30000 });
+      rows.push({ ...JSON.parse(stdout), repetition: next.repetition });
+    }
   }
-  console.log(JSON.stringify({ note: 'Each sample uses an isolated Node process and one warm-up. maxRSS includes the fixture and warm-up. No provider I/O.', rows }, null, 2));
+  await Promise.all(Array.from({ length: contention }, worker));
+  console.log(JSON.stringify({ contention, repetitions,
+    note: 'Each sample uses an isolated Node process and one warm-up. maxRSS includes the fixture and warm-up. No provider I/O.', rows }, null, 2));
 }
 main().catch(e => { console.error(e.message); process.exitCode = 1; });
