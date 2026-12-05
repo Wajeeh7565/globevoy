@@ -1,0 +1,61 @@
+'use strict';
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { runV2 } = require('../../backend/services/domain/planner-v2/v2-optimizer');
+const { archiveMode, trial } = require('../../backend/services/domain/planner-v2/archive-rollout');
+
+const shadow = { PLANNER_V2_BALANCED_ARCHIVE_SHADOW: 'on' };
+const team = { PLANNER_V2_BALANCED_ARCHIVE_TEAM: 'on' };
+const city = (codes, price) => ({ cities: codes, planningUsd: price });
+const cheap = city(['YUL'], 450), multi = city(['YUL', 'YOW'], 670);
+
+test('shadow and team activation are independent and require server-verified team scope', () => {
+  assert.equal(archiveMode({}, 'team-hash', 'on'), null);
+  assert.equal(archiveMode({ ...shadow, ...team }, null, 'on'), null);
+  assert.equal(archiveMode(team, 'team-hash', 'shadow'), null);
+  assert.equal(archiveMode(shadow, 'team-hash', 'on'), 'shadow');
+  assert.equal(archiveMode({ ...shadow, ...team }, 'team-hash', 'shadow'), 'shadow');
+  assert.equal(archiveMode(team, 'team-hash', 'on'), 'team');
+});
+
+test('trial falls back on deadline, budget-floor, shape and send regressions', () => {
+  const baseline = [cheap, multi];
+  const check = (opts = {}, all = baseline, sends = 6, truncated = false) => trial({ mode: 'team', baseline,
+    baselineSends: 6, remainingMs: 1000, elapsed: () => 0,
+    run: () => ({ all, scope: { truncated }, plan: { verification: { sends } } }), ...opts });
+  assert.equal(check().diagnostics.budgetMs, 650);
+  assert.equal(check().diagnostics.selected, true);
+  assert.equal(check({ mode: 'shadow' }).candidate, null);
+  assert.equal(check({ remainingMs: 99, run: assert.fail }).diagnostics.status, 'insufficient-headroom');
+  assert.equal(check({ baselineTruncated: true, run: assert.fail }).diagnostics.status, 'baseline-truncated');
+  assert.equal(check({}, baseline, 6, true).diagnostics.status, 'trial-truncated');
+  assert.equal(check({}, [city(['YUL'], 455), multi]).diagnostics.status, 'price-floor-regression');
+  assert.equal(check({}, [cheap]).diagnostics.status, 'trip-shape-regression');
+  assert.equal(check({}, [cheap, city(['YUL', 'YOW'], 680)]).diagnostics.status, 'shape-price-floor-regression');
+  assert.equal(check({}, baseline, 7).diagnostics.status, 'request-envelope-regression');
+  assert.equal(check({ run: assert.fail }).diagnostics.status, 'trial-error');
+});
+
+test('shadow uses the same planned routes and reads as V48 and guest traffic cannot invoke the archive', async () => {
+  const now = Date.parse('2026-12-04T12:00Z');
+  const env = { PLANNER_V2: 'on', PLANNER_V2_DEADLINE_MS: '3000' };
+  const q = { origin: 'Toronto (YTO)', departureDate: '2027-01-12', returnDate: '2027-01-17', budget: 2500, currency: 'CAD' };
+  const readRoutes = (from, month) => ['YTO', 'YUL', 'YOW', 'BOS'].filter(to => to !== from).flatMap(destination =>
+    ['12', '14', '17'].map(day => ({ origin: from, destination, departureDate: month + '-' + day, priceUsd: 95,
+      stops: 0, durationMinutes: 90, observedAt: new Date(now).toISOString() })));
+  const review = (flags, plannerV2Team) => runV2(q, { now, readRoutes, fallback: false, plannerV2Team, env: { ...env, ...flags } });
+  const incumbent = await review({});
+  const guest = await review({ ...shadow, ...team });
+  const observed = await review(shadow, 'team-hash');
+  const active = await review(team, 'team-hash');
+  assert.ok(incumbent.order.length);
+  assert.equal(incumbent.archive, undefined);
+  assert.equal(guest.archive, undefined);
+  assert.equal(observed.archive.selected, false);
+  assert.deepEqual(observed.order, incumbent.order);
+  assert.deepEqual(guest.order, incumbent.order);
+  assert.deepEqual(observed.reads, incumbent.reads);
+  assert.deepEqual(active.reads, incumbent.reads);
+  assert.ok(active.order.length <= 8 && active.verification.sends <= incumbent.verification.sends);
+});
