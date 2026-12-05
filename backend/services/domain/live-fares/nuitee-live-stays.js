@@ -264,9 +264,11 @@ async function priceStop(stop, index, tour, query, env, options, apiKey, currenc
   if (cacheKey && !hit) options.rateCache.set(cacheKey, nuitee.postJson(RATE_URL, body, apiKey, options).catch(e => { options.rateCache.delete(cacheKey); throw e; }));
   const result = cacheKey ? await options.rateCache.get(cacheKey) : await nuitee.postJson(RATE_URL, body, apiKey, options);
   if (cacheKey && result.status !== 200) options.rateCache.delete(cacheKey);
+  // Reply size and the provider time limit used, for the per-stop timing rows (no provider content).
+  const meta = { responseBytes: result.responseBytes ?? null, ...(result.providerTimeoutS != null ? { providerTimeoutS: result.providerTimeoutS } : {}) };
   const { rateFailure } = result;
-  if (rateFailure) return { index, applied: false, reason: 'rates-' + rateFailure.category, rateFailure };
-  if (result.payload?.sandbox === true) return { index, applied: false, reason: 'sandbox-response' };
+  if (rateFailure) return { index, applied: false, reason: 'rates-' + rateFailure.category, rateFailure, ...meta };
+  if (result.payload?.sandbox === true) return { index, applied: false, reason: 'sandbox-response', ...meta };
   const travellers = (body.occupancies || []).reduce((n, o) => n + (Number(o.adults) || 0) + ((o.children || []).length || 0), 0);
   const roomRejections = options.requirePrivateRoom ? {} : undefined;
   const feeRejections = feeEvidenceOn(env) ? {} : undefined;
@@ -278,10 +280,10 @@ async function priceStop(stop, index, tour, query, env, options, apiKey, currenc
     const reason = roomRejections && Object.keys(roomRejections).length ? 'no-confirmed-private-room' :
       feeRejections && Object.keys(feeRejections).length ? 'no-fee-confirmed-offer' :
       verifyMarket ? 'no-matching-market-and-occupancy-offer' : 'no-usable-offer';
-    return { index, applied: false, reason, roomRejections, ...(feeRejections ? { feeRejections } : {}) };
+    return { index, applied: false, reason, roomRejections, ...(feeRejections ? { feeRejections } : {}), ...meta };
   }
   const offer = selectBestOffer(pool, { cheapest: options.hotelChoice === 'cheapest' });
-  return { index, applied: true, offer, pool, stayWindow, marketVerified: verifyMarket, roomRejections, ...(feeRejections ? { feeRejections } : {}),
+  return { index, applied: true, offer, pool, stayWindow, marketVerified: verifyMarket, roomRejections, ...(feeRejections ? { feeRejections } : {}), ...meta,
     occupancies: body.occupancies, roomCount: body.occupancies.length };
 }
 
@@ -349,7 +351,7 @@ async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
       const requestAccounting = { count: 0 };
       const row = await priceStop(stop, index, tour, query, env, { ...options, requestAccounting, timeoutMs: options.timeoutMs || RATE_TIMEOUT_MS }, apiKey, currency)
         .catch(error => ({ index, applied: false,
-          reason: ['verification-provider-budget','verification-deadline','rates-timeout'].includes(error?.code)
+          reason: ['verification-provider-budget','verification-deadline','rates-timeout','rates-insufficient-time'].includes(error?.code)
             ? error.code : 'rates-error' }));
       return { ...row, providerRequests: requestAccounting.count, ms: Date.now() - started };
     })()));
@@ -428,6 +430,8 @@ async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
       reason: appliedCount === targets.length ? null : 'partial-hotel-coverage',
       budgetUpgrade: upgrade,
       rows: rows.map(r => ({ index: r.index, applied: r.applied, reason: r.reason || null, hotelId: r.offer?.hotelId || null, ms: r.ms ?? null,
+        ...(r.responseBytes != null ? { responseBytes: r.responseBytes } : {}),
+        ...(r.providerTimeoutS != null ? { providerTimeoutS: r.providerTimeoutS } : {}),
         ...(r.rateFailure ? { rateFailure: r.rateFailure } : {}),
         ...(r.roomRejections ? { roomRejections: r.roomRejections } : {}),
         ...(r.feeRejections && Object.keys(r.feeRejections).length ? { feeRejections: r.feeRejections } : {}) }))
