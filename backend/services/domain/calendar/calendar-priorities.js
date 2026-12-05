@@ -11,7 +11,8 @@ function prioritise({ candidates, matrix, nowMs, budget, months }) {
   const scored = [];
   const seen = new Set();
   for (const c of candidates) {
-    for (const month of months) {
+    // A candidate with its own month (an exact operator job) is planned for that month only.
+    for (const month of (c.month ? [c.month] : months)) {
       const key = c.from + '>' + c.to + '|' + month;
       if (seen.has(key) || c.from === c.to) continue;
       seen.add(key);

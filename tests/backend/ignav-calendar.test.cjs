@@ -307,3 +307,27 @@ test('job: intercity pairs and a separate store origin (YYZ asked, stored under 
   assert.ok((await store.load('YTO')).matrix.size() > 0); assert.equal((await store.load('YYZ')).matrix.size(), 0);
   assert.equal((await handler({ origin: 'YYZ', storeOrigin: 'toronto' }, { env, store, source })).reason, 'calendar-job-store-origin-invalid');
 });
+
+test('job (V49): exact manifest jobs run only those pair-months, skip fresh ones, stay bounded, and invalid lists are refused', async () => {
+  const { handler, _internal } = require('../../backend/services/domain/calendar/calendar-job');
+  const { calendarStore, memoryBackend } = require('../../backend/services/domain/calendar/calendar-store');
+  assert.equal(_internal.jobsOf(undefined), null);
+  for (const bad of [[], 'YYZ', [{ from: 'YYZ', to: 'YYZ', month: '2027-01' }], [{ from: 'YYZ', to: 'LIS', month: '2027-13' }], [{ from: 'YYZ', to: 'LIS', month: '2027-01', kind: 'mirror' }], Array(1001).fill({ from: 'YYZ', to: 'LIS', month: '2027-01' })])
+    assert.equal(_internal.jobsOf(bad), false);
+  const store = calendarStore(memoryBackend()), source = fakeSource();
+  const env = { IGNAV_CALENDAR_COLLECT: 'on', IGNAV_CALENDAR_APPROVED: 'true', IGNAV_CALENDAR_MAX_REQUESTS: '50' };
+  assert.equal((await handler({ origin: 'YYZ', jobs: [{ from: 'YYZ', to: 'lis', month: '2027-1' }] }, { env, store, source, clock: () => NOW })).reason, 'calendar-job-jobs-invalid');
+  assert.equal(source.calls.length, 0);
+  // Pre-existing fresh coverage for one job: it is skipped, not re-bought.
+  const m = createCalendarMatrix(); for (const c of fullMonth('YYZ', 'CUN', '2027-02', 300, NOW - DAY)) m.put(c);
+  await store.save('YTO', m, null);
+  const jobs = [{ from: 'YYZ', to: 'LIS', month: '2027-01' }, { from: 'LIS', to: 'YYZ', month: '2027-03', kind: 'return' }, { from: 'YYZ', to: 'CUN', month: '2027-02' }];
+  const dry = await handler({ origin: 'YYZ', storeOrigin: 'YTO', jobs, dryRun: true }, { env, store, source, clock: () => NOW });
+  assert.deepEqual(dry.selected.map(j => j.from + '>' + j.to + '|' + j.month).sort(), ['LIS>YYZ|2027-03', 'YYZ>LIS|2027-01']);
+  const run = await handler({ origin: 'YYZ', storeOrigin: 'YTO', jobs, maxRequests: 1 }, { env, store, source, clock: () => NOW });
+  assert.deepEqual([run.attempted, source.calls.length], [1, 1], 'maxRequests bounds the run');
+  const rest = await handler({ origin: 'YYZ', storeOrigin: 'YTO', jobs }, { env, store, source, clock: () => NOW });
+  assert.equal(rest.attempted, 1, 'the next invocation resumes: only the job still missing is sent');
+  const sent = source.calls.map(c => c.from + '>' + c.to + '|' + c.month).sort();
+  assert.deepEqual(sent, ['LIS>YYZ|2027-03', 'YYZ>LIS|2027-01'], 'no month outside the jobs, no mirrored return, no fresh pair re-bought');
+});

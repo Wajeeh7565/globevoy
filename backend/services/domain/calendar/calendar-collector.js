@@ -39,12 +39,15 @@ function createCollector({ source, matrix, clock = Date.now }) {
   }
 
   // Scheduled run (EventBridge in production; disabled). Returns what it did and what it deferred.
-  async function runScheduled({ origin, destinations, intercity = [], hot = new Set(), months = 6, env = process.env, approved = false, dryRun = false, deadlineMs = 600000, concurrency = 4 } = {}) {
+  // jobs (optional): exact directed pair-months from an approved manifest ({ from, to, month, kind }). When given, only
+  // those are planned (still skipping fresh coverage, within IGNAV_CALENDAR_MAX_REQUESTS); destinations are ignored.
+  async function runScheduled({ origin, destinations, intercity = [], hot = new Set(), months = 6, env = process.env, approved = false, dryRun = false, deadlineMs = 600000, concurrency = 4, jobs = null } = {}) {
     if (!on(env, 'IGNAV_CALENDAR_COLLECT')) return { ok: false, reason: 'calendar-collection-off' };
     if (!approved) return { ok: false, reason: 'calendar-collection-not-approved' };
     if (!source.integrated && !dryRun) return { ok: false, reason: 'calendar-source-not-integrated' };
     const now = clock(), stop = now + deadlineMs;
-    const plan = prioritise({ candidates: pairsForOrigin(origin, destinations, { intercity, hot }), matrix, nowMs: now,
+    const candidates = Array.isArray(jobs) ? jobs.map(j => ({ from: j.from, to: j.to, month: j.month, kind: j.kind || 'outbound', demand: 1 })) : pairsForOrigin(origin, destinations, { intercity, hot });
+    const plan = prioritise({ candidates, matrix, nowMs: now,
       budget: bounded(env.IGNAV_CALENDAR_MAX_REQUESTS, 100, 0, 1000), months: monthsFrom(now, months) });
     if (dryRun) return { ok: true, dryRun: true, selected: plan.selected, deferred: plan.deferred.length };
     const results = [];
