@@ -21,9 +21,10 @@
 //   - duration: the fare's own duration when known with its stops, else the guard's distance estimate.
 //   - arrival day: from the departure date, the two airports' time zones and an assumed departure hour
 //     (stay-burden.arrivalDayOffset).
-const { evaluateTour, _internal: rf } = require('../routing/route-feasibility');
+const { evaluateTour, diagnose, _internal: rf } = require('../routing/route-feasibility');
 const burden = require('../routing/stay-burden');
 
+const DAY_MS = 86400000;
 const AIRPORT_OVERHEAD_HOURS = 3.5; // route-feasibility.estimateLegTravelHours: door-to-door minus time in the air
 
 function nodeOf(row) {
@@ -44,38 +45,44 @@ function createFeasibility({ originCode, originRow, cities, enabled = true, assu
   // A leg as the live check is expected to see it.
   const legCache = new Map();
   function leg(from, to, fare, date) {
-    const known = Number.isFinite(Number(fare?.stops)) && fare?.stops !== null;
-    const dur = known && Number(fare?.durationMinutes) > 0 ? Number(fare.durationMinutes) : null;
-    const k = from + '>' + to + '|' + (known ? fare.stops : '?') + '|' + (dur || '') + '|' + String(date || '').slice(0, 7);
+    const schedule = fare?.schedule;
+    const timed = Number.isFinite(schedule?.departure) && Number.isFinite(schedule?.arrival) &&
+      schedule.arrival > schedule.departure && Number.isInteger(schedule.stops) &&
+      Number.isFinite(Date.parse(schedule.arrivalDate)) && schedule.departureDate === date;
+    const known = timed || (Number.isFinite(Number(fare?.stops)) && fare?.stops !== null);
+    const dur = timed ? (schedule.arrival - schedule.departure) / 60000 :
+      (known && Number(fare?.durationMinutes) > 0 ? Number(fare.durationMinutes) : null);
+    const timing = timed ? schedule.departure + ':' + schedule.arrival : String(date || '').slice(0, 7);
+    const k = from + '>' + to + '|' + (known ? (timed ? schedule.stops : fare.stops) : '?') + '|' + (dur || '') + '|' + timing;
     let x = legCache.get(k);
     if (!x) {
       const a = node(from), b = node(to);
       const distanceKm = a && b ? rf.haversineKm(a, b) : 0;
-      const stops = known ? Number(fare.stops) : (distanceKm >= burden.LONG.km ? assumedLongHaulStops : 0);
+      const stops = known ? Number(timed ? schedule.stops : fare.stops) : (distanceKm >= burden.LONG.km ? assumedLongHaulStops : 0);
       const travelHours = rf.estimateLegTravelHours({ transfers: stops, durationMinutes: dur }, distanceKm);
       const airborneHours = Math.max(0, travelHours - AIRPORT_OVERHEAD_HOURS);
-      const offset = !arrivalOffsets ? 0 : burden.arrivalDayOffset({ airborneHours, distanceKm, departureDate: date, fromTimeZone: a?.timeZone, toTimeZone: b?.timeZone,
+      const offset = timed ? (Date.parse(schedule.arrivalDate) - Date.parse(date)) / DAY_MS : !arrivalOffsets ? 0 : burden.arrivalDayOffset({ airborneHours, distanceKm, departureDate: date, fromTimeZone: a?.timeZone, toTimeZone: b?.timeZone,
         fromLongitude: a?.longitude, toLongitude: b?.longitude });
-      x = { distanceKm, stops, stopsAssumed: !known, durationMinutes: dur, travelHours, offset };
+      x = { distanceKm, stops, stopsAssumed: !known, durationMinutes: dur, travelHours, offset, scheduled: timed };
       legCache.set(k, x);
     }
     return x;
   }
 
-  // Fewest nights (counted from the inbound departure date, as the planner does) for a stop at `city`, reached by
-  // inFare from `prev` on inDate and left by outFare towards `next`. Same thresholds as the guard.
-  function minNights(prev, city, next, inFare, outFare, inDate) {
-    const i = leg(prev, city, inFare, inDate), o = leg(city, next, outFare, inDate);
+  // Scheduled stays start on the inbound local arrival date. Price-only stays still start on the
+  // departure date, so the estimated offset is included in their minimum.
+  function minNights(prev, city, next, inFare, outFare, inDate, outDate = inDate) {
+    const i = leg(prev, city, inFare, inDate), o = leg(city, next, outFare, outFare?.schedule ? outDate : inDate);
     const t = burden.tier(Math.max(i.distanceKm, o.distanceKm), Math.max(i.travelHours, o.travelHours));
     const forUse = Math.ceil((t.minimumUsefulHours + i.travelHours * burden.USABLE_SHARE.inbound + o.travelHours * burden.USABLE_SHARE.outbound) / 24 - 1e-9);
-    return i.offset + Math.max(t.minimumNights, forUse);
+    return (i.scheduled ? 0 : i.offset) + Math.max(t.minimumNights, forUse);
   }
 
   // The trip as the live check rebuilds it, in the guard's tour shape.
   function liveShape(trip) {
     const legs = trip.legs.map(l => leg(l.from, l.to, l, l.date));
     const stops = trip.stays.map((s, i) => { const n = node(s.city) || {}; return { city: n.city || s.city, country: n.country, latitude: n.latitude, longitude: n.longitude,
-      airportCode: s.city, nights: Math.max(0, s.nights - legs[i].offset) }; });
+      airportCode: s.city, nights: Math.max(0, s.nights - (legs[i].scheduled ? 0 : legs[i].offset)) }; });
     const origin = { ...(node(originCode) || {}), airportCode: originCode };
     return { origin, stops, legs: legs.map(l => ({ mode: 'flight', transfers: l.stops, ...(l.durationMinutes ? { durationMinutes: l.durationMinutes } : {}), distanceKm: l.distanceKm })),
       totalNights: stops.reduce((a, s) => a + s.nights, 0), assumed: legs };
@@ -86,12 +93,21 @@ function createFeasibility({ originCode, originRow, cities, enabled = true, assu
     if (!enabled) return { ok: true, reasons: [], skipped: true };
     stats.checked++;
     const shape = liveShape(trip);
-    let reasons = [];
-    if (shape.stops.some(s => !(s.nights > 0))) reasons.push('arrival-leaves-no-night');
-    else { const g = evaluateTour(shape, {}); reasons = g.accepted ? [] : g.reasons; }
+    let reasons = [], diagnostics = null;
+    const scheduled = trip.legs.some(l => l.schedule);
+    if (trip.legs.some((l, i) => {
+      if (!l.schedule) return false;
+      const stay = trip.stays[i];
+      return !shape.assumed[i].scheduled || l.schedule.arrivalDate !== (stay?.checkIn ?? trip.end) ||
+        (stay && Date.parse(trip.legs[i + 1]?.date) - Date.parse(stay.checkIn) !== stay.nights * DAY_MS) ||
+        (i > 0 && trip.legs[i - 1].schedule?.arrival >= l.schedule.departure);
+    })) {
+      reasons.push('schedule-date-or-chronology-mismatch');
+    } else if (shape.stops.some(s => !(s.nights > 0))) reasons.push('arrival-leaves-no-night');
+    else { const result = evaluateTour(shape, {}); if (scheduled) diagnostics = diagnose(result); reasons = result.accepted ? [] : result.reasons; }
     const ok = reasons.length === 0;
     if (ok) stats.accepted++; else { stats.rejected++; for (const r of reasons) { const k = String(r).split(':')[0]; stats.reasons[k] = (stats.reasons[k] || 0) + 1; } }
-    return { ok, reasons, nights: shape.stops.map(s => s.nights), offsets: shape.assumed.map(l => l.offset), assumedStops: shape.assumed.map(l => (l.stopsAssumed ? l.stops : null)) };
+    return { ok, reasons, ...(scheduled ? { diagnostics } : {}), nights: shape.stops.map(s => s.nights), offsets: shape.assumed.map(l => l.offset), assumedStops: shape.assumed.map(l => (l.stopsAssumed ? l.stops : null)) };
   }
 
   const stayRule = enabled ? { minNights } : null;
