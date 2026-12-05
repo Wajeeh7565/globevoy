@@ -119,13 +119,15 @@ Schedule acquisition is no longer deferred under the no-new-provider-cost assump
 
 | Item | Deliverable | Status |
 |---|---|---|
-| Ignav calendar coverage | Dry-run manifest for the missing Toronto directions (outbound and return) and strategic intercity routes, with costs, quota reconciliation and refresh needs | Prepared; collection needs owner approval |
-| Nuitée coverage and reliability | Read-only audit of mapping, supply, estimates and live rates; a fix for the 12 s rate timeouts that emptied the V48 C$3,000 page | Offline fix in review; no deployment |
-| Flight schedules | AeroDataBox adapter behind a provider-independent schedule layer; pilots of 7 days (Toronto), then about 10 gateways, then up to 100 airports | Built on mocks; no subscription or collection |
-| SerpApi | Nine-request pilot as an isolated experiment with a matched baseline | Ready; disabled |
-| Codex handoff | Normalized offline evidence with one observation cutoff, labelled missing, stale, estimated or verified | Prepared outside Git |
+| Ignav calendar coverage | Dry-run manifest for the missing Toronto directions (outbound and return) and strategic intercity routes, with costs, quota reconciliation and refresh needs | Prepared (`feat/v49-calendar-gap-manifest`): 1,106 requests (about US$2.21) give two-way evidence for 207 markets. The internal billing cap (10,000 = US$20) is above the US$10 dashboard limit; the proposal is 4,750, with a calendar cap of 1,500. Collection needs owner approval |
+| Nuitée coverage and reliability | Read-only audit of mapping, supply, estimates and live rates; a fix for the 12 s rate timeouts that emptied the V48 C$3,000 page | Audit done: 467 Price Index summaries are 467 cities, 295 of them eligible, all expiring 1 January 2027 at default retention. Fix `NUITEE_RATE_DEADLINE` (provider limit 8 s inside the 12 s client limit; off by default) in review (`feat/v49-nuitee-rate-deadline`); a live check needs approval |
+| Flight schedules | AeroDataBox adapter behind a provider-independent schedule layer; pilots of 7 days (Toronto), then about 10 gateways, then up to 100 airports | Built on mocks (`feat/v49-schedule-collector`); writes Codex's `gv-adb-offline-v1` packet. Pilot 1 = 14 requests. Needs the plan's unit price, written storage terms and approval |
+| SerpApi | Nine-request pilot as an isolated experiment with a matched baseline | #248 and #262 current with `main` at V48; guards re-checked; the written permission record awaits the owner. Disabled |
+| Codex handoff | Normalized offline evidence with one observation cutoff, labelled missing, stale, estimated or verified | Delivered outside Git (cutoff 4 December 2026 12:00 UTC; no Nuitée data) |
 
 **Exit:** coverage numbers per market agree across the audit, the dataset and the manifest. Each provider's spend is approved before collection.
+
+**Found during V49 (not yet fixed):** the Agoda supply summary keys six eligible markets under a metropolitan or other code: Beijing, Shanghai, Montreal, Reykjavik, Washington and Dakar. The optimizer looks it up by market code only, so these cities rank with the default hotel quality and a stay-tier cap of 0. This needs a separate fix with an offline before/after.
 
 ### Milestone: destination coverage and diversity (added 4 December 2026, V48)
 **Why:** the production audit (`docs/recs-v2/GV-REC-V2-V48-DESTINATION-COVERAGE-PRODUCTION.md`, PR #265) shows that useful destinations are lost before ranking. It also shows that displayed trips are concentrated: Mexico City was displayed 90 times in 271 Toronto searches. Better pricing and flight intelligence cannot help destinations that never enter the pool.
