@@ -1,6 +1,5 @@
 'use strict';
 
-const { readFileSync } = require('node:fs');
 const { loadCohort } = require('./v50-offline.cjs');
 const { readOwnerSample } = require('./flight-intelligence/yyz-owner-audit.cjs');
 const { inCohort, matchesJourney } = require('./flight-intelligence/matched-evidence.cjs');

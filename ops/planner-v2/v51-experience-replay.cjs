@@ -108,6 +108,7 @@ async function main() {
       combined: summary(optimized.combined, optimized.hybrid, optimized.result, fx),
       selector: summary(optimized.combined, selector, optimized.result, fx),
     }, options: { savings: tour(choices.savings, fx), comparisonOnly: choices.savingsComparisonOnly,
+      balancedAlreadySavings: choices.balancedAlreadySavings,
       balanced: tour(choices.balanced, fx), comfort: tour(choices.comfort, fx), adventure: tour(choices.adventure, fx),
       flexible: { comfort: tour(choices.flexible.comfort, fx), adventure: tour(choices.flexible.adventure, fx) } },
     previousSelector: optimized.result.experimentalPortfolio,
