@@ -89,9 +89,9 @@ function createFeasibility({ originCode, originRow, cities, enabled = true, assu
   }
 
   // -> { ok, reasons, nights (as rebuilt), offsets, assumedStops }. Disabled -> always ok (benchmarks of V46 behaviour).
-  function check(trip) {
+  function check(trip, track = true) {
     if (!enabled) return { ok: true, reasons: [], skipped: true };
-    stats.checked++;
+    if (track) stats.checked++;
     const shape = liveShape(trip);
     let reasons = [], diagnostics = null;
     const scheduled = trip.legs.some(l => l.schedule);
@@ -106,7 +106,13 @@ function createFeasibility({ originCode, originRow, cities, enabled = true, assu
     } else if (shape.stops.some(s => !(s.nights > 0))) reasons.push('arrival-leaves-no-night');
     else { const result = evaluateTour(shape, {}); if (scheduled) diagnostics = diagnose(result); reasons = result.accepted ? [] : result.reasons; }
     const ok = reasons.length === 0;
-    if (ok) stats.accepted++; else { stats.rejected++; for (const r of reasons) { const k = String(r).split(':')[0]; stats.reasons[k] = (stats.reasons[k] || 0) + 1; } }
+    if (track) {
+      if (ok) stats.accepted++;
+      else {
+        stats.rejected++;
+        for (const r of reasons) { const k = String(r).split(':')[0]; stats.reasons[k] = (stats.reasons[k] || 0) + 1; }
+      }
+    }
     return { ok, reasons, ...(scheduled ? { diagnostics } : {}), nights: shape.stops.map(s => s.nights), offsets: shape.assumed.map(l => l.offset), assumedStops: shape.assumed.map(l => (l.stopsAssumed ? l.stops : null)) };
   }
 
