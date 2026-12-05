@@ -80,8 +80,9 @@ function recommend(options, { limitUsd, submittedUsd, flexiblePool, flexibleLimi
   const strict = improvements(balanced, affordable);
   const overBudget = flexiblePool && flexibleLimitUsd > submittedUsd ?
     flexiblePool.filter(t => t.planningUsd > submittedUsd && fits(t, flexibleLimitUsd)) : [];
+  const balancedAlreadySavings = Boolean(balanced && savings && key(balanced) === key(savings));
   return { savings, savingsComparisonOnly: Boolean(savings && (!briefEligible(savings) || !savings.briefFit.countryPreferenceMet)),
-    balanced, ...strict, flexible: improvements(balanced, overBudget) };
+    balanced: balancedAlreadySavings ? null : balanced, balancedAlreadySavings, ...strict, flexible: improvements(balanced, overBudget) };
 }
 
 function contextMetrics(trips) {
