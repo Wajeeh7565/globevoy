@@ -58,4 +58,69 @@ function select(candidates, { limitUsd, alpha = 0.8, maxChecks = 8, maxSends = 2
     affordabilityProtected: !!cheapest && order.includes(cheapest) };
 }
 
-module.exports = { select };
+function concentration(order) {
+  const counts = new Map();
+  for (const t of order) for (const city of t.cities) counts.set(city, 1 + (counts.get(city) || 0));
+  const exposures = [...counts.values()];
+  return { cities: counts.size, peak: Math.max(0, ...exposures), squares: exposures.reduce((sum, n) => sum + n * n, 0) };
+}
+
+// Offline portfolio pass. Each exchange keeps the original number of checks per shape, so
+// higher exposure has to come from visiting different hubs within those same shapes.
+function selectHubBalanced(candidates, options) {
+  const incumbent = select(candidates, options);
+  const order = [...incumbent.order];
+  const pools = new Map(), modeledKeys = new Map();
+  const eligible = candidates.filter(t => Number.isFinite(t.ranking?.score) && Number.isFinite(t.planningUsd) &&
+    t.planningUsd <= options.limitUsd && t.pWithinLimit >= (options.alpha ?? 0.8)).sort((a, b) =>
+    b.ranking.score - a.ranking.score || a.planningUsd - b.planningUsd || identity(a).localeCompare(identity(b)));
+  const routeVariants = new Map();
+  for (const t of eligible) {
+    const size = t.cities.length;
+    if (!pools.has(size)) pools.set(size, []);
+    const route = citySet(t.cities), variants = routeVariants.get(route) || 0;
+    // A congested top-of-list gateway can hide viable replacements. Keep two dated
+    // alternatives per market set within each bounded shape shortlist.
+    if (variants >= 2 || pools.get(size).length >= 80) continue;
+    routeVariants.set(route, variants + 1);
+    pools.get(size).push(t);
+    modeledKeys.set(t, sendsOf(t));
+  }
+  const key = t => citySet(t.cities);
+  const sendCount = trips => new Set(trips.flatMap(t => modeledKeys.get(t) ?? sendsOf(t))).size;
+  const reasonable = (t, former) => {
+    const fit = t.interestCoverage, reference = former.interestCoverage;
+    return t.planningUsd <= options.limitUsd && t.pWithinLimit >= Math.max(options.alpha ?? 0.8, former.pWithinLimit - 0.08) &&
+      t.ranking.score >= former.ranking.score - 0.12 &&
+      (reference?.score == null || (fit?.known >= reference.known && fit.score >= reference.score - 0.5));
+  };
+  const improve = (a, b) => a.cities >= b.cities && a.peak <= b.peak &&
+    a.squares <= b.squares && (a.cities > b.cities || a.peak < b.peak || a.squares < b.squares);
+  const compare = (a, b) => b.focus.cities - a.focus.cities || a.focus.peak - b.focus.peak ||
+    a.focus.squares - b.focus.squares || b.trip.ranking.score - a.trip.ranking.score ||
+    a.sends - b.sends || identity(a.trip).localeCompare(identity(b.trip));
+  const changedSlots = new Set();
+  while (changedSlots.size < order.length - 1) {
+    const before = concentration(order);
+    const exchanges = [];
+    for (let slot = 1; slot < order.length; slot++) {
+      if (changedSlots.has(slot)) continue;
+      const unaffected = new Set(order.filter((_, i) => i !== slot).map(key));
+      for (const trip of pools.get(order[slot].cities.length) || []) {
+        if (trip === order[slot] || unaffected.has(key(trip)) || !reasonable(trip, incumbent.order[slot])) continue;
+        const pending = [...order];
+        pending[slot] = trip;
+        const focus = concentration(pending), sends = sendCount(pending);
+        if (sends <= (options.maxSends ?? 20) && improve(focus, before)) exchanges.push({ slot, trip, focus, sends });
+      }
+    }
+    if (!exchanges.length) break;
+    const best = exchanges.sort(compare)[0];
+    order[best.slot] = best.trip;
+    changedSlots.add(best.slot);
+  }
+  return { ...incumbent, order, sends: sendCount(order), exchanges: changedSlots.size,
+    expectedPasses: order.reduce((sum, t) => sum + t.pWithinLimit, 0) };
+}
+
+module.exports = { select, selectHubBalanced };

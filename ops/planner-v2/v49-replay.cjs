@@ -12,7 +12,7 @@ const { plannerQuery } = require('../../backend/services/domain/planner-v2/v2-op
 const { search } = require('../../backend/services/domain/planner-v2/planner-search');
 const { createRanker } = require('../../backend/services/domain/planner-v2/ranking');
 const { plan, sendsOf } = require('../../backend/services/domain/planner-v2/verification-planner');
-const { select } = require('../../backend/services/domain/planner-v2/diverse-verification');
+const { select, selectHubBalanced } = require('../../backend/services/domain/planner-v2/diverse-verification');
 const { citySet, identity } = require('../../backend/services/domain/planner-v2/candidate-archive');
 const { createFeasibility } = require('../../backend/services/domain/planner-v2/feasibility');
 const { evaluateTour, diagnose } = require('../../backend/services/domain/routing/route-feasibility');
@@ -135,7 +135,8 @@ function evaluate(run, improve) {
     seen.add(key); return true;
   });
   const similarity = (a, b) => ranker.similarity(a, b, ctx);
-  const planned = improve ? select(fits.map(t => ({ ...t, ranking: ranker.score(t, ctx), interestCoverage: interest(t, ctx.cities, run.wanted) })),
+  const selector = improve === 'hub' ? selectHubBalanced : select;
+  const planned = improve ? selector(fits.map(t => ({ ...t, ranking: ranker.score(t, ctx), interestCoverage: interest(t, ctx.cities, run.wanted) })),
     { ...caps, limitUsd: ctx.limitUsd, similarities: similarity }) : plan(ranked, { ...caps, ctx, similarity });
   assert.ok(planned.order.length <= 8 && planned.sends <= 20);
   const useful = [];
@@ -168,7 +169,7 @@ function evaluate(run, improve) {
     hhi: stops ? round(counts.reduce((n, c) => n + (c / stops) ** 2, 0)) : null,
     meanBudgetConfidence: mean(planned.order.map(t => t.pWithinLimit)), meanKnownInterest: mean(measures.flatMap(m =>
       Array(m.requestedInterest.known).fill(m.requestedInterest.score))), modeledUsableHoursPerStay: mean(useful),
-    checks: planned.order.length, sends: planned.sends, planned: measures, rejectedByGuard: run.rejection,
+    checks: planned.order.length, sends: planned.sends, planned: measures, exchanges: planned.exchanges ?? null, rejectedByGuard: run.rejection,
     rejectedBySelector: planned.rejected ?? null, scope: run.scope, searchMs: run.searchMs, selectionMs: round(performance.now() - time) };
 }
 
@@ -195,6 +196,8 @@ function scenario(data, query, admission) {
   preserveFloor(searches.archiveOffDate, searches.A);
   const arms = Object.fromEntries(Object.entries(searches).map(([name, result]) => [name, evaluate(result, name === 'F')]));
   arms.C = evaluate(searches.archiveOnly, true);
+  arms.C_hub = evaluate(searches.archiveOnly, 'hub');
+  arms.F_hub = evaluate(searches.F, 'hub');
   arms.selectorOnly = evaluate(searches.B, true);
   arms.C_dateOff = evaluate(searches.archiveOffDate, true);
   arms.E = { status: 'blocked-on-expanded-authorized-matched-schedule-evidence' };
