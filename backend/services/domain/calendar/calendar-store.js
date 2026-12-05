@@ -18,16 +18,18 @@ function calendarStore(backend, { prefix = 'fare-calendar' } = {}) {
     const r = await backend.get(keyFor(prefix, origin));
     return r ? { matrix: decode(r.body), etag: r.etag } : { matrix: createCalendarMatrix(), etag: null };
   }
+  // On a conflict the stored cells are merged into the caller's matrix (put is a symmetric merge: newer wins, same
+  // moment cheaper wins), so the caller keeps a superset and can save again with the returned etag (per-round saves).
   async function save(origin, matrix, etag) {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        await backend.put(keyFor(prefix, origin), encode(matrix), etag ? { ifMatch: etag } : { ifNoneMatch: '*' });
-        return { saved: true, attempts: attempt + 1, cells: matrix.size() };
+        const r = await backend.put(keyFor(prefix, origin), encode(matrix), etag ? { ifMatch: etag } : { ifNoneMatch: '*' });
+        return { saved: true, attempts: attempt + 1, cells: matrix.size(), etag: r?.etag || null };
       } catch (e) {
         if (e?.code !== 'PreconditionFailed') throw e;
         const cur = await load(origin);
-        for (const c of matrix.toJSON().cells) cur.matrix.put(c);
-        matrix = cur.matrix; etag = cur.etag;
+        for (const c of cur.matrix.toJSON().cells) matrix.put(c);
+        etag = cur.etag;
       }
     }
     return { saved: false, reason: 'calendar-store-conflict' };

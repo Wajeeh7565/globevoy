@@ -15,6 +15,10 @@ const { storeFromEnv } = require('./calendar-store');
 const { createIgnavCalendarSource } = require('../../providers/flights/ignav/ignav-calendar-source');
 
 // Direct invocation by an operator (aws lambda invoke with {"globevoyJob":"ignav-calendar", ...}); never an HTTP request.
+// Time left (Lambda context) below which no new round of requests starts: one round at IGNAV_TIMEOUT_MS (15 s)
+// plus the final save must finish inside the 90 s function timeout.
+const RESERVE_MS = 20000;
+
 function isCalendarJobEvent(event) { return !!event && event.globevoyJob === 'ignav-calendar' && !event.rawPath && !event.requestContext; }
 
 const IATA = /^[A-Z]{3}$/;
@@ -53,13 +57,22 @@ async function handler(event = {}, deps = {}) {
   if (jobs === false) return { ok: false, reason: 'calendar-job-jobs-invalid' };
   const destinations = jobs ? [] : event.destinations || (deps.shortlist ? await deps.shortlist(origin) : []);
   if (!jobs && !destinations.length) return { ok: false, reason: 'calendar-job-no-destinations' };
-  const { matrix, etag } = await store.load(storeOrigin);
+  let { matrix, etag } = await store.load(storeOrigin);
   const collector = createCollector({ source: deps.source || createIgnavCalendarSource(), matrix, clock: deps.clock });
+  // Progress is saved after every round that stored cells (conditional on the ETag, merged on a conflict), so a
+  // Lambda timeout loses at most the round in flight; a failed intermediate save is retried by the next one.
+  let saved = null, saves = 0, dirty = false, saveError = null;
+  async function persist() {
+    try { saved = await store.save(storeOrigin, matrix, etag); saves++; if (saved.saved) { etag = saved.etag || etag; dirty = false; } }
+    catch (e) { saveError = String(e?.code || e?.name || 'calendar-store-error'); saved = { saved: false, reason: saveError }; }
+  }
   const run = await collector.runScheduled({ origin, destinations, jobs, intercity: intercityOf(event.intercity), months: event.months || 6, approved, dryRun: !!event.dryRun,
-    env: { ...env, ...(event.maxRequests ? { IGNAV_CALENDAR_MAX_REQUESTS: String(event.maxRequests) } : {}) } });
+    env: { ...env, ...(event.maxRequests ? { IGNAV_CALENDAR_MAX_REQUESTS: String(event.maxRequests) } : {}) },
+    remainingMs: deps.getRemainingTimeInMillis, reserveMs: deps.reserveMs ?? RESERVE_MS,
+    onRound: async () => { dirty = true; await persist(); } });
   if (!run.ok || run.dryRun || !run.succeeded) return run;
-  const saved = await store.save(storeOrigin, matrix, etag);
-  return { ...run, storeOrigin, saved };
+  if (dirty || !saves) await persist(); // the last round's save failed (or nothing was saved yet): try once more before returning
+  return { ...run, storeOrigin, saved, saves, ...(saveError && !saved?.saved ? { saveError } : {}) };
 }
 
-module.exports = { handler, isCalendarJobEvent, _internal: { intercityOf, jobsOf } };
+module.exports = { handler, isCalendarJobEvent, RESERVE_MS, _internal: { intercityOf, jobsOf } };
