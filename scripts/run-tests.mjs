@@ -74,6 +74,7 @@ const groups = {
     ['node', '--test', 'tests/backend/planner-v2-hands-on-fixes-3.test.cjs'],
     ['node', '--test', 'tests/backend/planner-v2-fix4-feasibility.test.cjs'],
     ['node', '--test', 'tests/backend/planner-v2-date-pass.test.cjs'],
+    ['node', '--test', 'tests/backend/planner-v2-archive-rollout.test.cjs'],
     ['node', '--test', 'tests/backend/planner-v2-validation-report.test.cjs'],
     ['node', '--test', 'tests/backend/booking-evidence.test.cjs'],
     ['node', '--test', 'tests/backend/fare-map-full-pass.test.cjs'],

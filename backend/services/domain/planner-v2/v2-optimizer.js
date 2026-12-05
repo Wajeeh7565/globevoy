@@ -27,6 +27,7 @@ const { toTour } = require('./tour-mapper');
 const { mode } = require('./planner');
 const flightCalibration = require('./flight-calibration');
 const feasibility = require('./feasibility');
+const archiveRollout = require('./archive-rollout');
 const I = opt._internal, DAY = 86400000;
 const iso = ms => new Date(ms).toISOString().slice(0, 10);
 const num = (v, d, lo, hi) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
@@ -130,26 +131,61 @@ async function runV2(query, options = {}) {
   const tFallback = Date.now() - tS - tSearch;
   // Within the limit, then the guard as the live check will apply it (FIX-4): a trip it would reject is never offered.
   const within = [...result.all.filter(t => t.planningUsd <= result.limitUsd), ...fb.automatic];
-  const fits = within.filter(t => { const c = feas.check(t); if (c.skipped) return true; t.feasibility = { nights: c.nights, offsets: c.offsets }; if (!c.ok) t.guardReasons = c.reasons; return c.ok; });
+  const fitsGuard = (t, guard) => {
+    const c = guard.check(t);
+    if (c.skipped) return true;
+    t.feasibility = { nights: c.nights, offsets: c.offsets };
+    if (!c.ok) t.guardReasons = c.reasons;
+    return c.ok;
+  };
+  const baseline = within.filter(t => fitsGuard(t, feas));
   const ranker = createRanker();
   const ctx = { limitUsd: result.limitUsd, originCountry: String(originRow?.unifiedRegistry?.countryCode || '').toUpperCase() || null,
     originPos: originRow ? { latitude: originRow.unifiedRegistry.latitude, longitude: originRow.unifiedRegistry.longitude } : null, cities, party: make().party };
-  const ranked = ranker.rank(fits, ctx, { topN: 12 });
-  // One date per destination set in the live-check order (hands-on test, 3 Dec 2026: Winnipeg on four dates took four
-  // of five places). The best-ranked date of each set is kept; the other dates stay in `ranked`.
-  const distinct = []; { const seen = new Set(); for (const t of ranked) { const k = [...t.cities].sort().join(','); if (!seen.has(k)) { seen.add(k); distinct.push(t); } } }
-  // Hotel prefetch (PLANNER_V2_HOTEL_PREFETCH=on) starts every stay's hotel request with the check, so extra stays cost
-  // little time; the order is planned with that model (GV-REC-V2-HANDS-ON-FIX-3). Caps are unchanged.
   const hotelPrefetch = String(env.PLANNER_V2_HOTEL_PREFETCH || '').trim().toLowerCase() === 'on';
-  const vplan = verificationPlanner.plan(distinct, { maxChecks: 8, maxSends: num(env.PLANNER_V2_MAX_SENDS, 20, 4, 60), similarity: ranker.similarity, ctx, hotelPrefetch });
-  const order = vplan.order;
+  const maxSends = num(env.PLANNER_V2_MAX_SENDS, 20, 4, 60);
+  function planPool(fits) {
+    const ranked = ranker.rank(fits, ctx, { topN: 12 });
+    // Keep one date per destination set in the live-check order. The other dates stay in ranked.
+    const seen = new Set();
+    const distinct = ranked.filter(t => {
+      const key = [...t.cities].sort().join(',');
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    const { order, model, sends } = verificationPlanner.plan(distinct, { maxChecks: 8, maxSends,
+      similarity: ranker.similarity, ctx, hotelPrefetch });
+    return { ranked, order, verification: { model, sends } };
+  }
+  const incumbent = planPool(baseline);
+  const rollout = archiveRollout.archiveMode(env, options.plannerV2Team, mode(env));
+  const archive = rollout && archiveRollout.trial({ mode: rollout, baseline, baselineSends: incumbent.verification.sends,
+    baselineTruncated: result.scope.truncated,
+    remainingMs: deadlineAt - Date.now() - 200, run(deadlineMs) {
+      const guard = feasibility.createFeasibility({ originCode, originRow, cities, enabled: feas.enabled,
+        assumedLongHaulStops: feasibility.assumedStopsFor(env), ...(options.feasibilityOptions || {}) });
+      const instance = make();
+      const result = plannerSearch({ ...instance, stayRule: guard.stayRule,
+        restrict(codes, k) { return { ...instance.restrict(codes, k), stayRule: guard.stayRule }; } }, { budgetUsd: pq.budgetUsd }, {
+        ...pq.opts, deadlineMs, disableBeamFallback: true, archivePolicy: 'balanced',
+        archiveThemes: wantedThemes(query), datesPerMonth: pq.dates.length > 14 ? 4 : 0,
+        archiveAccept: t => (!pq.exactCities || t.cities.length === pq.exactCities) && fitsGuard(t, guard),
+      });
+      // Keep the incumbent's automatic fallbacks and the existing V48 verification planner.
+      const all = [...result.all.filter(t => t.planningUsd <= result.limitUsd && fitsGuard(t, guard)),
+        ...fb.automatic.filter(t => baseline.includes(t))];
+      return { ...result, all, plan: planPool(all) };
+    } });
+  const { ranked, order, verification } = archive?.candidate?.plan || incumbent;
   // Trip shapes the search found within the limit at the planner's confidence: count, best utility and cheapest planned
   // price per number of cities (GV-REC-V2: why V2 proposes mostly single-city trips), and how many cities had an onward leg.
-  const shapes = {}; for (const t of result.all) { const k = String(t.cities.length), s = shapes[k] || (shapes[k] = { found: 0, fits: 0, bestUtility: null, cheapestUsd: null });
+  const shapes = {}; for (const t of archive?.candidate?.all || result.all) { const k = String(t.cities.length), s = shapes[k] || (shapes[k] = { found: 0, fits: 0, bestUtility: null, cheapestUsd: null });
     s.found++; if (t.planningUsd <= result.limitUsd) { s.fits++; if (feas.enabled && !t.guardReasons) s.guardOk = (s.guardOk || 0) + 1; } if (s.bestUtility == null || t.utility > s.bestUtility) s.bestUtility = t.utility;
     if (s.cheapestUsd == null || t.planningUsd < s.cheapestUsd) s.cheapestUsd = Math.round(t.planningUsd); }
   const onward = cat.filter(c => book.coverage(c.code).some(x => x.to !== originCode && cities.has(x.to))).length;
-  return { ok: true, ms: Date.now() - t0, timings: { loadMs: tLoad, searchMs: tSearch, fallbackMs: tFallback }, ranked, order, verification: { model: vplan.model, sends: vplan.sends }, feasibility: feas.enabled ? { ...feas.stats } : { enabled: false }, scope: result.scope, shapes, onwardCities: onward, limitUsd: result.limitUsd, fallback: fb, reads, coverage, fareBook: book.stats, cities, originCode,
+  return { ok: true, ms: Date.now() - t0, timings: { loadMs: tLoad, searchMs: tSearch, fallbackMs: tFallback }, ranked, order, verification, feasibility: feas.enabled ? { ...feas.stats } : { enabled: false }, scope: archive?.candidate?.scope || result.scope, shapes, onwardCities: onward, limitUsd: result.limitUsd, fallback: fb, reads, coverage, fareBook: book.stats, cities, originCode,
+    ...(archive ? { archive: archive.diagnostics } : {}),
     calibration: calibration ? (calibration.kind === 'setting' ? { kind: 'setting', sources: calibration.sources } : { kind: 'fitted' }) : null };
 }
 
@@ -159,6 +195,7 @@ function summary(v2) {
     searchedCities: v2.scope.searchedCities, ranked: v2.ranked.length, toVerify: v2.order.length, cause: v2.fallback.diagnosis.cause, guidance: v2.fallback.guidance,
     calibration: v2.calibration || null, fareBook: v2.fareBook || null, shapes: v2.shapes || null, onwardCities: v2.onwardCities ?? null,
     verification: v2.verification || null, feasibility: v2.feasibility || null,
+    ...(v2.archive ? { archive: v2.archive } : {}),
     planned: v2.order.slice(0, 8).map(t => ({ route: t.cities.join('>'), start: t.start, days: t.days, nights: t.stays.map(x => x.nights), p50Usd: t.p50Usd, planningUsd: t.planningUsd, pWithinLimit: t.pWithinLimit, rankingScore: t.ranking?.score ?? null })),
     approvalSuggestions: v2.fallback.approval.map(a => ({ change: a.change, detail: a.detail, trips: a.trips.length })), coverage: v2.coverage, reads: v2.reads,
     top: v2.ranked.slice(0, 3).map(t => ({ route: t.cities.join('>'), start: t.start, days: t.days, p50Usd: t.p50Usd, pWithinLimit: t.pWithinLimit })) };

@@ -21,6 +21,7 @@
 //      'truncated'               a stage was cut (deadline or label cap); results are the best found, not optimal
 //    Nothing that is restricted or truncated is ever reported as globally optimal.
 const core = require('./planner-core');
+const { createBoundedArchive, tripSummary } = require('./candidate-archive');
 const { quantile } = core._internal;
 const DAY = 86400000;
 const addDays = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);
@@ -86,9 +87,10 @@ function search(instance, query, options = {}) {
     const cand = ranked.slice(0, n);
     const view = { ...inst.restrict(cand, o.neighbourCount), fare: inst.fare, stay: inst.stay, ...(startDates ? { startDates } : {}) };
     const run = (o.algorithm === 'beam' ? core.beamSearch : core.paretoDp)(view, query, { ...o, deadlineAt });
-    const stage = { cities: n, algorithm: run.algorithm, ms: run.ms, labels: run.stats.labels, truncated: run.stats.truncated, trips: run.stats.trips };
+    const stage = { cities: n, algorithm: run.algorithm, ms: run.ms, labels: run.stats.labels, truncated: run.stats.truncated, trips: run.stats.trips,
+      ...(o.archivePolicy ? { completeSeen: run.stats.completeSeen, archiveRejected: run.stats.archiveRejected || 0 } : {}) };
     let used = run;
-    if (run.stats.truncated && o.algorithm !== 'beam') {
+    if (run.stats.truncated && o.algorithm !== 'beam' && !o.disableBeamFallback) {
       const beam = core.beamSearch(view, query, { ...o, deadlineAt: Math.max(deadlineAt, Date.now() + 300) });
       stage.beamFallback = { ms: beam.ms, trips: beam.stats.trips, truncated: beam.stats.truncated };
       for (const t of beam.all) all.set(t.key + t.start, { ...t, foundBy: 'beam-fallback' });
@@ -98,7 +100,13 @@ function search(instance, query, options = {}) {
     if (run.stats.truncated) { cut = run.stats.truncated; break; }
     lastFull = n;
   }
-  const trips = [...all.values()];
+  let trips = [...all.values()];
+  if (o.archivePolicy) {
+    const archive = createBoundedArchive({ capacity: o.keepTop, policy: o.archivePolicy,
+      summarize: t => tripSummary(t, instance.cities, o.archiveThemes || []) });
+    trips.forEach(t => archive.add(t));
+    trips = archive.labels();
+  }
   const best = trips.reduce((x, t) => !x || t.utility > x.utility ? t : x, null);
   const fullNeighbours = o.neighbourCount >= ranked.length;
   const optimality = cut ? 'truncated' : lastFull === ranked.length && fullNeighbours && !startDates ? 'exact' : 'exact-within-candidates';
