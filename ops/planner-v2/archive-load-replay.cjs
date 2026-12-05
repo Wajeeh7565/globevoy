@@ -1,0 +1,75 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
+const { readFileSync } = require('node:fs');
+const { gunzipSync } = require('node:zlib');
+const { runV2 } = require('../../backend/services/domain/planner-v2/v2-optimizer');
+const { createHash } = require('node:crypto');
+const dayMs = 86400000;
+const samples = [
+  { name: 'jan-mid-budget', month: '2027-01', budget: 2500, themes: 'history,culture', datePass: true },
+  { name: 'jan-high-budget', month: '2027-01', budget: 4000, themes: 'history,culture', datePass: true },
+  { name: 'feb-high-budget', month: '2027-02', budget: 4000, themes: 'nature,food', datePass: true },
+  { name: 'feb-monthly-only', month: '2027-02', budget: 4000, themes: 'nature,food', datePass: false },
+  { name: 'two-adults-rolling', adults: 2, budget: 4000, themes: 'nature,culture', datePass: true },
+  { name: 'fixed-dates', departureDate: '2027-01-14', returnDate: '2027-01-20', budget: 2200, datePass: false },
+];
+
+async function child(file, name, mode) {
+  globalThis.fetch = () => { throw new Error('Offline benchmark'); };
+  const body = readFileSync(file);
+  const snapshot = JSON.parse(gunzipSync(body));
+  const now = Date.parse(snapshot.takenAt);
+  assert.ok(Number.isFinite(now));
+  const fresh = r => Date.parse(r.observedAt) >= now - 3 * dayMs && Date.parse(r.observedAt) <= now;
+  const s = samples.find(s => s.name === name);
+  const at = (o, m) => o + '|' + m;
+  const dateRows = new Map();
+  for (const r of Object.values(snapshot.dates || {}).flat()) if (fresh(r)) {
+    const key = at(r.origin, r.month);
+    if (!dateRows.has(key)) dateRows.set(key, []);
+    dateRows.get(key).push(r);
+  }
+  const env = { PLANNER_V2: 'on', PLANNER_V2_DEADLINE_MS: '2500', PLANNER_V2_FLIGHT_CALIBRATION: 'travelpayouts-cached:1.89:0.35',
+    PLANNER_V2_HOTEL_PREFETCH: 'on', ...(mode === 'off' ? {} : {
+      PLANNER_V2_BALANCED_ARCHIVE_SHADOW: mode === 'shadow' ? 'on' : 'off',
+      PLANNER_V2_BALANCED_ARCHIVE_TEAM: mode === 'team' ? 'on' : 'off',
+    }) };
+  const options = { now, env, plannerV2Team: 'offline-verified-team', readRoutes: (o, m) => (snapshot.partitions[at(o, m)] || []).filter(fresh),
+    ...(s.datePass ? { readDatePass: (o, m) => dateRows.get(at(o, m)) || [] } : {}) };
+  const query = { origin: 'Toronto (YYZ)', adults: 1, currency: 'CAD', ...s };
+  const warm = await runV2(query, options);
+  assert.ok(warm.ok);
+  global.gc?.();
+  const initial = process.memoryUsage(), before = process.resourceUsage();
+  const time = performance.now();
+  const result = await runV2(query, options);
+  const wallMs = performance.now() - time;
+  const end = process.memoryUsage(), usage = process.resourceUsage();
+  assert.ok(result.ok);
+  assert.ok(result.order.length <= 8 && result.verification.sends <= 20);
+  assert.ok(result.order.every(t => t.planningUsd <= result.limitUsd && t.pWithinLimit >= 0.8));
+  global.gc?.();
+  console.log(JSON.stringify({ mode, case: name, wallMs, timings: result.timings,
+    memory: { rssKiB: usage.maxRSS, priorMaxRssKiB: before.maxRSS, heapDeltaKiB: (end.heapUsed - initial.heapUsed) / 1024,
+      retainedHeapDeltaKiB: (process.memoryUsage().heapUsed - initial.heapUsed) / 1024 },
+    planned: result.order.map(t => [t.cities, t.start, t.planningUsd]), sends: result.verification.sends,
+    shapes: result.shapes, scope: result.scope, archive: result.archive ?? null, reads: result.reads,
+    snapshot: createHash('sha256').update(body).digest('hex'), cutoff: snapshot.takenAt }));
+}
+
+async function main() {
+  const [, , file, name, mode] = process.argv;
+  if (!file) throw new Error('Usage: archive-load-replay.cjs <authorized historical gzip>');
+  if (name) return child(file, name, mode);
+  const modes = ['off', 'shadow', 'team'], rows = [];
+  for (const s of samples) for (let i = 0; i < 3; i++) for (let j = 0; j < modes.length; j++) {
+    const m = modes[(i + j) % modes.length];
+    const task = spawnSync(process.execPath, ['--expose-gc', __filename, file, s.name, m], { encoding: 'utf8', timeout: 30000 });
+    if (task.status !== 0) throw new Error(task.stderr || String(task.error));
+    rows.push({ ...JSON.parse(task.stdout), repetition: i + 1 });
+  }
+  console.log(JSON.stringify({ note: 'Each sample uses an isolated Node process and one warm-up. maxRSS includes the fixture and warm-up. No provider I/O.', rows }, null, 2));
+}
+main().catch(e => { console.error(e.message); process.exitCode = 1; });

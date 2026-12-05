@@ -81,6 +81,7 @@ function invocation({ event, context, query, env, algorithmVersion, searchId, st
         planned: row.planned, stage: code(row.stage), reason: code(row.reason),
         projectedOver: row.projectedOver, flightOutcome: code(row.flightOutcome), flightOutcomes: row.flightOutcomes?.map(code),
         stayOutcomes: row.stayOutcomes?.map(code), privateRoomRejections: privateRoomRejections(row.privateRoomRejections),
+        ...(Array.isArray(row.stayAvailability) ? { stayAvailability: row.stayAvailability.slice(0, 6).map(countsOnly) } : {}),
         stayRateFailures: stayRateFailures(row.stayRateFailures), timing: row.timing,
         providerRequests: row.providerRequests?.map(request => ({ ...request, rateFailure: safeRateOutcome(request.rateFailure) })),
         sends: row.sends, shown: row.shown,
@@ -91,6 +92,12 @@ function invocation({ event, context, query, env, algorithmVersion, searchId, st
       }))
     }
   };
+}
+
+// V49: per-stay availability for the Nuitee rate-deadline experiment. Non-negative integers only; anything else is null.
+function countsOnly(s) {
+  const n = v => Number.isInteger(v) && v >= 0 && v <= 100000 ? v : null;
+  return { hotels: n(s?.hotels), offers: n(s?.offers), usable: n(s?.usable), providerTimeoutS: n(s?.providerTimeoutS) };
 }
 
 module.exports = { CAPTURE_VERIFICATION, invocation };

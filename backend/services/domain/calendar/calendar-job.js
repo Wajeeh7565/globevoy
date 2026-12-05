@@ -2,7 +2,11 @@
 // GV-IGNAV-CALENDAR: scheduled collection job (EventBridge -> Lambda). DISABLED: it refuses unless
 // IGNAV_CALENDAR_COLLECT=on AND IGNAV_CALENDAR_APPROVED=true AND a store is configured. Nothing schedules it yet
 // (ops/ignav/calendar-schedule-template.yml is a disabled template, not deployed).
-// Event: { origin: 'YYZ', storeOrigin?: 'YTO', destinations?: [...], intercity?: ['LIS-MAD', ...], months?: 6, maxRequests?: n, dryRun?: bool }
+// Event: { origin: 'YYZ', storeOrigin?: 'YTO', destinations?: [...], intercity?: ['LIS-MAD', ...], months?: 6, maxRequests?: n, dryRun?: bool,
+//          jobs?: [{ from: 'YYZ', to: 'LIS', month: '2027-01', kind?: 'outbound' }, ...] }
+// jobs (V49): exact directed pair-months from an approved manifest. When present, only those are planned (fresh months are
+// still skipped, and maxRequests / IGNAV_CALENDAR_MAX_REQUESTS still bound the run); destinations and months are not used.
+// An invalid jobs list is refused whole. Keep each invocation within the Ignav per-instance guard (60 a minute).
 // Also invokable directly by an operator through the recommendations Lambda ({"globevoyJob":"ignav-calendar", ...}).
 // Route coverage: destinations come from the event, else from the fare map's shortlist for the origin
 // (deps.shortlist(origin) -> [{ code, demand }]), cheapest and most frequent first.
@@ -15,6 +19,20 @@ function isCalendarJobEvent(event) { return !!event && event.globevoyJob === 'ig
 
 const IATA = /^[A-Z]{3}$/;
 // Intercity pairs ("LIS-MAD" or {from, to}) for multi-city trips; invalid entries are ignored.
+const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+const KINDS = new Set(['outbound', 'return', 'intercity']);
+function jobsOf(list) {
+  if (list == null) return null;
+  if (!Array.isArray(list) || !list.length || list.length > 1000) return false;
+  const out = [];
+  for (const j of list) {
+    const from = String(j?.from || '').toUpperCase(), to = String(j?.to || '').toUpperCase(), month = String(j?.month || ''), kind = j?.kind || 'outbound';
+    if (!IATA.test(from) || !IATA.test(to) || from === to || !MONTH.test(month) || !KINDS.has(kind)) return false;
+    out.push({ from, to, month, kind });
+  }
+  return out;
+}
+
 function intercityOf(list) {
   return (Array.isArray(list) ? list : []).map(p => typeof p === 'string' ? { from: p.slice(0, 3), to: p.slice(4, 7), ok: /^[A-Z]{3}-[A-Z]{3}$/.test(p) } : { ...p, ok: true })
     .filter(p => p.ok && IATA.test(p.from) && IATA.test(p.to) && p.from !== p.to).map(({ from, to, demand }) => ({ from, to, demand }));
@@ -31,15 +49,17 @@ async function handler(event = {}, deps = {}) {
   const store = deps.store || storeFromEnv(env);
   if (!store) return { ok: false, reason: 'calendar-store-not-configured' };
   const approved = String(env.IGNAV_CALENDAR_APPROVED || '') === 'true';
-  const destinations = event.destinations || (deps.shortlist ? await deps.shortlist(origin) : []);
-  if (!destinations.length) return { ok: false, reason: 'calendar-job-no-destinations' };
+  const jobs = jobsOf(event.jobs);
+  if (jobs === false) return { ok: false, reason: 'calendar-job-jobs-invalid' };
+  const destinations = jobs ? [] : event.destinations || (deps.shortlist ? await deps.shortlist(origin) : []);
+  if (!jobs && !destinations.length) return { ok: false, reason: 'calendar-job-no-destinations' };
   const { matrix, etag } = await store.load(storeOrigin);
   const collector = createCollector({ source: deps.source || createIgnavCalendarSource(), matrix, clock: deps.clock });
-  const run = await collector.runScheduled({ origin, destinations, intercity: intercityOf(event.intercity), months: event.months || 6, approved, dryRun: !!event.dryRun,
+  const run = await collector.runScheduled({ origin, destinations, jobs, intercity: intercityOf(event.intercity), months: event.months || 6, approved, dryRun: !!event.dryRun,
     env: { ...env, ...(event.maxRequests ? { IGNAV_CALENDAR_MAX_REQUESTS: String(event.maxRequests) } : {}) } });
   if (!run.ok || run.dryRun || !run.succeeded) return run;
   const saved = await store.save(storeOrigin, matrix, etag);
   return { ...run, storeOrigin, saved };
 }
 
-module.exports = { handler, isCalendarJobEvent, _internal: { intercityOf } };
+module.exports = { handler, isCalendarJobEvent, _internal: { intercityOf, jobsOf } };
