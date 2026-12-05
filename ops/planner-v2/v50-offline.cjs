@@ -230,10 +230,12 @@ async function scenario(data, graph, observed, [budget, month, interests, nights
     value && { ...value, trip: brief(value.trip, data.cutoff) }]));
   return { query, protectedLimitUsd: ctx.limitUsd, fxCadPerUsd: budget / parsed.budgetUsd, status: 'offline-modeled',
     reads: baseline.reads, plannerScope: baseline.scope, baseline: { ...summarize(price, incumbentOrder, ctx.limitUsd),
-      excludedRelaxedFallbackCandidates: fits.length - price.length, excludedRelaxedFallbackChecks: baseline.order.length - incumbentOrder.length },
+      excludedRelaxedFallbackCandidates: fits.length - price.length, excludedRelaxedFallbackChecks: baseline.order.length - incumbentOrder.length,
+      submittedBudgetViolationsBeforeProtection: fits.filter(t => t.planningUsd > parsed.budgetUsd).length },
     optimizedArchive: archiveArm?.report ?? null, accommodationMetroOff: metroOff.report,
     improvedAdmission: { status: 'awaits-authorized-row-level-export' },
-    scheduleDiscovery: { status: departures.length ? 'published-window-partial' : 'outside-held-public-window',
+    scheduleDiscovery: { status: Date.parse(graph.asOf) > data.cutoff ? 'published-evidence-after-fare-cutoff' :
+      departures.length ? 'published-window-partial' : 'outside-held-public-window',
       longHaulGateways: longHaul.length, gatewaysOutsideIncumbentVerification: short(byNetwork), independentOwnerSample: observed,
       multiCityClosedLeads: leads.shared.filter(x => x.cities.length > 1).length, closedTimedPaths: leads.completeTimedLeads },
     experienceFirst: { ...summarize(experience, candidatePlan(experience), ctx.limitUsd), timed: short(leads.interest),
@@ -254,7 +256,8 @@ async function main() {
   if (!snapshot) throw new Error('Usage: node ops/planner-v2/v50-offline.cjs <authorized fare snapshot> [original owner sample folder or -] [combined archive and experience checkout or -]');
   globalThis.fetch = () => { throw new Error('Offline replay, provider I/O prohibited'); };
   const data = loadCohort(snapshot);
-  const graph = createNetwork(winter);
+  const scheduleAtCutoff = Date.parse(winter.asOf) <= data.cutoff;
+  const graph = createNetwork(scheduleAtCutoff ? winter : { ...winter, evidence: [] });
   let observed = null;
   if (ownerFolder && ownerFolder !== '-') {
     const owner = readOwnerSample(ownerFolder, new Date(data.cutoff).toISOString());
@@ -267,7 +270,8 @@ async function main() {
   const runs = [];
   for (const query of budgetNames) runs.push(await scenario(data, graph, observed, query, runtime(archiveCheckout)));
   console.log(JSON.stringify({ cohort: new Date(data.cutoff).toISOString(), snapshotSha256: data.sha256, observed,
-    publishedScheduleWindow: { from: graph.from, to: graph.to, coverage: 'partial', cutoff: graph.asOf }, runs }, null, 2));
+    publishedScheduleWindow: { from: graph.from, to: graph.to, coverage: scheduleAtCutoff ? 'partial' : 'unavailable-at-fare-cutoff',
+      cutoff: graph.asOf }, runs }, null, 2));
 }
 if (require.main === module) main().catch(err => { console.error(err); process.exitCode = 1; });
 module.exports = { gatewayInventory, loadCohort, priceTimed, scenario };
