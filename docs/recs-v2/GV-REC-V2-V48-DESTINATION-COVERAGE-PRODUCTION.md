@@ -10,7 +10,9 @@
 - the production eligibility predicate;
 - the fare-map partitions for Toronto;
 - the Agoda city summary;
-- the analytics Searches table: 271 Toronto searches from November and December 2026 (165 and 106), aggregated per city with no identifiers.
+- the analytics Searches table: 271 searches with `originCode` YYZ, created 28 November 2026 00:07 UTC to 4 December 2026 09:12 UTC, aggregated per city with no identifiers.
+
+**Counting unit:** a destination is counted once per fare-market code, the code V1 and V2 price with (for example LON or PAR). There are 413 eligible markets including Toronto (YTO), so **412 destination markets**. Section 7 reconciles these counts with earlier figures.
 
 **Dataset for Codex:** `gv-v48-destination-coverage.json`, 1,174 rows, kept in the shared notes folder outside Git. It contains:
 - one row per registry city and per Toronto destination outside the registry;
@@ -51,15 +53,32 @@ It contains no customer, user, search or session identifiers, no Nuitée data, n
 - **Data present:** fares exist through July 2027 only. YTO months: 441, 197, 120, 102, 91, 66, 64 and 21 rows. August to November 2027 is empty.
 - **Destinations:** 506 destination codes are reached from Toronto in the cache.
 
-| Class of Toronto destination | Destinations | With a return fare | No return fare |
+**Eligible markets (412), by market code:**
+
+| Toronto fare evidence | Markets |
+|---|---:|
+| Outbound fare, and a return fare in at least one month | **205** |
+| Outbound fare, no return fare | **44** |
+| No outbound fare under the market code | **163** |
+| **Total** | **412** |
+
+Three of the 163 have outbound fares filed under an airport alias instead of the market code: Chengdu (CTU, market TFU), Göreme (ASR, market NAV) and Shanghai (SHA, market PVG). Munich also has rows under AGB. Planner V2 reads by market code, so these fares are not used for those cities. **160 markets have no Toronto outbound evidence at all.** They include ATL, DCA, YUL, PDX, KEF, NAP, IBZ, AGP, FAO and SVQ. These are gaps in the collector's coverage at that moment, not unreachable cities.
+
+**All 506 fare codes reached from Toronto, by class** (fare codes, not markets):
+
+| Class of fare code | Codes | With a return fare | No return fare |
 |---|---:|---:|---:|
-| Eligible registry city | 247 | 201 | **46** |
+| Eligible market code | 249 | 205 | 44 |
+| Airport alias of an eligible market (AGB, ASR, CTU, SHA) | 4 | 2 | 2 |
 | Registry, estimate-only (not production audited) | 77 | 40 | 37 |
-| Registry, gateway transfer | 8 | 7 | 1 |
+| Registry, gateway transfer (own code: BJX, CMF) | 2 | 1 | 1 |
 | Outside the registry: dynamic candidate (V1 only) | 167 | 83 | 84 |
 | Outside the registry: catalogue-trusted | 7 | 0 | 7 |
+| **Total** | **506** | **331** | **175** |
 
-**163 eligible cities have no Toronto fare in the cache at all.** They include ATL, DCA, YUL, PDX, KEF, NAP, IBZ, AGP, FAO and SVQ. These are coverage gaps in the collector's destination list, not unreachable cities.
+**Six codes are shared** between an eligible market and a gateway-transfer satellite: BKK (Bangkok and Ayutthaya), YYC (Calgary and Banff), DOH (Doha and Al Wakrah), GUA (Guatemala City and Antigua), OPO (Porto and Braga) and PRG (Prague and Český Krumlov). Their fares belong to the eligible market and are counted only there.
+
+**Point in time:** the fare snapshot was read on 4 December 2026, and expired rows were excluded. Analytics covers 28 November to 4 December. Twenty-five markets with no fare in the snapshot were candidates earlier in that week, for example Atlanta, Bologna and Cologne. Coverage moves with every collector run.
 
 ## 4. Dynamic destinations
 - **Status:** `FARE_MAP_DYNAMIC_DESTINATIONS=on` in production, and the code path works. It is V1 only: V2's catalogue uses the reviewed predicate, so dynamic rows never reach V2.
@@ -71,15 +90,15 @@ The figures below combine the static audit with the 271 Toronto searches in anal
 | Stage | Loss | Evidence |
 |---|---|---|
 | Registry eligibility | 534 estimate-only + 53 gateway cities | Section 1 |
-| Missing Toronto fare | 163 eligible cities with no cached fare | Section 3 |
-| Missing return | 46 eligible cities reached, with no return fare | Section 3; returns are never mirrored |
-| Affordability, search truncation, itinerary feasibility and ranking (before the stored pool) | **72** eligible cities with outbound and return fares were never among a search's stored top 20 | V2 loads onward and return partitions for the 24 cheapest reached markets only; the stored pool is capped at 20 |
+| Missing Toronto fare | 163 eligible markets with no fare under the market code (160 with no evidence at all) | Section 3 |
+| Missing return | 44 eligible markets with an outbound fare and no return fare | Section 3; returns are never mirrored |
+| Affordability, search truncation, itinerary feasibility and ranking (before the stored pool) | **72** of the 205 markets with both directions were never among a search's stored top 20; 133 were | V2 loads onward and return partitions for the 24 cheapest reached markets only; the stored pool is capped at 20 |
 | Verification selection | 84 cities were candidates but never checked; **2,519 of 3,295** stored candidate slots were not checked | Analytics |
 | Live verification failure | **27 cities** were checked but never passed. Reasons across those cities: final business-or-date guard 46, live total over the protected budget 19, live hotels over budget 12, flights not all live 9, confirmed flights over budget 5, time limit 4, hotels not all live 2, arrival or stay conflict 1 | Analytics |
 | Final ranking | No city passed and was then never displayed | Analytics |
 
 **Concentration and quality of what is displayed:**
-- **Cities:** 77 distinct cities and 86 ordered routes were displayed. Mexico City appears 90 times; then Halifax 39, Lisbon 28, San José 25 and Guatemala City 24.
+- **Cities:** 75 distinct cities and 82 ordered routes were shown (77 and 86 including recommendations with `shown=false`; see section 7). Mexico City appears 90 times; then Halifax 39, Lisbon 28, San José 25 and Guatemala City 24.
 - **Flight legs:** of 865 displayed legs, 275 (32%) were over 12 h, 110 over 20 h, and 58 had two or more stops. These are before V48, whose flight-quality rule applies to V2 live checks only.
 - **Frequent candidates never displayed:**
   - Chisinau: 179 candidate slots and 27 checks, failing on budget and the guard.
@@ -88,8 +107,19 @@ The figures below combine the static audit with the 271 Toronto searches in anal
 
 ## 6. Conclusions (no change made)
 1. **The largest static loss is the estimate-only class.** 534 registry cities are excluded; 77 of them are reached from Toronto, and 40 of those have a return fare. Promoting cities requires the production audit, an owner decision.
-2. **The largest data loss is the collector's destination list.** 163 eligible cities have no Toronto fare, and nothing after July 2027 is cached. The date pass does not fix this: it adds dates for destinations that are already collected.
-3. **Returns:** 46 eligible cities lack a return fare. They stay excluded, because returns are not mirrored.
+2. **The largest data loss is the collector's destination list.** 160 eligible markets have no Toronto fare evidence, and nothing after July 2027 is cached. The date pass does not fix this: it adds dates for destinations that are already collected.
+3. **Returns:** 44 eligible markets lack a return fare. They stay excluded, because returns are not mirrored.
 4. **Dynamic destinations:** 29 have both a return fare and hotel supply, and could be reviewed for the registry. They stay V1 only until then.
 5. **Verification:** selection and the final guard, not ranking, remove most of the remaining cities. This matches the V46 guard finding.
 6. **Diversity:** there is a measurable concentration problem (Mexico City). This is now a Stage 1 milestone in `docs/ROADMAP.md`.
+
+## 7. Reconciliation with earlier figures (V49 review)
+| Earlier figure | Corrected | Cause |
+|---|---|---|
+| 247 eligible destinations reached, 201 with a return, 46 without | **249** markets reached, **205** with a return, **44** without | The first classification looked up each fare code with a first-match map. Six shared codes (BKK, YYC, DOH, GUA, OPO, PRG) were attributed to their gateway-transfer satellites, and four airport aliases (AGB, ASR, CTU, SHA) were counted as eligible: 249 − 6 + 4 = 247. Counting by market code removes both errors. |
+| 8 gateway-transfer fare codes | 2 | The same six shared codes |
+| 247 + 163 ≠ 412 | 249 + 163 = 412 | As above |
+| 77 displayed cities and 86 routes, against 75 and 82 elsewhere | **77 / 86**: every stored recommendation (342 in 219 searches). **75 / 82**: only `shown=true` (330). Excluding shuffle searches gives 76 / 82. | Twelve recommendations were stored with `shown=false`: recommended, but not shown on the page, for example member-only cards on guest pages. Use 75 / 82 for "displayed". |
+| "Analytics, November and December 2026" | 28 November 00:07 UTC to 4 December 09:12 UTC; 271 searches with `originCode` YYZ (no `originCity` is stored as Toronto) | The months were bucketed from `createdAt` |
+
+The offline dataset for Codex is regenerated with market-code fields and shared-code flags (V49 handoff).
