@@ -5,11 +5,19 @@ const assert = require('node:assert/strict');
 const { runV2 } = require('../../backend/services/domain/planner-v2/v2-optimizer');
 const { archiveMode, trial } = require('../../backend/services/domain/planner-v2/archive-rollout');
 const { createRouteRetention } = require('../../backend/services/domain/planner-v2/route-retention');
+const { utcOffsetHours } = require('../../backend/services/domain/routing/stay-burden');
 
 const shadow = { PLANNER_V2_BALANCED_ARCHIVE_SHADOW: 'on' };
 const team = { PLANNER_V2_BALANCED_ARCHIVE_TEAM: 'on' };
 const city = (codes, price) => ({ cities: codes, planningUsd: price });
 const cheap = city(['YUL'], 450), multi = city(['YUL', 'YOW'], 670);
+
+test('reused zone formatters keep date-specific offsets, fractional offsets and unknown zones', () => {
+  assert.equal(utcOffsetHours('America/Toronto', '2027-01-12'), -5);
+  assert.equal(utcOffsetHours('America/Toronto', '2027-07-12'), -4);
+  assert.equal(utcOffsetHours('America/St_Johns', '2027-01-12'), -3.5);
+  assert.equal(utcOffsetHours('unknown/zone', '2027-01-12'), null);
+});
 
 test('route retention bounds materialization per shape and picks one label per ordered route', () => {
   const archive = createRouteRetention({ routesPerShape: 2 });
