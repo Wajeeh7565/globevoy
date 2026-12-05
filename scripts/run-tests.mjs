@@ -29,6 +29,7 @@ const groups = {
     ['node', '--test', 'tests/backend/week1-activation-plan.test.cjs'],
     ['node', '--test', 'tests/backend/nuitee-live-stays.test.cjs'],
     ['node', '--test', 'tests/backend/nuitee-rate-deadline.test.cjs'],
+    ['node', '--test', 'tests/backend/nuitee-rate-deadline-experiment.test.cjs'],
     ['node', '--test', 'tests/backend/accommodation-coverage-audit.test.cjs'],
     ['node', '--test', 'tests/backend/jinko-compare.test.cjs'],
     ['node', '--test', 'tests/backend/fare-map-best-use.test.cjs'],

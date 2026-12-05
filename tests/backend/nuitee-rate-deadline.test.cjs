@@ -62,6 +62,9 @@ test('switch off (default): the request body and the 12 s client limit are uncha
     assert.ok(timers.length >= 1 && timers.every(ms => ms === 12000));
     assert.ok(r.summary.rows.every(row => row.providerTimeoutS === undefined));
     assert.ok(r.summary.rows.every(row => row.responseBytes === Buffer.byteLength(lisbonReply)));
+    // V49 experiment counts: hotels and offers in the reply, usable offers after the planner's checks (counts only).
+    assert.ok(r.summary.rows.every(row => row.hotelsReturned === 1 && row.offersReturned === 1 && Number.isInteger(row.usableOffers)));
+    assert.ok(r.summary.rows.every(row => !('hotelName' in row) && !('amount' in row)));
   });
 });
 

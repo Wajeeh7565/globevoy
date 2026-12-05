@@ -9,8 +9,9 @@
 - The V48 audit snapshots of 4 December: Toronto fare classes, the market-code reconciliation and the non-secret production flags.
 - The V48 validation logs: 30 Nuitée rate sends across phases B and C.
 
-**Not available:** the AWS session expired, so the live DynamoDB table was not read.
-- Unconfirmed: the production value of `PRICE_INDEX_RETENTION_DAYS` and any summaries written after 29 November.
+**Live table and settings re-read on 5 December 2026 (read-only; keys, write times and expiry only, no summary content):**
+- **`PRICE_INDEX_RETENTION_DAYS` is not set** in version 48 (identical to `$LATEST`), so the default of 35 days applies.
+- **The table holds 467 Price Index items.** All were rewritten on **28 November 2026 at 04:56 UTC**, after the 29 November snapshot's `collectedAt` values. All carry the same expiry.
 - The command in section 1 re-runs the audit on a new snapshot.
 
 ## 1. Price Index summaries (restricted data; counts only)
@@ -33,9 +34,9 @@
 - **They were written in one store load.** `collectedAt` is the time of that write, not necessarily when the prices were observed: the refresh tool can load earlier pilot files with `--from-pilot`. The observation dates are therefore not certain.
 
 **Expiry:**
-- Under the default retention (35 days) **every summary expires on 1 January 2027 at 11:40 UTC**, all on the same day.
+- **Live table, read 5 December:** every summary expires at **2 January 2027 04:56 UTC**, which is 1 January at 23:56 Toronto time. They all go at the same moment. The snapshot's earlier figure of 1 January 11:40 UTC came from the 27 November write; the store was reloaded on 28 November.
 - After that the search ignores them and falls back to the hotel price memory and regional ratios.
-- The production retention value needs AWS to confirm.
+- **Retention confirmed:** `PRICE_INDEX_RETENTION_DAYS` is unset in production, so the default of 35 days applies.
 
 **Use today:**
 - The production flags read on 4 December show `PRICE_INDEX_STORAGE=on` and `PRICE_INDEX_PLANNING=on`. The search therefore reads the summaries as a planning level and date shape.
@@ -150,6 +151,63 @@ The existing 28 tests in `nuitee-live-stays.test.cjs` pass unchanged.
 
 **Rollback:** unset `NUITEE_RATE_DEADLINE`. Nothing else depends on it.
 
+## 4a. Experiment: the 8 s provider deadline (prepared; needs owner approval to run)
+**Question:** does `NUITEE_RATE_DEADLINE=on` (provider limit 8 s inside the unchanged 12 s client limit) reduce timeouts and latency **without losing hotel coverage**? Faster replies never count in its favour if coverage drops.
+
+**What is measured, from production analytics only:** the `gv-verification-invocation` log line. No provider content is stored, and the results are internal, not for publication.
+
+| Metric | Source in the event |
+|---|---|
+| Timeout frequency | `usage.nuitee.timedOut / sends`; stays with outcome `rates-timeout` |
+| Hotel availability | `attempts[].stayAvailability[].hotels`: hotels in the reply. **New in this branch**, counts only |
+| Returned offers | `stayAvailability[].offers` (room types in the reply) and `.usable` (offers that pass the room, fee and market checks). **New**, counts only |
+| Priced stays | `stayOutcomes` equal to `ok` |
+| Verified itinerary success | `verifiedShownCount > 0` per search; verified itineraries per search |
+| Latency | Nuitée `providerRequests[].latencyMs` (p50, p90); search `latencyMs` |
+| Arm check | `stayAvailability[].providerTimeoutS` is 8 only in the treatment arm |
+
+**Baseline already in hand (V48 logs, 4 December, control arm only):**
+- 6 searches, 30 Nuitée sends, 3 timeouts (10%);
+- 19 of 22 stays priced; 5 of 6 searches showed a verified itinerary;
+- Nuitée latency p50 10.0 s, p90 11.3 s; search latency p50 20.1 s, p90 26.2 s.
+- Hotel and offer counts did not exist then.
+
+**Design: paired and alternating (ABBA).**
+- **Queries:** one fixed list of 4 Toronto searches, reused in every block:
+  - the V48 C$3,000 page whose three stays timed out;
+  - a C$1,500 flexible search;
+  - a 2-adult search;
+  - a 2-city Europe search.
+- **Blocks:** A = flag off, B = flag on, run in the order A, B, B, A. Each block runs the 4 queries, so there are 16 searches and 8 per arm.
+  - The alternation spreads time-of-day and cache effects across both arms.
+  - The rate cache is per search, so nothing is reused between blocks.
+- **Switching arms:** set or unset `NUITEE_RATE_DEADLINE` in a revision-guarded configuration update between blocks. Nothing else changes.
+- **Ceilings:**
+  - Nuitée: at most 20 sends per search (the existing guest cap), so at most 320; rate searches are listed as free within the usage terms.
+  - Ignav: 2–10 per search in V48, capped at 160 requests (US$0.32) by setting the daily quota headroom before the run.
+- **Minimum evidence for a verdict:** 8 searches and 20 stays with counts per arm. With less, the verdict is `insufficient-evidence`, and a second round of 16 searches is proposed rather than a decision.
+
+**Decision rule** (`ops/nuitee/rate-deadline-experiment.cjs`, tested):
+- **Accept** only if every coverage check holds for the treatment against the control:
+  1. median hotels per stay at least 95% of control, and the 10th percentile at least 90%;
+  2. median usable offers per stay at least 95%;
+  3. stays with zero hotels no more frequent (within 2 points);
+  4. priced stays within 2 points;
+  5. searches with a verified itinerary within 2 points, and verified itineraries per search at least 95%;
+  6. stay timeouts no more frequent;
+  7. **and** the treatment is faster at p90 or has fewer stay timeouts.
+- **Reject (`reject-coverage-loss`)** if any coverage check fails, however much faster it is.
+- **`no-benefit`** if coverage holds but nothing improves.
+
+**Run:**
+```
+aws logs filter-log-events --log-group-name /aws/lambda/globevoy-recommendations --start-time <block start ms> --end-time <block end ms> --filter-pattern '"gv-verification-invocation"' --output json > control-1.json
+node ops/nuitee/rate-deadline-experiment.cjs --arm control=control-1.json --arm control=control-2.json --arm treatment=treatment-1.json --arm treatment=treatment-2.json --out .cache/v49-nuitee-experiment.json
+```
+Keep the log exports under `.cache/` or outside the repository.
+
+**Rollback:** unset `NUITEE_RATE_DEADLINE`. The new counts are analytics only and need no rollback.
+
 ## 5. Allowances, billing and permissions
 | Item | What is recorded | Status |
 |---|---|---|
@@ -164,7 +222,7 @@ The existing 28 tests in `nuitee-live-stays.test.cjs` pass unchanged.
 - Filling the 61 eligible markets that have supply but no summary would cost US$1.22.
 - **Neither is proposed.** Extending the Price Index would expand restricted use.
 - **Owner decision before 1 January 2027:**
-  - let the summaries expire on 1 January (planning falls back to the live-learned and regional levels); or
+  - let the summaries expire at 2 January 2027 04:56 UTC (planning falls back to the live-learned and regional levels); or
   - if Nuitée confirms storage in writing, set `PRICE_INDEX_RETENTION_DAYS` to keep the existing summaries longer, with no new requests.
 
 ## 6. Hotel mapping expansion proposal (not executed)

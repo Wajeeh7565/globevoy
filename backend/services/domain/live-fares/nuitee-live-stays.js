@@ -269,6 +269,9 @@ async function priceStop(stop, index, tour, query, env, options, apiKey, currenc
   const { rateFailure } = result;
   if (rateFailure) return { index, applied: false, reason: 'rates-' + rateFailure.category, rateFailure, ...meta };
   if (result.payload?.sandbox === true) return { index, applied: false, reason: 'sandbox-response', ...meta };
+  // V49: availability counts for the rate-deadline experiment (counts only: no hotel IDs, names or prices).
+  const replied = Array.isArray(result.payload?.data) ? result.payload.data : [];
+  Object.assign(meta, { hotelsReturned: replied.length, offersReturned: replied.reduce((n, h) => n + (Array.isArray(h?.roomTypes) ? h.roomTypes.length : 0), 0) });
   const travellers = (body.occupancies || []).reduce((n, o) => n + (Number(o.adults) || 0) + ((o.children || []).length || 0), 0);
   const roomRejections = options.requirePrivateRoom ? {} : undefined;
   const feeRejections = feeEvidenceOn(env) ? {} : undefined;
@@ -280,10 +283,10 @@ async function priceStop(stop, index, tour, query, env, options, apiKey, currenc
     const reason = roomRejections && Object.keys(roomRejections).length ? 'no-confirmed-private-room' :
       feeRejections && Object.keys(feeRejections).length ? 'no-fee-confirmed-offer' :
       verifyMarket ? 'no-matching-market-and-occupancy-offer' : 'no-usable-offer';
-    return { index, applied: false, reason, roomRejections, ...(feeRejections ? { feeRejections } : {}), ...meta };
+    return { index, applied: false, reason, roomRejections, ...(feeRejections ? { feeRejections } : {}), ...meta, usableOffers: 0 };
   }
   const offer = selectBestOffer(pool, { cheapest: options.hotelChoice === 'cheapest' });
-  return { index, applied: true, offer, pool, stayWindow, marketVerified: verifyMarket, roomRejections, ...(feeRejections ? { feeRejections } : {}), ...meta,
+  return { index, applied: true, offer, pool, stayWindow, marketVerified: verifyMarket, roomRejections, ...(feeRejections ? { feeRejections } : {}), ...meta, usableOffers: pool.length,
     occupancies: body.occupancies, roomCount: body.occupancies.length };
 }
 
@@ -432,6 +435,7 @@ async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
       rows: rows.map(r => ({ index: r.index, applied: r.applied, reason: r.reason || null, hotelId: r.offer?.hotelId || null, ms: r.ms ?? null,
         ...(r.responseBytes != null ? { responseBytes: r.responseBytes } : {}),
         ...(r.providerTimeoutS != null ? { providerTimeoutS: r.providerTimeoutS } : {}),
+        ...(r.hotelsReturned != null ? { hotelsReturned: r.hotelsReturned, offersReturned: r.offersReturned, usableOffers: r.usableOffers ?? null } : {}),
         ...(r.rateFailure ? { rateFailure: r.rateFailure } : {}),
         ...(r.roomRejections ? { roomRejections: r.roomRejections } : {}),
         ...(r.feeRejections && Object.keys(r.feeRejections).length ? { feeRejections: r.feeRejections } : {}) }))
