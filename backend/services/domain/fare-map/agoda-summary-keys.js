@@ -2,7 +2,7 @@
 
 // GV-REC-V2-V49: stable city identities for the Agoda city accommodation summary.
 //
-// The summary (backend/data/agoda-city-accommodation-summary.json) is keyed by catalogue city code. Six eligible
+// The summary (backend/data/agoda-city-accommodation-summary.json) is keyed by catalogue city code. Eight eligible
 // markets use an airport code as their market code, while the summary files the same city under its IATA metropolitan
 // code. Looking up by market code alone gave these cities no hotel supply: the default hotel quality and a stay-tier
 // cap of 0.
@@ -20,7 +20,12 @@ const SUMMARY_KEY_BY_CITY = Object.freeze({
   'shanghai-cn': 'SHA',        // market PVG (SHA is also the Hongqiao airport alias of this market)
   'washington-d-c-us': 'WAS',  // market DCA
   'reykjavik-is': 'REK',       // market KEF
-  'dakar-sn': 'DKR'            // market DSS
+  'dakar-sn': 'DKR',           // market DSS
+  // GV-REC-V2-V50: two more cities filed under their provider city code (the same codes as the fare-identity map).
+  // Not mapped: Xi'an (market XIY) is filed under SIA, but that entry has no ratings and 29 reviews across 547 hotels,
+  // which would rank Xi'an below the no-data default. Bergamo (BGY) appears only inside Milan's MIL entry.
+  'alexandria-eg': 'ALY',      // market HBE
+  'medan-id': 'MES'            // market KNO
 });
 const OWNER_OF_KEY = new Map(Object.entries(SUMMARY_KEY_BY_CITY).map(([cityId, key]) => [key, cityId]));
 
