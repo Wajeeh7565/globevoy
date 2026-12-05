@@ -1,0 +1,141 @@
+# GV-REC-V2-V49 task D: private storage for AeroDataBox schedule captures, and least-privilege access for the collector.
+# NOT DEPLOYED. Deploying it is an infrastructure change and needs the owner's separate approval
+# (docs/releases/GV-REC-V2-V49-SCHEDULE-COLLECTOR.md). It creates no compute, no schedule and sends no provider request.
+# No provider data may be uploaded until the AeroDataBox terms for storage on GlobeVoy infrastructure are confirmed.
+#
+# What it creates:
+#   - a private bucket: public access blocked, bucket-owner objects only, SSE-S3 encryption, TLS only, versioned;
+#       raw/        original provider responses; current objects expire after RawRetainDays (licence-driven, default 90)
+#       normalized/ normalised records and quality reports; expire after NormalizedRetainDays (default 365)
+#       ledger/     the collector's request/unit/money ledger and per-window status (no expiry)
+#     non-current versions expire after 7 days, so a deleted capture is gone within a week
+#   - a DynamoDB table for the shared monthly cap counter (conditional writes), encrypted, point-in-time recovery on
+#   - one managed policy for the collector's role, attached to a role you name:
+#       s3:PutObject, s3:GetObject on raw/, normalized/ and ledger/ only; s3:ListBucket on those prefixes only
+#       dynamodb:GetItem, dynamodb:UpdateItem on the cap table only
+#       secretsmanager:GetSecretValue on the one AeroDataBox key secret
+#     No delete permission (retention is enforced by lifecycle rules), no other bucket, table or secret.
+#
+# Deploy (after approval):
+#   aws cloudformation deploy --region us-east-2 --stack-name globevoy-schedule-storage \
+#     --template-file ops/schedules/schedule-storage-template.yml --capabilities CAPABILITY_NAMED_IAM \
+#     --parameter-overrides BucketName=<name> CollectorRoleName=<role> KeySecretArn=<arn>
+# Rollback: detach the policy (the collector loses access at once), then delete the stack. Bucket and table are retained.
+AWSTemplateFormatVersion: '2010-09-09'
+Description: GlobeVoy schedule captures (private bucket, cap table, least-privilege collector policy)
+Parameters:
+  BucketName:
+    Type: String
+    AllowedPattern: '^[a-z0-9][a-z0-9.-]{2,62}$'
+    Description: Globally unique bucket name, e.g. globevoy-schedules-<account-suffix>
+  CollectorRoleName:
+    Type: String
+    AllowedPattern: '^[A-Za-z0-9+=,.@_-]{1,64}$'
+    Description: Name (not ARN) of the role the collector runs as
+  KeySecretArn:
+    Type: String
+    AllowedPattern: '^arn:aws:secretsmanager:[a-z0-9-]+:\d{12}:secret:[A-Za-z0-9/_+=.@-]+$'
+    Description: ARN of the Secrets Manager secret holding the AeroDataBox key
+  RawRetainDays:
+    Type: Number
+    Default: 90
+    MinValue: 1
+    MaxValue: 365
+  NormalizedRetainDays:
+    Type: Number
+    Default: 365
+    MinValue: 1
+    MaxValue: 730
+Resources:
+  ScheduleBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Ref BucketName
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      VersioningConfiguration: { Status: Enabled }
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-raw-captures
+            Status: Enabled
+            Prefix: raw/
+            ExpirationInDays: !Ref RawRetainDays
+          - Id: expire-normalized
+            Status: Enabled
+            Prefix: normalized/
+            ExpirationInDays: !Ref NormalizedRetainDays
+          - Id: expire-old-versions
+            Status: Enabled
+            NoncurrentVersionExpiration: { NoncurrentDays: 7 }
+            AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 }
+      Tags:
+        - { Key: project, Value: globevoy }
+        - { Key: component, Value: schedule-collector }
+        - { Key: data-class, Value: licensed-provider-data }
+  ScheduleBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ScheduleBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: TlsOnly
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt ScheduleBucket.Arn, !Sub '${ScheduleBucket.Arn}/*']
+            Condition: { Bool: { 'aws:SecureTransport': 'false' } }
+  ScheduleCapTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{ AttributeName: pk, AttributeType: S }, { AttributeName: sk, AttributeType: S }]
+      KeySchema: [{ AttributeName: pk, KeyType: HASH }, { AttributeName: sk, KeyType: RANGE }]
+      SSESpecification: { SSEEnabled: true }
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true }
+      Tags:
+        - { Key: project, Value: globevoy }
+        - { Key: component, Value: schedule-collector }
+  CollectorAccessPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: GlobeVoy schedule collector - captures, ledger, cap counter and the AeroDataBox key only.
+      Roles: [!Ref CollectorRoleName]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: ScheduleObjects
+            Effect: Allow
+            Action: ['s3:GetObject', 's3:PutObject']
+            Resource:
+              - !Sub '${ScheduleBucket.Arn}/raw/*'
+              - !Sub '${ScheduleBucket.Arn}/normalized/*'
+              - !Sub '${ScheduleBucket.Arn}/ledger/*'
+          - Sid: ScheduleList
+            Effect: Allow
+            Action: 's3:ListBucket'
+            Resource: !GetAtt ScheduleBucket.Arn
+            Condition: { StringLike: { 's3:prefix': ['raw/*', 'normalized/*', 'ledger/*'] } }
+          - Sid: CapCounter
+            Effect: Allow
+            Action: ['dynamodb:GetItem', 'dynamodb:UpdateItem']
+            Resource: !GetAtt ScheduleCapTable.Arn
+          - Sid: ProviderKey
+            Effect: Allow
+            Action: 'secretsmanager:GetSecretValue'
+            Resource: !Ref KeySecretArn
+Outputs:
+  BucketName: { Value: !Ref ScheduleBucket }
+  CapTableName: { Value: !Ref ScheduleCapTable }
