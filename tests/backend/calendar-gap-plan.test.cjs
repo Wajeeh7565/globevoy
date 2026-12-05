@@ -2,7 +2,7 @@
 // GV-REC-V2-V49 task B: the dry-run calendar plan (no provider call).
 const test = require('node:test');
 const assert = require('node:assert');
-const { buildPlan, schedule, refreshLoad, marketPriority } = require('../../ops/planner-v2/calendar-plan/calendar-gap-plan.cjs');
+const { buildPlan, schedule, monthlyBudget, invocationEvents, requestAirport, refreshLoad, marketPriority } = require('../../ops/planner-v2/calendar-plan/calendar-gap-plan.cjs');
 
 const NOW = Date.parse('2026-12-04T12:00:00Z');
 const months = ['2027-01', '2027-02'];
@@ -70,9 +70,43 @@ test('intercity proposal: both directions as separate jobs, short hops and fresh
   assert.ok(!ic.some(j => j.pair === 'LIS+OPO' || j.pair === 'OPO+LIS'), 'Lisbon-Porto (about 275 km) is below the intercity minimum');
 });
 
-test('timing and refresh load', () => {
+test('execution respects the real limits: 90 s Lambda, 60 a minute and 1,000 an hour per instance, 670 a day shared', () => {
   const t = schedule({ requests: 1106 });
-  assert.strictEqual(t.invocations, 4);
-  assert.strictEqual(t.fitsOneInvocation, false);
+  assert.strictEqual(t.perInvocation, 50);
+  assert.strictEqual(t.invocations, 23);
+  assert.ok(t.invocationSeconds * 1000 < 45000, 'each invocation finishes well inside the 90 s timeout');
+  assert.strictEqual(t.maxPerHour, 1000, '20 invocations of 50 an hour, at most');
+  assert.strictEqual(t.maxPerDay, 400, '670 daily cap minus a 270 live reserve, in whole invocations');
+  assert.deepStrictEqual(t.days.map(d => d.requests), [400, 400, 306]);
+  assert.ok(t.days.every(d => d.requests <= 400 && d.invocations * 50 >= d.requests));
+  assert.throws(() => schedule({ requests: 10, perInvocation: 61 }), /guard/);
+  assert.throws(() => schedule({ requests: 10, spacingSec: 30 }), /60 s/);
   assert.strictEqual(refreshLoad({ pairMonthsByMonthsAhead: { 1: 7, 4: 14 } }), Math.round(7 * 30.4 / 7 + 14 * 30.4 / 14));
+});
+
+test('monthly calendar budget: collection plus refresh never exceeds the purpose cap', () => {
+  assert.deepStrictEqual(monthlyBudget({ purposeCap: 1500, collect: 1106 }), { purposeCap: 1500, collect: 1106, refresh: 394, refreshPerWeek: 90, fits: true });
+  assert.strictEqual(monthlyBudget({ purposeCap: 1500, collect: 1600 }).fits, false);
+});
+
+test('request airports: validated overrides only within the market, closed preferred airports replaced', () => {
+  assert.deepStrictEqual(requestAirport({ market: 'PEK', preferredAirport: 'NAY', airports: ['PEK', 'PKX', 'NAY'] }).airport, 'PEK');
+  assert.strictEqual(requestAirport({ market: 'DSS', preferredAirport: 'DKR', airports: ['DSS', 'DKR'] }).airport, 'DSS');
+  assert.strictEqual(requestAirport({ market: 'ORL', preferredAirport: 'ORL', airports: ['ORL', 'MCO'] }).airport, 'MCO');
+  assert.strictEqual(requestAirport({ market: 'ORL', preferredAirport: 'ORL', airports: ['ORL'] }).airport, 'ORL', 'never an airport outside the market');
+  assert.strictEqual(requestAirport({ market: 'LON', preferredAirport: 'LHR', airports: ['LHR', 'LGW'] }).airport, 'LHR', 'unlisted markets keep the registry airport');
+});
+
+test('store-checked returns: fresh rows are evidence, stale or missing ones are requested; events carry exact jobs', () => {
+  const two = markets.map(m => m.market === 'LIS' ? m : m);
+  const storeReturns = new Map([['LIS|2027-01', 'fresh'], ['LIS|2027-02', 'stale']]);
+  const plan = buildPlan({ origin: 'YTO', originAirport: 'YYZ', markets: two, months, nowMs: NOW,
+    evidence: { tpOut: new Map([['LIS', new Set(months)]]), tpOutCount: new Map([['LIS', 2]]), tpRet: null, tpRetCount: new Map([['LIS', 2]]), calendar: new Map(), storeReturns } });
+  const lis = j => j.market === 'LIS' && j.direction === 'return';
+  assert.deepStrictEqual(plan.jobs.checkStore.filter(lis).map(j => j.month + ':' + j.evidence), ['2027-02:store-stale']);
+  assert.ok(plan.jobs.tpUpgrades.some(j => lis(j) && j.month === '2027-01'));
+  const ev = invocationEvents(plan.jobs.gaps, { perInvocation: 3 });
+  assert.strictEqual(ev.length, Math.ceil(plan.jobs.gaps.length / 3));
+  assert.ok(ev.every(e => e.globevoyJob === 'ignav-calendar' && e.origin === 'YYZ' && e.storeOrigin === 'YTO' && e.jobs.length <= 3 && e.maxRequests === e.jobs.length));
+  assert.ok(ev.flatMap(e => e.jobs).every(j => /^[A-Z]{3}$/.test(j.from) && /^\d{4}-\d{2}$/.test(j.month) && ['outbound', 'return'].includes(j.kind)));
 });

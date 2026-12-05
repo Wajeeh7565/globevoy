@@ -78,7 +78,7 @@ function buildPlan({ origin, originAirport, markets, evidence, months, nowMs, co
   const neigh = neighbourMap(dests);
   const jobs = [], unknown = [], perMarket = [];
   for (const m of dests) {
-    const airport = m.preferredAirport || m.market;
+    const req = requestAirport(m), airport = req.airport;
     const scheduled = evidence.scheduled ? evidence.scheduled.has(airport) || (m.airports || []).some(a => evidence.scheduled.has(a)) : null;
     const pr = marketPriority(m, { neighbours: (neigh.get(m.market) || []).length, scheduled });
     const outMonths = evidence.tpOut?.get(m.market) || new Set();
@@ -86,7 +86,7 @@ function buildPlan({ origin, originAirport, markets, evidence, months, nowMs, co
     const retCount = evidence.tpRetCount?.get(m.market) || 0;
     const anyOut = evidence.tpOutCount ? (evidence.tpOutCount.get(m.market) || 0) > 0 : outMonths.size > 0, anyRet = retMonths ? retMonths.size > 0 : retCount > 0;
     const status = anyOut && anyRet ? 'two-way' : anyOut ? 'outbound-only' : anyRet ? 'return-only' : 'no-evidence';
-    const row = { market: m.market, cityId: m.cityId || null, airport, multiAirport: (m.airports || []).length > 1, status, priority: pr.score, parts: pr.parts, requests: 0, tpOnly: 0, unknownReturn: 0 };
+    const row = { market: m.market, cityId: m.cityId || null, airport, ...(req.overridden ? { registryPreferredAirport: m.preferredAirport, airportOverride: req.reason } : {}), multiAirport: (m.airports || []).length > 1, status, priority: pr.score, parts: pr.parts, requests: 0, tpOnly: 0, unknownReturn: 0 };
     for (const month of months) {
       for (const direction of ['outbound', 'return']) {
         const from = direction === 'outbound' ? originAirport : airport, to = direction === 'outbound' ? airport : originAirport;
@@ -94,12 +94,18 @@ function buildPlan({ origin, originAirport, markets, evidence, months, nowMs, co
         let evidenceState;
         if (direction === 'outbound') evidenceState = outMonths.has(month) ? 'tp-only' : 'none';
         else if (retMonths) evidenceState = retMonths.has(month) ? 'tp-only' : 'none';
+        else if (retCount > 0 && evidence.storeReturns) {
+          // Read from the store (read-only): a fresh return row for this exact month is Travelpayouts evidence; a stale
+          // or missing one still needs a request (set C, now exact rather than an upper bound).
+          const st = evidence.storeReturns.get(m.market + '|' + month);
+          evidenceState = st === 'fresh' ? 'tp-only' : st === 'stale' ? 'store-stale' : 'store-missing';
+        }
         else evidenceState = retCount > 0 ? 'unknown' : 'none';
         // Completing a market's missing direction makes it usable at all, so it outranks extra months of a usable one.
         const completes = (direction === 'return' && !anyRet) || (direction === 'outbound' && !anyOut);
         const job = { from, to, month, direction, market: m.market, evidence: evidenceState, priority: round(pr.score * (completes ? 1.2 : 1)) };
         if (evidenceState === 'none') { jobs.push({ ...job, tier: 'gap' }); row.requests++; }
-        else if (evidenceState === 'unknown') { unknown.push({ ...job, tier: 'check-store' }); row.unknownReturn++; }
+        else if (evidenceState === 'unknown' || evidenceState === 'store-stale' || evidenceState === 'store-missing') { unknown.push({ ...job, tier: 'check-store' }); row.unknownReturn++; }
         else { jobs.push({ ...job, tier: 'tp-upgrade' }); row.tpOnly++; }
       }
     }
@@ -133,7 +139,7 @@ function buildPlan({ origin, originAirport, markets, evidence, months, nowMs, co
   for (const p of pairs.slice(0, maxPairs)) {
     const A = byMarket.get(p.a), B = byMarket.get(p.b);
     for (const [x, y] of [[A, B], [B, A]]) for (const month of months) {
-      const from = x.preferredAirport || x.market, to = y.preferredAirport || y.market;
+      const from = requestAirport(x).airport, to = requestAirport(y).airport;
       if (fresh(evidence.calendar, from, to, month)) continue;
       intercityJobs.push({ from, to, month, direction: 'intercity', pair: p.a + '+' + p.b, km: p.km, priority: p.score, tier: 'intercity' });
     }
@@ -146,7 +152,8 @@ function buildPlan({ origin, originAirport, markets, evidence, months, nowMs, co
     origin, originAirport, months, costPerRequestUsd,
     markets: { total: dests.length, byStatus, multiAirport: perMarket.filter(r => r.multiAirport).length },
     gaps: { requests: gaps.length, usd: usd(gaps.length), byDirection: count(gaps, j => j.direction), byMonth: count(gaps, j => j.month), byStatus: count(gaps, j => perMarket.find(r => r.market === j.market).status) },
-    checkStore: { requests: unknown.length, usd: usd(unknown.length), note: 'return months known only as a count; check the store when the run is built (upper bound)' },
+    checkStore: { requests: unknown.length, usd: usd(unknown.length), byEvidence: count(unknown, j => j.evidence), note: evidence.storeReturns ? 'return months read from the store: stale or missing rows only' : 'return months known only as a count; check the store when the run is built (upper bound)' },
+    airportOverrides: perMarket.filter(r => r.airportOverride).map(r => ({ market: r.market, airport: r.airport, registryPreferredAirport: r.registryPreferredAirport, reason: r.airportOverride })),
     tpUpgrades: { requests: upgrades.length, usd: usd(upgrades.length) },
     intercity: { pairs: Math.min(maxPairs, pairs.length), requests: intercityJobs.length, usd: usd(intercityJobs.length) },
     perMarket: perMarket.sort((a, b) => b.priority - a.priority || a.market.localeCompare(b.market)),
@@ -154,12 +161,68 @@ function buildPlan({ origin, originAirport, markets, evidence, months, nowMs, co
   };
 }
 
-// Collection time and refresh load for a selection, from the measured pilot rate and the freshness policy.
-function schedule({ requests, perRequestMs = 700, concurrency = 4, invocationMs = 600000, batch = 300 }) {
-  const runs = Math.ceil(requests / batch);
-  const minutes = round(requests * perRequestMs / 60000, 1);
-  return { requests, invocations: runs, batch, estimatedMinutes: minutes, fitsOneInvocation: requests * perRequestMs <= invocationMs, concurrency };
+// Execution under the limits that actually apply (V49 correction):
+// - the calendar job runs inside the recommendations Lambda, whose timeout is 90 s;
+// - Ignav's local guard allows 60 requests a minute and 1,000 an hour per Lambda instance. A refusal is reported as
+//   'ignav-local-quota-exhausted', which the job treats as a stop (nothing is sent or counted past it);
+// - IGNAV_QUOTA_DAILY (670) is account-wide and shared with live searches, so a collection day keeps a live reserve.
+// Each invocation therefore sends at most `perInvocation` (default 50, leaving 10 of the minute for a live search that
+// lands on the same warm instance) and invocations are spaced `spacingSec` apart (default 70 s).
+const LIMITS = Object.freeze({ lambdaTimeoutMs: 90000, guardPerMinute: 60, guardPerHour: 1000, dailyCap: 670 });
+function schedule({ requests, perInvocation = 50, spacingSec = 70, perRequestMs = 700, concurrency = 4, dailyLiveReserve = 270, limits = LIMITS }) {
+  if (!(perInvocation > 0 && perInvocation <= limits.guardPerMinute)) throw Error(`perInvocation must be 1..${limits.guardPerMinute} (Ignav per-instance guard)`);
+  if (!(spacingSec >= 60)) throw Error('invocations must be at least 60 s apart (the guard counts a rolling minute)');
+  const invocationSec = Math.ceil(perInvocation / concurrency) * perRequestMs / 1000;
+  if (invocationSec * 1000 > limits.lambdaTimeoutMs / 2) throw Error('an invocation must finish well inside the 90 s Lambda timeout');
+  const perHour = Math.min(Math.floor(3600 / spacingSec), Math.floor(limits.guardPerHour / perInvocation)) * perInvocation;
+  const perDay = Math.floor((limits.dailyCap - dailyLiveReserve) / perInvocation) * perInvocation;
+  if (perDay <= 0) throw Error('the daily live reserve leaves no room for collection');
+  const days = [];
+  for (let left = requests; left > 0; left -= perDay) {
+    const n = Math.min(perDay, left), inv = Math.ceil(n / perInvocation);
+    days.push({ requests: n, invocations: inv, minutes: round((inv - 1) * spacingSec / 60 + invocationSec / 60, 1) });
+  }
+  return { requests, perInvocation, invocations: Math.ceil(requests / perInvocation), spacingSec, invocationSeconds: round(invocationSec, 1),
+    maxPerHour: perHour, maxPerDay: perDay, dailyLiveReserve, days, limits: { ...limits } };
 }
+
+// Monthly calendar budget under the purpose cap: what is left for refresh after the new collection, per week.
+function monthlyBudget({ purposeCap = 1500, collect = 0, weeks = 4.35 }) {
+  const refresh = Math.max(0, purposeCap - collect);
+  return { purposeCap, collect, refresh, refreshPerWeek: Math.floor(refresh / weeks), fits: collect <= purposeCap };
+}
+
+// Request airport for a market. The registry's preferred airport is wrong for some markets (closed, or without the
+// long-haul service a YYZ calendar needs). An override is used only if it is one of the market's own airports.
+const REQUEST_AIRPORT_OVERRIDES = Object.freeze({
+  PEK: { airport: 'PEK', reason: 'preferred NAY (Beijing Nanyuan) closed in 2019' },
+  DSS: { airport: 'DSS', reason: 'preferred DKR (Dakar Senghor) closed to airline service in 2017' },
+  DTT: { airport: 'DTW', reason: 'preferred DET (Detroit City) has no scheduled airline service' },
+  BUH: { airport: 'OTP', reason: 'preferred BBU (Bucharest Baneasa) has no scheduled airline service' },
+  ORL: { airport: 'MCO', reason: 'ORL is Orlando Executive (no airline service); MCO is the commercial airport' },
+  PVG: { airport: 'PVG', reason: 'preferred SHA (Hongqiao) is domestic-led; YYZ service is to PVG' },
+  ROM: { airport: 'FCO', reason: 'preferred CIA (Ciampino) has low-cost short-haul only; YYZ service is to FCO' },
+  MIL: { airport: 'MXP', reason: 'preferred BGY (Bergamo) has low-cost short-haul only; long-haul is at MXP' },
+  BUE: { airport: 'EZE', reason: 'preferred AEP (Aeroparque) is domestic and regional; international long-haul is at EZE' },
+  TCI: { airport: 'TFS', reason: 'preferred TFN (Tenerife North) is mainly domestic; international service is at TFS' }
+});
+function requestAirport(m) {
+  const o = REQUEST_AIRPORT_OVERRIDES[m.market];
+  const own = new Set([...(m.airports || []), m.market]);
+  if (o && own.has(o.airport)) return { airport: o.airport, overridden: (m.preferredAirport || m.market) !== o.airport, reason: o.reason };
+  return { airport: m.preferredAirport || m.market, overridden: false, reason: null };
+}
+
+// Operator invocation events for a job list: exact pair-months, perInvocation per event (see schedule()).
+function invocationEvents(jobs, { origin = 'YYZ', storeOrigin = 'YTO', perInvocation = 50 } = {}) {
+  const out = [];
+  for (let i = 0; i < jobs.length; i += perInvocation) {
+    const part = jobs.slice(i, i + perInvocation).map(j => ({ from: j.from, to: j.to, month: j.month, kind: j.direction === 'intercity' ? 'intercity' : j.direction }));
+    out.push({ globevoyJob: 'ignav-calendar', origin, storeOrigin, jobs: part, maxRequests: part.length });
+  }
+  return out;
+}
+
 function refreshLoad({ pairMonthsByMonthsAhead }) {
   // Calendar policy (calendar-matrix.js): months 0-2 weekly, months 3-6 every two weeks.
   let perMonth = 0;
@@ -167,4 +230,4 @@ function refreshLoad({ pairMonthsByMonthsAhead }) {
   return round(perMonth, 0);
 }
 
-module.exports = { buildPlan, schedule, refreshLoad, marketPriority, neighbourMap, km, DEFAULT_COST_USD };
+module.exports = { buildPlan, schedule, monthlyBudget, invocationEvents, requestAirport, refreshLoad, marketPriority, neighbourMap, km, DEFAULT_COST_USD, LIMITS, REQUEST_AIRPORT_OVERRIDES };
