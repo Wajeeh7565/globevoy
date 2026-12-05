@@ -15,6 +15,8 @@ const { catalogue } = require('../../backend/services/domain/planner-v2/city-cat
 const { createCalendarMatrix } = require('../../backend/services/domain/calendar/calendar-matrix');
 const { calendarRows, mergeRowMaps, _internal: cal } = require('../../backend/services/domain/calendar/calendar-collector');
 const { invocation } = require('../../backend/services/analytics/verification-analytics');
+const { createNetwork } = require('../../backend/services/domain/flight-intelligence/network');
+const winterSchedule = require('../../ops/planner-v2/flight-intelligence/winter-schedule.cjs');
 
 // --- shared policy: the guard's numbers, unchanged --------------------------------------------------------------------
 test('stay-burden tiers are the guard thresholds (2/3/4 nights; 30/44/56 usable hours)', () => {
@@ -88,6 +90,32 @@ test('stayRule.minNights: the fewest nights the guard accepts, counted from the 
   const f = feasibility.createFeasibility({ originCode: 'YTO', originRow, cities });
   assert.equal(f.minNights('YTO', 'OPO', 'MAD', { stops: null }, { stops: null }, '2027-02-07'), 4, 'overnight arrival + 3-night long-haul tier');
   assert.equal(f.minNights('YTO', 'CHI', 'YTO', { stops: 0, durationMinutes: 95 }, { stops: 0, durationMinutes: 95 }, '2027-02-07'), 2);
+});
+
+test('scheduled overnight arrivals anchor the stay once and retain the shared usable-hours minimum', () => {
+  const winter = createNetwork(winterSchedule);
+  const f = feasibility.createFeasibility({ originCode: 'YTO', originRow, cities });
+  const scheduled = (from, to, date) => ({
+    from, to, date,
+    schedule: winter.journeys(from, date, { maxStops: 0 }).find(j => j.to === to),
+  });
+  const first = scheduled('YTO', 'CMN', '2027-01-11');
+  const last = scheduled('LIS', 'YTO', '2027-01-23');
+  const itinerary = (transferDay, nights) => ({
+    end: '2027-01-23', legs: [first, scheduled('CMN', 'LIS', transferDay), last],
+    stays: [{ city: 'CMN', checkIn: '2027-01-12', nights: nights[0] }, { city: 'LIS', checkIn: transferDay, nights: nights[1] }],
+  });
+  const trip = itinerary('2027-01-18', [6, 5]);
+  assert.equal(f.leg('YTO', 'CMN', first, first.date).durationMinutes, 440);
+  const result = f.check(trip);
+  assert.equal(result.ok, true, result.reasons.join(','));
+  assert.deepEqual(result.nights, [6, 5]);
+  assert.deepEqual(result.offsets, [1, 0, 0]);
+  assert.deepEqual(result.assumedStops, [null, null, null]);
+  assert.ok(result.diagnostics.stops.every(s => s.usableHours >= s.minimumUsefulHours));
+  assert.ok(f.check(itinerary('2027-01-21', [9, 2])).diagnostics.rules.includes('insufficient-nights-for-travel-burden'));
+  trip.stays[0].nights = 7;
+  assert.deepEqual(f.check(trip).reasons, ['schedule-date-or-chronology-mismatch']);
 });
 
 test('assumedLongHaulStops=0 and a known nonstop fare: only the fare data changes the assumption', () => {
