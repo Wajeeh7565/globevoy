@@ -14,11 +14,13 @@
 ## 2. Phase B: flight quality only (date pass off)
 **Searches:** two team searches, Toronto, 1 adult, flexible dates, at C$2,500 and C$3,000.
 
+**Engines:** a team page shows up to three trips. Planner V2 fills up to two live slots and the current engine (**V1**) one. Each trip below is labelled **V2** or **V1**. The flight-quality rule and the date pass apply only to V2.
+
 | | C$2,500 | C$3,000 |
 |---|---|---|
 | Candidates by cities (1 / 2 / 3) | 410 / 118 / 0 | 6 / 294 / 109 |
-| Live checks | Barcelona: live hotels over the protected budget. Cancun: ok. Mexico City (current engine): ok. Boston: time limit | Porto→Madrid, Mexico City, Lisbon→Cairo: all **hotels not all live** (3 Nuitée rate timeouts at 12 s) |
-| Displayed | **Cancun**, 7 nights, C$2,052 (nonstop 4 h 20 and nonstop 4 h 05; Westin C$1,491; budget use 0.82). **Mexico City**, 5 nights, C$1,116 (current engine) | **None** ("could not confirm live prices") |
+| Live checks | Barcelona (V2): live hotels over the protected budget. Cancun (V2): ok. Mexico City (**V1**): ok. Boston (V2): time limit | Porto→Madrid (V2), Mexico City (V2), Lisbon→Cairo (**V1**): all **hotels not all live** (3 Nuitée rate timeouts at 12 s) |
+| Displayed | **Cancun (V2)**, 7 nights, C$2,052 (nonstop 4 h 20 and nonstop 4 h 05; Westin C$1,491; budget use 0.82). **Mexico City (V1)**, 5 nights, C$1,116 | **None** ("could not confirm live prices") |
 | Latency | 26.2 s (verification deadline) | 20.1 s |
 | Requests | Ignav 6, Nuitée 5 | Ignav 7, Nuitée 8 |
 
@@ -46,15 +48,15 @@
 
 | | C$2,500 | C$3,000 |
 |---|---|---|
-| Fare book | cached 7,711 → **44,709** (date pass 36,998 rows; 24 partitions, 6 cities, 1 truncated) | same |
+| Fare book rows | 7,711 cached + **36,998 date pass** = 44,709. The log reports the sum as `cached`. 24 partitions: 6 European cities × 4 months, 1 truncated | same |
 | Candidates by cities (1 / 2 / 3) | 335 / 191 / 0 | 5 / 205 / 361 |
-| Live checks | Nashville ok, Cancun ok, Mexico City (current engine) ok | Lisbon→Paris ok, Fort Lauderdale ok, Fort Lauderdale→Santo Domingo (current engine) ok |
-| Displayed | **Nashville**, 5 nights, C$1,146 (two nonstops); **Mexico City**, C$1,116; **Cancun**, C$2,093 | **Lisbon→Paris**, 9 nights, C$2,375 (V2); **Fort Lauderdale**, 3 nights, C$944; **Fort Lauderdale→Santo Domingo**, 9 nights, C$2,694 |
+| Live checks | Nashville (V2) ok, Cancun (V2) ok, Mexico City (**V1**) ok | Lisbon→Paris (V2) ok, Fort Lauderdale (V2) ok, Fort Lauderdale→Santo Domingo (**V1**) ok |
+| Displayed | **Nashville (V2)**, 5 nights, C$1,146 (two nonstops); **Mexico City (V1)**, C$1,116; **Cancun (V2)**, C$2,093 | **Lisbon→Paris (V2)**, 9 nights, C$2,375; **Fort Lauderdale (V2)**, 3 nights, C$944; **Fort Lauderdale→Santo Domingo (V1)**, 9 nights, C$2,694 |
 | Latency | 16.4 s | 23.4 s |
 | Requests | Ignav 2, Nuitée 3 | Ignav 8, Nuitée 7 |
 
 **Results:**
-- **Checks:** 6 of 6 passed, including 2 of 2 multi-city. No Nuitée timeouts.
+- **Checks:** V2 4 of 4 and V1 2 of 2. Multi-city: one V2 (Lisbon→Paris) and one V1 (Fort Lauderdale→Santo Domingo, not affected by the date pass). No Nuitée timeouts.
 - **Rule premium:** Lisbon→Paris paid **C$17** for a 7 h 15 one-stop over a 14 h 30 itinerary with a long layover. That route has no nonstop in the response, and 7 h 15 for a 2½ h route remains a comfort weakness.
 - **Flight live/planned median (V2 trips):** 0.78.
 
@@ -69,12 +71,21 @@
 | 4. Mexico City checked in the first round | **Not evaluable** (see below) |
 | 5. Latency and budget | Pass (median 19.9 s; no trip over budget) |
 
+**What the date pass can and cannot explain:**
+- **What it reads:** departures from six European cities reached from Toronto, four months each. These rows add intercity legs between European cities and flights home from Europe. They add no destination from Toronto.
+- **What it cannot have produced:** Nashville, Cancun and Fort Lauderdale are single-city trips planned from Toronto's own fares. Their appearance is not a date-pass effect.
+  - At C$2,500, Nashville took the V2 slot that Barcelona held in phase B, because Barcelona's phase B failure was remembered (below).
+  - Single-city candidates also changed (410 → 335). This is because more two-city trips compete for the same 400-place archive, not because of new single-city fares.
+- **V2 multi-city at C$3,000:** Lisbon→Paris is the one result that the date pass can plausibly have enabled. Both cities are among the date-pass cities, and its Lisbon→Paris leg is intercity. The log does not record each leg's source, so this is not proven. Logging the leg source is a follow-up.
+- **Not evidence for the date pass:** the C$3,000 page going from empty to three trips. Phase B's page was empty because of Nuitée timeouts, and phase C skipped phase B's failed routes.
+- **Live comparison:** this is two searches, with prices and provider latency moving in between. The controlled measure of the date pass's contribution remains the offline replay (section 4).
+
 **Confounder:** the results page remembers routes that failed for price or availability for 30 minutes and sends them as `failedRoutes`. Phase C therefore skipped phase B's failures: Barcelona at C$2,500, and Porto→Madrid and Mexico City at C$3,000. Part of phase C's improvement at C$3,000 is that memory, not the date pass. A clean repeat needs a fresh browser session, or the memory cleared, before each phase.
 
 **Decision:** the criteria were not all met, so the documented rollback was applied. `--deactivate` removed `PLANNER_V2_DATE_PASS`, and the settings hash returned to the V48 baseline (`0a59baf82da55676`). **The date pass is off.** Re-activation needs owner approval, a clean repeat, and a decision on criterion 2 at C$2,500, which the date pass does not address.
 
 ## 4. The 437 → 242 two-city reduction (C$3,000)
-**Offline replay with the same inputs:**
+**Offline replay with the same inputs** (a local fare copy from earlier on 4 December, before the live phases; its counts differ from the live counts because the inputs differ):
 - feasible two-city trips 437 → 242, three-city 0 → 176;
 - two-city routes 17 → 10 and two-city cities 11 → 5;
 - ranked cities 9 → 8; single-city trips preserved.

@@ -48,7 +48,7 @@ Work on stages 2–4 does not start until stage 1 is validated. Architecture dec
   - **Validated live:** no shown V2 leg breaks the rule. Porto→Madrid now takes the C$85 nonstop instead of the 19 h connection. Quality cost C$72 on 3 of 14 legs. The current engine is unchanged.
   - **Date-pass reader (PR #257) and its activation step (PR #261):** merged, off by default.
 - **Date pass, controlled activation (4 December 2026): rolled back, off.**
-  - **Contribution:** 36,998 extra fare rows. Six of six live checks passed, including two multi-city trips: Lisbon→Paris was shown at C$3,000.
+  - **Contribution:** 36,998 date-pass rows: intercity and homebound legs from six European cities. Live checks passed: V2 4 of 4 and V1 2 of 2. The V2 multi-city trip Lisbon→Paris was shown at C$3,000 and is the only result the date pass can plausibly have enabled. Fort Lauderdale→Santo Domingo came from V1, and Nashville, Cancun and Fort Lauderdale are single-city trips the date pass cannot affect.
   - **Why it was rolled back:** two documented criteria were not met.
     - No multi-city trip reached a live slot at C$2,500. This was also true without the date pass.
     - The Mexico City first-round check could not be evaluated: the results page's 30-minute failed-route memory skipped it.
@@ -98,9 +98,13 @@ Work on stages 2–4 does not start until stage 1 is validated. Architecture dec
 
 **Finding that stands:** every day of all 30 calendar pairs had a price, so the share of priced days cannot measure frequency on busy routes. Frequency (B2) needs schedule data.
 
-#### Schedule data pilot (proposal for owner approval; not started)
+#### Schedule data pilot (proposal for owner approval; manual sample taken)
 Schedule acquisition is no longer deferred under the no-new-provider-cost assumption. All five reports name a forward schedule snapshot as the single most valuable addition, and low-cost options exist.
 - **Proposal:** one month of a low-cost schedule API for Toronto and its candidate gateways, about 30–50 origin-gateway routes, stored as a private snapshot (no per-search calls).
+- **AeroDataBox progress (V49):**
+  - **Manual sample:** the owner collected Toronto Pearson departures for 12 January 2027 through RapidAPI, with three airport-wide requests. It has 426 records, 123 destination airports, 37 airline identities and 49 countries; 16 records are incomplete, 57 have local-time discrepancies, and 364 have an unknown codeshare status.
+  - **Collector:** a provider-independent schedule collection layer with an AeroDataBox adapter, built and tested on mocked responses (V49 task D). It has dry-run mode, a ledger, a spending cap and a kill switch.
+  - **Not yet done:** no subscription, collection or AWS upload.
 - **Candidates and published prices (reports of 3 December 2026; to be re-checked before purchase):** AeroDataBox (from US$19 a month), Aviationstack (about US$50 a month). OAG's free developer tier (1,000 requests in 30 days) can check accuracy on a sample. OAG and Cirium enterprise feeds are postponed until the pilot shows a need.
 - **Spend cap:** at most about US$50 for the pilot month, approved separately; licence terms (internal storage and precomputation) checked before purchase.
 - **Measured:** route and frequency coverage against published airline schedules for known routes, and whether gateway and tour candidates improve in the replay benchmark.
@@ -110,6 +114,19 @@ Schedule acquisition is no longer deferred under the no-new-provider-cost assump
 - Five research reports of 3 December 2026: GlobeVoy V2 Flight Discovery Architecture; GlobeVoy V2 — Price-Independent Flight Intelligence, Personalized Travel Discovery and Intelligent Tour Optimization (PDF and Markdown editions); GlobeVoy V2 – Flight Intelligence Research Report; Discovering trips beyond the fare cache (research brief).
 - The earlier internal gateway audit: `docs/GV-RESEARCH-702F-OPEN-SOURCE-FLIGHT-GATEWAY-AUDIT.md`.
 
+### Milestone V49: data coverage, provider reliability and schedule infrastructure (added after V48)
+**Purpose:** close the evidence gaps the V48 audit measured before tuning ranking further. Each item is offline until approved.
+
+| Item | Deliverable | Status |
+|---|---|---|
+| Ignav calendar coverage | Dry-run manifest for the missing Toronto directions (outbound and return) and strategic intercity routes, with costs, quota reconciliation and refresh needs | Prepared; collection needs owner approval |
+| Nuitée coverage and reliability | Read-only audit of mapping, supply, estimates and live rates; a fix for the 12 s rate timeouts that emptied the V48 C$3,000 page | Offline fix in review; no deployment |
+| Flight schedules | AeroDataBox adapter behind a provider-independent schedule layer; pilots of 7 days (Toronto), then about 10 gateways, then up to 100 airports | Built on mocks; no subscription or collection |
+| SerpApi | Nine-request pilot as an isolated experiment with a matched baseline | Ready; disabled |
+| Codex handoff | Normalized offline evidence with one observation cutoff, labelled missing, stale, estimated or verified | Prepared outside Git |
+
+**Exit:** coverage numbers per market agree across the audit, the dataset and the manifest. Each provider's spend is approved before collection.
+
 ### Milestone: destination coverage and diversity (added 4 December 2026, V48)
 **Why:** the production audit (`docs/recs-v2/GV-REC-V2-V48-DESTINATION-COVERAGE-PRODUCTION.md`, PR #265) shows that useful destinations are lost before ranking. It also shows that displayed trips are concentrated: Mexico City was displayed 90 times in 271 Toronto searches. Better pricing and flight intelligence cannot help destinations that never enter the pool.
 
@@ -118,8 +135,8 @@ Schedule acquisition is no longer deferred under the no-new-provider-cost assump
 | Stage | Loss |
 |---|---|
 | Registry | 534 estimate-only and 53 gateway-transfer cities; 413 eligible |
-| Collector | 163 eligible cities have no Toronto fare, and nothing is cached after July 2027 |
-| Missing return | 46 eligible cities (returns are never mirrored) |
+| Collector | 163 of 412 eligible markets have no Toronto fare under the market code (160 have no evidence at all), and nothing is cached after July 2027 |
+| Missing return | 44 eligible markets with an outbound fare only (returns are never mirrored) |
 | Pool | 72 eligible cities with fares both ways never reached a stored top 20 |
 | Verification selection | 84 candidate cities were never checked |
 | Live verification | 27 checked cities never passed (mostly the final guard and budget) |
@@ -132,7 +149,7 @@ Schedule acquisition is no longer deferred under the no-new-provider-cost assump
 5. Identity: code-based joins use the stable city ID. The registry code YYZ also names Niagara Falls.
 
 **Exit criteria (measured offline with the coverage dataset, then on controlled team searches):**
-- Eligible Toronto destinations with outbound and return fares: up from 201, with a target set after item 1.
+- Eligible Toronto markets with outbound and return fares: up from 205 of 412 (market-code count; the earlier 201 used a first-match code lookup), with a target set after item 1.
 - Distinct cities and routes displayed: reported per budget, and no single city in more than a set share of pages.
 - Two-city and single-city trips preserved when three-city trips are added: no strong route lost to the archive cap.
 - No eligibility flag or registry row changes without owner approval.
