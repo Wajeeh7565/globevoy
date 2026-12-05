@@ -34,6 +34,7 @@ const groups = {
     ['node', '--test', 'tests/backend/nuitee-rate-deadline-experiment.test.cjs'],
     ['node', '--test', 'tests/backend/accommodation-coverage-audit.test.cjs'],
     ['node', '--test', 'tests/backend/schedule-collector.test.cjs'],
+    ['node', '--test', 'tests/backend/runtime-tzdata.test.cjs'],
     ['node', '--test', 'tests/backend/jinko-compare.test.cjs'],
     ['node', '--test', 'tests/backend/fare-map-best-use.test.cjs'],
     ['node', '--test', 'tests/backend/fare-map-trip-shapes.test.cjs'],
