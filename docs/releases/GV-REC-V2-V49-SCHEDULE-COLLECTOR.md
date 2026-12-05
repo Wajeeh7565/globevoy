@@ -29,9 +29,29 @@
 | Exact duplicate keys | 0 |
 | Tier 2 airport-wide requests | 3 |
 
-**The sample files are not on this machine or in the repository.**
-- The quality report (`--quality`) produces the same counts from captures.
-- The owner can run it locally on the sample to confirm the normaliser reproduces these numbers. No upload is involved.
+**Validated on the owner's original files (4 December 2026).** The owner supplied the three original responses (00:00–08:00, 08:00–20:00 and 20:00–24:00 Toronto time; 51 + 302 + 73 departures). They stay in the owner's local folder, outside Git; nothing was uploaded and no request was made.
+- `--quality --owner-manifest <file>` reads them in place. The manifest gives each file's local window; nothing is copied.
+- **All ten reported counts are reproduced exactly:** 426 records, 123 destination airports, 37 airlines, 49 countries, 410 complete, 16 incomplete, 57 local-time discrepancies, 62 explicit operators, 364 unknown codeshare status, 0 duplicate keys.
+- **0 rows lie outside their stated window.** The UTC windows are half-open and contiguous: 05:00–13:00, 13:00–01:00 and 01:00–05:00.
+- **The 16 incomplete records** all lack an arrival airport (`missing-arrival`).
+- **The 57 discrepancies are one provider error.** Every one is an arrival local time exactly 60 minutes ahead of the time computed from UTC. They are all in three zones: America/Edmonton (26: YEG, YYC, YMM), America/Vancouver (21: YVR, YLW, YXX) and America/Winnipeg (10: YWG). Every record to those airports is affected. UTC is right: block times computed from it are plausible (YVR 5 h 23 min, YYC 4 h 30 min, YWG 2 h 49 min). The provider's local times for those zones are therefore not used.
+- **Operations:** 410 operations, 61 with an explicit operator. The sample has no `IsCodeshared` listings, so codeshare grouping did not merge any records.
+
+**Codex's adapter on the same packet** (`owner-schedule.cjs`, commit `af1adf2`, unchanged):
+- It accepts 387 rows: 53 `published` (operator known) and 334 `provider-timed`.
+- It rejects 39 rows as unresolved endpoints: the 16 with no arrival airport, and 23 flights to 12 airports with no planner market (below).
+- It flags 55 rows with clock problems. These are the 57 above, minus the YMM and YXX flights it rejected. It finds 0 conflicts.
+
+**Destination identity** (123 airports):
+- 89 belong to eligible markets.
+- 22 belong to registry markets that are not eligible.
+- 12 have no planner market. They are listed, not guessed:
+  - Canada: YSB, YTS, YXU, YAM, YQG, YMM, YQY, YXX;
+  - CMH (Columbus);
+  - sun destinations: LIR (Liberia, Costa Rica), POP (Puerto Plata) and HUX (Huatulco).
+- 12 eligible markets are served from YYZ through an airport other than the registry's preferred one, for example NYC through LGA and EWR, ORL through MCO, DTT through DTW, ROM through FCO, and PEK through PEK (the preferred airport is NAY, which is closed).
+
+Route-level aggregates are in the shared notes (`gv-v49-adb-yyz-20270112-coverage.json`), outside Git; they hold no per-flight rows.
 
 **What the sample implies for design:**
 - **85% of records have no codeshare status.** Operations can therefore rarely be tied to an operating carrier. The collector groups listings with identical endpoints and UTC times into one operation and marks its operator as unresolved. It never picks one.
@@ -98,7 +118,7 @@
 - Airports are physical codes.
 - A destination airport with no planner market is listed as unresolved, not guessed. Codex then rejects its flights as unresolved endpoints.
 
-**Schema points to confirm with Codex before Pilot 1:**
+**Schema points to confirm with Codex before Pilot 1** (points 1 and 3 hold on the owner sample: unknown status rows are `provider-timed`, and 0 rows fall outside their windows):
 1. Codex keeps rows with no `codeshareStatus` as `provider-timed` (operator unknown), and this report counts them as `unknownCodeshare`. Both treat them as unconfirmed operations.
 2. Codex excludes `IsCodeshared` rows from frequencies. This collector keeps them as listings of an operation. Both avoid double counting.
 3. Windows are half-open in UTC (`[start, end)`), and the provider's local range ends one minute before the next window.

@@ -15,6 +15,11 @@
 //   --quality                quality counts of the captured records (no raw rows printed)
 //   --packet <file>          gv-adb-offline-v1 packet for Codex's owner-schedule normaliser (stays under .cache/)
 //   --purge                  delete captures past their retain-until date
+//   --owner-manifest <file>  with --quality or --packet: read authorized owner-supplied responses in place instead of
+//                            .cache/schedules/captures. The manifest is JSON:
+//                            { "airport": "YYZ", "timeZone": "America/Toronto", "fetchedAt": "<UTC>",
+//                              "files": [{ "file": "yyz_0000-0800.json", "fromLocal": "2027-01-12T00:00", "toLocal": "2027-01-12T08:00" }] }
+//                            File paths are relative to the manifest; toLocal is the exclusive end. Nothing is copied.
 //
 // Everything is written under .cache/schedules/ (not tracked by Git). Raw provider responses never leave this machine
 // from this command; there is no upload. The key is read from the environment and never printed or stored.
@@ -45,6 +50,15 @@ function readCaptures(dir) {
   if (!fs.existsSync(dir)) return [];
   return fs.readdirSync(dir).filter(f => f.endsWith('.json')).map(f => ({ file: path.join(dir, f), ...JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')) }));
 }
+function readOwnerManifest(file) {
+  const m = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!Number.isFinite(Date.parse(m.fetchedAt))) throw new Error('owner manifest: fetchedAt (UTC) is required');
+  return (m.files || []).map(f => {
+    const window = col.ownerWindow({ airport: f.airport || m.airport, timeZone: f.timeZone || m.timeZone, fromLocal: f.fromLocal, toLocal: f.toLocal });
+    const response = JSON.parse(fs.readFileSync(path.resolve(path.dirname(file), f.file), 'utf8'));
+    return { file: f.file, meta: { window, fetchedAt: f.fetchedAt || m.fetchedAt, source: 'owner-supplied' }, response };
+  });
+}
 function marketLookup() {
   const I = require('../../backend/services/domain/fare-map/fare-map-optimizer')._internal;
   const rows = I.rows(), map = new Map();
@@ -64,10 +78,11 @@ async function main() {
     return;
   }
   if (a.quality || a.packet) {
-    const caps = readCaptures(capturesDir);
+    const caps = a['owner-manifest'] ? readOwnerManifest(path.resolve(a['owner-manifest'])) : readCaptures(capturesDir);
     const moves = caps.flatMap(c => adb.movementsFromResponse(c.response, { airport: c.meta.window.airport, airportTimeZone: c.meta.window.timeZone }));
     const { stats } = norm.buildDataset(moves);
-    const out = { captures: caps.length, requests: caps.length, stats };
+    const outsideWindow = caps.reduce((n, c) => n + col.outsideWindow(c.response, c.meta.window), 0);
+    const out = { captures: caps.length, requests: caps.length, stats, rowsOutsideStatedWindow: outsideWindow };
     if (a.packet) {
       const fetched = caps.map(c => c.meta.fetchedAt).sort();
       const days = caps.map(c => c.meta.window.localDate).sort();

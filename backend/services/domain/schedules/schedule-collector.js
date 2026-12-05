@@ -159,6 +159,30 @@ function coverage(windows, ledger) {
 
 // Owner-schedule packet (gv-adb-offline-v1) for Codex's normaliser. Airports need a planner market and an IANA zone;
 // endpoints with no market are left out and counted, so Codex's adapter reports them as unresolved.
+// A window the owner (or another authorized source) already captured, given by its local start and exclusive local end
+// (each at most 12 h apart). Same shape as planWindows, so owner files and collected captures share every later step.
+function ownerWindow({ airport, timeZone, fromLocal, toLocal, maxHours = 12 }) {
+  const LOCAL = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
+  if (!/^[A-Z]{3}$/.test(airport || '') || !validZone(timeZone)) throw new Error(`airport ${airport}: IATA code and IANA time zone required`);
+  if (!LOCAL.test(fromLocal || '') || !LOCAL.test(toLocal || '')) throw new Error('fromLocal and toLocal must be YYYY-MM-DDTHH:mm');
+  const startUtc = localToUtc(fromLocal, timeZone), endUtc = localToUtc(toLocal, timeZone);
+  if (!(endUtc > startUtc) || (endUtc - startUtc) / 3600000 > maxHours) throw new Error(`window ${fromLocal}..${toLocal}: must be positive and at most ${maxHours} h`);
+  return { key: `${airport}|${fromLocal}`, airport, timeZone, localDate: fromLocal.slice(0, 10), fromLocal, toLocal: addMinutes(toLocal, -1),
+    windowStartUtc: new Date(startUtc).toISOString(), windowEndUtc: new Date(endUtc).toISOString() };
+}
+
+// Rows of a capture whose own-airport scheduled UTC instant lies outside the window's half-open UTC interval. A non-zero
+// count means the stated window does not match the response (Codex's adapter rejects such rows as uncovered).
+function outsideWindow(response, window) {
+  const start = Date.parse(window.windowStartUtc), end = Date.parse(window.windowEndUtc);
+  let n = 0;
+  for (const [side, own] of [['departures', 'departure'], ['arrivals', 'arrival']]) for (const f of response?.[side] || []) {
+    const t = Date.parse(String(f?.[own]?.scheduledTime?.utc || '').trim().replace(' ', 'T'));
+    if (!(t >= start && t < end)) n++;
+  }
+  return n;
+}
+
 function toOwnerPacket({ captures, asOf, from, to, marketFor, identitySource = 'globevoy-registry-airport-code' }) {
   const airports = new Map(), unresolved = new Set();
   const addAirport = (code, zone, country) => {
@@ -180,4 +204,4 @@ function toOwnerPacket({ captures, asOf, from, to, marketFor, identitySource = '
   };
 }
 
-module.exports = { planWindows, memoryStore, createLedger, createRateLimiter, estimate, collect, coverage, toOwnerPacket, _internal: { capCheck, dates, wall } };
+module.exports = { planWindows, ownerWindow, outsideWindow, memoryStore, createLedger, createRateLimiter, estimate, collect, coverage, toOwnerPacket, _internal: { capCheck, dates, wall } };

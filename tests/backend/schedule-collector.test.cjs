@@ -149,6 +149,17 @@ test('owner packet for Codex (gv-adb-offline-v1): YYZ is the Toronto market, unk
   assert.equal(packet.captures[0].windowStartUtc, '2027-01-12T17:00:00.000Z');
 });
 
+test('owner-supplied windows: arbitrary local ranges up to 12 h, half-open UTC, rows outside the stated window counted', () => {
+  // The owner's YYZ sample used three windows (00-08, 08-20, 20-24 Toronto time), not the planner's two 12 h windows.
+  const w = col.ownerWindow({ airport: 'YYZ', timeZone: 'America/Toronto', fromLocal: '2027-01-12T20:00', toLocal: '2027-01-13T00:00' });
+  assert.deepEqual([w.windowStartUtc, w.windowEndUtc, w.localDate, w.toLocal], ['2027-01-13T01:00:00.000Z', '2027-01-13T05:00:00.000Z', '2027-01-12', '2027-01-12T23:59']);
+  assert.throws(() => col.ownerWindow({ airport: 'YYZ', timeZone: 'America/Toronto', fromLocal: '2027-01-12T08:00', toLocal: '2027-01-12T21:00' }), /at most 12 h/);
+  assert.throws(() => col.ownerWindow({ airport: 'YYZ', timeZone: 'Mars/Base', fromLocal: '2027-01-12T00:00', toLocal: '2027-01-12T08:00' }), /IANA/);
+  const inside = flight({ number: 'AC 1', dep: '2027-01-13 01:00Z' }), atEnd = flight({ number: 'AC 2', dep: '2027-01-13 05:00Z' }), before = flight({ number: 'AC 3', dep: '2027-01-13 00:59Z' });
+  assert.equal(col.outsideWindow({ departures: [inside, atEnd, before] }, w), 2);
+  assert.equal(col.outsideWindow({ departures: [inside] }, w), 0);
+});
+
 test('storage template: private, TLS only, expiring raw captures, and a collector policy without delete', () => {
   const yml = require('fs').readFileSync(require('path').join(__dirname, '../../ops/schedules/schedule-storage-template.yml'), 'utf8');
   for (const s of ['BlockPublicAcls: true', 'RestrictPublicBuckets: true', "'aws:SecureTransport': 'false'", 'Prefix: raw/', 'ExpirationInDays: !Ref RawRetainDays', 'NoncurrentDays: 7', 'BucketOwnerEnforced'])
