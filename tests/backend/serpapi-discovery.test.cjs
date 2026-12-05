@@ -1,6 +1,6 @@
 'use strict';
 // GV-SERPAPI-DISCOVERY: offline tests. All SerpApi bodies here are SYNTHETIC, built from the documented field
-// lists (docs/GV-PROVIDER-SERPAPI.md); no recorded response is used or committed. No network.
+// lists (research on branch gv-provider-serpapi, summarised in docs/releases/GV-SERPAPI-V2-INTEGRATION-READINESS.md); no recorded response is used or committed. No network.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createSerpApiClient } = require('../../backend/services/providers/flights/serpapi/serpapi-client');
@@ -10,7 +10,18 @@ const { providerPlan } = require('../../backend/services/domain/discovery/provid
 const discovery = require('../../backend/services/domain/discovery/serpapi-discovery');
 const { createSearchSpend, createSpendLedger } = require('../../backend/services/providers/shared/provider-quota');
 
-const ON = { SERPAPI_EXPLORE: 'on', SERPAPI_DEALS: 'on', SERPAPI_DISCOVERY: 'on', SERPAPI_API_KEY: 'test-key-not-real' };
+// GV-SERPAPI-V2: requests need a team search (SERPAPI_TEAM_SEARCH, set per search by the team gate), a key from the
+// secret (injected here; a configured SERPAPI_API_KEY is refused) and the fail-closed guard fully configured. The guard
+// below is the real one over an always-accepting offline store, so per-search caps and attribution are exercised.
+const serpQuota = require('../../backend/services/providers/flights/serpapi/serpapi-quota');
+const GUARD = { SERPAPI_QUOTA_ENABLED: 'on', SERPAPI_QUOTA_APPROVED: 'true', SERPAPI_CONTROL_TABLE: 'quota-test', SERPAPI_QUOTA_ACCOUNT: 'offline-serp',
+  SERPAPI_QUOTA_PERIOD: 'monthly', SERPAPI_QUOTA_PERIOD_START: '2027-01-31T09:00:00Z', SERPAPI_QUOTA_DAILY: '30', SERPAPI_QUOTA_HOURLY: '10',
+  SERPAPI_QUOTA_BILLING: '250', SERPAPI_QUOTA_EXPLORE_UNITS: '1', SERPAPI_QUOTA_DEALS_UNITS: '1', SERPAPI_QUOTA_WARN_PERCENT: '80' };
+const ON = { SERPAPI_EXPLORE: 'on', SERPAPI_DEALS: 'on', SERPAPI_DISCOVERY: 'on', SERPAPI_TEAM_SEARCH: 'on', ...GUARD };
+const GUARD_NOW = Date.parse('2027-02-02T09:30:00Z');
+const acceptingStore = { async send() { return {}; } };
+const mk = (deps = {}) => createSerpApiClient({ getKey: () => 'test-key-not-real',
+  reserve: (endpoint, o) => serpQuota.reserve(endpoint, { ...o, quotaDynamo: acceptingStore, quotaClock: () => GUARD_NOW }), ...deps });
 const dest = (o) => ({ name: 'City', country: 'Portugal', coordinates: { latitude: 0, longitude: 0 }, destination_airport: { code: 'LIS' },
   start_date: '2027-03-04', end_date: '2027-03-11', flight_price: 420, flight_duration: 415, number_of_stops: 0, airline: 'TAP', ...o });
 const EXPLORE = { destinations: [
@@ -48,7 +59,7 @@ test('client: off by default, never fetches; each engine has its own flag', asyn
 });
 
 test('client: spending guard first; canonical sorted parameters; key never in the result; coalescing', async () => {
-  const f = fakeFetch(bodies), c = createSerpApiClient({ fetch: f });
+  const f = fakeFetch(bodies), c = mk({ fetch: f });
   assert.equal((await c.search('google_travel_explore', exploreParams({ origin: 'YYZ', region: 'europe', nights: 7 }), { env: { ...ON, SERPAPI_QUOTA_KILL: 'on' } })).reason, 'serpapi-quota-killed');
   assert.equal(f.calls.length, 0);
   const params = exploreParams({ origin: 'YYZ', region: 'europe', nights: 7 });
@@ -66,16 +77,16 @@ test('client: spending guard first; canonical sorted parameters; key never in th
 
 test('client: errors and timeouts return empty, never throw; breaker opens after 3 failures', async () => {
   let t = 0;
-  const bad = createSerpApiClient({ fetch: fakeFetch(bodies, { status: 500 }), clock: () => t });
+  const bad = mk({ fetch: fakeFetch(bodies, { status: 500 }), clock: () => t });
   for (let i = 0; i < 3; i++) assert.equal((await bad.search('google_flights_deals', { departure_id: 'YYZ', n: i }, { env: ON })).reason, 'serpapi-http-500');
   assert.equal((await bad.search('google_flights_deals', { departure_id: 'YYZ' }, { env: ON })).reason, 'serpapi-circuit-open');
   t += 60001;
   assert.equal((await bad.search('google_flights_deals', { departure_id: 'YYZ' }, { env: ON })).reason, 'serpapi-http-500', 'half-open after the pause');
-  const slow = createSerpApiClient({ fetch: fakeFetch(bodies, { delayMs: 200 }) });
+  const slow = mk({ fetch: fakeFetch(bodies, { delayMs: 200 }) });
   assert.equal((await slow.search('google_flights_deals', { departure_id: 'YYZ' }, { env: { ...ON, SERPAPI_TIMEOUT_MS: '20' } })).reason, 'serpapi-timeout');
-  const nokey = createSerpApiClient({ fetch: fakeFetch(bodies) });
-  assert.equal((await nokey.search('google_flights_deals', {}, { env: { ...ON, SERPAPI_API_KEY: '' } })).reason, 'serpapi-no-key');
-  const thrower = createSerpApiClient({ fetch: async () => { throw new Error('dns'); } });
+  const nokey = mk({ fetch: fakeFetch(bodies), getKey: () => '' });
+  assert.equal((await nokey.search('google_flights_deals', {}, { env: ON })).reason, 'serpapi-no-key');
+  const thrower = mk({ fetch: async () => { throw new Error('dns'); } });
   assert.equal((await thrower.search('google_flights_deals', {}, { env: ON })).reason, 'serpapi-network');
 });
 
@@ -136,7 +147,7 @@ test('providerPlan: C$700 from Toronto requests only reachable regions; bigger b
 });
 
 test('collect: estimated rows for the optimizer, out and home, half the round trip each; never verified', async () => {
-  const client = createSerpApiClient({ fetch: fakeFetch(bodies) });
+  const client = mk({ fetch: fakeFetch(bodies) });
   const ledger = createSpendLedger();
   const r = await discovery.collect({ ...TORONTO, budgetUsd: 4000, party: { adults: 2, children: 2, infants: 1 } },
     { env: ON, client, originCode: 'YYZ', spendLedger: ledger, eligibleAirport: c => c !== 'FLL', state: {} });
@@ -150,7 +161,7 @@ test('collect: estimated rows for the optimizer, out and home, half the round tr
   const kef = r.candidates.find(c => c.destination === 'KEF');
   assert.deepEqual([kef.partyFlightUsd, kef.verified], [2501, false], 'per-passenger estimate x 4.1 fare units');
   assert.equal(ledger.summary().serpapi.reserved, 3);
-  const failing = await discovery.collect(TORONTO, { env: ON, client: createSerpApiClient({ fetch: fakeFetch(bodies, { status: 503 }) }), state: {} });
+  const failing = await discovery.collect(TORONTO, { env: ON, client: mk({ fetch: fakeFetch(bodies, { status: 503 }) }), state: {} });
   assert.equal(failing.rows.size, 0, 'provider errors add nothing; the search continues as today');
 });
 
@@ -158,7 +169,7 @@ test('forQuery: off unless SERPAPI_DISCOVERY is on; origin airport from the quer
   assert.equal(discovery.enabled({ SERPAPI_EXPLORE: 'on' }), false);
   assert.equal(discovery.enabled(ON), true);
   assert.equal(discovery._internal.airportOf('Toronto (YYZ)'), 'YYZ');
-  const r = await discovery.forQuery({ origin: 'Toronto (YYZ)', budget: 2500, currency: 'CAD', adults: 2 }, { env: ON, client: createSerpApiClient({ fetch: fakeFetch(bodies) }) });
+  const r = await discovery.forQuery({ origin: 'Toronto (YYZ)', budget: 2500, currency: 'CAD', adults: 2 }, { env: ON, client: mk({ fetch: fakeFetch(bodies) }) });
   assert.ok(r.rows.size > 0);
   const broken = await discovery.forQuery({ origin: 'Toronto (YYZ)', budget: 2500 }, { env: ON, client: { search: () => { throw new Error('x'); }, health: () => ({}) } });
   assert.equal(broken.rows.size, 0);
@@ -234,4 +245,37 @@ test('optimizer never waits for discovery; late rows top up later reads; optiona
   const waited = await run({ discoveryRows: slow2, discoveryWaitMs: 1000 });
   assert.ok(!waited.diagnostics.discoveryMissedFirstDepth, 'a bounded wait at depth 0 can include rows that arrive in time');
   assert.ok(waited.tours.some(t => (t.legs || []).some(l => l.providerDateEvidence?.source === 'serpapi-explore')));
+});
+
+test('GV-SERPAPI-V2 client gates: kill switch, team only, no plain key, fail-closed guard; nothing is fetched', async () => {
+  const f = fakeFetch(bodies), c = mk({ fetch: f });
+  const params = exploreParams({ origin: 'YYZ', region: 'europe', nights: 7 });
+  assert.equal((await c.search('google_travel_explore', params, { env: { ...ON, SERPAPI_KILL: 'on' } })).reason, 'serpapi-killed');
+  const { SERPAPI_TEAM_SEARCH, ...publicEnv } = ON;
+  assert.equal((await c.search('google_travel_explore', params, { env: publicEnv })).reason, 'serpapi-not-team', 'public searches never call SerpApi');
+  const real = createSerpApiClient({ fetch: f });
+  assert.equal((await real.search('google_travel_explore', params, { env: { ...ON, SERPAPI_API_KEY: 'plain-key-in-config' } })).reason, 'serpapi-plain-key-refused');
+  const guarded = createSerpApiClient({ fetch: f, getKey: () => 'test-key-not-real' });
+  assert.equal((await guarded.search('google_travel_explore', params, { env: { SERPAPI_EXPLORE: 'on', SERPAPI_TEAM_SEARCH: 'on' } })).reason, 'serpapi-quota-not-enabled');
+  const { SERPAPI_QUOTA_HOURLY, ...noHourly } = ON;
+  assert.equal((await guarded.search('google_travel_explore', params, { env: noHourly })).reason, 'serpapi-quota-unconfigured');
+  const noSecret = createSerpApiClient({ fetch: f, reserve: async () => ({ ok: true }) });
+  assert.equal((await noSecret.search('google_travel_explore', params, { env: ON })).reason, 'serpapi-no-key', 'no SERPAPI_SECRET_ID: no key, no request');
+  assert.equal(f.calls.length, 0);
+});
+
+test('GV-SERPAPI-V2 secret: Secrets Manager only, plain or JSON, cached, never throws', async () => {
+  const { getSerpApiKey, _internal } = require('../../backend/services/providers/flights/serpapi/serpapi-secret');
+  _internal.reset();
+  assert.equal(_internal.parse('abcdefghijklmnop0123'), 'abcdefghijklmnop0123');
+  assert.equal(_internal.parse('{"apiKey":"abcdefghijklmnop0123"}'), 'abcdefghijklmnop0123');
+  assert.equal(_internal.parse('short'), '');
+  assert.equal(_internal.parse('{not json'), '');
+  assert.equal(await getSerpApiKey({}), '', 'no secret id: no key');
+  assert.equal(await getSerpApiKey({ SERPAPI_SECRET_ID: 'bad id with spaces' }), '');
+  let reads = 0; const read = async id => { reads++; assert.equal(id, 'globevoy/serpapi'); return '{"apiKey":"abcdefghijklmnop0123"}'; };
+  assert.equal(await getSerpApiKey({ SERPAPI_SECRET_ID: 'globevoy/serpapi' }, { getSecretValue: read }), 'abcdefghijklmnop0123');
+  assert.equal(await getSerpApiKey({ SERPAPI_SECRET_ID: 'globevoy/serpapi' }, { getSecretValue: async () => { throw new Error('AccessDenied'); } }), '');
+  assert.equal(reads, 1);
+  _internal.reset();
 });

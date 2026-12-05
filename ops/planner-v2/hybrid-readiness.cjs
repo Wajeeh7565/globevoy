@@ -25,8 +25,11 @@ function readiness(env) {
     ['calendar collection approved', is(env.IGNAV_CALENDAR_COLLECT) && is(env.IGNAV_CALENDAR_APPROVED, 'true'), 'IGNAV_CALENDAR_COLLECT=on, IGNAV_CALENDAR_APPROVED=true'],
     ['calendar on-demand off', !is(env.IGNAV_CALENDAR_ON_DEMAND), 'IGNAV_CALENDAR_ON_DEMAND stays off (no per-search calendar spend)'],
     ['SerpApi source', is(env.SERPAPI_EXPLORE) || is(env.SERPAPI_DEALS), 'SERPAPI_EXPLORE and/or SERPAPI_DEALS (needs SerpApi written permission)'],
-    ['SerpApi key', !!env.SERPAPI_API_KEY, 'SERPAPI_API_KEY'],
-    ['SerpApi spending guard', is(env.SERPAPI_QUOTA_ENABLED, 'true') || is(env.SERPAPI_QUOTA_ENABLED), 'SERPAPI_QUOTA_ENABLED + SERPAPI_QUOTA_* + SERPAPI_CONTROL_TABLE'],
+    ['SerpApi key from Secrets Manager', !!env.SERPAPI_SECRET_ID && !env.SERPAPI_API_KEY, 'SERPAPI_SECRET_ID set; SERPAPI_API_KEY absent (a configured key is refused)'],
+    ['SerpApi spending guard (fail-closed)', is(env.SERPAPI_QUOTA_ENABLED) && is(env.SERPAPI_QUOTA_APPROVED, 'true') && Number(env.SERPAPI_QUOTA_DAILY) > 0 && Number(env.SERPAPI_QUOTA_HOURLY) > 0
+      && Number(env.SERPAPI_QUOTA_BILLING) > 0 && env.SERPAPI_QUOTA_PERIOD === 'monthly' && !!env.SERPAPI_CONTROL_TABLE, 'SERPAPI_QUOTA_ENABLED=on, APPROVED=true, DAILY, HOURLY, BILLING, PERIOD=monthly, SERPAPI_CONTROL_TABLE (+ stop row)'],
+    ['SerpApi kill switches off', !is(env.SERPAPI_KILL) && !is(env.SERPAPI_QUOTA_KILL), 'SERPAPI_KILL / SERPAPI_QUOTA_KILL (either one stops every SerpApi request)'],
+    ['SerpApi team marker not global', !env.SERPAPI_TEAM_SEARCH, 'SERPAPI_TEAM_SEARCH is set per search by the team gate, never in the configuration'],
     ['SerpApi per-search cap', !(Number(env.SERPAPI_MAX_USD_PER_SEARCH) > 0.05), 'SERPAPI_MAX_USD_PER_SEARCH unset (US$0.05) or lower'],
     ['V2 waits for discovery', Number(env.PLANNER_V2_DEADLINE_MS) >= 6000, 'PLANNER_V2_DEADLINE_MS >= 6000 so V2 can use SerpApi rows (discovery deadline 5 s)']
   ];
@@ -34,7 +37,7 @@ function readiness(env) {
   console.log('\nValues (secrets shown as set/missing):');
   for (const k of ['PLANNER_V2', 'PLANNER_V2_TEAM_MODE', 'PLANNER_V2_TEAM_HYBRID', 'PLANNER_V2_DEADLINE_MS', 'PLANNER_V2_LIVE_SLOTS', 'PLANNER_V2_LIVE_DEADLINE_MS', 'PLANNER_V2_HOTEL_PREFETCH',
     'PLANNER_V2_FLIGHT_CALIBRATION', 'IGNAV_CALENDAR_BUCKET', 'IGNAV_CALENDAR_PREFIX', 'IGNAV_CALENDAR_COLLECT', 'IGNAV_CALENDAR_APPROVED', 'IGNAV_CALENDAR_READ', 'IGNAV_CALENDAR_ON_DEMAND',
-    'IGNAV_QUOTA_PURPOSE_CAPS', 'SERPAPI_DISCOVERY', 'SERPAPI_EXPLORE', 'SERPAPI_DEALS', 'SERPAPI_API_KEY', 'SERPAPI_QUOTA_ENABLED', 'SERPAPI_MAX_USD_PER_SEARCH'])
+    'IGNAV_QUOTA_PURPOSE_CAPS', 'SERPAPI_DISCOVERY', 'SERPAPI_EXPLORE', 'SERPAPI_DEALS', 'SERPAPI_API_KEY', 'SERPAPI_SECRET_ID', 'SERPAPI_QUOTA_ENABLED', 'SERPAPI_QUOTA_HOURLY', 'SERPAPI_KILL', 'SERPAPI_MAX_USD_PER_SEARCH'])
     console.log(`  ${k}=${show(k)}`);
 }
 

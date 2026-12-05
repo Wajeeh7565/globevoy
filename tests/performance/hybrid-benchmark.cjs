@@ -126,7 +126,14 @@ function liveCheck(t, party) {
 }
 
 const W1 = { FARE_MAP_DEDUPE_ROUTES: 'on', FARE_MAP_STABLE_RESULTS: 'on', FARE_MAP_LAYOVER_RULE: 'on', FARE_MAP_MEMBER_FILL: 'on' };
-const SERP = { SERPAPI_DISCOVERY: 'on', SERPAPI_API_KEY: 'synthetic', SERPAPI_EXPLORE_ORIGINS: 'YYZ,YVR,JFK,LHR', SERPAPI_DEALS_ORIGINS: 'YYZ,YVR,JFK,LHR' };
+// GV-SERPAPI-V2: the client is team-only and fail-closed. The benchmark simulates an approved team activation: the
+// team marker is set, the key is injected (as from the secret) and the real guard runs over an accepting offline store,
+// so the per-search caps apply exactly as before.
+const SERP_GUARD = { SERPAPI_QUOTA_ENABLED: 'on', SERPAPI_QUOTA_APPROVED: 'true', SERPAPI_CONTROL_TABLE: 'benchmark', SERPAPI_QUOTA_ACCOUNT: 'benchmark',
+  SERPAPI_QUOTA_PERIOD: 'monthly', SERPAPI_QUOTA_PERIOD_START: '2026-01-01T00:00:00Z', SERPAPI_QUOTA_DAILY: '1000000', SERPAPI_QUOTA_HOURLY: '1000000',
+  SERPAPI_QUOTA_BILLING: '1000000', SERPAPI_QUOTA_EXPLORE_UNITS: '1', SERPAPI_QUOTA_DEALS_UNITS: '1', SERPAPI_QUOTA_WARN_PERCENT: '80' };
+const serpQuota = require('../../backend/services/providers/flights/serpapi/serpapi-quota');
+const SERP = { SERPAPI_DISCOVERY: 'on', SERPAPI_TEAM_SEARCH: 'on', ...SERP_GUARD, SERPAPI_EXPLORE_ORIGINS: 'YYZ,YVR,JFK,LHR', SERPAPI_DEALS_ORIGINS: 'YYZ,YVR,JFK,LHR' };
 const ENGINES = {
   existing: { env: {} },
   week1: { env: W1 },
@@ -150,7 +157,8 @@ async function runCase(engineName, originName, budgetCad, partyName, calendarCac
   let rows = null, discoveryMs = 0, calendarRequests = 0;
   const t0 = process.hrtime.bigint();
   if (engine.serp) {
-    const client = createSerpApiClient({ fetch: fakeFetch(counter) });
+    const client = createSerpApiClient({ fetch: fakeFetch(counter), getKey: () => 'synthetic',
+      reserve: (endpoint, o) => serpQuota.reserve(endpoint, { ...o, quotaDynamo: { async send() { return {}; } } }) });
     const d = await discovery.forQuery(query, { env, client, clock: () => NOW, state: { regionFloorsUsd: { 'north-america': 120, 'south-america': 300, caribbean: 200, europe: 280, asia: 450, africa: 450, oceania: 700 } } });
     rows = d.rows; discoveryMs = counter.latencies.length ? Math.min(5000, Math.max(...counter.latencies)) : 0;
   }

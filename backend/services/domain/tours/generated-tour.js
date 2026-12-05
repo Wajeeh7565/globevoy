@@ -3631,7 +3631,12 @@ function calendarLoaderFor(env){const calStore=require('../calendar/calendar-sto
 // SERPAPI_DISCOVERY=on and IGNAV_CALENDAR_READ=on. Any other search gets the environment unchanged (same object).
 function hybridInputEnv(env,options={}){
   const on=String(env?.PLANNER_V2_TEAM_HYBRID||'').trim().toLowerCase()==='on'&&options.plannerV2Mode==='on'&&!!options.plannerV2Team;
-  return on?{...env,SERPAPI_DISCOVERY:'on',IGNAV_CALENDAR_READ:'on'}:env;
+  // SERPAPI_TEAM_SEARCH marks the search as a verified team search for the SerpApi client (GV-SERPAPI-V2), which refuses
+  // every other request. It is never a Lambda setting.
+  // Defence in depth: a marker found in the configuration itself is cleared for every other search, so a mistaken
+  // setting can never open SerpApi to public searches.
+  if(on)return {...env,SERPAPI_DISCOVERY:'on',IGNAV_CALENDAR_READ:'on',SERPAPI_TEAM_SEARCH:'on'};
+  return env&&String(env.SERPAPI_TEAM_SEARCH??'')!==''?{...env,SERPAPI_TEAM_SEARCH:''}:env;
 }
 function currentOrPlannerV2(optimizer,query,optimizerOptions,env,teamMode,teamHash){
   const v2=require('../planner-v2/planner');
@@ -3667,15 +3672,20 @@ async function getFareMapGeneratedTourCore(query,options) {
   // SerpApi discovery and calendar reading are switched on as if SERPAPI_DISCOVERY=on and IGNAV_CALENDAR_READ=on, so
   // the complete hybrid V2 can be tested while every other search is unchanged. The sources, key, bucket, quota and
   // per-search spending caps must still be configured; nothing is enabled without them.
-  const inputEnv=hybridInputEnv(opportunityEnv,options),hybridTeam=inputEnv!==opportunityEnv;
+  const inputEnv=hybridInputEnv(opportunityEnv,options),hybridTeam=inputEnv.SERPAPI_TEAM_SEARCH==='on';
   const serpDiscovery=require('../discovery/serpapi-discovery');let discoveryInfo=null;
-  if(serpDiscovery.enabled(inputEnv))optimizerOptions.discoveryRows=serpDiscovery.forQuery(query,{env:inputEnv,searchSpend:options.searchSpend,spendLedger:options.spendLedger,client:options.serpapiClient}).then(r=>{discoveryInfo=r;return r.rows;});
+  let serpRows=null,calendarRowsP=null;
+  if(serpDiscovery.enabled(inputEnv))optimizerOptions.discoveryRows=serpRows=serpDiscovery.forQuery(query,{env:inputEnv,searchSpend:options.searchSpend,spendLedger:options.spendLedger,client:options.serpapiClient}).then(r=>{discoveryInfo=r;return r.rows;});
   // GV-IGNAV-CALENDAR (IGNAV_CALENDAR_READ=on, off by default): calendar cells from a loaded matrix join the same
   // estimated reads. Without options.calendarMatrix the matrix is read from IGNAV_CALENDAR_BUCKET (cached per instance)
   // as a promise, so like discovery it never blocks the search. No bucket is configured in production yet: inert there.
   const fareCalendar=require('../calendar/calendar-collector');const calendarMatrix=options.calendarMatrix||searchOptions.calendarMatrix;
   if(fareCalendar.enabledRead(inputEnv)){const loadMatrix=calendarMatrix?Promise.resolve(calendarMatrix):calendarLoaderFor(inputEnv)?.(calendarOriginCode(query));
-    if(loadMatrix){const nowMs=Date.now();const months=fareCalendar._internal.monthsFrom(nowMs,7);optimizerOptions.discoveryRows=Promise.all([Promise.resolve(optimizerOptions.discoveryRows).catch(()=>null),loadMatrix.catch(()=>null)]).then(([r,m])=>m?fareCalendar.mergeRowMaps(r,fareCalendar.calendarRows(m,[],months,nowMs)):r);}}
+    if(loadMatrix){const nowMs=Date.now();const months=fareCalendar._internal.monthsFrom(nowMs,7);calendarRowsP=loadMatrix.catch(()=>null).then(m=>m?fareCalendar.calendarRows(m,[],months,nowMs):null);
+      optimizerOptions.discoveryRows=Promise.all([Promise.resolve(optimizerOptions.discoveryRows).catch(()=>null),calendarRowsP]).then(([r,c])=>c?fareCalendar.mergeRowMaps(r,c):r);}}
+  // GV-SERPAPI-V2: V2 receives calendar and SerpApi rows separately, so calendar rows never wait for SerpApi and SerpApi
+  // gets its own bounded wait (PLANNER_V2_SERPAPI_WAIT_MS). The current engine keeps the merged rows as before.
+  if(serpRows)optimizerOptions.plannerV2Rows={calendar:calendarRowsP,serpapi:serpRows};
   // The current engine (with the Opportunity Engine when that is on) is also V2's fallback.
   const currentEngine={search:(q,o)=>opportunitySource.enabled(opportunityEnv)
     ?opportunitySource.search(q,o,{optimizer,env:opportunityEnv,liveCheckMaxSends:options.liveCheckMaxSends,loadCatalogue:options.opportunityCatalogueLoader||searchOptions.opportunityCatalogueLoader||opportunitySource.defaultLoader(opportunityEnv)})

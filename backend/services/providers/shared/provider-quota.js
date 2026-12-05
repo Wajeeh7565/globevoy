@@ -270,6 +270,15 @@ function createProviderQuota(spec) {
     // Emergency kill switch in settings: refuses every request at once, no store needed.
     if (String(env[spec.envPrefix + 'KILL'] || '').trim().toLowerCase() === 'on') { attribute(false, 0, R('killed')); return { ok: false, reason: R('killed') }; }
     const enabled = env[spec.envPrefix + 'ENABLED'] === 'on';
+    // Fail-closed providers (spec.failClosed, SerpApi): no request at all unless the ledger guard is enabled and
+    // configured with every required control (GV-SERPAPI-V2). Ignav keeps its existing behaviour.
+    if (spec.failClosed) {
+      if (!enabled) { attribute(false, 0, R('not-enabled')); return { ok: false, reason: R('not-enabled') }; }
+      const cfg = config(env);
+      if (!cfg || (spec.failClosed.hourly && !cfg.hourly) || (spec.failClosed.period && cfg.period !== spec.failClosed.period)) {
+        attribute(false, 0, R('unconfigured')); return { ok: false, reason: R('unconfigured') };
+      }
+    }
     const units = enabled ? Number(env[spec.envPrefix + e.unitsEnv]) || 0 : Number(env[spec.envPrefix + e.unitsEnv]) || e.defaultUnits || 1;
     const search = options.searchSpend;
     if (search && !search.take(spec.provider, units)) { attribute(false, units, R('search-cap')); return { ok: false, reason: R('search-cap') }; }

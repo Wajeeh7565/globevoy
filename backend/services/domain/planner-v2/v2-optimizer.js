@@ -52,22 +52,44 @@ function plannerQuery(query, { nowMs, env }) {
   return { budgetUsd, dates, opts: { maxCities, minDays, maxDays }, exactCities: exact, fixedDates: !!query.departureDate };
 }
 
-async function loadBook({ query, options, env, originCode, homeCodes, dates, maxDays, nowMs, deadlineAt, familyOf = () => null }) {
+// GV-SERPAPI-V2: SerpApi rows (options.plannerV2Rows.serpapi, a team hybrid search with SerpApi on) get their own bounded
+// wait, PLANNER_V2_SERPAPI_WAIT_MS (default 5,000 ms from the start of V2, 0-8,000), instead of a longer global
+// PLANNER_V2_DEADLINE_MS. The wait runs after the origin's partitions are read (in parallel with the request) and only
+// the time actually spent waiting is added to the load and planning windows, so a search without SerpApi is unchanged
+// and a search with it is at most that much slower. Rows that arrive after the wait are dropped (counted as late).
+async function loadBook({ query, options, env, originCode, homeCodes, dates, maxDays, nowMs, deadlineAt, serpapiWaitAt = 0, familyOf = () => null }) {
   const book = createFareBook({ nowMs, home: originCode, alias: c => (homeCodes.has(c) ? originCode : c) });
   const read = options.readRoutes || ((o, m) => store.readRoutesFrom(o, m, { env, dynamo: options.dynamo, maxPages: 2, limit: 1000, nowMs, includeDated: true }));
   const last = iso(Date.parse(dates.at(-1)) + maxDays * DAY), months = [];
   for (let d = dates[0].slice(0, 7); d <= last.slice(0, 7); d = iso(Date.parse(d + '-01') + 32 * DAY).slice(0, 7)) months.push(d);
-  const reads = { partitions: 0, failed: 0 }, timed = p => Promise.race([p, new Promise(r => setTimeout(() => r(null), Math.max(0, deadlineAt - Date.now())).unref?.())]);
+  let until = deadlineAt;
+  const reads = { partitions: 0, failed: 0 }, timed = p => Promise.race([p, new Promise(r => setTimeout(() => r(null), Math.max(0, until - Date.now())).unref?.())]);
   const readAll = async codes => { const jobs = codes.flatMap(c => months.map(m => timed(Promise.resolve(read(c, m)).catch(() => { reads.failed++; return []; })).then(rows => { reads.partitions++; book.addRows(rows || []); })));
     await Promise.all(jobs); };
-  // Discovery rows / calendar already given to this search (never fetched here).
-  const disc = options.discoveryRows ? await timed(Promise.resolve(options.discoveryRows).catch(() => null)) : null;
+  // Discovery rows / calendar already given to this search (never fetched here). With plannerV2Rows, calendar rows and
+  // SerpApi rows arrive separately, so calendar rows never wait for SerpApi.
+  const split = options.plannerV2Rows || null;
+  const calendarRows = split ? split.calendar : options.discoveryRows;
+  let serpState = null;
+  if (split?.serpapi) {
+    serpState = { waitMs: Math.max(0, serpapiWaitAt - Date.now()), arrived: false, late: false, rows: 0, waitedMs: 0 };
+    Promise.resolve(split.serpapi).then(() => { if (serpState.timedOut) serpState.late = true; }, () => {});
+  }
+  const serpWait = serpState ? Promise.race([Promise.resolve(split.serpapi).catch(() => null).then(v => ({ v })),
+    new Promise(r => setTimeout(() => r(null), serpState.waitMs).unref?.())]) : null;
+  const disc = calendarRows ? await timed(Promise.resolve(calendarRows).catch(() => null)) : null;
   if (disc && typeof disc.forEach === 'function') disc.forEach(rows => book.addRows(rows));
   if (options.calendarMatrix) book.addCalendar(options.calendarMatrix);
   await readAll([originCode]);
+  if (serpWait) {
+    const tw = Date.now(), got = await serpWait;
+    serpState.waitedMs = Date.now() - tw; until += serpState.waitedMs;
+    if (got) { serpState.arrived = true; const before = book.stats.serpapi; if (got.v && typeof got.v.forEach === 'function') got.v.forEach(rows => book.addRows(rows)); serpState.rows = book.stats.serpapi - before; }
+    else serpState.timedOut = true;
+  }
   // Onward and return legs: the cheapest-reached cities' own partitions (bounded: PLANNER_V2_CITY_READS, default 24).
   const next = book.coverage(originCode).slice(0, num(env.PLANNER_V2_CITY_READS, 24, 0, 120)).map(x => x.to);
-  if (Date.now() < deadlineAt) await readAll(next);
+  if (Date.now() < until) await readAll(next);
   // GV-REC-V2-DATEPASS (PLANNER_V2_DATE_PASS=on; default off): the fare collector's free date pass (Travelpayouts
   // month-matrix rows, D# partitions) gives daily, directional prices with stops and duration for each city's cheapest
   // routes. The 24 fare-map city reads above are unchanged; they go to the cheapest-reached cities, which from Toronto
@@ -77,7 +99,7 @@ async function loadBook({ query, options, env, originCode, homeCodes, dates, max
   // partition reads (default 24, one Query of at most 250 items each) and
   // the same deadline. Rows keep their own source, freshness and direction (fare-book, travelpayouts-date-pass).
   const datePass = { on: String(env.PLANNER_V2_DATE_PASS || '').trim().toLowerCase() === 'on' || !!options.readDatePass, partitions: 0, failed: 0, rows: 0, cities: 0, european: 0 };
-  if (datePass.on && Date.now() < deadlineAt) {
+  if (datePass.on && Date.now() < until) {
     const readDp = options.readDatePass || ((o, m) => require('../fare-map/fare-map-dates').readDatePassFrom(o, m, { env, dynamo: options.dynamo, nowMs, diagnostics: datePass }));
     // European cities with an observed flight home first (a multi-city trip needs one; these are the cities V2 can
     // close a trip from), each group cheapest first.
@@ -91,12 +113,13 @@ async function loadBook({ query, options, env, originCode, homeCodes, dates, max
       .then(rows => { datePass.partitions++; datePass.rows += (rows || []).length; book.addRows(rows || []); })));
   }
   reads.datePass = datePass;
-  return { book, reads, months };
+  const serpapi = serpState ? { waitMs: serpState.waitMs, waitedMs: serpState.waitedMs, arrived: serpState.arrived, rows: serpState.rows, get late() { return serpState.late; } } : null;
+  return { book, reads, months, serpapi };
 }
 
 async function runV2(query, options = {}) {
   const t0 = Date.now(), env = options.env || process.env, nowMs = options.now || Date.now();
-  const deadlineAt = t0 + num(env.PLANNER_V2_DEADLINE_MS, 2500, 300, 10000);
+  let deadlineAt = t0 + num(env.PLANNER_V2_DEADLINE_MS, 2500, 300, 10000);
   const origin = graph.resolveAnyOrigin(query.origin || query.originCode);
   if (!origin) return { ok: false, reason: 'origin-not-resolved' };
   const originRow = opt._originRegistryRow(I.rows(), origin);
@@ -105,12 +128,15 @@ async function runV2(query, options = {}) {
   const pq = plannerQuery(query, { nowMs, env });
   const cat = catalogue({ exclude: [...homeCodes], wanted: wantedThemes(query) });
   const cities = new Map(cat.map(c => [c.code, c]));
-  const { book, reads } = await loadBook({ query, options, env, originCode, homeCodes, dates: pq.dates, maxDays: pq.opts.maxDays, nowMs, deadlineAt: t0 + (deadlineAt - t0) * 0.5,
-    familyOf: c => cities.get(c)?.family || null });
+  const { book, reads, serpapi } = await loadBook({ query, options, env, originCode, homeCodes, dates: pq.dates, maxDays: pq.opts.maxDays, nowMs, deadlineAt: t0 + (deadlineAt - t0) * 0.5,
+    serpapiWaitAt: t0 + num(env.PLANNER_V2_SERPAPI_WAIT_MS, 5000, 0, 8000), familyOf: c => cities.get(c)?.family || null });
+  if (serpapi) deadlineAt += serpapi.waitedMs; // the planning window keeps its full length after a SerpApi wait
   const tLoad = Date.now() - t0;
   const hotelPrior = options.hotelPrior || createHotelPrior({ baseNightly: c => graph._internal.nightlyUsd(c.row) });
   const minTier = query.hotelMinStars >= 4 ? 'comfort' : query.hotelMinStars >= 3 ? 'standard' : (env.PLANNER_V2_MIN_TIER || 'standard');
-  const calibration = options.calibration || flightCalibration.fromSetting(env.PLANNER_V2_FLIGHT_CALIBRATION);
+  const baseCalibration = options.calibration || flightCalibration.fromSetting(env.PLANNER_V2_FLIGHT_CALIBRATION);
+  // SerpApi rows are never planned uncalibrated (provisional priors); a search without them is unchanged.
+  const calibration = book.stats.serpapi > 0 ? flightCalibration.withProvisional(baseCalibration) : baseCalibration;
   // GV-REC-V2-FIX-4: the final itinerary guard's rules, applied in the search (stay lengths) and to complete trips.
   // PLANNER_V2_GUARD_FEASIBILITY=off restores the V46 behaviour (benchmarks only).
   const feas = feasibility.createFeasibility({ originCode, originRow, cities, enabled: options.guardFeasibility ?? feasibility.enabledFor(env),
@@ -149,17 +175,20 @@ async function runV2(query, options = {}) {
     s.found++; if (t.planningUsd <= result.limitUsd) { s.fits++; if (feas.enabled && !t.guardReasons) s.guardOk = (s.guardOk || 0) + 1; } if (s.bestUtility == null || t.utility > s.bestUtility) s.bestUtility = t.utility;
     if (s.cheapestUsd == null || t.planningUsd < s.cheapestUsd) s.cheapestUsd = Math.round(t.planningUsd); }
   const onward = cat.filter(c => book.coverage(c.code).some(x => x.to !== originCode && cities.has(x.to))).length;
-  return { ok: true, ms: Date.now() - t0, timings: { loadMs: tLoad, searchMs: tSearch, fallbackMs: tFallback }, ranked, order, verification: { model: vplan.model, sends: vplan.sends }, feasibility: feas.enabled ? { ...feas.stats } : { enabled: false }, scope: result.scope, shapes, onwardCities: onward, limitUsd: result.limitUsd, fallback: fb, reads, coverage, fareBook: book.stats, cities, originCode,
-    calibration: calibration ? (calibration.kind === 'setting' ? { kind: 'setting', sources: calibration.sources } : { kind: 'fitted' }) : null };
+  return { ok: true, ms: Date.now() - t0, timings: { loadMs: tLoad, searchMs: tSearch, fallbackMs: tFallback, ...(serpapi ? { serpapiWaitedMs: serpapi.waitedMs } : {}) }, serpapi, ranked, order, verification: { model: vplan.model, sends: vplan.sends }, feasibility: feas.enabled ? { ...feas.stats } : { enabled: false }, scope: result.scope, shapes, onwardCities: onward, limitUsd: result.limitUsd, fallback: fb, reads, coverage, fareBook: book.stats, cities, originCode,
+    calibration: calibration ? { ...(calibration.kind === 'setting' ? { kind: 'setting', sources: calibration.sources } : { kind: 'fitted' }), ...(calibration.provisional ? { provisional: calibration.provisional } : {}) } : null };
 }
 
 function summary(v2) {
   if (!v2?.ok) return { ok: false, reason: v2?.reason || v2?.error || 'no-result' };
   return { ok: true, ms: v2.ms, timings: v2.timings, optimality: v2.scope.optimality, truncated: v2.scope.truncated, destinations: v2.scope.destinations, admissible: v2.scope.admissible,
     searchedCities: v2.scope.searchedCities, ranked: v2.ranked.length, toVerify: v2.order.length, cause: v2.fallback.diagnosis.cause, guidance: v2.fallback.guidance,
-    calibration: v2.calibration || null, fareBook: v2.fareBook || null, shapes: v2.shapes || null, onwardCities: v2.onwardCities ?? null,
+    calibration: v2.calibration || null, fareBook: v2.fareBook || null, ...(v2.serpapi ? { serpapi: { waitedMs: v2.serpapi.waitedMs, arrived: v2.serpapi.arrived, rows: v2.serpapi.rows } } : {}), shapes: v2.shapes || null, onwardCities: v2.onwardCities ?? null,
     verification: v2.verification || null, feasibility: v2.feasibility || null,
-    planned: v2.order.slice(0, 8).map(t => ({ route: t.cities.join('>'), start: t.start, days: t.days, nights: t.stays.map(x => x.nights), p50Usd: t.p50Usd, planningUsd: t.planningUsd, pWithinLimit: t.pWithinLimit, rankingScore: t.ranking?.score ?? null })),
+    planned: v2.order.slice(0, 8).map(t => ({ route: t.cities.join('>'), start: t.start, days: t.days, nights: t.stays.map(x => x.nights), p50Usd: t.p50Usd, planningUsd: t.planningUsd, pWithinLimit: t.pWithinLimit, rankingScore: t.ranking?.score ?? null,
+      // GV-SERPAPI-V2: the price source of each planned leg (cached, calendar, SerpApi), so the validation report can tie
+      // live outcomes to the source that priced the plan.
+      sources: (t.legs || []).map(l => l.source || null) })),
     approvalSuggestions: v2.fallback.approval.map(a => ({ change: a.change, detail: a.detail, trips: a.trips.length })), coverage: v2.coverage, reads: v2.reads,
     top: v2.ranked.slice(0, 3).map(t => ({ route: t.cities.join('>'), start: t.start, days: t.days, p50Usd: t.p50Usd, pWithinLimit: t.pWithinLimit })) };
 }

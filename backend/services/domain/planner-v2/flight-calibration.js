@@ -48,4 +48,33 @@ function fromSetting(text) {
   };
 }
 
-module.exports = { fromSetting, parse };
+// GV-SERPAPI-V2: provisional priors for SerpApi rows. A SerpApi row is half of a Google round-trip price, which is
+// probably below the live one-way fare, so it is never planned uncalibrated. These ratios are hypotheses, not
+// measurements: the wide spread (sd 0.4) keeps the planner's confidence low until team searches measure the planned
+// SerpApi legs against Ignav live prices on the same legs (ops/planner-v2/validation-report.cjs). A source listed in
+// PLANNER_V2_FLIGHT_CALIBRATION, or calibrated by a fitted model, always wins over these.
+const PROVISIONAL = Object.freeze({ 'serpapi-explore': { ratio: 1.3, sd: 0.4 }, 'serpapi-deals': { ratio: 1.3, sd: 0.4 } });
+
+// Adds the provisional priors to a calibration (or creates one with only them). Sources the calibration already
+// predicts are untouched; other sources stay exactly as they were (uncalibrated if they were).
+function withProvisional(calibration, table = PROVISIONAL) {
+  const extra = Object.entries(table).filter(([s]) => !(calibration?.kind === 'setting' && calibration.sources?.[s]));
+  if (!extra.length) return calibration;
+  const prov = new Map(extra);
+  return {
+    ...(calibration || { kind: 'setting', sources: {} }),
+    provisional: Object.fromEntries(prov),
+    predict(args) {
+      const own = calibration?.predict ? calibration.predict(args) : null;
+      if (own) return own;
+      const row = prov.get(String(args?.source || '')), plan = Number(args?.planUsd);
+      return row && plan > 0 ? { mu: Math.log(plan * row.ratio), sd: row.sd } : null;
+    },
+    minRatio() {
+      const base = calibration?.minRatio ? calibration.minRatio() : Infinity;
+      return Math.min(base, ...[...prov.values()].map(r => r.ratio));
+    }
+  };
+}
+
+module.exports = { fromSetting, parse, withProvisional, PROVISIONAL };

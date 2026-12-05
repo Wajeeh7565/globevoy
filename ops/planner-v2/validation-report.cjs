@@ -69,6 +69,8 @@ function searchReport(r, budgetCad) {
       flightRatio: liveFlightsUsd && a.planned?.flightsUsd ? round(liveFlightsUsd / a.planned.flightsUsd, 2) : null,
       hotelRatio: liveTotalUsd && liveFlightsUsd != null && a.planned?.hotelsUsd ? round((liveTotalUsd - liveFlightsUsd) / a.planned.hotelsUsd, 2) : null,
       sends: a.sends || null,
+      // GV-SERPAPI-V2: the price source of each planned leg (from the planner-v2 summary), to measure live/plan by source.
+      legSources: ((v2?.planned || []).find(p => p.route === route) || {}).sources || null,
       requests: reqs.map(q => ({ provider: q.provider, outcome: q.outcome, status: q.status ?? null, startedMs: q.startedMs, latencyMs: q.latencyMs })) };
   });
   const reqs = checks.flatMap(c => c.requests);
@@ -83,10 +85,10 @@ function searchReport(r, budgetCad) {
     request: r.id.slice(0, 8), algorithmVersion: inv.algorithmVersion || null, budgetBand: inv.inputs?.tripBudgetBand || null, budgetCad: budgetCad ?? null,
     candidates: { generated, feasible, shapes, ranked: v2.ranked, toVerify: v2.toVerify },
     verification: { model: v2.verification?.model || 'sequential (pre-FIX-3)', plannedSends: v2.verification?.sends ?? null,
-      order: (v2.planned || []).map(p => ({ route: p.route, cities: cityCount(p.route), pWithinLimit: p.pWithinLimit, planningUsd: round(p.planningUsd), score: round(p.rankingScore, 3) })),
+      order: (v2.planned || []).map(p => ({ route: p.route, cities: cityCount(p.route), pWithinLimit: p.pWithinLimit, planningUsd: round(p.planningUsd), score: round(p.rankingScore, 3), sources: p.sources || null })),
       v2Slots: slots, slotRoutes: v2Verified.slice(0, slots || 0).map(x => ({ route: x.route, cities: cityCount(x.route), outcome: x.outcome })),
       multiCityInSlots: v2Verified.slice(0, slots || 0).filter(x => cityCount(x.route) > 1).length },
-    calendar: { cells: v2.fareBook?.calendar ?? null, cached: v2.fareBook?.cached ?? null, serpapi: v2.fareBook?.serpapi ?? null },
+    calendar: { cells: v2.fareBook?.calendar ?? null, cached: v2.fareBook?.cached ?? null, serpapi: v2.fareBook?.serpapi ?? null, serpapiWait: v2.serpapi || null },
     checks, outcomes: checks.reduce((m, c) => { m[c.reason || 'unknown'] = (m[c.reason || 'unknown'] || 0) + 1; return m; }, {}),
     passRate: checks.length ? round(checks.filter(c => c.reason === 'ok').length / checks.length, 2) : null,
     timeLimit: checks.filter(c => /time-limit|deadline/.test(c.reason || '')).length,
