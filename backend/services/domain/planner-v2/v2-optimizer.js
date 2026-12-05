@@ -178,6 +178,9 @@ async function runV2(query, options = {}) {
       return { ...result, all, plan: planPool(all) };
     } });
   const { ranked, order, verification } = archive?.candidate?.plan || incumbent;
+  // Offline comparison receives the guarded pool and loaded priors before presentation truncation.
+  options.observePlan?.({ fits: baseline, selectedFits: archive?.candidate?.all ?? baseline,
+    ctx, feasibility: feas, instance: make(), query: pq });
   // Trip shapes the search found within the limit at the planner's confidence: count, best utility and cheapest planned
   // price per number of cities (GV-REC-V2: why V2 proposes mostly single-city trips), and how many cities had an onward leg.
   const shapes = {}; for (const t of archive?.candidate?.all || result.all) { const k = String(t.cities.length), s = shapes[k] || (shapes[k] = { found: 0, fits: 0, bestUtility: null, cheapestUsd: null });

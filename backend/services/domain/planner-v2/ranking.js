@@ -78,7 +78,7 @@ function similarity(a, b, ctx) {
 
 function createRanker({ weights = WEIGHTS, model = null } = {}) {
   const w = { ...WEIGHTS, ...weights };
-  const score = (trip, ctx) => { const f = features(trip, ctx); return { score: Number((model ? model(f) : linear(f, w)).toFixed(6)), features: f }; };
+  const score = (trip, ctx) => { const f = features(trip, ctx); return { score: Number((model ? model(f, trip) : linear(f, w)).toFixed(6)), features: f }; };
   // Ranked, diversified list: greedy MMR, deterministic (ties by trip key and start date).
   function rank(trips, ctx, { topN = 12 } = {}) {
     const pool = trips.map(t => ({ ...t, ranking: score(t, ctx) })).sort((a, b) => b.ranking.score - a.ranking.score || (a.key + a.start < b.key + b.start ? -1 : 1));
