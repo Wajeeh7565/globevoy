@@ -12,14 +12,17 @@ function archiveMode(env, verifiedTeam, v2Mode) {
 function metrics(trips) {
   const shapes = {};
   const shapeFloors = {};
+  const routes = {};
   let minimum = Infinity;
   for (const t of trips) {
     minimum = Math.min(minimum, t.planningUsd);
     const k = t.cities.length;
     shapes[k] = (shapes[k] || 0) + 1;
+    (routes[k] ??= new Set()).add(t.cities.join('>'));
     shapeFloors[k] = Math.min(shapeFloors[k] ?? Infinity, t.planningUsd);
   }
-  return { count: trips.length, minimumUsd: Number.isFinite(minimum) ? minimum : null, shapes, shapeFloors };
+  return { count: trips.length, minimumUsd: Number.isFinite(minimum) ? minimum : null, shapes, shapeFloors,
+    orderedRoutes: Object.fromEntries(Object.entries(routes).map(([k, values]) => [k, values.size])) };
 }
 
 function trial({ mode, baseline, baselineSends, baselineTruncated, remainingMs, run, elapsed = () => Date.now() }) {

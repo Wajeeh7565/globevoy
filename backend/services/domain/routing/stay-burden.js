@@ -48,6 +48,7 @@ function stopRequirement({ nights, inboundKm, outboundKm, inboundHours, outbound
 
 // UTC offset in hours of an IANA zone on a day (null when the zone is unknown).
 const offsetCache = new Map();
+const zoneFormatters = new Map();
 function utcOffsetHours(timeZone, isoDay) {
   if (!timeZone) return null;
   const k = timeZone + '|' + String(isoDay || '').slice(0, 10);
@@ -55,8 +56,13 @@ function utcOffsetHours(timeZone, isoDay) {
   let out = null;
   try {
     const at = new Date((String(isoDay || '').slice(0, 10) || '2026-01-15') + 'T12:00:00Z');
-    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
-      .formatToParts(at).filter(p => p.type !== 'literal').map(p => [p.type, Number(p.value)]));
+    let formatter = zoneFormatters.get(timeZone);
+    if (!formatter) {
+      formatter = new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit',
+        day: '2-digit', hour: '2-digit', minute: '2-digit' });
+      if (zoneFormatters.size < 128) zoneFormatters.set(timeZone, formatter);
+    }
+    const parts = Object.fromEntries(formatter.formatToParts(at).filter(p => p.type !== 'literal').map(p => [p.type, Number(p.value)]));
     const local = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute);
     out = Math.round((local - at.getTime()) / 60000) / 60;
   } catch (_) { out = null; }
