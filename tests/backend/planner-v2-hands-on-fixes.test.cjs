@@ -49,9 +49,13 @@ test('calibration setting: V2 plans flights at the calibrated price and reports 
   assert.deepEqual(v2.summary(calibrated).calibration, { kind: 'setting', sources: { 'travelpayouts-cached': { ratio: 1.89, sd: 0.35 } } });
   const flights = r => r.ranked.flatMap(t => t.legs).filter(l => l.source === 'travelpayouts-cached');
   assert.ok(flights(calibrated).length > 0); for (const l of flights(calibrated)) assert.equal(l.calibrated, true);
-  // Calibration only raises expected flight cost here, so the cheapest planned trip cannot get cheaper.
-  const min = r => Math.min(...r.ranked.map(t => t.p50Usd));
-  assert.ok(plain.ranked.length > 0 && calibrated.ranked.length > 0); assert.ok(min(calibrated) >= min(plain) - 1e-6);
+  assert.ok(plain.ranked.length > 0 && calibrated.ranked.length > 0);
+  // Calibration only raises expected flight cost: every calibrated leg is planned at exactly its planning price x 1.89,
+  // and every uncalibrated leg at exactly its planning price. (V49: this replaces a comparison of the cheapest trip in each run's
+  // top 12. Those are different trip sets chosen by utility, so their minimums are not ordered; correct Agoda hotel
+  // supply for Montreal changed which trips the uncalibrated run ranks, while no trip got cheaper.)
+  for (const l of flights(calibrated)) assert.ok(Math.abs(l.medianUsd - l.perPassengerUsd * 1.89) < 0.01 && l.medianUsd > l.perPassengerUsd, `${l.from}-${l.to} ${l.medianUsd}`);
+  for (const l of flights(plain)) assert.ok(l.calibrated === false && Math.abs(l.medianUsd - l.perPassengerUsd) < 0.01, `${l.from}-${l.to} ${l.medianUsd}`);
 });
 
 // --- budget guidance on low budgets -------------------------------------------------------------------------------
