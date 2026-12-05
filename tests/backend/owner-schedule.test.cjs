@@ -10,32 +10,33 @@ const { createNetwork } = require('../../backend/services/domain/flight-intellig
 const { catalogue } = require('../../backend/services/domain/planner-v2/city-catalogue');
 
 const packet = {
-  schema: 'gv-adb-offline-v1', authorizedOffline: true, asOf: '2026-12-04T08:00:00Z',
-  from: '2027-01-14', to: '2027-01-20',
+  schema: 'gv-adb-offline-v1', authorizedOffline: true, asOf: '2025-12-04T08:00:00Z',
+  // Historical winter date before Manitoba adopted permanent UTC-05.
+  from: '2026-01-14', to: '2026-01-20',
   airports: [
     { code: 'YYZ', city: 'YTO', timezone: 'America/Toronto', identitySource: 'fixture' },
     { code: 'YWG', city: 'YWG', timezone: 'America/Winnipeg', identitySource: 'fixture' },
   ],
-  captures: [{ airport: 'YYZ', fetchedAt: '2026-12-04T07:00Z', windowStartUtc: '2027-01-14T05:00Z',
-    windowEndUtc: '2027-01-15T05:00Z', response: { departures: [{
-      isCargo: false, number: 'ZZ101', codeshareStatus: 'Unknown', airline: { iata: 'ZZ' }, lastUpdatedUtc: '2026-10-01T00:00Z',
-      departure: { scheduledTime: { utc: '2027-01-14T16:00Z', local: '2027-01-14T11:00-05:00' } },
-      arrival: { airport: { iata: 'YWG' }, scheduledTime: { utc: '2027-01-14T18:30Z', local: '2027-01-14T13:30-05:00' } },
+  captures: [{ airport: 'YYZ', fetchedAt: '2025-12-04T07:00Z', windowStartUtc: '2026-01-14T05:00Z',
+    windowEndUtc: '2026-01-15T05:00Z', response: { departures: [{
+      isCargo: false, number: 'ZZ101', codeshareStatus: 'Unknown', airline: { iata: 'ZZ' }, lastUpdatedUtc: '2025-10-01T00:00Z',
+      departure: { scheduledTime: { utc: '2026-01-14T16:00Z', local: '2026-01-14T11:00-05:00' } },
+      arrival: { airport: { iata: 'YWG' }, scheduledTime: { utc: '2026-01-14T18:30Z', local: '2026-01-14T13:30-05:00' } },
     }] } }],
 };
 
 test('owner intake uses UTC and trusted airport clocks while keeping unknown operating identity', () => {
   const { graph, counts } = normalize(packet);
   assert.equal(counts.clockCorrections, 1);
-  assert.equal(graph.flights[0].arrivalLocal, '2027-01-14T12:30');
-  assert.equal(graph.flights[0].providerUpdatedAt, '2026-10-01T00:00:00.000Z');
+  assert.equal(graph.flights[0].arrivalLocal, '2026-01-14T12:30');
+  assert.equal(graph.flights[0].providerUpdatedAt, '2025-10-01T00:00:00.000Z');
   assert.equal(graph.flights[0].operator, null);
-  assert.equal(graph.journeys('YTO', '2027-01-14').length, 0);
-  assert.equal(graph.journeys('YTO', '2027-01-14', { includeUnconfirmed: true })[0].minutes, 150);
+  assert.equal(graph.journeys('YTO', packet.from).length, 0);
+  assert.equal(graph.journeys('YTO', packet.from, { includeUnconfirmed: true })[0].minutes, 150);
   const route = graph.routeStats('YYZ', 'YWG');
   assert.equal(route.operatingAirlines, null);
   assert.equal(route.unknownOperatorRecords, 1);
-  assert.equal(route.daily['2027-01-15'].documented, null);
+  assert.equal(route.daily['2026-01-15'].documented, null);
   assert.equal(route.complete, false);
 });
 
@@ -53,8 +54,8 @@ test('recovered capture without a timestamp can supply timed leads but cannot cl
   assert.equal(counts.unrecordedCaptureTimes, 1);
   assert.equal(graph.flights[0].provenance[0].observedOn, null);
   assert.equal(graph.flights[0].operator, null);
-  const fare = { origin: 'YTO', destination: 'YWG', departureDate: '2027-01-14', actualStops: 0 };
-  assert.equal(matchesJourney(fare, graph.journeys('YTO', '2027-01-14', { includeUnconfirmed: true })[0]), false);
+  const fare = { origin: 'YTO', destination: 'YWG', departureDate: packet.from, actualStops: 0 };
+  assert.equal(matchesJourney(fare, graph.journeys('YTO', packet.from, { includeUnconfirmed: true })[0]), false);
   assert.throws(() => createNetwork({ ...schedule,
     coverage: [{ from: 'YYZ', to: 'YWG', start: packet.from, end: packet.to, source: 'adb-owner', complete: true }],
   }), /Invalid directional coverage/);

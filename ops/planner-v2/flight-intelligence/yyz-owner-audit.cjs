@@ -23,6 +23,16 @@ const hash = body => createHash('sha256').update(body).digest('hex');
 const count = values => values.reduce((out, key) => (out[key] = 1 + (out[key] || 0), out), {});
 const iata = /^[A-Z]{3}$/;
 
+function validateSampleClockData() {
+  const reference = new Date(DAY + 'T12:00:00Z');
+  // These offsets for the sample date are covered by IANA tzdb 2026b through 2026e.
+  // Check behavior because some runtimes load different ICU data than their reported version.
+  for (const [timeZone, hour] of [['America/Winnipeg', '07'], ['America/Edmonton', '06'], ['America/Vancouver', '05']]) {
+    const clock = new Intl.DateTimeFormat('en-CA', { timeZone, hour: '2-digit', hourCycle: 'h23' });
+    assert.equal(clock.format(reference), hour, 'The owner sample requires current IANA time-zone rules (' + timeZone + ', try tzdb 2026e or newer)');
+  }
+}
+
 function airportIdentity(code, observations, registry = records, metro = groups) {
   const countries = new Set(observations.map(a => a.countryCode?.toUpperCase()).filter(Boolean));
   const zones = new Set(observations.map(a => a.timeZone).filter(Boolean));
@@ -82,6 +92,7 @@ function fareInventory(file, routes, publicGraph) {
 }
 
 function audit(folder, fareFile, asOf) {
+  validateSampleClockData();
   const captures = windows.map(([window, windowStartUtc, windowEndUtc, expected, sha256]) => {
     const file = 'yyz_' + DAY + '_' + window + '.json', body = readFileSync(join(folder, file));
     assert.equal(hash(body), sha256, file + ' byte identity');
@@ -133,7 +144,8 @@ function audit(folder, fareFile, asOf) {
   const oldDirections = new Set(publicGraph.flights.filter(f => f.departureDate === DAY && f.from === 'YYZ').map(f => f.to));
   const byTime = [...routes].sort((a, b) => a.shortestMinutes - b.shortestMinutes || a.airport.localeCompare(b.airport));
   const byInterest = [...byTime].sort((a, b) => (b.interest?.hits.length ?? 0) - (a.interest?.hits.length ?? 0));
-  return { day: DAY, windows: captures.map(c => c.summary), captureTime: null, evaluationAsOf: asOf, rawTimeChecks,
+  return { day: DAY, windows: captures.map(c => c.summary), captureTime: null, evaluationAsOf: asOf,
+    clockData: { node: process.version, tzdb: process.versions.tz, icu: process.versions.icu }, rawTimeChecks,
     raw: { count: raw.length, codeshare: count(raw.map(f => f.codeshareStatus ?? 'missing')),
       reportedAirlines: new Set(raw.map(f => f.airline?.iata).filter(Boolean)).size,
       reportedDestinationCountriesOrTerritories: new Set(raw.map(f => f.arrival?.airport?.countryCode?.toUpperCase()).filter(Boolean)).size,
