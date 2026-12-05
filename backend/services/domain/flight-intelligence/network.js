@@ -86,12 +86,12 @@ function createNetwork({ airports, sources, evidence, from, to, asOf, coverage =
         source.observedOn > date(Date.parse(asOf)) || typeof source.url !== 'string' || !source.confidence)
       throw new Error('Invalid provenance or endpoints for ' + row.source);
     if (row.kind === 'synthetic' ? !synthetic : synthetic) throw new Error('Synthetic and real evidence require separate graphs');
-    if (!['published', 'synthetic'].includes(row.kind)) {
+    if (!['published', 'synthetic', 'provider-timed'].includes(row.kind)) {
       if (!['operated', 'prediction', 'fare-itinerary', 'published-route'].includes(row.kind)) throw new Error('Unknown evidence class');
       other.push({ ...row, provenance: source });
       continue;
     }
-    if (!row.operator || !row.number || !isoDate(row.start) || !isoDate(row.end) || row.start > row.end ||
+    if ((!row.operator && row.kind !== 'provider-timed') || !row.number || !isoDate(row.start) || !isoDate(row.end) || row.start > row.end ||
         !Array.isArray(row.days) || !row.days.length || !row.days.every(d => Number.isInteger(d) && d >= 0 && d <= 6) ||
         ![-1, 0, 1, 2].includes(row.arrivalDayOffset) || (row.stops != null && row.stops !== 0) ||
         (row.seats != null && (!Number.isInteger(row.seats) || row.seats <= 0)) ||
@@ -117,7 +117,9 @@ function createNetwork({ airports, sources, evidence, from, to, asOf, coverage =
         continue;
       }
       scheduled.set(key, { key, kind: row.kind, from: a.code, to: b.code, fromCity: a.city, toCity: b.city,
-        operator: row.operator, number: row.number, marketing, departureDate: d, arrivalDate,
+        operator: row.operator ?? null, number: row.number, marketing, departureDate: d, arrivalDate,
+        providerUpdatedAt: row.providerUpdatedAt ?? null, clockFlags: row.clockFlags ?? [],
+        departureLocal: d + 'T' + row.depart, arrivalLocal: arrivalDate + 'T' + row.arrive,
         departure, arrival, minutes: (arrival - departure) / MINUTE, distanceKm: distanceKm(a, b),
         aircraft: row.aircraft ?? null, seats: row.seats ?? null, stops: 0, provenance: [source] });
     }
@@ -129,15 +131,18 @@ function createNetwork({ airports, sources, evidence, from, to, asOf, coverage =
     if (!outbound.has(key)) outbound.set(key, []);
     outbound.get(key).push(f);
   }
-  function journeys(originCity, departureDate, { minConnect = 120, maxConnect = 300, maxMinutes = 1080, maxStops = 1 } = {}) {
+  function journeys(originCity, departureDate, { minConnect = 120, maxConnect = 300, maxMinutes = 1080, maxStops = 1,
+    includeUnconfirmed = false } = {}) {
     const alternatives = [];
     for (const a of locations.values()) {
       if (a.city !== originCity) continue;
       for (const first of outbound.get(tuple(a.code, departureDate)) || []) {
+        if (!includeUnconfirmed && first.kind === 'provider-timed') continue;
         if (first.minutes <= maxMinutes) alternatives.push([first]);
         if (maxStops < 1 || first.minutes > maxMinutes || first.toCity === originCity) continue;
         for (const d of [first.arrivalDate, shift(first.arrivalDate, 1)]) {
           for (const second of outbound.get(tuple(first.to, d)) || []) {
+            if (!includeUnconfirmed && second.kind === 'provider-timed') continue;
             const wait = (second.departure - first.arrival) / MINUTE;
             if (wait >= minConnect && wait <= maxConnect && second.toCity !== originCity &&
                 second.toCity !== first.toCity && second.arrival - first.departure <= maxMinutes * MINUTE) alternatives.push([first, second]);
@@ -179,7 +184,9 @@ function createNetwork({ airports, sources, evidence, from, to, asOf, coverage =
     const documentedSeats = rows.length && rows.every(f => f.seats != null) ? rows.reduce((sum, f) => sum + f.seats, 0) : null;
     return { from: a, to: b, daily, weekly, months, complete, scheduleCount: rows.length || (complete ? 0 : null),
       documentedSeats, completeSeats: complete ? documentedSeats ?? (rows.length === 0 ? 0 : null) : null,
-      operatingAirlines: rows.length ? [...new Set(rows.map(f => f.operator))].sort() : null,
+      operatingAirlines: rows.some(f => f.operator) ? [...new Set(rows.map(f => f.operator).filter(Boolean))].sort() : null,
+      confirmedOperatingInstances: rows.filter(f => f.kind === 'published' && f.operator).length,
+      unknownOperatorRecords: rows.filter(f => !f.operator).length,
       observedWeekdays: rows.length ? [...new Set(rows.map(f => new Date(f.departureDate + 'T00:00Z').getUTCDay()))].sort() : null,
       blockMinutes: rows.length ? { min: Math.min(...rows.map(f => f.minutes)), max: Math.max(...rows.map(f => f.minutes)) } : null };
   }
