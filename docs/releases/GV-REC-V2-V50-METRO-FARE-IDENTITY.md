@@ -80,14 +80,15 @@ A test fails if a new provider city code appears without a decision.
   - YUL, DCA, PEK, KEF, HBE and XIY through city codes;
   - PVG and TFU through the airport aliases SHA and CTU.
 
-| | Before | After (`on`) |
-|---|---:|---:|
-| Markets with outbound evidence | 249 | 257 |
-| Two-way | 205 | 205 |
-| No usable outbound fare | 163 | 155 |
+| | 4 Dec before | 4 Dec after (`on`) | 5 Dec before | 5 Dec after (`on`) |
+|---|---:|---:|---:|---:|
+| Two-way | 205 | 206 | 202 | 203 |
+| Outbound only | 44 | 51 | 45 | 52 |
+| No usable outbound fare | 163 | 155 | 165 | 157 |
 
-- **No new two-way markets:** none of the six city-code rows has a Toronto return in the snapshot. Whether the SHA or CTU rows include returns needs the read-only refresh.
-- **Why it matters anyway:** these markets now join the 44 outbound-only markets whose returns the calendar plan collects. Their returns are not mirrored.
+- The 5 December columns come from a fresh read-only read of the Toronto partitions (keys and counts only). Between the two days, expiry left three fewer two-way markets (net).
+- **Shanghai becomes two-way:** the store holds a Toronto return filed under SHA, so PVG gains an observed return. No return is mirrored.
+- **The other seven gain outbound evidence only:** none of the YMQ, WAS, BJS, REK, ALY, SIA or CTU rows has a Toronto return. These markets join the outbound-only markets whose returns the calendar plan collects.
 
 ### Replay
 **Fixture:** `gv-replay-yto-20261204.json`, local, outside Git. Production flags, three Toronto queries, C$1,500, C$2,500 and C$3,000. Command:
