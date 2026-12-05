@@ -220,7 +220,12 @@ function paretoDp(instance, query, opts = {}) {
     if (!front.length) { if (!byDate.has(l.date)) byDate.set(l.date, new Set()); byDate.get(l.date).add(k); }
   }
   for (const l of s.startLabels()) insert(l);
-  const onComplete = (l, q) => { archive.add(l, q); stats.complete++; };
+  const materialize = l => tripFrom(l, query, s);
+  const onComplete = (l, q) => {
+    archive.add(l, q);
+    s.o.retainComplete?.(l, q, materialize);
+    stats.complete++;
+  };
   while (byDate.size && stats.truncated !== 'deadline') {
     const d = [...byDate.keys()].sort()[0], keys = byDate.get(d); byDate.delete(d);
     for (const k of keys) { for (const l of fronts.get(k) || []) s.expand(l, onComplete, insert); fronts.delete(k); }
@@ -234,11 +239,17 @@ function beamSearch(instance, query, opts = {}) {
   const s = createSearch(instance, query, opts), { stats } = s, W = s.o.beamWidth;
   const score = l => l.u - s.o.beamCostWeight * (quantile(l.m, l.v, s.z) / s.limit) * 10;
   const archive = archiveFor(instance, query, s);
+  const materialize = l => tripFrom(l, query, s);
+  const onComplete = (l, q) => {
+    archive.add(l, q);
+    s.o.retainComplete?.(l, q, materialize);
+    stats.complete++;
+  };
   let layer = s.startLabels().sort((a, b) => score(b) - score(a)).slice(0, W);
   stats.labels += layer.length;
   while (layer.length && stats.truncated !== 'deadline') {
     const next = [];
-    for (const l of layer) s.expand(l, (x, q) => { archive.add(x, q); stats.complete++; }, x => next.push(x));
+    for (const l of layer) s.expand(l, onComplete, x => next.push(x));
     stats.labels += next.length;
     layer = next.sort((a, b) => score(b) - score(a) || (a.city < b.city ? -1 : 1)).slice(0, W);
   }
