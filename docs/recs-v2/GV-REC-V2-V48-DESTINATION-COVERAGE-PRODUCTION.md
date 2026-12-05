@@ -62,7 +62,7 @@ It contains no customer, user, search or session identifiers, no Nuitée data, n
 | No outbound fare under the market code | **163** |
 | **Total** | **412** |
 
-Three of the 163 have outbound fares filed under an airport alias instead of the market code: Chengdu (CTU, market TFU), Göreme (ASR, market NAV) and Shanghai (SHA, market PVG). Munich also has rows under AGB. Planner V2 reads by market code, so these fares are not used for those cities. **160 markets have no Toronto outbound evidence at all.** They include ATL, DCA, YUL, PDX, KEF, NAP, IBZ, AGP, FAO and SVQ. These are gaps in the collector's coverage at that moment, not unreachable cities.
+Three of the 163 have outbound fares filed under an airport alias instead of the market code: Chengdu (CTU, market TFU), Göreme (ASR, market NAV) and Shanghai (SHA, market PVG). Munich also has rows under AGB. Planner V2 reads by market code, so these fares are not used for those cities. Six more have outbound fares filed under a city or metropolitan code: Montreal (YMQ, market YUL), Washington (WAS, DCA), Beijing (BJS, PEK), Reykjavik (REK, KEF), Alexandria (ALY, HBE) and Xi'an (SIA, XIY). None has a return fare. These are the seven "catalogue-trusted" codes below, apart from Belo Horizonte (BHZ), whose city is estimate-only. Planner V2 and the fare-map optimizer both read by market code, so these fares are not used either (section 8). **154 markets have no Toronto outbound evidence under any code.** They include ATL, PDX, NAP, IBZ, AGP, FAO and SVQ. These are gaps in the collector's coverage at that moment, not unreachable cities.
 
 **All 506 fare codes reached from Toronto, by class** (fare codes, not markets):
 
@@ -90,7 +90,7 @@ The figures below combine the static audit with the 271 Toronto searches in anal
 | Stage | Loss | Evidence |
 |---|---|---|
 | Registry eligibility | 534 estimate-only + 53 gateway cities | Section 1 |
-| Missing Toronto fare | 163 eligible markets with no fare under the market code (160 with no evidence at all) | Section 3 |
+| Missing Toronto fare | 163 eligible markets with no fare under the market code (154 with no evidence under any code; section 8) | Section 3 |
 | Missing return | 44 eligible markets with an outbound fare and no return fare | Section 3; returns are never mirrored |
 | Affordability, search truncation, itinerary feasibility and ranking (before the stored pool) | **72** of the 205 markets with both directions were never among a search's stored top 20; 133 were | V2 loads onward and return partitions for the 24 cheapest reached markets only; the stored pool is capped at 20 |
 | Verification selection | 84 cities were candidates but never checked; **2,519 of 3,295** stored candidate slots were not checked | Analytics |
@@ -107,7 +107,7 @@ The figures below combine the static audit with the 271 Toronto searches in anal
 
 ## 6. Conclusions (no change made)
 1. **The largest static loss is the estimate-only class.** 534 registry cities are excluded; 77 of them are reached from Toronto, and 40 of those have a return fare. Promoting cities requires the production audit, an owner decision.
-2. **The largest data loss is the collector's destination list.** 160 eligible markets have no Toronto fare evidence, and nothing after July 2027 is cached. The date pass does not fix this: it adds dates for destinations that are already collected.
+2. **The largest data loss is the collector's destination list.** 163 eligible markets have no usable Toronto fare (154 have no evidence under any code), and nothing after July 2027 is cached. The date pass does not fix this: it adds dates for destinations that are already collected.
 3. **Returns:** 44 eligible markets lack a return fare. They stay excluded, because returns are not mirrored.
 4. **Dynamic destinations:** 29 have both a return fare and hotel supply, and could be reviewed for the registry. They stay V1 only until then.
 5. **Verification:** selection and the final guard, not ranking, remove most of the remaining cities. This matches the V46 guard finding.
@@ -123,3 +123,18 @@ The figures below combine the static audit with the 271 Toronto searches in anal
 | "Analytics, November and December 2026" | 28 November 00:07 UTC to 4 December 09:12 UTC; 271 searches with `originCode` YYZ (no `originCity` is stored as Toronto) | The months were bucketed from `createdAt` |
 
 The offline dataset for Codex is regenerated with market-code fields and shared-code flags (V49 handoff).
+
+## 8. Final review (V49): fares filed under city codes
+The 163 markets with no fare under the market code break down as follows. All counts come from the same 4 December snapshot.
+
+| Toronto evidence | Markets | Examples |
+|---|---:|---|
+| Outbound under an airport alias | 3 | CTU (TFU), ASR (NAV), SHA (PVG) |
+| Outbound under a city or metropolitan code, no return | 6 | YMQ (YUL), WAS (DCA), BJS (PEK), REK (KEF), ALY (HBE), SIA (XIY) |
+| None under any code | 154 | ATL, PDX, NAP |
+| **Total** | **163** | |
+
+- **For production usability, 163 stands.** The fare-map optimizer keys candidates by market code (`fare-map-optimizer.js:888`, filter at `:1027`), and Planner V2 reads `F#YTO` rows by market code. Neither uses these nine markets' fares today.
+- **Correction:** the earlier "160 with no evidence" and the examples DCA, YUL and KEF were wrong. The six city-code markets were classed by their fare code, as outside-registry "catalogue-trusted", rather than as eligible markets.
+- **Schedule evidence agrees.** The owner's AeroDataBox sample (YYZ, 12 January 2027) shows YYZ departures to YUL (21), DCA (10, via IAD), PEK, PVG and KEF.
+- **Follow-up, not in this audit:** resolve fare rows by stable city identity, off by default, with an offline replay before and after. The Agoda hotel lookup had the same identity gap; its fix is separate (V49).
