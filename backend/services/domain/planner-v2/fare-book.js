@@ -27,8 +27,11 @@ function createFareBook({ nowMs = Date.now(), alias = c => c, maxStaleFactor = 2
   const today = new Date(nowMs).toISOString().slice(0, 10);
   const remember = (from, to, price) => {
     if (!(minIn.get(to) <= price)) minIn.set(to, price); if (!(minOut.get(from) <= price)) minOut.set(from, price); if (!pairs.has(from)) pairs.set(from, new Map()); const m = pairs.get(from); if (!m.has(to)) m.set(to, []); m.get(to).push(price); };
+  // A city-code fare (fare-city-codes.js) never displaces an exact market-code fare of the same rank on the same date.
+  const cityCode = c => c?.fareCodeKind === 'city-code';
   function offer(key, cand) {
     const cur = exact.get(key);
+    if (cur && RANK[cand.kind] === RANK[cur.kind] && cityCode(cand) !== cityCode(cur)) { if (cityCode(cur)) exact.set(key, cand); return; }
     if (!cur || RANK[cand.kind] < RANK[cur.kind] || (RANK[cand.kind] === RANK[cur.kind] && cand.priceUsd < cur.priceUsd)) exact.set(key, cand);
   }
 
@@ -72,9 +75,12 @@ function createFareBook({ nowMs = Date.now(), alias = c => c, maxStaleFactor = 2
       const datePass = r.source === 'travelpayouts-month-matrix' || r.source === 'travelpayouts-date-pass';
       if (datePass) stats.datePass = (stats.datePass || 0) + 1;
       const base = { source: serp ? r.source : datePass ? 'travelpayouts-date-pass' : 'travelpayouts-cached', priceUsd: price, observedPriceUsd: price, stops: Number.isFinite(r.stops) ? r.stops : null,
-        durationMinutes: Number.isFinite(r.durationMinutes) ? r.durationMinutes : null, observedAt: r.observedAt || null, freshness: 'fresh', dateEstimated: false };
+        durationMinutes: Number.isFinite(r.durationMinutes) ? r.durationMinutes : null, observedAt: r.observedAt || null, freshness: 'fresh', dateEstimated: false,
+        ...(r.fareCodeKind === 'city-code' ? { fareCodeKind: 'city-code', fareCode: r.fareDestinationCode || r.fareOriginCode } : {}) };
       offer(`${from}>${to}@${date}`, { ...base, kind: serp ? 'serpapi' : 'cached-exact' });
-      if (!serp) { const mk = `${from}>${to}@${date.slice(0, 7)}`; const cur = monthly.get(mk); if (!cur || price < cur.priceUsd) monthly.set(mk, { ...base, departureDate: date }); }
+      if (!serp) { const mk = `${from}>${to}@${date.slice(0, 7)}`; const cur = monthly.get(mk);
+        const better = !cur || (cityCode(cur) !== cityCode(base) ? cityCode(cur) : price < cur.priceUsd);
+        if (better) monthly.set(mk, { ...base, departureDate: date }); }
       remember(from, to, price); serp ? stats.serpapi++ : stats.cached++;
     }
     return api;
@@ -89,6 +95,8 @@ function createFareBook({ nowMs = Date.now(), alias = c => c, maxStaleFactor = 2
     const own = hit || moved;
     if (own || !home || to !== home || from === home) return own;
     const back = lookup(home, from, date);
+    // GV-REC-V2-V50: a fare filed under a city code (fare-city-codes.js) never seeds a mirrored return.
+    if (back && back.fareCodeKind === 'city-code') return null;
     return back ? { ...back, kind: 'mirrored', priceUsd: back.priceUsd * MIRROR, mirrored: true, dateEstimated: true, monthCheapestUsd: back.monthCheapestUsd || back.priceUsd } : null;
   }
 

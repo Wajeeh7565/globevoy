@@ -28,6 +28,7 @@ const { mode } = require('./planner');
 const flightCalibration = require('./flight-calibration');
 const feasibility = require('./feasibility');
 const archiveRollout = require('./archive-rollout');
+const fareCityCodes = require('../fare-map/fare-city-codes');
 const I = opt._internal, DAY = 86400000;
 const iso = ms => new Date(ms).toISOString().slice(0, 10);
 const num = (v, d, lo, hi) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
@@ -53,13 +54,16 @@ function plannerQuery(query, { nowMs, env }) {
   return { budgetUsd, dates, opts: { maxCities, minDays, maxDays }, exactCities: exact, fixedDates: !!query.departureDate };
 }
 
-async function loadBook({ query, options, env, originCode, homeCodes, dates, maxDays, nowMs, deadlineAt, familyOf = () => null }) {
-  const book = createFareBook({ nowMs, home: originCode, alias: c => (homeCodes.has(c) ? originCode : c) });
+async function loadBook({ query, options, env, originCode, homeCodes, dates, maxDays, nowMs, deadlineAt, familyOf = () => null, fareIds = null }) {
+  // GV-REC-V2-V50 (FARE_MAP_METRO_FARE_IDENTITY=on): city-code fares (YMQ) count for the market (YUL); fare-city-codes.js.
+  const book = createFareBook({ nowMs, home: originCode, alias: c => (homeCodes.has(c) ? originCode : fareIds ? fareIds.market(c) : c) });
   const read = options.readRoutes || ((o, m) => store.readRoutesFrom(o, m, { env, dynamo: options.dynamo, maxPages: 2, limit: 1000, nowMs, includeDated: true }));
   const last = iso(Date.parse(dates.at(-1)) + maxDays * DAY), months = [];
   for (let d = dates[0].slice(0, 7); d <= last.slice(0, 7); d = iso(Date.parse(d + '-01') + 32 * DAY).slice(0, 7)) months.push(d);
   const reads = { partitions: 0, failed: 0 }, timed = p => Promise.race([p, new Promise(r => setTimeout(() => r(null), Math.max(0, deadlineAt - Date.now())).unref?.())]);
-  const readAll = async codes => { const jobs = codes.flatMap(c => months.map(m => timed(Promise.resolve(read(c, m)).catch(() => { reads.failed++; return []; })).then(rows => { reads.partitions++; book.addRows(rows || []); })));
+  const fareIdentity = fareIds ? { markets: fareIds.toMarket.size } : null; if (fareIdentity) reads.fareIdentity = fareIdentity;
+  const expand = codes => fareIds ? [...new Set(codes.flatMap(c => [c, ...fareIds.aliases(c)]))] : codes;
+  const readAll = async codes => { const jobs = expand(codes).flatMap(c => months.map(m => timed(Promise.resolve(read(c, m)).catch(() => { reads.failed++; return []; })).then(rows => { reads.partitions++; book.addRows(fareIds ? fareCityCodes.normalizeRows(rows || [], fareIds, fareIdentity) : rows || []); })));
     await Promise.all(jobs); };
   // Discovery rows / calendar already given to this search (never fetched here).
   const disc = options.discoveryRows ? await timed(Promise.resolve(options.discoveryRows).catch(() => null)) : null;
@@ -106,8 +110,9 @@ async function runV2(query, options = {}) {
   const pq = plannerQuery(query, { nowMs, env });
   const cat = catalogue({ exclude: [...homeCodes], wanted: wantedThemes(query) });
   const cities = new Map(cat.map(c => [c.code, c]));
+  const fareIds = fareCityCodes.resolver(cat.map(c => c.row), I.code, env, [...homeCodes], 'v2');
   const { book, reads } = await loadBook({ query, options, env, originCode, homeCodes, dates: pq.dates, maxDays: pq.opts.maxDays, nowMs, deadlineAt: t0 + (deadlineAt - t0) * 0.5,
-    familyOf: c => cities.get(c)?.family || null });
+    familyOf: c => cities.get(c)?.family || null, fareIds });
   const tLoad = Date.now() - t0;
   const hotelPrior = options.hotelPrior || createHotelPrior({ baseNightly: c => graph._internal.nightlyUsd(c.row) });
   const minTier = query.hotelMinStars >= 4 ? 'comfort' : query.hotelMinStars >= 3 ? 'standard' : (env.PLANNER_V2_MIN_TIER || 'standard');

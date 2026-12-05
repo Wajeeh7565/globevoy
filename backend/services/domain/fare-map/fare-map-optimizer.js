@@ -255,6 +255,7 @@ let accommodationIndex=null;
 // GV-REC-V2-V49: six markets are filed under their metropolitan code (YUL->YMQ, PEK->BJS, PVG->SHA, DCA->WAS, KEF->REK,
 // DSS->DKR); the explicit city-identity mapping is in agoda-summary-keys.js.
 const {summaryKey:agodaSummaryKey}=require('./agoda-summary-keys');
+const fareCityCodes=require('./fare-city-codes');
 function cityAccommodation(row){
  if(!accommodationIndex){try{const f=require('../../../data/agoda-city-accommodation-summary.json'),k=f.fields;accommodationIndex=new Map(Object.entries(f.cities).map(([c,v])=>[c,Object.fromEntries(k.map((n,i)=>[n,v[i]]))]));}catch{accommodationIndex=new Map();}}
  const key=agodaSummaryKey(row,code(row));return key?accommodationIndex.get(key)||null:null;
@@ -306,7 +307,7 @@ function makeTour(state,origin,budget,query,options={}){
   stops.push(stop);
  }
  const nodes=[origin,...stops,origin];
- const legs=state.edges.map((f,i)=>priceTransportLeg({legNumber:i+1,from:nodes[i],to:nodes[i+1],mode:'flight',transportType:'flight',departureDate:f.departureDate,dateLabel:f.departureDate,distanceKm:Math.round(legacy._internal.haversineKm(nodes[i],nodes[i+1])),durationMinutes:f.durationMinutes,stops:Number.isFinite(f.stops)?f.stops:null,estimateSource:'fare-map-cached-per-passenger',estimatedFlightUsd:f.priceUsd,estimatedTransportUsd:f.priceUsd,providerVerificationRequired:true,liveFareVerified:false,providerDateEvidence:{...(f.dateEstimated?{dateEstimated:true,basis:'month-cheapest-plus-buffer',monthCheapestUsd:f.monthCheapestUsd}:{}),source:DISCOVERY_SOURCES.has(f.source)?f.source:'travelpayouts-cached',sourceType:DISCOVERY_SOURCES.has(f.source)?'ESTIMATED':'CACHED',...(f.freshness?{calendarFreshness:f.freshness,observedPriceUsd:f.observedPriceUsd}:{}),provider:DISCOVERY_SOURCES.has(f.source)?f.source.split('-')[0]:'travelpayouts',origin:f.origin,destination:f.destination,departureDate:f.departureDate,observedAt:f.observedAt,amountUsd:f.priceUsd,currency:'USD',appliedToEstimate:true,productionEligible:false,exactAirportMatch:false,providerBacked:false}},query,{unitAmountUsd:f.priceUsd}));
+ const legs=state.edges.map((f,i)=>priceTransportLeg({legNumber:i+1,from:nodes[i],to:nodes[i+1],mode:'flight',transportType:'flight',departureDate:f.departureDate,dateLabel:f.departureDate,distanceKm:Math.round(legacy._internal.haversineKm(nodes[i],nodes[i+1])),durationMinutes:f.durationMinutes,stops:Number.isFinite(f.stops)?f.stops:null,estimateSource:'fare-map-cached-per-passenger',estimatedFlightUsd:f.priceUsd,estimatedTransportUsd:f.priceUsd,providerVerificationRequired:true,liveFareVerified:false,providerDateEvidence:{...(f.dateEstimated?{dateEstimated:true,basis:'month-cheapest-plus-buffer',monthCheapestUsd:f.monthCheapestUsd}:{}),source:DISCOVERY_SOURCES.has(f.source)?f.source:'travelpayouts-cached',sourceType:DISCOVERY_SOURCES.has(f.source)?'ESTIMATED':'CACHED',...(f.freshness?{calendarFreshness:f.freshness,observedPriceUsd:f.observedPriceUsd}:{}),provider:DISCOVERY_SOURCES.has(f.source)?f.source.split('-')[0]:'travelpayouts',origin:f.origin,destination:f.destination,departureDate:f.departureDate,observedAt:f.observedAt,amountUsd:f.priceUsd,currency:'USD',appliedToEstimate:true,productionEligible:false,exactAirportMatch:false,providerBacked:false,...(f.fareCodeKind?{fareCodeKind:f.fareCodeKind,providerOrigin:f.fareOriginCode||f.origin,providerDestination:f.fareDestinationCode||f.destination}:{})}},query,{unitAmountUsd:f.priceUsd}));
  const flights=legs.reduce((s,l)=>s+l.estimatedTransportUsd,0),hotels=stops.reduce((s,t)=>s+t.hotel.estimatedStayUsd,0),reserve=Math.round(budget*.10),total=flights+hotels;
  return attachTourPresentation({tourId:'gv-fare-map-'+state.key.replace(/[^A-Za-z0-9-]/g,'-'),origin,stops,legs,passengerPricing:normalizeParty(query),totalNights:stops.reduce((s,t)=>s+t.nights,0),tripDurationNights:days(state.edges[0].departureDate,state.edges.at(-1).departureDate),estimatedTotalUsd:total,totalFlightEstimateUsd:flights,totalTransportEstimateUsd:flights,totalHotelEstimateUsd:hotels,totalBudgetUsd:budget,reservePercent:.1,reserveAmountUsd:reserve,usableTripBudgetUsd:budget-reserve,amountLeftUsd:budget-reserve-total,affordabilityStatus:total<=budget-reserve?'within-protected-budget':'over-protected-budget',selectionSource:'fare-map-beam',pricingStatus:'cached-flight-and-estimated-hotel-planning',providerVerificationRequired:true,cityCount:stops.length,tripStory:tripStory(stops),regionFamilies:[...new Set(stops.map(s=>s.regionFamily))],routeExplanation:['Every flight on this route was seen in recent fare data; prices are checked live before the trip is shown.','Hotel nights conservatively cover the entire departure-to-departure interval. Actual arrival dates and hotel check-in must be verified before booking.','A 10% personal expense reserve remains protected.'],fareMap:{version:VERSION,...(state.cities.some(c=>c.expansionCandidate)?{expansionCandidate:true}:{}),completeCachedLegs:legs.length,mirroredReturn:!!state.edges.at(-1)?.mirrored,arrivalDatesVerified:false,hotelDatesRequireVerification:true,durationChoices:options.durationChoices||[days(state.edges[0].departureDate,state.edges.at(-1).departureDate)]},editableActions:{removeStop:false,replaceStop:true,addStop:false,reorderStops:false,undo:true}},query);
 }
@@ -903,6 +904,10 @@ async function search(query={},options={}){
   }
  }
  diagnostics.eligibleCities=map.size;
+ // GV-REC-V2-V50 (FARE_MAP_METRO_FARE_IDENTITY=on): fares filed under the provider's city code (YMQ) count for the
+ // market (YUL), with provenance kept; see fare-city-codes.js. Built before dynamic rows so an alias never becomes a second city.
+ const fareIds=fareCityCodes.resolver([...map.values()],code,env,[origin.airportCode]);
+ if(fareIds)diagnostics.fareIdentity={markets:fareIds.toMarket.size};
  const dynamic=dynamicEnabled(env),dynMinRoutes=dynamicSetting(env,'FARE_MAP_DYNAMIC_MIN_ROUTES',15,1,500),dynMax=dynamicSetting(env,'FARE_MAP_DYNAMIC_MAX_PER_TRIP',1,0,4),dynMargin=dynamicSetting(env,'FARE_MAP_DYNAMIC_HOTEL_MARGIN',1.15,1,2);
  const routeCounts=new Map();
  // GV-DATA-DATES-002: real departure dates home. Offline: options.routeDates (sync). Live:
@@ -964,7 +969,7 @@ async function search(query={},options={}){
   }));
  }
  const dynMinGood=dynamicSetting(env,'FARE_MAP_DYNAMIC_MIN_GOOD_HOTELS',5,0,1000);
- if(dynamic&&dynMax>0){let n=0;for(const r of (options.dynamicRows||dynamicRows(all))){const c=code(r);if(!c||map.has(c)||(cityAccommodation(r)?.good3to4Stars||0)<dynMinGood||r.unifiedRegistry.cityId===origin.cityId||(r.unifiedRegistry.origin.airportCodes||[]).includes(origin.airportCode))continue;map.set(c,r);n++;}diagnostics.dynamicCandidates=n;}
+ if(dynamic&&dynMax>0){let n=0;for(const r of (options.dynamicRows||dynamicRows(all))){const c=code(r);if(!c||map.has(c)||fareIds?.isAlias(c)||(cityAccommodation(r)?.good3to4Stars||0)<dynMinGood||r.unifiedRegistry.cityId===origin.cityId||(r.unifiedRegistry.origin.airportCodes||[]).includes(origin.airportCode))continue;map.set(c,r);n++;}diagnostics.dynamicCandidates=n;}
  const originRow=originRegistryRow(all,origin);
  // The site sends "All continents"; that and similar wording mean no region filter.
  const regionFilter=anyRegion(query.region)?null:String(query.region).trim().toLowerCase();
@@ -1020,6 +1025,12 @@ async function search(query={},options={}){
   const work=(async()=>{
    let value;
    const t0=clock();try{value=await cancellableRead(o,m)}catch{diagnostics.readErrors=(diagnostics.readErrors||0)+1;reject('read-error');value=[]}
+   if(fareIds){
+    // The market's own departures can be filed under its city code (YMQ#month): read them too, within the read ceiling.
+    for(const a of fareIds.aliases(o)){if(stopped()||diagnostics.reads>=readCeiling){diagnostics.bounded=true;break;}diagnostics.reads++;diagnostics.fareIdentity.partitionReads=(diagnostics.fareIdentity.partitionReads||0)+1;
+     try{const extra=await cancellableRead(a,m);if(Array.isArray(extra)&&extra.length)value=[...(Array.isArray(value)?value:[]),...extra];}catch{diagnostics.readErrors=(diagnostics.readErrors||0)+1;}}
+    if(Array.isArray(value))value=fareCityCodes.normalizeRows(value,fareIds,diagnostics.fareIdentity);
+   }
    if(options.discoveryRows){const extra=discoveryRowsFor(o,m);if(extra===null)discoveryMissed.add(o+'#'+m);else if(extra.length){value=[...(Array.isArray(value)?value:[]),...extra];diagnostics.discoveryRows=(diagnostics.discoveryRows||0)+extra.length;}}
    {const dt=clock()-t0;diagnostics.readMsTotal=(diagnostics.readMsTotal||0)+dt;diagnostics.readMsMax=Math.max(diagnostics.readMsMax||0,dt);diagnostics.readRows=(diagnostics.readRows||0)+(Array.isArray(value)?value.length:0);}
    if(Array.isArray(value)&&value.length>1000){diagnostics.bounded=true;diagnostics.truncatedPartitions=(diagnostics.truncatedPartitions||0)+1;reject('partition-row-limit');}
@@ -1254,7 +1265,7 @@ async function search(query={},options={}){
     // No cached fare home from this city (Montreal's data often has none): use the
     // fare out to it as a stand-in for the way back. The trip is live-checked on the
     // exact return date before it is shown, so a missing return flight rules it out.
-    if(depth>=1&&!state.completed&&!state.returnSeed){const out=outboundFrom.get(state.lastCode);if(out){state.returnSeed={...out,origin:state.lastCode,destination:originCode,mirrored:true};diagnostics.mirroredReturnSeeds=(diagnostics.mirroredReturnSeeds||0)+1;}}
+    if(depth>=1&&!state.completed&&!state.returnSeed){const out=outboundFrom.get(state.lastCode);if(out&&out.fareCodeKind!=='city-code'){state.returnSeed={...out,origin:state.lastCode,destination:originCode,mirrored:true};diagnostics.mirroredReturnSeeds=(diagnostics.mirroredReturnSeeds||0)+1;}}
     const rdList=depth>=1&&!state.completed&&!stopped()?await routeDatesFor(state.lastCode,originCode,state.edges.at(-1).departureDate):[];
     if(depth>=1&&!state.completed&&!state.returnSeed&&rdList.length){const r=rdList.filter(x=>Number(x.priceUsd)>0).sort((a,b)=>a.priceUsd-b.priceUsd)[0];if(r)state.returnSeed={origin:state.lastCode,destination:originCode,month:r.departureDate.slice(0,7),departureDate:r.departureDate,priceUsd:r.priceUsd,stops:r.stops??null,durationMinutes:null,source:'route-dates'};}
     if(depth>=1&&!state.completed&&state.returnSeed&&!stopped()){
