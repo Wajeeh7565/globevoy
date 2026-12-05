@@ -139,14 +139,14 @@ async function runV2(query, options = {}) {
   const tFallback = Date.now() - tS - tSearch;
   // Within the limit, then the guard as the live check will apply it (FIX-4): a trip it would reject is never offered.
   const within = [...result.all.filter(t => t.planningUsd <= result.limitUsd), ...fb.automatic];
-  const fitsGuard = (t, guard) => {
-    const c = guard.check(t);
+  const fitsGuard = (t, track = true) => {
+    const c = feas.check(t, track);
     if (c.skipped) return true;
     t.feasibility = { nights: c.nights, offsets: c.offsets };
     if (!c.ok) t.guardReasons = c.reasons;
     return c.ok;
   };
-  const baseline = within.filter(t => fitsGuard(t, feas));
+  const baseline = within.filter(t => fitsGuard(t));
   const ranker = createRanker();
   const ctx = { limitUsd: result.limitUsd, originCountry: String(originRow?.unifiedRegistry?.countryCode || '').toUpperCase() || null,
     originPos: originRow ? { latitude: originRow.unifiedRegistry.latitude, longitude: originRow.unifiedRegistry.longitude } : null, cities, party: make().party };
@@ -170,9 +170,7 @@ async function runV2(query, options = {}) {
   const archive = rollout && archiveRollout.trial({ mode: rollout, baseline, baselineSends: incumbent.verification.sends,
     baselineTruncated: result.scope.truncated,
     remainingMs: deadlineAt - Date.now() - 200, run() {
-      const guard = feasibility.createFeasibility({ originCode, originRow, cities, enabled: feas.enabled,
-        assumedLongHaulStops: feasibility.assumedStopsFor(env), ...(options.feasibilityOptions || {}) });
-      const found = retained.trips().filter(t => t.planningUsd <= result.limitUsd && fitsGuard(t, guard));
+      const found = retained.trips().filter(t => t.planningUsd <= result.limitUsd && fitsGuard(t, false));
       const all = compactFeasible(baseline, found, cities, wantedThemes(query));
       return { scope: result.scope, all, plan: planPool(all) };
     } });

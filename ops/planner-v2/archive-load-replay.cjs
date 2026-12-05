@@ -26,6 +26,12 @@ async function child(file, name, mode) {
   const fresh = r => Date.parse(r.observedAt) >= now - 3 * dayMs && Date.parse(r.observedAt) <= now;
   const s = samples.find(s => s.name === name);
   const at = (o, m) => o + '|' + m;
+  const routeRows = new Map();
+  const readRoutes = (o, m) => {
+    const key = at(o, m);
+    if (!routeRows.has(key)) routeRows.set(key, (snapshot.partitions[key] || []).filter(fresh));
+    return routeRows.get(key);
+  };
   const dateRows = new Map();
   for (const r of Object.values(snapshot.dates || {}).flat()) if (fresh(r)) {
     const key = at(r.origin, r.month);
@@ -37,22 +43,23 @@ async function child(file, name, mode) {
       PLANNER_V2_BALANCED_ARCHIVE_SHADOW: mode === 'shadow' ? 'on' : 'off',
       PLANNER_V2_BALANCED_ARCHIVE_TEAM: mode === 'team' ? 'on' : 'off',
     }) };
-  const options = { now, env, plannerV2Team: 'offline-verified-team', readRoutes: (o, m) => (snapshot.partitions[at(o, m)] || []).filter(fresh),
+  const options = { now, env, plannerV2Team: 'offline-verified-team', readRoutes,
     ...(s.datePass ? { readDatePass: (o, m) => dateRows.get(at(o, m)) || [] } : {}) };
   const query = { origin: 'Toronto (YYZ)', adults: 1, currency: 'CAD', ...s };
   const warm = await runV2(query, options);
   assert.ok(warm.ok);
   global.gc?.();
   const initial = process.memoryUsage(), before = process.resourceUsage();
-  const time = performance.now();
+  const cpu = process.threadCpuUsage(), time = performance.now();
   const result = await runV2(query, options);
   const wallMs = performance.now() - time;
+  const consumed = process.threadCpuUsage(cpu);
   const end = process.memoryUsage(), usage = process.resourceUsage();
   assert.ok(result.ok);
   assert.ok(result.order.length <= 8 && result.verification.sends <= 20);
   assert.ok(result.order.every(t => t.planningUsd <= result.limitUsd && t.pWithinLimit >= 0.8));
   global.gc?.();
-  console.log(JSON.stringify({ mode, case: name, wallMs, timings: result.timings,
+  console.log(JSON.stringify({ mode, case: name, wallMs, cpuMs: (consumed.user + consumed.system) / 1000, timings: result.timings,
     memory: { rssKiB: usage.maxRSS, priorMaxRssKiB: before.maxRSS, heapDeltaKiB: (end.heapUsed - initial.heapUsed) / 1024,
       retainedHeapDeltaKiB: (process.memoryUsage().heapUsed - initial.heapUsed) / 1024 },
     planned: result.order.map(t => [t.cities, t.start, t.planningUsd]), sends: result.verification.sends,
@@ -79,6 +86,6 @@ async function main() {
   }
   await Promise.all(Array.from({ length: contention }, worker));
   console.log(JSON.stringify({ contention, repetitions,
-    note: 'Each sample uses an isolated Node process and one warm-up. maxRSS includes the fixture and warm-up. No provider I/O.', rows }, null, 2));
+    note: 'Each sample uses an isolated Node process and one warm-up. Filtering the immutable fare fixture is cached after first read. maxRSS includes the fixture and warm-up. No provider I/O.', rows }, null, 2));
 }
 main().catch(e => { console.error(e.message); process.exitCode = 1; });

@@ -115,7 +115,7 @@ function createSearch(instance, query, opts) {
   }
 
   // All successors of an arrival label: stay n nights, then fly home (complete) or on to an unvisited city.
-  function expand(l, onComplete, onLabel) {
+  function expand(l, onComplete, onLabel, retainRoute) {
     if (outOfTime()) return;
     stats.expanded++;
     const city = instance.cities.get(l.city), month = l.date.slice(0, 7);
@@ -126,6 +126,7 @@ function createSearch(instance, query, opts) {
     const rule = instance.stayRule || null, needCache = rule ? new Map() : null;
     const need = (to, f) => { const k = to + '|' + (f.stops ?? '?') + '|' + (f.durationMinutes || ''); let x = needCache.get(k);
       if (x === undefined) { x = rule.minNights(l.prev, l.city, to, l.inFare, f, l.date); needCache.set(k, x); } return x; };
+    let routeBest, routeCost;
     for (let n = lo; n <= hi; n++) {
       const dep = addDays(l.date, n), used = daysBetween(l.start, dep);
       if (used > o.maxDays) break;
@@ -135,8 +136,15 @@ function createSearch(instance, query, opts) {
       if (home && used >= o.minDays && (!rule || n >= need(instance.origin, home))) {
         const m2 = m1 + home.mean, v2 = v1 + home.variance;
         const q2 = quantile(m2, v2, z);
-        if (q2 <= limit) onComplete({ ...l, m: m2, v: v2, u: u1 + legValue(home), stops: l.stops + (home.stops || 0), end: dep, parent: l, steps: [{ kind: 'stay', city: l.city, checkIn: l.date, nights: n, stay: s }, { kind: 'leg', from: l.city, to: instance.origin, date: dep, fare: home }] }, q2);
-        else stats.prunedBudget++;
+        if (q2 <= limit) {
+          const complete = { ...l, m: m2, v: v2, u: u1 + legValue(home), stops: l.stops + (home.stops || 0), end: dep, parent: l,
+            steps: [{ kind: 'stay', city: l.city, checkIn: l.date, nights: n, stay: s }, { kind: 'leg', from: l.city, to: instance.origin, date: dep, fare: home }] };
+          onComplete(complete, q2);
+          if (retainRoute && (!routeBest || complete.u > routeBest.u || (complete.u === routeBest.u && q2 < routeCost))) {
+            routeBest = complete;
+            routeCost = q2;
+          }
+        } else stats.prunedBudget++;
       }
       if (l.visited.length >= o.maxCities) continue;
       for (const c2 of instance.neighbours(l.city)) {
@@ -150,6 +158,9 @@ function createSearch(instance, query, opts) {
           steps: [{ kind: 'stay', city: l.city, checkIn: l.date, nights: n, stay: s }, { kind: 'leg', from: l.city, to: c2, date: dep, fare: f }] });
       }
     }
+    // Every completion of this arrival label has the same ordered route. The
+    // incumbent archive saw them all. Only the best competes for route retention.
+    if (routeBest) retainRoute(routeBest, routeCost);
   }
   return { o, limit, z, stats, startLabels, expand };
 }
@@ -220,15 +231,16 @@ function paretoDp(instance, query, opts = {}) {
     if (!front.length) { if (!byDate.has(l.date)) byDate.set(l.date, new Set()); byDate.get(l.date).add(k); }
   }
   for (const l of s.startLabels()) insert(l);
-  const materialize = l => tripFrom(l, query, s);
+  const hook = s.o.retainComplete, pricing = { z: s.z, limit: s.limit };
+  const materialize = complete => tripFrom(complete, query, pricing);
+  const retainRoute = hook && ((l, q) => hook(l, q, materialize));
   const onComplete = (l, q) => {
     archive.add(l, q);
-    s.o.retainComplete?.(l, q, materialize);
     stats.complete++;
   };
   while (byDate.size && stats.truncated !== 'deadline') {
     const d = [...byDate.keys()].sort()[0], keys = byDate.get(d); byDate.delete(d);
-    for (const k of keys) { for (const l of fronts.get(k) || []) s.expand(l, onComplete, insert); fronts.delete(k); }
+    for (const k of keys) { for (const l of fronts.get(k) || []) s.expand(l, onComplete, insert, retainRoute); fronts.delete(k); }
   }
   const trips = archive.labels().map(l => tripFrom(l, query, s));
   return finish(trips, instance, s, stats, t0, 'pareto-dp');
@@ -239,17 +251,18 @@ function beamSearch(instance, query, opts = {}) {
   const s = createSearch(instance, query, opts), { stats } = s, W = s.o.beamWidth;
   const score = l => l.u - s.o.beamCostWeight * (quantile(l.m, l.v, s.z) / s.limit) * 10;
   const archive = archiveFor(instance, query, s);
-  const materialize = l => tripFrom(l, query, s);
+  const hook = s.o.retainComplete, pricing = { z: s.z, limit: s.limit };
+  const materialize = complete => tripFrom(complete, query, pricing);
+  const retainRoute = hook && ((l, q) => hook(l, q, materialize));
   const onComplete = (l, q) => {
     archive.add(l, q);
-    s.o.retainComplete?.(l, q, materialize);
     stats.complete++;
   };
   let layer = s.startLabels().sort((a, b) => score(b) - score(a)).slice(0, W);
   stats.labels += layer.length;
   while (layer.length && stats.truncated !== 'deadline') {
     const next = [];
-    for (const l of layer) s.expand(l, onComplete, x => next.push(x));
+    for (const l of layer) s.expand(l, onComplete, x => next.push(x), retainRoute);
     stats.labels += next.length;
     layer = next.sort((a, b) => score(b) - score(a) || (a.city < b.city ? -1 : 1)).slice(0, W);
   }
