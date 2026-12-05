@@ -9,7 +9,9 @@ const { normalize } = require('./owner-schedule.cjs');
 const { readFileSync } = require('node:fs');
 const days = (a, b) => (Date.parse(b) - Date.parse(a)) / 86400000;
 
-function discover({ graph, dates, cities, home, interests, evidence = [], ground = [], minDays = 4, maxDays = 13 }) {
+function discover({ graph, dates, cities, home, interests, evidence = [], ground = [], minDays = 4, maxDays = 13,
+  maxCities = 2, includeUnconfirmed = true, minConnect = 120, maxConnect = 240, firstLeg = () => true, onward = () => true,
+  returnLeg = () => true, onCandidate = null }) {
   const origin = home.code;
   const profiles = new Map([...cities].map(([code, c]) => [code, interestProfile(c, evidence)]));
   const fit = (c, d) => interestMatch(profiles.get(c), interests, d);
@@ -17,8 +19,8 @@ function discover({ graph, dates, cities, home, interests, evidence = [], ground
   const memo = new Map(), candidates = [], unresolved = new Set();
   function options(c, d) {
     const key = c + '|' + d;
-    if (!memo.has(key)) memo.set(key, graph.journeys(c, d, { minConnect: 120, maxConnect: 240,
-      maxStops: 1, includeUnconfirmed: true }).filter(j => j.to === origin || cities.has(j.to)));
+    if (!memo.has(key)) memo.set(key, graph.journeys(c, d, { minConnect, maxConnect,
+      maxStops: 1, includeUnconfirmed }).filter(j => j.to === origin || cities.has(j.to)));
     return memo.get(key);
   }
   const leg = j => ({ from: j.from, to: j.to, date: j.departureDate, schedule: j });
@@ -41,28 +43,32 @@ function discover({ graph, dates, cities, home, interests, evidence = [], ground
         if (j.departure <= incoming.arrival || days(first.departureDate, j.arrivalDate) > maxDays) continue;
         const sequence = [...stays, stay];
         if (j.to !== origin) {
-          if (sequence.length < maxCities && !sequence.some(s => s.city === j.to)) closed = walk(first, [...flown, j], sequence, maxCities) || closed;
+          if (sequence.length < maxCities && !sequence.some(s => s.city === j.to) && onward(j)) {
+            closed = walk(first, [...flown, j], sequence, maxCities) || closed;
+          }
           continue;
         }
-        if (days(first.departureDate, j.arrivalDate) < minDays) continue;
+        if (!returnLeg(j) || days(first.departureDate, j.arrivalDate) < minDays) continue;
         const journeys = [...flown, j];
         const verdict = feas.check({ legs: journeys.map(leg), stays: sequence, end: j.arrivalDate });
         if (!verdict.ok) continue;
         closed = true;
         const matches = sequence.map(s => ({ ...s, match: fit(s.city, s.checkIn),
           excursionLeads: secondaryAccess({ from: s.city, cities, profiles, wanted: interests, day: s.checkIn, ground, nights: s.nights }) }));
-        candidates.push({ cities: sequence.map(s => s.city), depart: first.departureDate, homeArrival: j.arrivalDate,
+        const candidate = { cities: sequence.map(s => s.city), depart: first.departureDate, homeArrival: j.arrivalDate,
           stays: matches, flights: journeys.map(ease), usableHours: verdict.diagnostics.stops.map(s => s.usableHours),
           longHaul: verdict.diagnostics.stops.some(s => Math.max(s.inboundKm, s.outboundKm) >= 3000),
           operatingIdentityComplete: journeys.every(k => k.legs.every(f => f.operator)), price: null,
           connectivity: journeys.reduce((n, k) => n + k.minutes + k.stops * 90, 0),
-          interestMatches: new Set(matches.flatMap(m => m.match.hits.map(x => x.interest))).size });
+          interestMatches: new Set(matches.flatMap(m => m.match.hits.map(x => x.interest))).size };
+        candidates.push(candidate);
+        onCandidate?.({ journeys, stays: sequence, candidate, guard: verdict });
       }
     }
     return closed;
   }
   for (const date of dates) for (const j of options(origin, date)) {
-    if (!walk(j, [j], [], 2)) unresolved.add(j.to);
+    if (firstLeg(j) && !walk(j, [j], [], maxCities)) unresolved.add(j.to);
   }
   const onePerPattern = rows => {
     const seen = new Set();

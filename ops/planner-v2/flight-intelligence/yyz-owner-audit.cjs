@@ -91,7 +91,7 @@ function fareInventory(file, routes, publicGraph) {
     }) };
 }
 
-function audit(folder, fareFile, asOf) {
+function readOwnerSample(folder, asOf) {
   validateSampleClockData();
   const captures = windows.map(([window, windowStartUtc, windowEndUtc, expected, sha256]) => {
     const file = 'yyz_' + DAY + '_' + window + '.json', body = readFileSync(join(folder, file));
@@ -121,6 +121,11 @@ function audit(folder, fareFile, asOf) {
     ...decisions.filter(a => a.status === 'mapped' && a.code !== 'YYZ')];
   const result = normalize({ schema: 'gv-adb-offline-v1', authorizedOffline: true, allowUnrecordedCaptureTime: true,
     from: DAY, to: DAY, asOf, airports, captures });
+  return { captures, raw, airportRows, rawTimeChecks, decisions, airports, result };
+}
+
+function audit(folder, fareFile, asOf) {
+  const { captures, raw, airportRows, rawTimeChecks, decisions, airports, result } = readOwnerSample(folder, asOf);
   const cities = new Map(catalogue({}).map(c => [c.code, c]));
   const geography = new Map(airports.map(a => [a.code, a]));
   const publicGraph = createNetwork(winter);
@@ -174,4 +179,4 @@ if (require.main === module) {
   if (!folder || !asOf) throw new Error('Usage: node yyz-owner-audit.cjs <local authorized originals directory> <evaluation-as-of UTC> [fare snapshot]');
   console.log(JSON.stringify(audit(folder, fareFile, asOf), null, 2));
 }
-module.exports = { airportIdentity, audit };
+module.exports = { airportIdentity, audit, readOwnerSample };
