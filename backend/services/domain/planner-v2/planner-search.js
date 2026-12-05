@@ -41,6 +41,9 @@ function bounds(inst, opts) {
   for (let d = inst.dates[0]; d <= last; d = addDays(d, 1)) allDates.push(d);
   const months = [...new Set(allDates.map(d => d.slice(0, 7)))];
   const codes = [...inst.cities.keys()], nodes = [inst.origin, ...codes], out = new Map();
+  const openJawFloor = inst.allowOnwardWithoutDirectReturn && opts.maxCities > 1
+    ? Math.min(...codes.flatMap(c => allDates.map(d => { const f = inst.fare(c, inst.origin, d); return f ? mean(f) : Infinity; })))
+    : Infinity;
   for (const c of codes) {
     let inMin = Infinity, outMin = Infinity; const bestStart = new Map();
     // First-leg dates (also a valid inbound floor when no fare-floor is available).
@@ -52,7 +55,7 @@ function bounds(inst, opts) {
     }
     const city = inst.cities.get(c);
     const stayMin = Math.min(...months.map(m => mean(inst.stay(c, m + '-15', city.minNights || 1))));
-    const lb = inMin + outMin + stayMin;
+    const lb = inMin + Math.min(outMin, openJawFloor) + stayMin;
     const bestValue = Math.max(...months.map(m => city.value(m)));
     out.set(c, { lb, inMin, outMin, stayMin, bestValue, starts: bestStart });
   }
@@ -84,7 +87,8 @@ function search(instance, query, options = {}) {
       for (let k = sizes.length - 1; k > si; k--) if (Math.max(1, prev.ms) * Math.sqrt(sizes[k] / prev.cities) <= left / 2) { j = k; break; }
       if (j > si) { si = j; n = sizes[j]; } }
     const cand = ranked.slice(0, n);
-    const view = { ...inst.restrict(cand, o.neighbourCount), fare: inst.fare, stay: inst.stay, ...(startDates ? { startDates } : {}) };
+    const view = { ...inst.restrict(cand, o.neighbourCount), fare: inst.fare, stay: inst.stay, stayRule: inst.stayRule,
+      ...(startDates ? { startDates } : {}) };
     const run = (o.algorithm === 'beam' ? core.beamSearch : core.paretoDp)(view, query, { ...o, deadlineAt });
     const stage = { cities: n, algorithm: run.algorithm, ms: run.ms, labels: run.stats.labels, truncated: run.stats.truncated, trips: run.stats.trips };
     let used = run;
