@@ -85,8 +85,23 @@ test('hotel outcome separates provider or deadline timeouts from genuine unavail
   assert.equal(vs.hotelOutcome({ reason: 'ok' }, []), 'ok');
   assert.equal(vs.hotelOutcome({ reason: 'fare-map-hotels-not-all-live' }, [{ outcome: 'timeout' }]), 'timeout');
   assert.equal(vs.hotelOutcome({ reason: 'stopped-live-check-time-limit' }, [{ outcome: 'deadline-cancelled' }]), 'timeout');
-  assert.equal(vs.hotelOutcome({ reason: 'fare-map-hotels-not-all-live' }, [{ outcome: 'response', status: 200 }]), 'unavailable');
+  assert.equal(vs.hotelOutcome({ reason: 'fare-map-hotels-not-all-live' }, [{ outcome: 'response', status: 200, rateFailure: { category: 'empty-offers', httpStatus: 200 } }]), 'unavailable');
+  assert.equal(vs.hotelOutcome({ reason: 'fare-map-hotels-not-all-live' }, [{ outcome: 'response', status: 200, rateFailure: { category: 'inventory-unavailable' } }]), 'unavailable');
   assert.equal(vs.hotelOutcome({ reason: 'fare-map-flights-not-all-live' }, []), 'not-reached');
+});
+
+test('hotel outcome: HTTP and transport failures are provider errors, never unavailability; priced over-budget stays are not unavailable', () => {
+  for (const category of ['supplier-unavailable', 'rate-limited', 'authentication-failed', 'invalid-request', 'rate-response-error', 'malformed-response'])
+    assert.equal(vs.hotelOutcome({ reason: 'fare-map-hotels-not-all-live' }, [{ outcome: 'response', status: 503, rateFailure: { category } }]), 'provider-error', category);
+  assert.equal(vs.hotelOutcome({ reason: 'fare-map-hotels-not-all-live' }, [{ outcome: 'transport-error' }]), 'provider-error');
+  // A timeout on one stay outranks an error on another: the deadline is what the experiment changes.
+  assert.equal(vs.hotelOutcome({ reason: 'fare-map-hotels-not-all-live' }, [{ outcome: 'transport-error' }, { outcome: 'deadline-cancelled' }]), 'timeout');
+  assert.equal(vs.hotelOutcome({ reason: 'fare-map-live-hotels-exceed-protected-budget' }, [{ outcome: 'response', status: 200 }]), 'over-budget');
+  assert.equal(vs.hotelOutcome({ reason: 'fare-map-live-total-exceeds-protected-budget' }, [{ outcome: 'response', status: 200 }]), 'over-budget');
+  // Offers came back and the stay rules (private room, class, fees) rejected them all.
+  assert.equal(vs.hotelOutcome({ reason: 'fare-map-hotels-not-all-live' }, [{ outcome: 'response', status: 200 }]), 'rejected');
+  // Hotels quoted, then the final itinerary guard failed: not a hotel problem.
+  assert.equal(vs.hotelOutcome({ reason: 'fare-map-final-business-or-date-guard' }, [{ outcome: 'response', status: 200 }]), 'other-stage');
 });
 
 test('strategies (mocked, scaled 1:100): starting hotels with the flights beats a longer deadline; an 8 s limit loses quotes', async () => {
