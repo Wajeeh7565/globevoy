@@ -1,4 +1,7 @@
 'use strict';
+// GV-REC-V2-V52: NUITEE_EARLY_STAYS and NUITEE_STAY_GRACE_MS apply to verified team searches only, unless
+// NUITEE_RELIABILITY_SCOPE=all (an owner decision after the team experiment). Guests and members are unchanged by default.
+function nuiteeReliabilityScoped(env,team){return String(env.NUITEE_RELIABILITY_SCOPE||'').trim().toLowerCase()==='all'||team===true;}
 // GV-FLIGHT-650A / GV-FLOW-651A: backend source for the generated tour visualizer.
 // Uses the existing route planner, then optionally enriches flight legs with cheap
 // one-way date observations from Travelpayouts/Aviasales.
@@ -3757,7 +3760,10 @@ async function getFareMapGeneratedTourCore(query,options) {
   const v2DeadlineMs=(()=>{const n=Number((options.env||process.env).PLANNER_V2_LIVE_DEADLINE_MS);return v2Team&&n>=15000&&n<=25000?n:null;})();
   if(v2DeadlineMs)diagnostics.v2LiveDeadlineMs=v2DeadlineMs;
   const session=metered?createVerificationSession({deadlineMs:Math.min(options.liveCheckDeadlineMs??v2DeadlineMs??sharedBudget?.deadlineMs??(pilot?DEFAULT_DEADLINE_MS:25000),
-    Number.isFinite(availableMs)?Math.max(0,availableMs-700):Infinity),maxSends:options.liveCheckMaxSends??sharedBudget?.sends}):null;
+    Number.isFinite(availableMs)?Math.max(0,availableMs-700):Infinity),maxSends:options.liveCheckMaxSends??sharedBudget?.sends,
+    // GV-REC-V2-V52 (NUITEE_STAY_GRACE_MS, default 0): pending hotel quotes of a candidate whose flights passed may finish
+    // after the deadline, within the search's remaining time; no new send starts during the grace.
+    graceMs:nuiteeReliabilityScoped(options.env||process.env,v2Team)?require('../live-fares/verification-session').staysGraceMs(options.env||process.env):0,hardLimitMs:Number.isFinite(availableMs)?Math.max(0,availableMs-700):Infinity}):null;
   const verificationSummaries=[];
   let verificationChecks=0;
   let reportedVerification=false;
@@ -4031,8 +4037,23 @@ async function getFareMapGeneratedTourCore(query,options) {
   // starts with the planned dates while the flights are checked. When the live flights keep those dates the stay
   // check reuses the reply already in flight (rateCache); when they move a check-in, the stay is quoted again as
   // before. Prefetches are metered by the same send cap and stopped by the same deadline.
-  const hotelPrefetch=v2Team&&String((options.env||process.env).PLANNER_V2_HOTEL_PREFETCH||'').trim().toLowerCase()==='on'&&!options.applyNuiteeLiveStays;
-  const withPrefetch=fn=>hotelPrefetch?(t,verification)=>{try{require('../live-fares/nuitee-live-stays').prefetchNuiteeStays(t,pricingQuery,{...options,rateCache,verification,requirePrivateRoom:!!pilot});diagnostics.v2HotelPrefetch=(diagnostics.v2HotelPrefetch||0)+1;}catch(_){}return fn(t,verification);}:fn;
+  const v2HotelPrefetch=v2Team&&String((options.env||process.env).PLANNER_V2_HOTEL_PREFETCH||'').trim().toLowerCase()==='on'&&!options.applyNuiteeLiveStays;
+  // GV-REC-V2-V52 (NUITEE_EARLY_STAYS=on, default off; every audience): the same prefetch for the first
+  // NUITEE_EARLY_STAYS_MAX candidates checked (default 2, 1-4), so their hotel quotes run alongside their flights
+  // instead of starting after them. Same send cap, deadline, budget rules and request bodies; a candidate whose live
+  // flights move a check-in is quoted again for that stay, exactly as before (the extra send is bounded by the max).
+  const earlyStays=(()=>{const env=options.env||process.env;if(String(env.NUITEE_EARLY_STAYS||'').trim().toLowerCase()!=='on'||options.applyNuiteeLiveStays||!nuiteeReliabilityScoped(env,v2Team))return 0;
+    const n=Math.round(Number(env.NUITEE_EARLY_STAYS_MAX));return Number.isFinite(n)?Math.max(1,Math.min(4,n)):2;})();
+  let earlyStaysUsed=0;
+  const hotelPrefetch=v2HotelPrefetch||earlyStays>0;
+  const withPrefetch=fn=>hotelPrefetch?(t,verification)=>{
+    const early=!v2HotelPrefetch;
+    if(!early||earlyStaysUsed<earlyStays){
+      if(early)earlyStaysUsed++;
+      try{require('../live-fares/nuitee-live-stays').prefetchNuiteeStays(t,pricingQuery,{...options,rateCache,verification,requirePrivateRoom:!!pilot});
+        if(early)diagnostics.earlyStays=(diagnostics.earlyStays||0)+1;else diagnostics.v2HotelPrefetch=(diagnostics.v2HotelPrefetch||0)+1;}catch(_){}
+    }
+    return fn(t,verification);}:fn;
   const shareVerification=async(t,reservedSends=0)=>{
     if(session)return session.verify(t,{verifyFlights:withPrefetch(attempt),verifyStays:(source,flights,verification)=>build(source,flights,true,verification),reservedSends});
     const flights=await attempt(t);
@@ -4596,6 +4617,7 @@ async function getGeneratedTour(query = {}, options = {}) {
 }
 
 module.exports = {
+  nuiteeReliabilityScoped,
   GENERATED_TOUR_VERSION,
   FLEXIBLE_DATE_ENGINE_VERSION_681B_P1,
   WHOLE_TRIP_DATE_OPTIMIZER_VERSION_681B_P2,
