@@ -129,7 +129,15 @@ async function runV2(query, options = {}) {
     datesPerMonth: pq.dates.length > 14 ? 4 : 0 });
   const rollout = archiveRollout.archiveMode(env, options.plannerV2Team, mode(env));
   const retained = rollout ? createRouteRetention({ exactCities: pq.exactCities }) : null;
-  const tS = Date.now(), result = run(query, retained ? { retainComplete: retained.add } : {}); const tSearch = Date.now() - tS;
+  // The audit can observe route completions before ordinary retention without changing the serving path.
+  let searchScope;
+  const observed = options.observeStages;
+  const observeScope = observed ? scope => { searchScope = scope; } : undefined;
+  const retainComplete = observed ? (label, cost, pricing) => {
+    retained?.add(label, cost, pricing);
+    observed(label.visited);
+  } : retained?.add;
+  const tS = Date.now(), result = run(query, { retainComplete, observeScope }); const tSearch = Date.now() - tS;
   if (pq.exactCities) result.all = result.all.filter(t => t.cities.length === pq.exactCities);
   const coverage = book.coverage(originCode).length;
   // options.fallback === false: no alternatives explored (benchmark engines without the intelligent fallback); the cause
@@ -177,7 +185,7 @@ async function runV2(query, options = {}) {
   const { ranked, order, verification } = archive?.candidate?.plan || incumbent;
   // Offline comparison receives the guarded pool and loaded priors before presentation truncation.
   options.observePlan?.({ fits: baseline, selectedFits: archive?.candidate?.all ?? baseline,
-    ctx, feasibility: feas, instance: make(), query: pq });
+    ctx, feasibility: feas, instance: make(), query: pq, beforeGuard: within, incumbent, searchScope });
   // Trip shapes the search found within the limit at the planner's confidence: count, best utility and cheapest planned
   // price per number of cities (GV-REC-V2: why V2 proposes mostly single-city trips), and how many cities had an onward leg.
   const shapes = {}; for (const t of archive?.candidate?.all || result.all) { const k = String(t.cities.length), s = shapes[k] || (shapes[k] = { found: 0, fits: 0, bestUtility: null, cheapestUsd: null });

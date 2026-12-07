@@ -12,10 +12,14 @@ const compareWhenKnown = (a, b) => a != null && b != null ? a - b : 0;
 const airportSet = cities => [...cities].sort().join('|');
 const getSets = trips => new Set(trips.flatMap(t => t.cities));
 
-function addBriefEvidence(trip, cities, brief) {
+function addBriefEvidence(trip, cities, brief, { includeRegionFamily = true } = {}) {
   const stops = trip.cities.map(c => cities.get(c) ?? {});
   const regions = stops.map(c => c.row?.unifiedRegistry?.worldRegion ?? null);
-  const geographyOk = !brief.regions?.length || regions.every(r => brief.regions.includes(r));
+  const normalizeRegion = value => String(value || '').trim().toLowerCase().replace(/\s+/g, '-');
+  const requested = new Set((brief.regions ?? []).map(normalizeRegion));
+  const geographyOk = includeRegionFamily ? !requested.size || stops.every((c, i) =>
+    [regions[i], c.family, c.region].some(r => requested.has(normalizeRegion(r)))) :
+    !brief.regions?.length || regions.every(r => brief.regions.includes(r));
   const distances = stops.slice(1).map((c, i) => distanceKm(stops[i], c));
   const crossRegion = regions.some((r, i) => i > 0 && r && regions[i - 1] && r !== regions[i - 1]);
   const unknownGeography = distances.some(d => d == null);
@@ -53,34 +57,63 @@ function travelPreference(a, b) {
     compareWhenKnown(x.returnMinutes, y.returnMinutes) || compareWhenKnown(y.flexibleDepartureDays, x.flexibleDepartureDays);
 }
 
-function improvements(reference, pool) {
-  if (!reference) return { comfort: null, adventure: null };
+function improvements(reference, pool, diagnostics = null) {
+  if (!reference) {
+    if (diagnostics) diagnostics.noReference = true;
+    return { comfort: null, adventure: null };
+  }
+  function reject(role, reason) {
+    if (diagnostics) {
+      const counts = diagnostics[role] ??= {};
+      counts[reason] = (counts[reason] ?? 0) + 1;
+    }
+    return false;
+  }
+  const hasDatedLegs = t => t.legs.every(l => !l.mirrored && !l.dateEstimated && l.freshness !== 'stale');
+  const sameJourney = (a, b) => a.start === b.start && a.end === b.end &&
+    a.cities.join('>') === b.cities.join('>');
+
   const current = reference.briefFit, travel = reference.assessment.travel;
   const alternative = pool.filter(t => briefEligible(t) && key(t) !== key(reference) &&
     current.documentedThemes.every(theme => t.briefFit.documentedThemes.includes(theme)) &&
     (!current.countryPreferenceMet || t.briefFit.countryPreferenceMet));
+  if (diagnostics) Object.assign(diagnostics, { protectedPool: pool.length, comparableAlternatives: alternative.length });
   const comfort = alternative.filter(t => {
     const o = t.briefFit, oth = t.assessment.travel;
-    if (o.hotelChanges > current.hotelChanges || o.usefulHours + 12 < current.usefulHours) return false;
-    if (o.documentedTravel != null && current.documentedTravel != null && o.documentedTravel > current.documentedTravel) return false;
-    if (oth.connections != null && travel.connections != null && oth.connections > travel.connections) return false;
-    return (o.documentedTravel != null && current.documentedTravel != null && current.documentedTravel - o.documentedTravel >= 30) ||
-      (oth.connections != null && travel.connections != null && oth.connections < travel.connections);
+    if (o.hotelChanges > current.hotelChanges || o.usefulHours + 12 < current.usefulHours) return reject('comfort', 'more-hotel-changes-or-less-usable-time');
+    if (diagnostics && (sameJourney(t, reference) || !hasDatedLegs(reference) || !hasDatedLegs(t))) return reject('comfort', 'ambiguous-or-estimated-journey');
+    const timed = o.documentedTravel != null && current.documentedTravel != null;
+    const counted = oth.connections != null && travel.connections != null;
+    if (!timed && !counted) return reject('comfort', 'no-comparable-travel-time-or-connections');
+    if ((timed && o.documentedTravel > current.documentedTravel) || (counted && oth.connections > travel.connections)) {
+      return reject('comfort', 'worse-documented-travel');
+    }
+    return (timed && current.documentedTravel - o.documentedTravel >= 30) ||
+      (counted && oth.connections < travel.connections) || reject('comfort', 'no-meaningful-travel-improvement');
   }).sort((a, b) => compareKnown(a.briefFit.documentedTravel, b.briefFit.documentedTravel) || cheaper(a, b))[0];
   const adventure = alternative.filter(t => {
     const added = t.cities.filter(c => !reference.cities.includes(c));
     // Every stop needs its own sourced relevance and shared feasibility has already
     // checked minimum nights. The comparison also keeps time at retained stops.
-    return added.length > 0 && t.cities.length > reference.cities.length &&
-      t.briefFit.hotelChanges <= current.hotelChanges + 1 && t.briefFit.documentedStops === t.cities.length &&
-      reference.cities.every(c => t.cities.includes(c) &&
-        t.assessment.travel.usefulHours[t.cities.indexOf(c)] + 12 >= travel.usefulHours[reference.cities.indexOf(c)]) &&
-      t.briefFit.usefulHours >= current.usefulHours && (!current.requestedCountries || t.briefFit.countries.length >= current.countries.length);
+    if (!added.length || t.cities.length <= reference.cities.length || !reference.cities.every(c => t.cities.includes(c))) {
+      return reject('adventure', 'no-additional-stop-preserving-original-stops');
+    }
+    if (t.briefFit.documentedStops !== t.cities.length) return reject('adventure', 'additional-stop-lacks-sourced-relevance');
+    if (t.briefFit.hotelChanges > current.hotelChanges + 1 ||
+      reference.cities.some(c => t.assessment.travel.usefulHours[t.cities.indexOf(c)] + 12 < travel.usefulHours[reference.cities.indexOf(c)]) ||
+      t.briefFit.usefulHours < current.usefulHours || (current.requestedCountries && t.briefFit.countries.length < current.countries.length)) {
+      return reject('adventure', 'extra-stop-costs-too-much-stay-time-or-country-coverage');
+    }
+    if (diagnostics && (!hasDatedLegs(t) || !t.legs.slice(1, -1).every(l => {
+      const minutes = l.schedule?.minutes ?? l.durationMinutes;
+      return minutes > 0 && minutes <= 240;
+    }))) return reject('adventure', 'onward-duration-or-dated-fare-missing');
+    return true;
   }).sort(comparableInterest)[0];
   return { comfort: comfort ?? null, adventure: adventure ?? null };
 }
 
-function recommend(options, { limitUsd, submittedUsd, flexiblePool, flexibleLimitUsd, mode = 'evidence-first' }) {
+function recommend(options, { limitUsd, submittedUsd, flexiblePool, flexibleLimitUsd, mode = 'evidence-first', documentedUpgrades = false }) {
   const affordable = options.filter(t => fits(t, limitUsd));
   const savings = [...affordable].sort(cheaper)[0] ?? null;
   const balance = (a, b) => Number(b.briefFit.countryPreferenceMet) - Number(a.briefFit.countryPreferenceMet) ||
@@ -89,12 +122,14 @@ function recommend(options, { limitUsd, submittedUsd, flexiblePool, flexibleLimi
     compareWhenKnown(b.briefFit.lodgingSupplySupported, a.briefFit.lodgingSupplySupported) ||
     a.briefFit.hotelChanges - b.briefFit.hotelChanges || cheaper(a, b);
   const balanced = affordable.filter(briefEligible).sort(balance)[0] ?? null;
-  const strict = improvements(balanced, affordable);
+  const diagnostics = documentedUpgrades ? { strict: {}, flexible: {} } : null;
+  const strict = improvements(balanced, affordable, diagnostics?.strict);
   const overBudget = flexiblePool && flexibleLimitUsd > submittedUsd ?
     flexiblePool.filter(t => t.planningUsd > submittedUsd && fits(t, flexibleLimitUsd)) : [];
   const balancedAlreadySavings = Boolean(balanced && savings && key(balanced) === key(savings));
   return { savings, savingsComparisonOnly: Boolean(savings && (!briefEligible(savings) || !savings.briefFit.countryPreferenceMet)),
-    balanced: balancedAlreadySavings ? null : balanced, balancedAlreadySavings, ...strict, flexible: improvements(balanced, overBudget) };
+    balanced: balancedAlreadySavings ? null : balanced, balancedAlreadySavings, ...strict, flexible: improvements(balanced, overBudget, diagnostics?.flexible),
+    ...(diagnostics ? { diagnostics } : {}) };
 }
 
 function contextMetrics(trips) {
@@ -108,6 +143,7 @@ function selectPortfolio(incumbent, pool, limitUsd, maxSends = 20) {
   const baseline = contextMetrics(incumbent), cap = Math.min(maxSends, baseline.sends);
   const anchor = [...incumbent].sort(cheaper)[0];
   const existing = getSets(incumbent);
+  const shapes = new Set(incumbent.map(t => t.cities.length));
   const alternatives = pool.filter(t => fits(t, limitUsd) && briefEligible(t))
     .sort((a, b) => comparableInterest(a, b) || b.pWithinLimit - a.pWithinLimit).slice(0, 72);
   const sends = new Set(incumbent.flatMap(sendsOf));
@@ -119,7 +155,7 @@ function selectPortfolio(incumbent, pool, limitUsd, maxSends = 20) {
         comparableInterest(t, before) > 0 || t.briefFit.usefulHours + 12 < before.briefFit.usefulHours ||
         incumbent.some((r, j) => j !== i && airportSet(r.cities) === airportSet(t.cities))) continue;
       const order = incumbent.with(i, t), next = contextMetrics(order);
-      if (next.sends > cap || next.markets <= baseline.markets || next.distinctRegions < baseline.distinctRegions ||
+      if ([...shapes].some(n => !order.some(t => t.cities.length === n)) || next.sends > cap || next.markets <= baseline.markets || next.distinctRegions < baseline.distinctRegions ||
         next.gatewayHHI > baseline.gatewayHHI || next.destinationHHI > baseline.destinationHHI ||
         next.multi < baseline.multi || next.documentedTrips < baseline.documentedTrips ||
         next.expectedPasses + 0.03 < baseline.expectedPasses) continue;
