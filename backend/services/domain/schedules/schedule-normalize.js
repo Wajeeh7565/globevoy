@@ -20,6 +20,7 @@
 // - Absence: a route not seen in a fully covered window is "not observed", never "does not operate".
 
 const DEFAULTS = { minMinutes: 20, maxMinutes: 20 * 60 };
+const runtimeTz = require('../../shared/runtime-tzdata');
 const IATA = /^[A-Z]{3}$/;
 
 function validZone(zone) {
@@ -84,6 +85,10 @@ function normalizeMovement(m, options = {}) {
   const arrLocalFlag = localCheck(m.arrival?.scheduledLocal, arr, m.to?.timeZone);
   if (depLocalFlag) flags.push('departure-' + depLocalFlag);
   if (arrLocalFlag) flags.push('arrival-' + arrLocalFlag);
+  // GV-REC-V2-V51: a mismatch in a zone whose rules changed after this runtime's tzdata is explained by the runtime,
+  // not the provider. The mismatch flag stays (the computed wall time is still wrong); this flag says why.
+  if (depLocalFlag && runtimeTz.outdatedFor(m.from?.timeZone, dep, options.versions)) flags.push('departure-local-tzdata-outdated');
+  if (arrLocalFlag && runtimeTz.outdatedFor(m.to?.timeZone, arr, options.versions)) flags.push('arrival-local-tzdata-outdated');
   const durationMin = Number.isFinite(dep) && Number.isFinite(arr) ? Math.round((arr - dep) / 60000) : null;
   if (durationMin != null && (durationMin < o.minMinutes || durationMin > o.maxMinutes)) flags.push('implausible-duration');
   if (/cancel/i.test(m.status || '')) flags.push('cancelled');
@@ -101,7 +106,8 @@ function normalizeMovement(m, options = {}) {
     providerDepartureLocal: m.departure?.scheduledLocal || null, providerArrivalLocal: m.arrival?.scheduledLocal || null,
     fromTimeZone: m.from?.timeZone || null, toTimeZone: m.to?.timeZone || null,
     fromCountry: m.from?.countryCode || null, toCountry: m.to?.countryCode || null,
-    durationMin, providerUpdatedUtc: m.providerUpdatedUtc || null, complete, flags
+    durationMin, providerUpdatedUtc: m.providerUpdatedUtc || null, complete, flags,
+    localTimeBasis: runtimeTz.runtimeRelease(options.versions) || 'unknown'
   };
 }
 
@@ -154,6 +160,7 @@ function stats(records, operations, extra) {
     records: records.length, connectedAirports: connected.size, airlineIdentities: airlines.size, countries: countries.size,
     completeRecords: count(r => r.complete), incompleteRecords: count(r => !r.complete),
     localTimeDiscrepancies: count(r => r.flags.some(f => /local-(wall|offset)-mismatch/.test(f))),
+    localTimeDiscrepanciesFromOutdatedTzdata: count(r => r.flags.some(f => /local-tzdata-outdated/.test(f))),
     timezoneProblems: count(r => r.flags.some(f => /timezone-(missing|invalid)/.test(f))),
     missingArrival: count(r => r.flags.includes('missing-arrival')), implausibleDuration: count(r => r.flags.includes('implausible-duration')),
     cancelled: count(r => r.flags.includes('cancelled')),

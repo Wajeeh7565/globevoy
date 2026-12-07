@@ -97,7 +97,17 @@ function createSearch(instance, query, opts) {
     if (!homeFloor.has(c)) { let best = Infinity; for (let d = instance.dates[0]; d <= lastDate; d = addDays(d, 1)) { const f = fare(c, instance.origin, d); if (f && f.mean < best) best = f.mean; } homeFloor.set(c, best); }
     return homeFloor.get(c);
   }
-  const feasibleBound = (m, v, c) => { const lb = floorHome(c); return Number.isFinite(lb) && quantile(m + lb, v, z) <= limit; };
+  let cheapestHome;
+  function feasibleBound(m, v, c, visitedCount) {
+    let lb = floorHome(c);
+    if (instance.allowOnwardWithoutDirectReturn && visitedCount < o.maxCities) {
+      // A schedule-fed open jaw can end at a different city. Its eventual return fare is at
+      // least the cheapest priced return in the instance. Later stays and legs can only add cost.
+      cheapestHome ??= [...instance.cities.keys()].reduce((min, code) => Math.min(min, floorHome(code)), Infinity);
+      lb = Math.min(lb, cheapestHome);
+    }
+    return Number.isFinite(lb) && quantile(m + lb, v, z) <= limit;
+  }
   const legValue = f => -(o.legPenalty + o.stopPenalty * (Number.isFinite(f.stops) ? f.stops : 0.5));
 
   function startLabels() {
@@ -107,15 +117,15 @@ function createSearch(instance, query, opts) {
     for (const c of instance.neighbours(instance.origin)) for (const d0 of (instance.startDates ? instance.startDates(c) : instance.dates)) {
       if (!instance.cities.has(c)) continue;
       const f = fare(instance.origin, c, d0); if (!f) continue;
-      const l = { start: d0, city: c, date: d0, visited: [c], vk: c, m: f.mean, v: f.variance, u: legValue(f), stops: f.stops || 0, parent: null, prev: instance.origin, inFare: f, step: { kind: 'leg', from: instance.origin, to: c, date: d0, fare: f } };
-      if (!feasibleBound(l.m, l.v, c)) { stats.prunedBudget++; continue; }
+      const l = { start: d0, city: c, date: f.schedule?.arrivalDate ?? d0, visited: [c], vk: c, m: f.mean, v: f.variance, u: legValue(f), stops: f.stops || 0, parent: null, prev: instance.origin, inFare: f, inDate: d0, step: { kind: 'leg', from: instance.origin, to: c, date: d0, fare: f } };
+      if (!feasibleBound(l.m, l.v, c, 1)) { stats.prunedBudget++; continue; }
       out.push(l);
     }
     return out;
   }
 
   // All successors of an arrival label: stay n nights, then fly home (complete) or on to an unvisited city.
-  function expand(l, onComplete, onLabel) {
+  function expand(l, onComplete, onLabel, retainRoute) {
     if (outOfTime()) return;
     stats.expanded++;
     const city = instance.cities.get(l.city), month = l.date.slice(0, 7);
@@ -124,32 +134,49 @@ function createSearch(instance, query, opts) {
     // accepts for this stop, given the flights into and out of it and an overnight arrival. A stay below it is skipped
     // (the search lengthens the stay instead); without a rule, behaviour is unchanged.
     const rule = instance.stayRule || null, needCache = rule ? new Map() : null;
-    const need = (to, f) => { const k = to + '|' + (f.stops ?? '?') + '|' + (f.durationMinutes || ''); let x = needCache.get(k);
-      if (x === undefined) { x = rule.minNights(l.prev, l.city, to, l.inFare, f, l.date); needCache.set(k, x); } return x; };
+    const need = (to, f, dep) => {
+      const k = to + '|' + (f.stops ?? '?') + '|' + (f.durationMinutes || '') + (f.schedule ? '|' + f.schedule.departure : '');
+      let x = needCache.get(k);
+      if (x === undefined) { x = rule.minNights(l.prev, l.city, to, l.inFare, f, l.inDate, dep); needCache.set(k, x); }
+      return x;
+    };
+    let routeBest, routeCost;
     for (let n = lo; n <= hi; n++) {
       const dep = addDays(l.date, n), used = daysBetween(l.start, dep);
       if (used > o.maxDays) break;
       const s = stay(l.city, l.date, n); if (!s) continue;
       const m1 = l.m + s.mean, v1 = l.v + s.variance, u1 = l.u + cityValue(l.city, city, month) * concaveNights(n, city.depth || 0.85);
       const home = fare(l.city, instance.origin, dep);
-      if (home && used >= o.minDays && (!rule || n >= need(instance.origin, home))) {
+      const end = home?.schedule?.arrivalDate ?? dep;
+      const totalDays = daysBetween(l.start, end);
+      if (home && totalDays >= o.minDays && totalDays <= o.maxDays && (!rule || n >= need(instance.origin, home, dep))) {
         const m2 = m1 + home.mean, v2 = v1 + home.variance;
         const q2 = quantile(m2, v2, z);
-        if (q2 <= limit) onComplete({ ...l, m: m2, v: v2, u: u1 + legValue(home), stops: l.stops + (home.stops || 0), end: dep, parent: l, steps: [{ kind: 'stay', city: l.city, checkIn: l.date, nights: n, stay: s }, { kind: 'leg', from: l.city, to: instance.origin, date: dep, fare: home }] }, q2);
-        else stats.prunedBudget++;
+        if (q2 <= limit) {
+          const complete = { ...l, m: m2, v: v2, u: u1 + legValue(home), stops: l.stops + (home.stops || 0), end, parent: l,
+            steps: [{ kind: 'stay', city: l.city, checkIn: l.date, nights: n, stay: s }, { kind: 'leg', from: l.city, to: instance.origin, date: dep, fare: home }] };
+          onComplete(complete, q2);
+          if (retainRoute && (!routeBest || complete.u > routeBest.u || (complete.u === routeBest.u && q2 < routeCost))) {
+            routeBest = complete;
+            routeCost = q2;
+          }
+        } else stats.prunedBudget++;
       }
       if (l.visited.length >= o.maxCities) continue;
       for (const c2 of instance.neighbours(l.city)) {
         if (c2 === instance.origin || l.visited.includes(c2) || !instance.cities.has(c2)) continue;
         const f = fare(l.city, c2, dep); if (!f) continue;
-        if (rule && n < need(c2, f)) continue;
+        if (rule && n < need(c2, f, dep)) continue;
         const m2 = m1 + f.mean, v2 = v1 + f.variance;
-        if (!feasibleBound(m2, v2, c2)) { stats.prunedBudget++; continue; }
+        if (!feasibleBound(m2, v2, c2, l.visited.length + 1)) { stats.prunedBudget++; continue; }
         const visited = [...l.visited, c2];
-        onLabel({ start: l.start, city: c2, date: dep, visited, vk: visited.length > 1 ? [...visited].sort().join(',') : c2, m: m2, v: v2, u: u1 + legValue(f), stops: l.stops + (f.stops || 0), parent: l, prev: l.city, inFare: f,
+        onLabel({ start: l.start, city: c2, date: f.schedule?.arrivalDate ?? dep, visited, vk: visited.length > 1 ? [...visited].sort().join(',') : c2, m: m2, v: v2, u: u1 + legValue(f), stops: l.stops + (f.stops || 0), parent: l, prev: l.city, inFare: f, inDate: dep,
           steps: [{ kind: 'stay', city: l.city, checkIn: l.date, nights: n, stay: s }, { kind: 'leg', from: l.city, to: c2, date: dep, fare: f }] });
       }
     }
+    // Every completion of this arrival label has the same ordered route. The
+    // incumbent archive saw them all. Only the best competes for route retention.
+    if (routeBest) retainRoute(routeBest, routeCost);
   }
   return { o, limit, z, stats, startLabels, expand };
 }
@@ -159,7 +186,8 @@ function tripFrom(label, query, s) {
   for (let l = label; l; l = l.parent) { if (l.steps) steps.unshift(...l.steps); else if (l.step) steps.unshift(l.step); }
   const legs = steps.filter(x => x.kind === 'leg').map(x => ({ from: x.from, to: x.to, date: x.date, medianUsd: x.fare.medianUsd, mu: x.fare.mu, sd: x.fare.sd, stops: x.fare.stops ?? null, source: x.fare.source || null,
     perPassengerUsd: x.fare.perPassengerUsd ?? null, durationMinutes: x.fare.durationMinutes ?? null, dateEstimated: !!x.fare.dateEstimated, mirrored: !!x.fare.mirrored, monthCheapestUsd: x.fare.monthCheapestUsd ?? null,
-    freshness: x.fare.freshness ?? null, calibrated: !!x.fare.calibrated, observedPriceUsd: x.fare.observedPriceUsd ?? null, observedAt: x.fare.observedAt ?? null, estimateOnly: true, verificationRequired: true }));
+    freshness: x.fare.freshness ?? null, calibrated: !!x.fare.calibrated, observedPriceUsd: x.fare.observedPriceUsd ?? null, observedAt: x.fare.observedAt ?? null,
+    ...(x.fare.schedule ? { schedule: x.fare.schedule } : {}), estimateOnly: true, verificationRequired: true }));
   const stays = steps.filter(x => x.kind === 'stay').map(x => ({ city: x.city, checkIn: x.checkIn, nights: x.nights, medianUsd: x.stay.medianUsd, mu: x.stay.mu, sd: x.stay.sd, tier: x.stay.tier || null, estimateOnly: true, verificationRequired: true }));
   const r = v => Math.round(v * 100) / 100;
   return { cities: stays.map(x => x.city), stays, legs, start: label.start, end: label.end, days: daysBetween(label.start, label.end), utility: Number(label.u.toFixed(4)),
@@ -206,7 +234,7 @@ function paretoDp(instance, query, opts = {}) {
   const byDate = new Map(); // arrival date -> keys to expand (label-setting in time order: dates only increase)
   const archive = archiveFor(instance, query, s);
   // With a stay rule (FIX-4) the arrival's previous city is part of the state: it sets the next stay's minimum nights.
-  const keyOf = l => l.city + '|' + l.date + '|' + (l.vk ?? [...l.visited].sort().join(',')) + (instance.stayRule ? '|' + l.prev : '');
+  const keyOf = l => l.city + '|' + l.date + '|' + (l.vk ?? [...l.visited].sort().join(',')) + (instance.stayRule ? '|' + l.prev + '|' + (l.inFare?.schedule?.minutes ?? '') + '|' + (l.inFare?.schedule?.stops ?? '') : '');
   const minDays = s.o.minDays;
   const e = Math.max(0, Number(s.o.epsilon) || 0);
   const beats = (a, b) => daysOk(a, b, minDays) && (dominatesCost(a, b) || (a.start !== b.start && a.m === b.m && a.v === b.v && a.u === b.u));
@@ -220,10 +248,16 @@ function paretoDp(instance, query, opts = {}) {
     if (!front.length) { if (!byDate.has(l.date)) byDate.set(l.date, new Set()); byDate.get(l.date).add(k); }
   }
   for (const l of s.startLabels()) insert(l);
-  const onComplete = (l, q) => { archive.add(l, q); stats.complete++; };
+  const hook = s.o.retainComplete, pricing = { z: s.z, limit: s.limit };
+  const materialize = complete => tripFrom(complete, query, pricing);
+  const retainRoute = hook && ((l, q) => hook(l, q, materialize));
+  const onComplete = (l, q) => {
+    archive.add(l, q);
+    stats.complete++;
+  };
   while (byDate.size && stats.truncated !== 'deadline') {
     const d = [...byDate.keys()].sort()[0], keys = byDate.get(d); byDate.delete(d);
-    for (const k of keys) { for (const l of fronts.get(k) || []) s.expand(l, onComplete, insert); fronts.delete(k); }
+    for (const k of keys) { for (const l of fronts.get(k) || []) s.expand(l, onComplete, insert, retainRoute); fronts.delete(k); }
   }
   const trips = archive.labels().map(l => tripFrom(l, query, s));
   return finish(trips, instance, s, stats, t0, 'pareto-dp');
@@ -234,11 +268,18 @@ function beamSearch(instance, query, opts = {}) {
   const s = createSearch(instance, query, opts), { stats } = s, W = s.o.beamWidth;
   const score = l => l.u - s.o.beamCostWeight * (quantile(l.m, l.v, s.z) / s.limit) * 10;
   const archive = archiveFor(instance, query, s);
+  const hook = s.o.retainComplete, pricing = { z: s.z, limit: s.limit };
+  const materialize = complete => tripFrom(complete, query, pricing);
+  const retainRoute = hook && ((l, q) => hook(l, q, materialize));
+  const onComplete = (l, q) => {
+    archive.add(l, q);
+    stats.complete++;
+  };
   let layer = s.startLabels().sort((a, b) => score(b) - score(a)).slice(0, W);
   stats.labels += layer.length;
   while (layer.length && stats.truncated !== 'deadline') {
     const next = [];
-    for (const l of layer) s.expand(l, (x, q) => { archive.add(x, q); stats.complete++; }, x => next.push(x));
+    for (const l of layer) s.expand(l, onComplete, x => next.push(x), retainRoute);
     stats.labels += next.length;
     layer = next.sort((a, b) => score(b) - score(a) || (a.city < b.city ? -1 : 1)).slice(0, W);
   }
@@ -255,4 +296,4 @@ function finish(trips, instance, s, stats, t0, algorithm) {
     best, byShape, pareto: paretoFront(all), recommended: diversify(all, instance, s.o.topN, s.o.diversity), all };
 }
 
-module.exports = { paretoDp, beamSearch, paretoFront, diversify, DEFAULTS, _internal: { quantile, probWithin, concaveNights, addDays, daysBetween, dominates } };
+module.exports = { paretoDp, beamSearch, paretoFront, diversify, DEFAULTS, _internal: { quantile, invNorm, moments, probWithin, concaveNights, addDays, daysBetween, dominates } };

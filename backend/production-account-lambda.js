@@ -6,6 +6,8 @@
 // separate DynamoDB table, correct IAM/CORS, packaging and browser acceptance.
 // Settings file first: every module below may read process.env when it loads.
 { const applied = require('./services/shared/settings-file').apply(); console.log(JSON.stringify({ component: 'settings_file', appliedFromFile: applied.length })); }
+// GV-REC-V2-V51: the runtime's time-zone rules (versions only; nothing from the environment).
+try { console.log(JSON.stringify({ component: 'runtime', ...require('./services/shared/runtime-tzdata').runtimeInfo() })); } catch (_) { /* logging only */ }
 const legacy = require('./lambda');
 const auth = require('./services/accounts/auth/production-cognito-auth');
 const saved = require('./services/accounts/saved-trips/staging-saved-trips-705c');

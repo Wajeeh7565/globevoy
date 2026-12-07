@@ -4,11 +4,39 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { runV2 } = require('../../backend/services/domain/planner-v2/v2-optimizer');
 const { archiveMode, trial } = require('../../backend/services/domain/planner-v2/archive-rollout');
+const { createRouteRetention } = require('../../backend/services/domain/planner-v2/route-retention');
+const { utcOffsetHours } = require('../../backend/services/domain/routing/stay-burden');
 
 const shadow = { PLANNER_V2_BALANCED_ARCHIVE_SHADOW: 'on' };
 const team = { PLANNER_V2_BALANCED_ARCHIVE_TEAM: 'on' };
 const city = (codes, price) => ({ cities: codes, planningUsd: price });
 const cheap = city(['YUL'], 450), multi = city(['YUL', 'YOW'], 670);
+
+test('reused zone formatters keep date-specific offsets, fractional offsets and unknown zones', () => {
+  assert.equal(utcOffsetHours('America/Toronto', '2027-01-12'), -5);
+  assert.equal(utcOffsetHours('America/Toronto', '2027-07-12'), -4);
+  assert.equal(utcOffsetHours('America/St_Johns', '2027-01-12'), -3.5);
+  assert.equal(utcOffsetHours('unknown/zone', '2027-01-12'), null);
+});
+
+test('route retention bounds materialization per shape and picks one label per ordered route', () => {
+  const archive = createRouteRetention({ routesPerShape: 2 });
+  const materialized = [];
+  const add = (visited, u, cost) => archive.add({ visited, u, cost }, cost, label => {
+    materialized.push(label.visited.join('>'));
+    return label;
+  });
+  for (const market of ['A', 'B', 'C', 'D', 'E']) add([market], market.charCodeAt(0), 100);
+  add(['E'], 69, 50);
+  add(['D', 'E'], 2, 100);
+  add(['E', 'D'], 3, 100);
+  add(['D', 'E'], 1, 10);
+  add(['A', 'B', 'C'], 1, 100);
+  assert.deepEqual(materialized, []);
+  const result = archive.trips();
+  assert.deepEqual(materialized, ['E', 'D', 'E>D', 'D>E', 'A>B>C']);
+  assert.deepEqual(result.slice(0, 2).map(x => x.cost), [50, 100]);
+});
 
 test('shadow and team activation are independent and require server-verified team scope', () => {
   assert.equal(archiveMode({}, 'team-hash', 'on'), null);
