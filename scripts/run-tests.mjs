@@ -91,6 +91,8 @@ const groups = {
     ['node', '--test', 'tests/backend/v54-early-travel-burden.test.cjs'],
     ['node', '--test', 'tests/backend/v54-exact-failure-scope.test.cjs'],
     ['node', '--test', 'tests/backend/v54-verified-alternatives.test.cjs'],
+    ['node', '--test', 'tests/backend/v54-early-burden-parity.test.cjs'],
+    ['node', '--test', 'tests/backend/v54-shuffle-parity.test.cjs'],
     ['node', '--test', 'tests/backend/v54-hotel-calibration.test.cjs'],
     ['node', '--test', 'tests/backend/planner-v2-validation-report.test.cjs'],
     ['node', '--test', 'tests/backend/booking-evidence.test.cjs'],
@@ -126,6 +128,7 @@ const groups = {
     ['node', '--test', 'tests/frontend/booking-trip-v2.test.cjs'],
     ['node', 'frontend/validation/validate-gv-data-701c.js'],
     ['node', '--test', 'tests/frontend/trip-search.test.cjs'],
+    ['node', '--test', 'tests/frontend/v54-alternative-headers.test.cjs'],
     ['node', 'frontend/validation/validate-gv-web-fe-r3-1b.js']
   ],
 

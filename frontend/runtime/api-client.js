@@ -82,9 +82,10 @@
     // Trip searches price flights and hotels live and can take 20-50 s; the general
     // API timeout (20 s) cut them off and the page showed no trips.
     const headers=teamHeaders()||{};
-    if(alternatives?.session){
+    // Verified spare reuse: only a Shuffle with a stored token sends these (custom headers need a CORS preflight).
+    if(alternatives?.session&&alternatives.token){
       headers['X-GV-Alternative-Session']=alternatives.session;
-      if(alternatives.token)headers['X-GV-Alternative-Token']=alternatives.token;
+      headers['X-GV-Alternative-Token']=alternatives.token;
     }
     const timeoutMs = Number(config().generatedTourTimeoutMs || 55000);
     return fetchJson(buildUrl('/api/generated-tour', withFarePreview(params)), timeoutMs, headers);

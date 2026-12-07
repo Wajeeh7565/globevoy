@@ -275,15 +275,22 @@
     const seen = refresh ? readSeen(search, member) : [];
     const failed = readFailed(search).map(x => x.route);
     const altKey=key+':verified-alternative';
+    // Verified spare reuse (backend FARE_MAP_VERIFIED_ALTERNATIVES): the X-GV-Alternative-* headers are custom headers
+    // (a CORS preflight, and a backend that allows them), so they are sent only on a Shuffle with a stored token.
+    // Deploy the backend first: config verifiedAlternatives stays false until it is live (docs/recs-v2/V54-SHUFFLE-FLAGS.md).
     let alternative;
-    if(!member&&window.GLOBEVOY_CONFIG?.verifiedAlternatives===true)try{
-      const sessionId='globevoy.verified-alternative.session';
-      let id=sessionStorage.getItem(sessionId);
-      if(!id){
-        id=Array.from(window.crypto.getRandomValues(new Uint8Array(18)),x=>x.toString(16).padStart(2,'0')).join('');
-        sessionStorage.setItem(sessionId,id);
+    const alternativesOn=!member&&window.GLOBEVOY_CONFIG?.verifiedAlternatives===true;
+    if(alternativesOn&&refresh)try{
+      const token=sessionStorage.getItem(altKey);
+      if(token){
+        const sessionId='globevoy.verified-alternative.session';
+        let id=sessionStorage.getItem(sessionId);
+        if(!id){
+          id=Array.from(window.crypto.getRandomValues(new Uint8Array(18)),x=>x.toString(16).padStart(2,'0')).join('');
+          sessionStorage.setItem(sessionId,id);
+        }
+        alternative={session:id,token};
       }
-      alternative={session:id,token:refresh?sessionStorage.getItem(altKey):null};
     }catch(_){ /* Ordinary verification stays available. */ }
     const exactKey = failedKey(search) + '.exact';
     let failedChecks = [];
@@ -316,7 +323,7 @@
         const role = ROLES.find(r => r.id === (tour.tourRole || tour.fareMapRole)) || ROLES[0];
         return { tour, role: role.id, meta: role };
       });
-      if(alternative)try {
+      if(alternativesOn)try {
         if(payload.verifiedAlternativeToken)sessionStorage.setItem(altKey,payload.verifiedAlternativeToken);
         else sessionStorage.removeItem(altKey);
       }catch(_){ /* Ordinary verification stays available. */ }
