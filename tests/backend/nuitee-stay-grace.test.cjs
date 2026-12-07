@@ -109,3 +109,11 @@ test('strategies (mocked, scaled 1:100): starting hotels with the flights beats 
   assert.ok(table[80].after < table[150].after, 'an 8 s deadline verifies fewer');
   assert.ok(table[150].grace >= table[150].after);
 });
+
+test('scope: the controls apply to verified team searches only unless NUITEE_RELIABILITY_SCOPE=all', () => {
+  const { nuiteeReliabilityScoped } = require('../../backend/services/domain/tours/generated-tour');
+  assert.equal(nuiteeReliabilityScoped({}, false), false, 'guests and members unchanged by default');
+  assert.equal(nuiteeReliabilityScoped({}, true), true);
+  assert.equal(nuiteeReliabilityScoped({ NUITEE_RELIABILITY_SCOPE: 'all' }, false), true);
+  assert.equal(nuiteeReliabilityScoped({ NUITEE_RELIABILITY_SCOPE: 'guests' }, false), false);
+});
