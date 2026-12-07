@@ -28,13 +28,29 @@ globevoy/production/aerodatabox`). It is not wired to the Lambda, a schedule or 
 
 ## Secret shape
 
-`{ "apiKey": "<RapidAPI key>", "host": "aerodatabox.p.rapidapi.com" }`. The collector reads it into memory, validates the
-host against `*.rapidapi.com | *.api.market | *.aerodatabox.com`, and never prints, logs or stores it.
+`{ "apiKey": "<RapidAPI key>", "host": "aerodatabox.p.rapidapi.com" }`. The collector reads it into memory and never
+prints, logs or stores it; a secret that is not that JSON shape is refused with a fixed message (no parser output, which
+can echo the value). The key is sent only to `https://aerodatabox.p.rapidapi.com` exactly: the secret host and any
+`--base-url` must match that hostname (https, default port, no userinfo; no suffix or substring match), and redirects
+are refused.
+
+## Run safety
+
+- One collector per ledger: `<ledger>.lock` is created exclusively. A lock whose process has gone is reported as stale
+  and removed only with `--break-stale-lock`; a lock held by a running process is never broken.
+- Each paid request is counted and reserved in the ledger (atomic temp-file + rename) before it is sent. A reservation
+  with no recorded outcome (crash or kill mid-request) is reported and not resent; after checking the RapidAPI
+  dashboard, `--release-reserved` sends those windows again.
 
 ## Data handling
 
-- Raw FIDS responses stay under `.cache/schedules/captures/` for at most 7 days (`--retain-days`, capped at 7) and are
-  purged before every run (`--purge` also available).
+- Raw FIDS responses stay under `.cache/schedules/captures/` for at most 7 days from `fetchedAt` (`--retain-days` may
+  only shorten it). Expired captures, and any with a missing or invalid `fetchedAt`/`retainUntil`, are purged at the
+  start of every invocation (plan, run, `--quality`, `--packet`, `--derive`, `--purge`) and are never read; an owner
+  manifest fetched more than 7 days ago is refused.
+- `--derive` counts an airport-day as covered only when the union of its windows spans the whole local day (overlaps
+  and duplicates count once); where captures overlap, the later fetch wins its window so a re-timed flight is counted
+  once. Weekly frequency uses the latest fully covered week; every week and each local-date month are reported.
 - Derived aggregates (`--derive`, `route-stats.json`: counts, local times of day, durations, frequency class) are kept
   separately and carry `evidence: published-schedule, isTicketOrSeat: false`. A schedule is not proof of seats or price.
 

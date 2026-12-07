@@ -7,7 +7,12 @@
 // flight in the covered windows never means a route cannot be flown (a connection may exist); it is reported as such.
 //
 // Frequency is classified only from a fully covered run of 7 consecutive local days at the departure airport; one day
-// of observations is never turned into a weekly or seasonal frequency.
+// of observations is never turned into a weekly or seasonal frequency. With more than a week covered, the run is cut
+// into whole 7-day weeks counted back from its latest day; the headline frequency is the LATEST week (closest to the
+// current schedule season, e.g. after the late-March / late-October IATA season change), every week is listed, and a
+// change between weeks is flagged. Months are assigned by the local departure date at the departure airport (never
+// UTC); a week that spans two months is split between them, and each month reports only its own covered days.
+// Clock-change days (23 h / 25 h) count as covered only when the collector saw the whole local day.
 //
 // The output is derived data (counts, times of day, durations) computed by our own rules from many retrievals. Raw
 // provider rows are not kept here: they stay under the collector's retention (7 days on standard caching plans).
@@ -49,16 +54,30 @@ function coveredDays(windows) {
   return out;
 }
 
-// The longest run of consecutive covered dates for an airport.
-function longestRun(dates) {
-  const sorted = [...dates].sort();
-  let best = [], cur = [];
-  for (const d of sorted) {
-    cur = cur.length && addDays(cur[cur.length - 1], 1) === d ? [...cur, d] : [d];
-    if (cur.length > best.length) best = cur;
+// Runs of consecutive covered dates, in date order.
+function runs(dates) {
+  const out = [];
+  for (const d of [...new Set(dates)].sort()) {
+    const cur = out[out.length - 1];
+    if (cur && addDays(cur[cur.length - 1], 1) === d) cur.push(d); else out.push([d]);
   }
-  return best;
+  return out;
 }
+// The longest run of consecutive covered dates for an airport (the earliest one on a tie).
+function longestRun(dates) {
+  return runs(dates).reduce((best, r) => r.length > best.length ? r : best, []);
+}
+// The run used for weekly frequency: the latest run of at least 7 days, else none.
+function frequencyRun(dates) {
+  return runs(dates).filter(r => r.length >= 7).pop() || null;
+}
+// Whole 7-day weeks of a run, counted back from its latest day; returned oldest first.
+function weeksOf(run) {
+  const weeks = [];
+  for (let end = run.length; end - 7 >= 0; end -= 7) weeks.unshift(run.slice(end - 7, end));
+  return weeks;
+}
+const daysInMonth = month => new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate();
 
 function frequencyClass(daysWithService, fullWeek) {
   if (!fullWeek) return 'insufficient-coverage';
@@ -83,20 +102,33 @@ function deriveRouteStats({ operations, windows, provenance = {}, derivedAt = ne
   const expiresAt = new Date(Date.parse(derivedAt) + Math.max(1, expiryDays) * DAY_MS).toISOString();
   const out = [];
   for (const { from, to, ops } of routes.values()) {
-    const run = longestRun(covered.get(from) || []);
-    const week = run.length >= 7 ? new Set(run.slice(0, 7)) : null;
+    const coveredFrom = covered.get(from) || new Set();
+    const run = frequencyRun(coveredFrom);
+    const weekList = run ? weeksOf(run) : [];
+    const week = weekList.length ? new Set(weekList[weekList.length - 1]) : null;
     const opsByDay = new Map();
     for (const o of ops) { const d = localDateOf(o.departureLocal); opsByDay.set(d, (opsByDay.get(d) || 0) + 1); }
     const daysWithService = week ? [...week].filter(d => opsByDay.has(d)).length : null;
+    const weeks = weekList.map(w => { const n = w.filter(d => opsByDay.has(d)).length; return { from: w[0], to: w[w.length - 1], daysWithService: n, frequency: frequencyClass(n, true) }; });
+    const monthMap = new Map();
+    for (const d of [...coveredFrom].sort()) {
+      const m = d.slice(0, 7);
+      const row = monthMap.get(m) || { month: m, coveredDays: 0, daysWithService: 0, operations: 0, fullMonthCovered: false };
+      row.coveredDays++;
+      if (opsByDay.has(d)) { row.daysWithService++; row.operations += opsByDay.get(d); }
+      monthMap.set(m, row);
+    }
+    const months = [...monthMap.values()].map(r => ({ ...r, fullMonthCovered: r.coveredDays === daysInMonth(r.month) }));
     const weekdays = [...new Set(ops.map(o => new Date(localDateOf(o.departureLocal) + 'T00:00:00Z').getUTCDay()))].sort();
     const dep = ops.map(o => minutesOf(o.departureLocal)).filter(Number.isFinite);
     const arrDayOffsets = ops.map(o => localDateOf(o.arrivalLocal) && localDateOf(o.departureLocal)
       ? Math.round((Date.parse(localDateOf(o.arrivalLocal)) - Date.parse(localDateOf(o.departureLocal))) / DAY_MS) : null).filter(Number.isFinite);
     out.push({
       from, to,
-      coveredDays: (covered.get(from) || new Set()).size, fullWeekCovered: Boolean(week),
+      coveredDays: coveredFrom.size, fullWeekCovered: Boolean(week),
       daysWithService, operationsInCoveredDays: ops.length,
       frequency: frequencyClass(daysWithService ?? 0, Boolean(week)),
+      weeks, frequencyChangedAcrossWeeks: new Set(weeks.map(w => w.frequency)).size > 1, months,
       weekdaysObserved: weekdays,
       departuresLocal: [...new Set(ops.map(o => String(o.departureLocal).slice(11, 16)))].sort(),
       arrivalsLocal: [...new Set(ops.map(o => String(o.arrivalLocal || '').slice(11, 16)).filter(Boolean))].sort(),
@@ -156,4 +188,4 @@ function screenItinerary(legs, index, options = {}) {
   return { status, legs: screens };
 }
 
-module.exports = { prescreenMode, coveredDays, longestRun, frequencyClass, deriveRouteStats, indexStats, screenLeg, screenItinerary, DEFAULT_RULES };
+module.exports = { prescreenMode, coveredDays, longestRun, frequencyRun, weeksOf, frequencyClass, deriveRouteStats, indexStats, screenLeg, screenItinerary, DEFAULT_RULES };

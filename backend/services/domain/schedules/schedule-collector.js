@@ -6,6 +6,11 @@
 // than the provider's maximum), then collects them through a provider adapter with:
 //   - a ledger of requests, API units and money, counted separately and per UTC month, plus per-window status
 //     (the ledger is what makes a run resumable: a window already "ok" is never requested again);
+//   - durable reservations: every paid attempt is counted and its window marked 'reserved' and the ledger saved BEFORE
+//     the request is sent. A window still 'reserved' at the start of a run means an earlier run stopped between send and
+//     record (crash, kill): it is reported in unresolvedReservations and never resent unless the operator releases it
+//     (releaseReserved: true) after checking the provider dashboard;
+//   - key headers are attached only to a URL whose protocol and host exactly match allowedHosts (https only);
 //   - caps on requests, units and US$ per month, checked before every send (retries included);
 //   - a kill switch (SCHEDULE_COLLECT_KILL=on) read before every send;
 //   - a dry run by default. Sending needs SCHEDULE_COLLECT=on in the environment AND approved: true from the caller;
@@ -86,10 +91,21 @@ function createRateLimiter({ minIntervalMs = 1000, now = Date.now, sleep = ms =>
   return async () => { const wait = last + minIntervalMs - now(); if (wait > 0) await sleep(wait); last = now(); };
 }
 
-function estimate(windows, ledger, use, { minIntervalMs = 1000 } = {}) {
-  const pending = windows.filter(w => !['ok', 'empty'].includes(ledger.window(w.key)?.status));
+const DONE = ['ok', 'empty'];
+const isReserved = (ledger, w) => ledger.window(w.key)?.status === 'reserved';
+
+// Exact credential destination: https, no userinfo, no explicit port, hostname equal to one allowed host.
+function keyDestinationAllowed(url, allowedHosts) {
+  let u;
+  try { u = new URL(url); } catch { return false; }
+  return u.protocol === 'https:' && !u.username && !u.password && u.port === '' && (allowedHosts || []).includes(u.hostname);
+}
+
+function estimate(windows, ledger, use, { minIntervalMs = 1000, releaseReserved = false } = {}) {
+  const reserved = releaseReserved ? 0 : windows.filter(w => isReserved(ledger, w)).length;
+  const pending = windows.filter(w => !DONE.includes(ledger.window(w.key)?.status) && (releaseReserved || !isReserved(ledger, w)));
   return {
-    windows: windows.length, alreadyCollected: windows.length - pending.length, requests: pending.length,
+    windows: windows.length, alreadyCollected: windows.length - pending.length - reserved, reserved, requests: pending.length,
     units: use.units == null ? null : pending.length * use.units, usd: use.usd == null ? null : Number((pending.length * use.usd).toFixed(4)),
     minDurationSeconds: Math.round(pending.length * minIntervalMs / 1000)
   };
@@ -98,30 +114,39 @@ function estimate(windows, ledger, use, { minIntervalMs = 1000 } = {}) {
 async function collect(options) {
   const { windows, adapter, fetch: fetchImpl, keyHeaders = {}, env = process.env, ledger, caps = {}, use, approved = false,
     maxRetries = 2, backoffMs = 2000, timeoutMs = 30000, maxConsecutiveFailures = 3, now = Date.now, sleep = ms => new Promise(r => setTimeout(r, ms)), limiter = createRateLimiter({ now, sleep }),
-    saveCapture = async () => {}, baseUrl } = options;
+    saveCapture = async () => {}, baseUrl, allowedHosts = null, releaseReserved = false } = options;
   const plan = estimate(windows, ledger, use, options);
   const send = on(env, 'SCHEDULE_COLLECT') && approved === true && options.dryRun !== true;
   if (!send) return { dryRun: true, reason: options.dryRun === true ? 'dry-run' : !on(env, 'SCHEDULE_COLLECT') ? 'collection-off' : 'not-approved', plan };
   if (typeof fetchImpl !== 'function') throw new Error('fetch required');
-  const result = { dryRun: false, plan, sent: 0, retries: 0, ok: 0, empty: 0, failed: 0, skipped: 0, stoppedBy: null, provider: null };
+  const hasKey = Object.keys(keyHeaders).length > 0;
+  if (hasKey && !Array.isArray(allowedHosts)) throw new Error('allowedHosts required when key headers are given');
+  const result = { dryRun: false, plan, sent: 0, retries: 0, ok: 0, empty: 0, failed: 0, skipped: 0, stoppedBy: null, provider: null, unresolvedReservations: [] };
   // GV-V54 Phase 2: stop on refused credentials (401/403) and after maxConsecutiveFailures failed windows in a row, so a
   // bad key or an outage never spends the whole plan; every request has a timeout; the provider's rate-limit headers
   // (counts only) are kept from the last response for reconciliation with the provider dashboard.
   let consecutiveFailures = 0;
   for (const w of windows) {
-    if (['ok', 'empty'].includes(ledger.window(w.key)?.status)) continue;
+    if (DONE.includes(ledger.window(w.key)?.status)) continue;
+    if (isReserved(ledger, w) && !releaseReserved) { result.unresolvedReservations.push(w.key); continue; }
     if (result.stoppedBy) { ledger.mark(w.key, { status: 'skipped', reason: result.stoppedBy }); result.skipped++; continue; }
     let attempt = 0, done = false;
     while (!done) {
       if (on(env, 'SCHEDULE_COLLECT_KILL')) { result.stoppedBy = 'kill-switch'; break; }
       const capped = capCheck(ledger.totals(now()), use, caps);
       if (capped) { result.stoppedBy = capped; break; }
+      const url = adapter.fidsUrl({ airport: w.airport, fromLocal: w.fromLocal, toLocal: w.toLocal, baseUrl });
+      if (hasKey && !keyDestinationAllowed(url, allowedHosts)) throw new Error('Request host is not the allowed provider host; the key is not sent.');
       await limiter();
-      ledger.count(now(), use); result.sent++; if (attempt > 0) result.retries++;
+      // Durable reservation: counted, marked and saved before the send. If saving fails, nothing is sent.
+      ledger.count(now(), use);
+      ledger.mark(w.key, { status: 'reserved', reservedAt: new Date(now()).toISOString(), attempts: attempt + 1, airport: w.airport, localDate: w.localDate });
+      ledger.save();
+      result.sent++; if (attempt > 0) result.retries++;
       const fetchedAt = new Date(now()).toISOString();
       let status = null, body = null, error = null;
       try {
-        const res = await fetchImpl(adapter.fidsUrl({ airport: w.airport, fromLocal: w.fromLocal, toLocal: w.toLocal, baseUrl }), { method: 'GET', redirect: 'error', headers: { accept: 'application/json', ...keyHeaders }, signal: AbortSignal.timeout(timeoutMs) });
+        const res = await fetchImpl(url, { method: 'GET', redirect: 'error', headers: { accept: 'application/json', ...keyHeaders }, signal: AbortSignal.timeout(timeoutMs) });
         status = res.status;
         const limits = {};
         for (const [k, v] of (typeof res.headers?.[Symbol.iterator] === 'function' ? res.headers : [])) if (/^x-ratelimit-/i.test(k) && /^\d+$/.test(String(v))) limits[k.toLowerCase()] = Number(v);
@@ -140,7 +165,9 @@ async function collect(options) {
         ledger.mark(w.key, { status: 'failed', reason: `http-${status}`, fetchedAt, attempts: attempt + 1, airport: w.airport, localDate: w.localDate });
         result.failed++; result.stoppedBy = 'credentials-refused'; done = true;
       } else if ((status === 429 || status >= 500 || error) && attempt < maxRetries) {
-        attempt++; await sleep(backoffMs * attempt);
+        ledger.mark(w.key, { status: 'failed', reason: error || `http-${status}`, fetchedAt, attempts: attempt + 1 });
+        attempt++; ledger.save(); await sleep(backoffMs * attempt);
+        continue;
       } else {
         ledger.mark(w.key, { status: 'failed', reason: error || `http-${status}`, fetchedAt, attempts: attempt + 1, airport: w.airport, localDate: w.localDate });
         result.failed++; done = true;
@@ -215,4 +242,4 @@ function toOwnerPacket({ captures, asOf, from, to, marketFor, identitySource = '
   };
 }
 
-module.exports = { planWindows, ownerWindow, outsideWindow, memoryStore, createLedger, createRateLimiter, estimate, collect, coverage, toOwnerPacket, _internal: { capCheck, dates, wall } };
+module.exports = { planWindows, ownerWindow, outsideWindow, memoryStore, createLedger, createRateLimiter, estimate, collect, coverage, toOwnerPacket, keyDestinationAllowed, _internal: { capCheck, dates, wall } };
