@@ -34,7 +34,16 @@ function calendarStore(backend, { prefix = 'fare-calendar' } = {}) {
     }
     return { saved: false, reason: 'calendar-store-conflict' };
   }
-  return { load, save };
+  // Small JSON objects next to the matrix (the operator job's lease and run records): <prefix>/<origin>/<name>.
+  async function readJson(origin, name) {
+    const r = await backend.get(`${prefix}/${origin}/${name}`);
+    return r ? { value: JSON.parse(r.body.toString('utf8')), etag: r.etag } : null;
+  }
+  async function writeJson(origin, name, value, cond = {}) {
+    const r = await backend.put(`${prefix}/${origin}/${name}`, Buffer.from(JSON.stringify(value)), cond);
+    return { etag: r?.etag || null };
+  }
+  return { load, save, readJson, writeJson };
 }
 
 function storeFromEnv(env = process.env, deps = {}) {

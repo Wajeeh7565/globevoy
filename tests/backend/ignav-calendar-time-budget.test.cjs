@@ -29,7 +29,8 @@ function countingStore() {
   const backend = memoryBackend(), store = calendarStore(backend);
   let puts = 0;
   const put = backend.put.bind(backend);
-  backend.put = async (...args) => { const r = await put(...args); puts++; return r; };
+  // Matrix writes only (the V52 lease and run record are separate small objects next to it).
+  backend.put = async (key, ...rest) => { const r = await put(key, ...rest); if (key.endsWith('matrix.json.gz')) puts++; return r; };
   return { store, backend, puts: () => puts };
 }
 

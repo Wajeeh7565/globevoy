@@ -43,8 +43,8 @@ function createCollector({ source, matrix, clock = Date.now }) {
   // those are planned (still skipping fresh coverage, within IGNAV_CALENDAR_MAX_REQUESTS); destinations are ignored.
   // remainingMs (optional): the Lambda context's getRemainingTimeInMillis. No new round starts with less than reserveMs
   // left (one round of requests at IGNAV_TIMEOUT_MS plus a save must finish before the platform timeout); the
-  // unstarted jobs come back as deferredJobs. onRound (optional) runs after each round that stored something, so
-  // the caller can persist progress and a timeout loses at most one round.
+  // unstarted jobs come back as deferredJobs. onRound(round, results) (optional) runs after every round, so the caller
+  // can persist progress (cells and which jobs finished) and a timeout loses at most one round.
   async function runScheduled({ origin, destinations, intercity = [], hot = new Set(), months = 6, env = process.env, approved = false, dryRun = false, deadlineMs = 600000, concurrency = 4, jobs = null,
     remainingMs = null, reserveMs = 20000, onRound = null } = {}) {
     if (!on(env, 'IGNAV_CALENDAR_COLLECT')) return { ok: false, reason: 'calendar-collection-off' };
@@ -61,9 +61,11 @@ function createCollector({ source, matrix, clock = Date.now }) {
       if (clock() >= stop) { stopped = 'calendar-deadline'; break; }
       const left = typeof remainingMs === 'function' ? Number(remainingMs()) : Infinity;
       if (left < reserveMs) { stopped = 'calendar-time-budget'; break; }
-      const batch = await Promise.all(plan.selected.slice(i, i + concurrency).map(job => fetchPairMonth(job, { env })));
+      const round = plan.selected.slice(i, i + concurrency);
+      const batch = await Promise.all(round.map(job => fetchPairMonth(job, { env })));
       results.push(...batch);
-      if (onRound && batch.some(b => b.ok && b.added > 0)) await onRound();
+      // onRound(round, batch) persists progress; it returns false when storage keeps failing (stop sending).
+      if (onRound && (await onRound(round, batch)) === false) { stopped = 'calendar-store-failing'; break; }
       if (batch.some(b => /quota|killed|stopped/.test(b.reason || ''))) { stopped = 'calendar-spending-guard'; break; } // spending guard said stop
     }
     const deferredJobs = plan.selected.slice(results.length).map(({ from, to, month, kind }) => ({ from, to, month, kind: kind || 'outbound' }));
