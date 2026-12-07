@@ -203,7 +203,7 @@ assert(profileHtml.includes('this creates a travel profile stored only in this b
 assert(profileJs.includes("const KEY='globevoy.travel.profile.v1'"));
 assert(profileJs.includes('localStorage.setItem(KEY,JSON.stringify(profile))'));
 assert(shellJs.includes('Travel profile'));
-assert(lambdaJs.includes("'Access-Control-Allow-Headers': 'Content-Type,X-GV-Admin-Token,X-GV-Provider-Canary,Authorization'"));
+assert(lambdaJs.includes("'Access-Control-Allow-Headers': 'Content-Type,X-GV-Admin-Token,X-GV-Provider-Canary,Authorization,X-GV-Alternative-Session,X-GV-Alternative-Token'"));
 
 // 705A itself must remain architecture-only and must not be imported by the
 // current browser/backend runtime until 705B explicitly implements it.

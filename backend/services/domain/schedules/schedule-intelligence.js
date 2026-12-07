@@ -1,0 +1,159 @@
+'use strict';
+// GV-V54 task C: schedule intelligence derived from collected airport schedules (schedule-collector + schedule-normalize).
+//
+// What it is for: deciding, before paid live verification, whether a planned leg is likely to be practical: a direct
+// service exists at all in the covered week, how often, how long it takes, and when it departs and arrives locally.
+// What it is not: published schedules are not tickets, seats, prices or protected connections. Absence of a direct
+// flight in the covered windows never means a route cannot be flown (a connection may exist); it is reported as such.
+//
+// Frequency is classified only from a fully covered run of 7 consecutive local days at the departure airport; one day
+// of observations is never turned into a weekly or seasonal frequency.
+//
+// The output is derived data (counts, times of day, durations) computed by our own rules from many retrievals. Raw
+// provider rows are not kept here: they stay under the collector's retention (7 days on standard caching plans).
+//
+// Flag: SCHEDULE_PRESCREEN = off (default) | shadow | on. Off: nothing reads this module. Shadow: callers may compute
+// and log screens but must not change any candidate. On (owner approval only): callers may demote, never drop,
+// candidates with an 'impractical' screen before live verification. Every live check is unchanged.
+
+const DAY_MS = 86400000;
+const COVERED = new Set(['ok', 'empty']);
+const DEFAULT_EXPIRY_DAYS = 90;
+const MODES = new Set(['shadow', 'on']);
+
+function prescreenMode(env = process.env) {
+  const m = String(env.SCHEDULE_PRESCREEN || '').trim().toLowerCase();
+  return MODES.has(m) ? m : 'off';
+}
+
+const minutesOf = hhmm => { const m = /T?(\d{2}):(\d{2})/.exec(String(hhmm || '')); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+const localDateOf = local => String(local || '').slice(0, 10) || null;
+const median = xs => { const a = xs.filter(Number.isFinite).sort((x, y) => x - y); return a.length ? a[(a.length - 1) >> 1] : null; };
+const addDays = (date, n) => new Date(Date.parse(date + 'T00:00:00Z') + n * DAY_MS).toISOString().slice(0, 10);
+
+// Fully covered local dates per airport: every planned window for that airport-day ended 'ok' or 'empty'.
+function coveredDays(windows) {
+  const byDay = new Map();
+  for (const w of windows || []) {
+    const k = w.airport + '|' + w.localDate;
+    if (!byDay.has(k)) byDay.set(k, []);
+    byDay.get(k).push(w);
+  }
+  const out = new Map();
+  for (const [k, list] of byDay) {
+    if (!list.every(w => COVERED.has(w.status))) continue;
+    const [airport, date] = k.split('|');
+    if (!out.has(airport)) out.set(airport, new Set());
+    out.get(airport).add(date);
+  }
+  return out;
+}
+
+// The longest run of consecutive covered dates for an airport.
+function longestRun(dates) {
+  const sorted = [...dates].sort();
+  let best = [], cur = [];
+  for (const d of sorted) {
+    cur = cur.length && addDays(cur[cur.length - 1], 1) === d ? [...cur, d] : [d];
+    if (cur.length > best.length) best = cur;
+  }
+  return best;
+}
+
+function frequencyClass(daysWithService, fullWeek) {
+  if (!fullWeek) return 'insufficient-coverage';
+  if (daysWithService >= 7) return 'daily';
+  if (daysWithService >= 4) return 'frequent';
+  if (daysWithService >= 1) return 'infrequent';
+  return 'no-direct-observed';
+}
+
+// operations: buildDataset(...).operations; windows: collector windows with a status.
+// provenance: { provider, collectedFrom, collectedTo, observedAt } (observedAt = when the captures were fetched).
+function deriveRouteStats({ operations, windows, provenance = {}, derivedAt = new Date().toISOString(), expiryDays = DEFAULT_EXPIRY_DAYS }) {
+  const covered = coveredDays(windows);
+  const routes = new Map();
+  for (const o of operations || []) {
+    const depDate = localDateOf(o.departureLocal);
+    if (!depDate || !covered.get(o.from)?.has(depDate)) continue; // only from fully covered departure days
+    const k = o.from + '>' + o.to;
+    if (!routes.has(k)) routes.set(k, { from: o.from, to: o.to, ops: [] });
+    routes.get(k).ops.push(o);
+  }
+  const expiresAt = new Date(Date.parse(derivedAt) + Math.max(1, expiryDays) * DAY_MS).toISOString();
+  const out = [];
+  for (const { from, to, ops } of routes.values()) {
+    const run = longestRun(covered.get(from) || []);
+    const week = run.length >= 7 ? new Set(run.slice(0, 7)) : null;
+    const opsByDay = new Map();
+    for (const o of ops) { const d = localDateOf(o.departureLocal); opsByDay.set(d, (opsByDay.get(d) || 0) + 1); }
+    const daysWithService = week ? [...week].filter(d => opsByDay.has(d)).length : null;
+    const weekdays = [...new Set(ops.map(o => new Date(localDateOf(o.departureLocal) + 'T00:00:00Z').getUTCDay()))].sort();
+    const dep = ops.map(o => minutesOf(o.departureLocal)).filter(Number.isFinite);
+    const arrDayOffsets = ops.map(o => localDateOf(o.arrivalLocal) && localDateOf(o.departureLocal)
+      ? Math.round((Date.parse(localDateOf(o.arrivalLocal)) - Date.parse(localDateOf(o.departureLocal))) / DAY_MS) : null).filter(Number.isFinite);
+    out.push({
+      from, to,
+      coveredDays: (covered.get(from) || new Set()).size, fullWeekCovered: Boolean(week),
+      daysWithService, operationsInCoveredDays: ops.length,
+      frequency: frequencyClass(daysWithService ?? 0, Boolean(week)),
+      weekdaysObserved: weekdays,
+      departuresLocal: [...new Set(ops.map(o => String(o.departureLocal).slice(11, 16)))].sort(),
+      arrivalsLocal: [...new Set(ops.map(o => String(o.arrivalLocal || '').slice(11, 16)).filter(Boolean))].sort(),
+      earliestDepartureMin: dep.length ? Math.min(...dep) : null, latestDepartureMin: dep.length ? Math.max(...dep) : null,
+      minDurationMin: Math.min(...ops.map(o => o.durationMin).filter(Number.isFinite)),
+      medianDurationMin: median(ops.map(o => o.durationMin)),
+      maxArrivalDayOffset: arrDayOffsets.length ? Math.max(...arrDayOffsets) : null,
+      operatorsResolved: [...new Set(ops.filter(o => o.operatorResolved).map(o => o.operator))].sort(),
+      evidence: 'published-schedule', isTicketOrSeat: false,
+      provenance: { provider: provenance.provider || null, collectedFrom: provenance.collectedFrom || null,
+        collectedTo: provenance.collectedTo || null, observedAt: provenance.observedAt || null, derivedAt },
+      expiresAt
+    });
+  }
+  // Departure airports with a full covered week but no service to a destination are knowable only for pairs we ask
+  // about; screenLeg reports them from the coverage index.
+  return { schema: 'gv-schedule-route-stats-v1', derivedAt, expiresAt, coverage: [...covered].map(([airport, days]) => ({ airport, days: [...days].sort(), fullWeek: longestRun(days).length >= 7 })), routes: out };
+}
+
+function indexStats(dataset) {
+  return { routes: new Map((dataset?.routes || []).map(r => [r.from + '>' + r.to, r])), coverage: new Map((dataset?.coverage || []).map(c => [c.airport, c])), expiresAt: dataset?.expiresAt || null };
+}
+
+const DEFAULT_RULES = { lateArrivalMin: 23 * 60, earlyDepartureMin: 6 * 60, maxDirectBlockMin: 16 * 60 };
+
+// Screen one planned leg. Returns { status: 'practical' | 'caution' | 'impractical' | 'unknown', reasons[], evidence }.
+// 'impractical' is reserved for a short trip with evidence from a fully covered week: the direct service is infrequent
+// (1-3 days a week) and every observed time is late-night arrival or pre-6am departure, or the shortest direct block
+// time exceeds 16 h. No direct service observed is 'unknown' (a connection may exist), never 'impractical'.
+function screenLeg({ from, to, shortTrip = false }, index, { now = Date.now(), rules = DEFAULT_RULES } = {}) {
+  if (!index || (index.expiresAt && Date.parse(index.expiresAt) <= now)) return { status: 'unknown', reasons: ['no-current-schedule-evidence'] };
+  const r = index.routes.get(from + '>' + to);
+  const cov = index.coverage.get(from);
+  if (!r) {
+    if (cov?.fullWeek) return { status: 'unknown', reasons: ['no-direct-service-observed-in-covered-week'] };
+    return { status: 'unknown', reasons: ['departure-airport-not-covered'] };
+  }
+  if (!r.fullWeekCovered) return { status: 'unknown', reasons: ['insufficient-coverage-for-frequency'], evidence: r };
+  const reasons = [];
+  const deps = r.departuresLocal.map(minutesOf);
+  const arrs = r.arrivalsLocal.map(minutesOf);
+  const allLate = arrs.length && arrs.every(m => m >= rules.lateArrivalMin || m < 4 * 60);
+  const allEarly = deps.length && deps.every(m => m < rules.earlyDepartureMin);
+  if (allLate) reasons.push('every-observed-arrival-is-late-night');
+  if (allEarly) reasons.push('every-observed-departure-is-before-6am');
+  if (r.minDurationMin > rules.maxDirectBlockMin) reasons.push('direct-block-time-over-16h');
+  if (r.frequency === 'infrequent') reasons.push('infrequent-direct-service');
+  const impractical = shortTrip && ((r.frequency === 'infrequent' && (allLate || allEarly)) || r.minDurationMin > rules.maxDirectBlockMin);
+  return { status: impractical ? 'impractical' : reasons.length ? 'caution' : 'practical', reasons, evidence: { frequency: r.frequency, daysWithService: r.daysWithService, departuresLocal: r.departuresLocal, arrivalsLocal: r.arrivalsLocal, minDurationMin: r.minDurationMin, expiresAt: r.expiresAt } };
+}
+
+// Screen an itinerary's legs. The result is advisory; only the live check decides.
+function screenItinerary(legs, index, options = {}) {
+  const screens = (legs || []).map(l => ({ from: l.from, to: l.to, ...screenLeg(l, index, options) }));
+  const status = screens.some(s => s.status === 'impractical') ? 'impractical' : screens.some(s => s.status === 'caution') ? 'caution'
+    : screens.every(s => s.status === 'practical') ? 'practical' : 'unknown';
+  return { status, legs: screens };
+}
+
+module.exports = { prescreenMode, coveredDays, longestRun, frequencyClass, deriveRouteStats, indexStats, screenLeg, screenItinerary, DEFAULT_RULES };
