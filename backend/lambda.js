@@ -552,7 +552,8 @@ exports.handler = async function handler(event, context = {}) {
       const result = await getGeneratedTour(generatedTourQuery687BP1(canary683K.query, event.headers || {}), {
         ...require('./services/domain/tours/verified-alternative-headers').options(event.headers),
         onVerification: context[CAPTURE_VERIFICATION], getRemainingTimeInMillis: context.getRemainingTimeInMillis?.bind(context),
-        ...(team.mode ? { plannerV2Mode: team.mode, plannerV2Team: team.subHash } : {})
+        ...(team.mode ? { plannerV2Mode: team.mode, plannerV2Team: team.subHash } : {}),
+        ...(team.nuiteeV1Cohort === true ? { nuiteeV1Cohort: true } : {})
       });
       if (result.poolMode) for (const tour of new Set([result.tour, ...(result.tours || [])])) {
         const token = bookingEvidence.issue(tour);
