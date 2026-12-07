@@ -5,6 +5,8 @@
 //
 //   node ops/serpapi/flights-comparison-pilot.cjs                      plan: lists the 24 searches, sends nothing
 //   SERPAPI_PILOT=on SERPAPI_API_KEY=... node ops/serpapi/flights-comparison-pilot.cjs --run --approved-by <name>
+//   or --secret globevoy/production/serpapi instead of SERPAPI_API_KEY (Secrets Manager JSON { apiKey }; read with the
+//   caller's AWS credentials, held in memory only). --account only reads the free Account API (no search).
 //
 // - 12 one-way legs from the V53 production logs (6 that failed the travel-burden guard after live flights, 6 shown),
 //   each on 2 dates: 24 searches, the hard cap. Identical requests within an hour are served from SerpApi's cache free.
@@ -43,12 +45,23 @@ function derive(body) {
 }
 
 (async () => {
-  if (!has('--run')) {
+  if (!has('--run') && !has('--account')) {
     console.log(JSON.stringify({ mode: 'plan', searches: searches.length, cap: CAP, legs: LEGS.length, dates: DATES }, null, 1));
     return;
   }
-  const key = process.env.SERPAPI_API_KEY;
-  if (process.env.SERPAPI_PILOT !== 'on' || !key || !opt('--approved-by')) throw Error('Needs SERPAPI_PILOT=on, SERPAPI_API_KEY and --approved-by.');
+  let key = process.env.SERPAPI_API_KEY;
+  if (opt('--secret')) {
+    const { SecretsManagerClient, GetSecretValueCommand } = require('@aws-sdk/client-secrets-manager');
+    const v = JSON.parse((await new SecretsManagerClient({ region: 'us-east-2', maxAttempts: 1 }).send(new GetSecretValueCommand({ SecretId: opt('--secret') }))).SecretString || '{}');
+    key = v.apiKey;
+  }
+  if (has('--account')) {
+    const acct = await (await fetch('https://serpapi.com/account.json?' + new URLSearchParams({ api_key: key }))).json();
+    console.log(JSON.stringify({ plan: acct.plan_name || acct.plan_id || null, searchesPerMonth: acct.searches_per_month ?? null, planSearchesLeft: acct.plan_searches_left ?? null,
+      extraCredits: acct.extra_credits ?? null, totalSearchesLeft: acct.total_searches_left ?? null, thisMonthUsage: acct.this_month_usage ?? null, perHour: acct.account_rate_limit_per_hour ?? null, error: acct.error ? String(acct.error).slice(0, 80) : null }));
+    return;
+  }
+  if (process.env.SERPAPI_PILOT !== 'on' || !key || !opt('--approved-by')) throw Error('Needs SERPAPI_PILOT=on, a key (SERPAPI_API_KEY or --secret) and --approved-by.');
   const acct = await (await fetch('https://serpapi.com/account.json?' + new URLSearchParams({ api_key: key }))).json();
   const left = Number(acct.total_searches_left ?? acct.plan_searches_left);
   console.log(JSON.stringify({ plan: acct.plan_name || acct.plan_id || null, searchesLeft: left, perHour: acct.account_rate_limit_per_hour ?? null }));
