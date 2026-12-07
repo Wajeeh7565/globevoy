@@ -3643,6 +3643,9 @@ function currentOrPlannerV2(optimizer,query,optimizerOptions,env,teamMode,teamHa
   return require('../planner-v2/v2-optimizer').search(query,{...optimizerOptions,env:effective,currentEngine:optimizer.search,plannerV2Team:teamHash||null});
 }
 async function getFareMapGeneratedTourCore(query,options) {
+  const scopedFailures=(options.env||process.env).FARE_MAP_EXACT_FAILURE_SCOPE==='on';
+  const failureScope=scopedFailures?require('../opportunities/verification-failure-scope'):null;
+  if(scopedFailures&&query.failedRoutes)query={...query,failedRoutes:undefined};
   const optimizer=require('../fare-map/fare-map-optimizer');
   if(!generatedTourEnabled())return {ok:true,supported:false,reason:'feature-disabled',tour:null,tours:[]};
   // Learned real-vs-model hotel prices per city (GV-HOTEL-MEMORY-001); empty on any error.
@@ -4013,7 +4016,9 @@ async function getFareMapGeneratedTourCore(query,options) {
   const byV2=(a,b)=>(Number(a.plannerV2?.v2Rank)||99)-(Number(b.plannerV2?.v2Rank)||99);
   const verifiedLog=[];
   const failedGroups=new Set(opportunitySource.history({failedRoutes:query.failedRoutes}).failed);
-  const notFailed=t=>!failedGroups.size||!failedGroups.has(opportunitySource.groupIdOfRoute(tripKey(t)));
+  const failedChecks=failureScope?.readExact(query.failedChecks);
+  const notFailed=t=>scopedFailures?(!failedChecks.size||!failedChecks.has(failureScope.candidateKey(t,query))):
+    !failedGroups.size||!failedGroups.has(opportunitySource.groupIdOfRoute(tripKey(t)));
   const single=t=>t.stops?.length===1;
   // GV-AVAILABILITY-001: home is the departure country (any origin), not a fixed country.
   const homeCC=String(query.originCountry||result?.requested?.origin?.countryCode||'').toUpperCase();
@@ -4152,7 +4157,7 @@ async function getFareMapGeneratedTourCore(query,options) {
     if(guestOrder){const i=queue.findIndex(t=>t.lowestCostSlot);if(i>=0&&i<queue.length-1){queue.push(...queue.splice(i,1));diagnostics.guestLowestSlotLast=true;}}
     const abroadBackups=String(env.FARE_MAP_ABROAD_BACKUPS||'').trim().toLowerCase()==='on'&&Number(result?.requested?.budgetUsd)>=1100;
     const shown=[];let checks=0,rounds=0,spareOk=0,sparesStarted=0;
-    const checkedReason=new Map();
+    const checkedReason=new Map(), exactFailures=new Map();
     const sessionBudgetMs=session?.remainingMs?.()||deadlineMs;
     // GV-AVAILABILITY-001: a lower-tier trip that passes while higher-tier trips are still unchecked
     // is held here; checking continues on higher tiers only (time and sends permitting), and it is
@@ -4326,6 +4331,7 @@ async function getFareMapGeneratedTourCore(query,options) {
       // A spare that passes but is not needed is not marked as shown, so the next
       // "Show other trips" can still show it.
       batch.forEach((t,i)=>{checkedReason.set(tripKey(t),require('../opportunities/verification-failure-scope').routeReason(results[i]));
+        const exact=failureScope?.exactFailure(t,query,results[i]);if(exact)exactFailures.set(exact.check,exact);
         {const a=results[i]?.verification?.attempt;verifiedLog.push({route:tripKey(t),engine:engineOf(t),...(isV2(t)?{v2Rank:t.plannerV2?.v2Rank??null}:{poolRank:t.poolRank??null}),
           outcome:results[i]?.reason||'ok',plannedUsd:Math.round(Number(t.estimatedTotalUsd)||0)||null,liveTotalMinor:a?.live?.totalMinor??null,liveCurrency:a?.live?.currency||null,
           ...(a?.guard?{guard:a.guard}:{}),...(a?.flightQuality?{flightQuality:a.flightQuality}:{}),...(isV2(t)&&t.plannerV2?.nights?{plannedNights:t.plannerV2.nights}:{})});}
@@ -4460,7 +4466,8 @@ async function getFareMapGeneratedTourCore(query,options) {
       verified:verifiedLog,displayed:diagnostics.displayedTrips,
       verification:diagnostics.verification||null,ignavCalls:diagnostics.ignavCalls??null,ignavUsage:diagnostics.ignavUsage||null,verificationLatencyMs:diagnostics.verificationLatencyMs??null}));}catch(_){}
     const poolInfo={poolMode:true,poolSize:estimatedPool.length,poolRemaining:queue.length,poolShownRoutes:labelled.map(r=>tripKey(r.source)),
-      poolFailedRoutes:require('../opportunities/verification-failure-scope').failedRoutes(checkedReason)};
+      poolFailedRoutes:scopedFailures?[]:require('../opportunities/verification-failure-scope').failedRoutes(checkedReason),
+      ...(scopedFailures?{poolFailedChecks:[...exactFailures.values()]}:{})};
     // Temporary failed routes apply to either candidate source.
     if(diagnostics.opportunityCatalogue?.used){
       diagnostics.opportunityCatalogue={...diagnostics.opportunityCatalogue,failedRoutes:poolInfo.poolFailedRoutes.map(x=>x.route),checkedRoutes:checkedReason.size};
