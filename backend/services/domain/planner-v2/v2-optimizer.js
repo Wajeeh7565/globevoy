@@ -167,7 +167,7 @@ async function runV2(query, options = {}) {
     return { ranked, order, verification: { model, sends } };
   }
   const incumbent = planPool(baseline);
-  const archive = rollout && archiveRollout.trial({ mode: rollout, baseline, baselineSends: incumbent.verification.sends,
+  const archive = rollout && archiveRollout.trial({ mode: rollout, baseline, baselinePlan: incumbent, limitUsd: result.limitUsd, baselineSends: incumbent.verification.sends,
     baselineTruncated: result.scope.truncated,
     remainingMs: deadlineAt - Date.now() - 200, run() {
       const found = retained.trips().filter(t => t.planningUsd <= result.limitUsd && fitsGuard(t, false));

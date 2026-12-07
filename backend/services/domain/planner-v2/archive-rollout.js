@@ -25,12 +25,32 @@ function metrics(trips) {
     orderedRoutes: Object.fromEntries(Object.entries(routes).map(([k, values]) => [k, values.size])) };
 }
 
-function trial({ mode, baseline, baselineSends, baselineTruncated, remainingMs, run, elapsed = () => Date.now() }) {
+function protectedTrips(trips, limitUsd) {
+  return trips.filter(t => Number.isFinite(t.planningUsd) && t.planningUsd <= limitUsd && t.pWithinLimit >= 0.8);
+}
+
+function floorRegression(before, after) {
+  if (before.minimumUsd != null && (after.minimumUsd == null || after.minimumUsd > before.minimumUsd)) return 'price-floor-regression';
+  if (Object.keys(before.shapes).some(k => !after.shapes[k])) return 'trip-shape-regression';
+  if (Object.keys(before.shapes).some(k => after.shapeFloors[k] > before.shapeFloors[k])) return 'shape-price-floor-regression';
+  return null;
+}
+
+function comparePlans(before, after, limitUsd) {
+  if (!before) return null;
+  for (const surface of ['ranked', 'order']) {
+    const regression = floorRegression(metrics(protectedTrips(before[surface], limitUsd)), metrics(protectedTrips(after[surface], limitUsd)));
+    if (regression) return { surface, regression };
+  }
+  return null;
+}
+
+function trial({ mode, baseline, baselinePlan, limitUsd, baselineSends, baselineTruncated, remainingMs, run, elapsed = () => Date.now() }) {
   if (!mode) return null;
   const before = metrics(baseline);
   const started = elapsed();
   const budgetMs = Math.min(maximumTrialMs, remainingMs);
-  let status, candidate = null, observed = null;
+  let status, candidate = null, observed = null, outputRegression = null;
   if (baselineTruncated) status = 'baseline-truncated';
   else if (budgetMs < 100) status = 'insufficient-headroom';
   else {
@@ -39,9 +59,8 @@ function trial({ mode, baseline, baselineSends, baselineTruncated, remainingMs, 
       observed = metrics(after.all);
       if (after.plan) observed.sends = after.plan.verification.sends;
       if (after.scope.truncated || elapsed() - started > budgetMs) status = 'trial-truncated';
-      else if (before.minimumUsd != null && (observed.minimumUsd == null || observed.minimumUsd > before.minimumUsd)) status = 'price-floor-regression';
-      else if (Object.keys(before.shapes).some(k => !observed.shapes[k])) status = 'trip-shape-regression';
-      else if (Object.keys(before.shapes).some(k => observed.shapeFloors[k] > before.shapeFloors[k])) status = 'shape-price-floor-regression';
+      else if (floorRegression(before, observed)) status = floorRegression(before, observed);
+      else if ((outputRegression = comparePlans(baselinePlan, after.plan, limitUsd))) status = outputRegression.regression;
       else if (observed.sends > baselineSends) status = 'request-envelope-regression';
       else { status = 'pass'; candidate = mode === 'team' ? after : null; }
     } catch {
@@ -49,7 +68,7 @@ function trial({ mode, baseline, baselineSends, baselineTruncated, remainingMs, 
     }
   }
   return { candidate, diagnostics: { mode, status, selected: !!candidate, budgetMs: Math.max(0, budgetMs),
-    elapsedMs: elapsed() - started, baseline: { ...before, sends: baselineSends }, ...(observed ? { trial: observed } : {}) } };
+    elapsedMs: elapsed() - started, baseline: { ...before, sends: baselineSends }, ...(observed ? { trial: observed } : {}), ...(outputRegression ? { outputRegression } : {}) } };
 }
 
 module.exports = { archiveMode, trial };
