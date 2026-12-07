@@ -4087,6 +4087,16 @@ async function getFareMapGeneratedTourCore(query,options) {
   // (Nuitee, no Ignav cost); each extra flight check is 2-3 Ignav calls.
   if(role==='best-balance'&&roleList&&!excluded.size){const extra=[...(result.roleCandidates['lowest-cost']||[]).slice(0,2),...(result.roleCandidates.fallback||[])].filter((t,i,a)=>!candidates.some(c=>tripKey(c)===tripKey(t))&&a.findIndex(x=>tripKey(x)===tripKey(t))===i);candidates=[...candidates,...extra].slice(0,7);}
   if(pilot)candidates=[...candidates,...singleCityBackups.filter(t=>!candidates.some(c=>tripKey(c)===tripKey(t)))].filter(t=>eligibleShape(t)&&!excluded.has(tripKey(t))).sort((a,b)=>Number(single(a))-Number(single(b)));
+  const earlyMode=String(env.FARE_MAP_EARLY_TRAVEL_BURDEN||'').toLowerCase();
+  const earlyFilter=earlyMode==='on'||earlyMode==='shadow' ? t=>{
+    if(!requireLive||t.selectionSource==='planner-v2')return true;
+    const rules=require('../routing/early-travel-burden').earlyBurden(t,query,options.earlyScheduleEvidence);
+    if(!rules.length)return true;
+    const stats=diagnostics.earlyTravelBurden??={mode:earlyMode, flagged:0, reasons:{}};
+    stats.flagged++;
+    for(const rule of rules)stats.reasons[rule]=(stats.reasons[rule]||0)+1;
+    return earlyMode!=='on';
+  }:null;
   candidates=candidates.filter(notFailed);
   if(roleList)diagnostics.fareMapRole=role;
   // Best use of budget: hotels may be upgraded with the money the route leaves unspent.
@@ -4120,7 +4130,7 @@ async function getFareMapGeneratedTourCore(query,options) {
     const estimatedPool=[...(result.pool||[]),...singleCityBackups.filter(t=>!(result.pool||[]).some(c=>tripKey(c)===tripKey(t)))].filter(eligibleShape);
     estimatedPoolSize=estimatedPool.length;
     const queue=String(env.FARE_MAP_REFRESH_ROTATION||'').trim().toLowerCase()==='on'&&excluded.size?optimizer.rotateQueue(estimatedPool,excluded):estimatedPool.filter(t=>!excluded.has(tripKey(t)));
-    for(let i=queue.length-1;i>=0;i--)if(!notFailed(queue[i]))queue.splice(i,1);
+    for(let i=queue.length-1;i>=0;i--)if(!notFailed(queue[i])||(earlyFilter&&!earlyFilter(queue[i])))queue.splice(i,1);
     // Member fill: the pool can hold the same route twice (same cities and dates, e.g. a single-city trip that is
     // also the Lowest Cost slot); a member page checks and shows each route once.
     // GV-REC-WEEK1 (FARE_MAP_DEDUPE_ROUTES=on, off by default): the same for every page, guests included.
@@ -4469,6 +4479,7 @@ async function getFareMapGeneratedTourCore(query,options) {
     return {...publicResult,...poolInfo,tour:tours[0],tours,...(multiCityHint?{multiCityHint}:{}),diagnostics};
   }
   for(const candidateTour of candidates){
+    if(earlyFilter&&!earlyFilter(candidateTour))continue;
     const stopped=verificationStop();
     if(stopped){liveAttempts.push(stopped);break;}
     const flights=session?null:await attempt(candidateTour);
