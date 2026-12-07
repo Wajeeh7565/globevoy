@@ -154,6 +154,30 @@ test('a failure before any provider request is reported as local, with its error
   assert.doesNotMatch(JSON.stringify(summary), /local budget accounting failed/);
 });
 
+test('an error class outside the approved enumeration is reported as other, never as provider text', async () => {
+  const cases = [
+    Object.assign(new Error('x'), { code: 'Hotel_lp1a2b3c_rate_closed' }),
+    Object.assign(new Error('x'), { code: 'INVALID_RATE_FOR_GUEST' }),
+    Object.assign(new Error('x'), { name: 'NuiteeRateUnavailable' }),
+    Object.assign(new Error('x'), { code: 42, name: 'Supplier says sold out' }),
+  ];
+  for (const thrown of cases) {
+    const options = { env: ENV, getSecretValue: prodSecret, fetch: async () => { throw new Error('not called'); }, timeoutMs: 'not-a-number',
+      verification: { signal: new AbortController().signal, beginSend: () => { throw thrown; }, cache() {} } };
+    const { summary } = await applyNuiteeLiveStays(tour(), QUERY, options);
+    const row = summary.rows[0];
+    assert.equal(row.reason, 'rates-error');
+    assert.equal(row.errorClass, 'other', `unapproved class for ${JSON.stringify({ code: thrown.code, name: thrown.name })}`);
+    assert.doesNotMatch(JSON.stringify(summary), /lp1a2b3c|INVALID_RATE_FOR_GUEST|NuiteeRateUnavailable|sold out/);
+  }
+  const { ERROR_CLASSES } = _internal;
+  assert.ok(Object.isFrozen(ERROR_CLASSES), 'the approved enumeration is frozen');
+  for (const approved of ['ECONNRESET', 'ETIMEDOUT', 'TypeError', 'AbortError']) assert.ok(ERROR_CLASSES.includes(approved));
+  assert.equal(_internal.errorClass(Object.assign(new Error('x'), { code: 'ECONNRESET' })), 'ECONNRESET');
+  assert.equal(_internal.errorClass(new TypeError('x')), 'TypeError');
+  assert.equal(_internal.errorClass(null), 'other');
+});
+
 test('private-room verification uses the existing mapping request and reports quote exclusions per stop', async () => {
   const seen = [];
   const mapped = rateHotel('lpA', 'Hotel Lisbon', 8.1, 410);

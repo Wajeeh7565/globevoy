@@ -331,12 +331,33 @@ function upgradeHotels(rows, hotelBudgetUsd, usdRate, policy = null) {
   return { attempted: true, upgradedCount, budgetUsd: Math.round(cap), spentUsd: Math.round(startLeft - left), leftUsd: Math.round(left), ...(policy ? { policy } : {}) };
 }
 
-const STANDARD_ERRORS = new Set(['Error', 'TypeError', 'RangeError', 'ReferenceError', 'SyntaxError', 'AbortError', 'TimeoutError']);
-// A safe label for an unclassified error: a short code such as ECONNRESET, or a standard error name; never its message.
+// GV-V54 P2 (review correction): the diagnostic error class is restricted to an approved, frozen enumeration of
+// Node/undici transport codes and standard JavaScript error names. A code or name that is not listed (for example
+// provider text attached to an error) is reported as 'other', so no provider- or message-derived text can reach the
+// summary, the logs or the evidence through this field.
+const ERROR_CLASSES = Object.freeze([
+  // Node.js system and DNS errors
+  'ECONNRESET', 'ECONNREFUSED', 'ECONNABORTED', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EPIPE', 'EHOSTUNREACH',
+  'ENETUNREACH', 'ENETDOWN', 'EADDRINUSE', 'EMFILE', 'ENFILE', 'ENOMEM', 'EPROTO', 'ECANCELED',
+  // undici (fetch) and Node.js internal codes
+  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET', 'UND_ERR_CLOSED',
+  'UND_ERR_DESTROYED', 'UND_ERR_ABORTED', 'UND_ERR_RESPONSE_STATUS_CODE', 'UND_ERR_REQ_CONTENT_LENGTH_MISMATCH',
+  'ABORT_ERR', 'ERR_INVALID_URL', 'ERR_INVALID_ARG_TYPE', 'ERR_INVALID_ARG_VALUE', 'ERR_OUT_OF_RANGE',
+  'ERR_TLS_CERT_ALTNAME_INVALID', 'CERT_HAS_EXPIRED', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'DEPTH_ZERO_SELF_SIGNED_CERT',
+  // standard JavaScript and DOM error names
+  'Error', 'TypeError', 'RangeError', 'ReferenceError', 'SyntaxError', 'EvalError', 'URIError', 'AggregateError',
+  'AbortError', 'TimeoutError',
+]);
+const APPROVED_ERROR_CLASSES = new Set(ERROR_CLASSES);
+// A safe label for an unclassified error: its code if it has one and it is approved; otherwise, for an error with
+// no code, its standard name if approved; anything else is 'other'.
+// Never the message, never an unlisted code or name.
 function errorClass(error) {
-  const code = typeof error?.code === 'string' ? error.code : '';
-  if (/^[A-Za-z0-9_-]{1,40}$/.test(code)) return code;
-  return STANDARD_ERRORS.has(error?.name) ? error.name : 'unknown';
+  const code = error?.code;
+  // An error that carries a code is classified by that code alone: an unlisted code is 'other', not its generic name.
+  if (code !== undefined && code !== null && code !== '') return APPROVED_ERROR_CLASSES.has(code) ? code : 'other';
+  const name = typeof error?.name === 'string' ? error.name : '';
+  return APPROVED_ERROR_CLASSES.has(name) ? name : 'other';
 }
 
 async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
@@ -490,4 +511,4 @@ async function prefetchNuiteeStays(tour = {}, query = {}, options = {}) {
 }
 
 module.exports = {
-  _hotelClass: { hostelClass, HOSTEL }, VERSION, FLAG, enabled, status, applyNuiteeLiveStays, prefetchNuiteeStays, _internal: { stopRequest, chooseOffer, whitelabelUrl, checkoutUrl, upgradeHotels, meaningful, payAtHotel, priced } };
+  _hotelClass: { hostelClass, HOSTEL }, VERSION, FLAG, enabled, status, applyNuiteeLiveStays, prefetchNuiteeStays, _internal: { ERROR_CLASSES, errorClass, stopRequest, chooseOffer, whitelabelUrl, checkoutUrl, upgradeHotels, meaningful, payAtHotel, priced } };
