@@ -92,6 +92,7 @@ const groups = {
     ['node', '--test', 'tests/backend/fare-map-city-expansion.test.cjs'],
     ['node', '--test', 'tests/backend/fare-map.test.cjs'],
     ['node', '--test', 'tests/backend/fare-map-optimizer.test.cjs'],
+    ['node', '--test', 'tests/backend/fare-map-store-shared-client.test.cjs'],
     ['node', '--test', 'tests/backend/fare-map-agoda-keys.test.cjs'],
     ['node', '--test', 'tests/backend/fare-map-metro-identity.test.cjs'],
     ['node', '--test', 'tests/backend/destination-admission-v51.test.cjs'],

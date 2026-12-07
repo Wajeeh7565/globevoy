@@ -9,10 +9,18 @@
 
 const TTL_DAYS = 14;
 
+// One client per region for the life of the instance. A new client per call opened new keep-alive connections that
+// were never reused or closed: about 140 clients and up to 280 connections per search, so a warm Lambda instance ran
+// out of file descriptors (EMFILE, then Runtime.ExitError) after a few searches (GV-V54 Phase 1 A0/A1).
+const clients = new Map();
 function client(options = {}) {
   if (options.dynamo) return options.dynamo;
-  const { DynamoDBClient } = require('@aws-sdk/client-dynamodb');
-  return new DynamoDBClient({ region: process.env.AWS_REGION || 'us-east-2', maxAttempts: 1, requestHandler: { connectionTimeout: 1000, requestTimeout: 2000 } });
+  const region = process.env.AWS_REGION || 'us-east-2';
+  if (!clients.has(region)) {
+    const { DynamoDBClient } = require('@aws-sdk/client-dynamodb');
+    clients.set(region, new DynamoDBClient({ region, maxAttempts: 1, requestHandler: { connectionTimeout: 1000, requestTimeout: 2000 } }));
+  }
+  return clients.get(region);
 }
 function cmd(name, input) {
   let sdk = null;
