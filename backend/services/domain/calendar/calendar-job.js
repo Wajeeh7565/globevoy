@@ -35,7 +35,16 @@ function reserveFor(env = process.env) {
 // - Run record: <prefix>/<origin>/runs/<runId>.json lists the jobs already finished (with or without cells, or refused
 //   for good). A resumed or retried run with the same runId skips them, so nothing is bought twice. runId is the
 //   event's runId or, for an exact jobs list, a hash of it (an identical retried event resumes the same run).
-//   Transient failures (timeouts, network, provider errors, quota stops) are not recorded and are retried on resume.
+//   Transient failures (429, 5xx, quota stops) are not recorded and are retried on resume.
+// - Claims (GV-V54 Phase 2): before a round is sent, each of its jobs is claimed in the same run record (claims[key] with
+//   the time and a fingerprint of the job's stored cells). A claim is cleared once the job's outcome is recorded, or when
+//   the outcome is known and retryable. A claim left without an outcome (a killed or timed-out invocation, a lost record
+//   write) is reported as ambiguous and never re-sent automatically. If the claim cannot be written, nothing is sent
+//   (stopped: calendar-claim-failed). Runs without a runId get one (auto-...), so every paid request is claimed.
+// - Reconciliation ({ reconcile: true, runId, apply?: true }): an operator lists the ambiguous jobs of a run (claims
+//   without an outcome and ambiguous outcomes) and, with apply, marks resolved only those whose cells reached the stored
+//   matrix after the claim. It never sends a request. The Ignav usage log has no route or month, so it cannot resolve a
+//   job; an operator who wants an unresolved job bought again includes it deliberately in a new run.
 // - Storage: MAX_SAVE_FAILURES consecutive failed saves stop the run (calendar-store-failing): no further request is
 //   bought while results cannot be kept.
 // - Quota: every request is still reserved in the Ignav ledger (purpose 'calendar') before it is sent, so caps hold
@@ -47,16 +56,59 @@ const MAX_SAVE_FAILURES = 2;
 const RUN_ID = /^[A-Za-z0-9._-]{1,64}$/;
 // Recorded as finished, so a resumed or retried run does not send them again:
 // - DEFINITIVE: refusals that will not change (past month, invalid request, a 4xx client error other than 429).
-// - AMBIGUOUS: timeouts. The provider may have completed and charged the request after we stopped waiting, so it is
-//   never re-sent automatically; an operator can include the job again in a new run deliberately.
+// - AMBIGUOUS: the provider may have completed and charged the request: a timeout, a network error after sending, an
+//   invalid body or a mismatched response after HTTP 200. Never re-sent automatically; an operator can reconcile it or
+//   include the job again in a new run deliberately. A 429 (ignav-rate-limited) and 5xx stay retryable.
 const DEFINITIVE = /month-past|invalid-request|ignav-http-error:4(?!29)\d\d/;
-const AMBIGUOUS = /timeout/;
+const AMBIGUOUS = /timeout|ignav-network-error|ignav-invalid-json|ignav-calendar-response-mismatch/;
+const AMBIGUOUS_OUTCOME = /^ambiguous-/;
+const JOB_KEY = /^([A-Z]{3})>([A-Z]{3})\|(\d{4}-(?:0[1-9]|1[0-2]))$/;
 const jobKey = j => `${j.from}>${j.to}|${j.month}`;
 function runIdOf(event, jobs) {
   if (event.runId != null) return RUN_ID.test(String(event.runId)) ? String(event.runId) : false;
   if (!jobs) return null;
   return 'jobs-' + crypto.createHash('sha256').update(JSON.stringify(jobs.map(jobKey))).digest('hex').slice(0, 16);
 }
+// What the matrix holds for one job (its pair and month): a claim keeps it, so reconciliation can tell whether cells
+// arrived after the claim.
+function fingerprint(matrix, j) {
+  const rows = matrix.datesFor(j.from, j.to, { start: j.month + '-01', end: j.month + '-31' });
+  const digest = crypto.createHash('sha256').update(JSON.stringify(rows.map(c => [c.date, c.priceUsd, c.observedAt]))).digest('hex').slice(0, 16);
+  return { cells: rows.length, digest, latestObservedAt: rows.reduce((m, c) => (c.observedAt > m ? c.observedAt : m), '') || null };
+}
+function evidenceFor(matrix, key, baseline) {
+  const m = JOB_KEY.exec(key);
+  if (!m || !baseline) return null;
+  const now = fingerprint(matrix, { from: m[1], to: m[2], month: m[3] });
+  return now.cells > 0 && now.digest !== baseline.digest ? { source: 'stored-matrix', cells: now.cells, latestObservedAt: now.latestObservedAt } : null;
+}
+function ambiguousOf(done, claims) {
+  const out = [];
+  for (const [key, c] of Object.entries(claims || {})) if (!done[key]) out.push({ key, state: 'claimed-no-outcome', claimedAt: c.at || null, baseline: c.baseline || null });
+  for (const [key, d] of Object.entries(done || {})) if (AMBIGUOUS_OUTCOME.test(d?.outcome || '')) out.push({ key, state: d.outcome, claimedAt: d.claimedAt || null, baseline: d.baseline || null });
+  return out.sort((a, b) => a.key.localeCompare(b.key));
+}
+// Operator reconciliation (under the lease): never sends a request.
+async function reconcile(store, storeOrigin, runId, apply, clock) {
+  const rec = await store.readJson(storeOrigin, `runs/${runId}.json`);
+  if (!rec) return { ok: false, reason: 'calendar-run-record-not-found', runId };
+  const done = { ...(rec.value?.done || {}) }, claims = { ...(rec.value?.claims || {}) };
+  const { matrix } = await store.load(storeOrigin);
+  const items = ambiguousOf(done, claims).map(a => ({ ...a, evidence: evidenceFor(matrix, a.key, a.baseline) }));
+  const resolved = items.filter(a => a.evidence).map(a => a.key), unresolved = items.filter(a => !a.evidence).map(a => a.key);
+  const report = items.map(({ key, state, claimedAt, evidence }) => ({ key, state, claimedAt, evidence }));
+  if (!apply || !resolved.length) return { ok: true, reconcile: true, runId, storeOrigin, applied: !!apply, sent: 0, ambiguous: report, resolved: apply ? [] : resolved, unresolved };
+  const at = new Date(clock()).toISOString();
+  for (const a of items) if (a.evidence) {
+    done[a.key] = { at, outcome: 'cells', reconciled: { from: a.state, claimedAt: a.claimedAt, evidence: a.evidence } };
+    delete claims[a.key];
+  }
+  try {
+    await store.writeJson(storeOrigin, `runs/${runId}.json`, { ...rec.value, updatedAt: at, done, claims }, { ifMatch: rec.etag });
+  } catch (e) { return { ok: false, reason: 'calendar-reconcile-write-failed', error: String(e?.code || e?.name || 'error'), runId, ambiguous: report }; }
+  return { ok: true, reconcile: true, runId, storeOrigin, applied: true, sent: 0, ambiguous: report, resolved, unresolved };
+}
+
 async function acquireLease(store, origin, runId, nowMs, leaseMs) {
   const cur = await store.readJson(origin, LEASE_NAME);
   if (cur && !cur.value?.released && Date.parse(cur.value?.expiresAt) > nowMs)
@@ -108,20 +160,32 @@ async function handler(event = {}, deps = {}) {
   if (!IATA.test(storeOrigin)) return { ok: false, reason: 'calendar-job-store-origin-invalid' };
   const store = deps.store || storeFromEnv(env);
   if (!store) return { ok: false, reason: 'calendar-store-not-configured' };
+  const clock = deps.clock || Date.now;
+  if (event.reconcile === true) { // operator reconciliation: lists and resolves ambiguous claims from evidence; sends nothing
+    const rjobs = jobsOf(event.jobs);
+    const rid = rjobs === false ? false : runIdOf(event, rjobs);
+    if (!rid) return { ok: false, reason: 'calendar-reconcile-run-id-required' };
+    const left = typeof deps.getRemainingTimeInMillis === 'function' ? Number(deps.getRemainingTimeInMillis()) : NaN;
+    const l = await acquireLease(store, storeOrigin, rid, clock(), Number.isFinite(left) ? left + LEASE_MARGIN_MS : LEASE_DEFAULT_MS);
+    if (!l.ok) return { ok: false, reason: 'calendar-job-already-running', heldBy: l.heldBy, expiresAt: l.expiresAt || null };
+    try { return await reconcile(store, storeOrigin, rid, event.apply === true, clock); }
+    finally { await releaseLease(store, storeOrigin, l, clock()); }
+  }
   const approved = String(env.IGNAV_CALENDAR_APPROVED || '') === 'true';
   const jobs = jobsOf(event.jobs);
   if (jobs === false) return { ok: false, reason: 'calendar-job-jobs-invalid' };
   const destinations = jobs ? [] : event.destinations || (deps.shortlist ? await deps.shortlist(origin) : []);
   if (!jobs && !destinations.length) return { ok: false, reason: 'calendar-job-no-destinations' };
   const dryRun = !!event.dryRun;
-  const runId = runIdOf(event, jobs);
+  let runId = runIdOf(event, jobs);
   if (runId === false) return { ok: false, reason: 'calendar-job-run-id-invalid' };
-  const clock = deps.clock || Date.now;
+  // Every paid request is claimed in a run record, so a run without a runId gets its own.
+  if (!runId && !dryRun) runId = 'auto-' + new Date(clock()).toISOString().replace(/[-:]/g, '').slice(0, 15) + '-' + crypto.randomBytes(3).toString('hex');
   const collectOn = String(env.IGNAV_CALENDAR_COLLECT || '').trim().toLowerCase() === 'on';
   // Refusals that send nothing come before the lease (the collector checks them again).
   if (!collectOn) return { ok: false, reason: 'calendar-collection-off' };
   if (!approved) return { ok: false, reason: 'calendar-collection-not-approved' };
-  let lease = null, done = {}, record = null;
+  let lease = null, done = {}, claims = {}, record = null;
   if (!dryRun) {
     const left = typeof deps.getRemainingTimeInMillis === 'function' ? Number(deps.getRemainingTimeInMillis()) : NaN;
     lease = await acquireLease(store, storeOrigin, runId || 'unnamed', clock(), Number.isFinite(left) ? left + LEASE_MARGIN_MS : LEASE_DEFAULT_MS);
@@ -131,16 +195,19 @@ async function handler(event = {}, deps = {}) {
     if (runId && !dryRun) {
       record = await store.readJson(storeOrigin, `runs/${runId}.json`);
       done = record?.value?.done || {};
+      claims = { ...(record?.value?.claims || {}) };
     }
-    const pending = jobs ? jobs.filter(j => !done[jobKey(j)]) : null;
-    const alreadyDone = jobs ? jobs.length - pending.length : 0;
-    if (jobs && !pending.length) return { ok: true, runId, attempted: 0, succeeded: 0, alreadyDone, deferred: 0, deferredJobs: [], storeOrigin };
+    // A job claimed without an outcome may already have been charged: it is reported, never re-sent automatically.
+    const ambiguous = ambiguousOf(done, claims).map(a => a.key);
+    const pending = jobs ? jobs.filter(j => !done[jobKey(j)] && !claims[jobKey(j)]) : null;
+    const alreadyDone = jobs ? jobs.filter(j => done[jobKey(j)]).length : 0;
+    if (jobs && !pending.length) return { ok: true, runId, attempted: 0, succeeded: 0, alreadyDone, ambiguous, deferred: 0, deferredJobs: [], storeOrigin };
     let { matrix, etag } = await store.load(storeOrigin);
     const collector = createCollector({ source: deps.source || createIgnavCalendarSource(), matrix, clock: deps.clock });
     // Progress is saved after every round (matrix conditional on the ETag, merged on a conflict; then the run record),
     // so a Lambda timeout loses at most the round in flight.
-    let saved = null, saves = 0, dirty = false, saveError = null, failures = 0, recordEtag = record?.etag || null;
-    const awaiting = [];
+    let saved = null, saves = 0, dirty = false, saveError = null, failures = 0, recordEtag = record?.etag || null, claimError = null;
+    const awaiting = [], unsent = new Set();
     async function persistMatrix() {
       try {
         saved = await store.save(storeOrigin, matrix, etag); saves++;
@@ -151,35 +218,56 @@ async function handler(event = {}, deps = {}) {
     async function persistRecord() {
       if (!runId) return true;
       try {
-        const w = await store.writeJson(storeOrigin, `runs/${runId}.json`, { runId, origin, storeOrigin, updatedAt: new Date(clock()).toISOString(), done },
+        const w = await store.writeJson(storeOrigin, `runs/${runId}.json`, { runId, origin, storeOrigin, updatedAt: new Date(clock()).toISOString(), done, claims },
           recordEtag ? { ifMatch: recordEtag } : { ifNoneMatch: '*' });
         recordEtag = w.etag; return true;
       } catch (e) { saveError = String(e?.code || e?.name || 'calendar-run-record-error'); return false; }
     }
     const run = await collector.runScheduled({ origin, destinations, jobs: pending, intercity: intercityOf(event.intercity), months: event.months || 6, approved, dryRun,
       env: { ...env, ...(event.maxRequests ? { IGNAV_CALENDAR_MAX_REQUESTS: String(event.maxRequests) } : {}) },
-      remainingMs: deps.getRemainingTimeInMillis, reserveMs: deps.reserveMs ?? reserveFor(env),
+      remainingMs: deps.getRemainingTimeInMillis, reserveMs: deps.reserveMs ?? reserveFor(env), skip: new Set([...Object.keys(done), ...Object.keys(claims)]),
+      // Claim the round durably before sending it; if the claim cannot be written, nothing is sent.
+      beforeRound: async round => {
+        const at = new Date(clock()).toISOString();
+        for (const j of round) claims[jobKey(j)] = { at, baseline: fingerprint(matrix, j) };
+        if (await persistRecord()) return true;
+        claimError = saveError;
+        for (const j of round) unsent.add(jobKey(j));
+        return false;
+      },
       onRound: async (round, results) => {
         if (results.some(r => r.ok && r.added > 0)) dirty = true;
-        round.forEach((j, i) => { const r = results[i];
-          if (r?.ok || DEFINITIVE.test(r?.reason || '') || AMBIGUOUS.test(r?.reason || ''))
-            awaiting.push([jobKey(j), { at: new Date(clock()).toISOString(), outcome: r.ok ? (r.added > 0 ? 'cells' : 'empty') : AMBIGUOUS.test(r.reason) ? 'ambiguous-' + r.reason : r.reason }]); });
+        round.forEach((j, i) => { const r = results[i], k = jobKey(j);
+          if (r?.ok || DEFINITIVE.test(r?.reason || '') || AMBIGUOUS.test(r?.reason || '')) {
+            const amb = !r.ok && AMBIGUOUS.test(r.reason);
+            awaiting.push([k, { at: new Date(clock()).toISOString(), outcome: r.ok ? (r.added > 0 ? 'cells' : 'empty') : amb ? 'ambiguous-' + r.reason : r.reason,
+              ...(amb ? { claimedAt: claims[k]?.at || null, baseline: claims[k]?.baseline || null } : {}) }]);
+          } else delete claims[k]; // a known, retryable outcome (429, 5xx, quota): the claim is released
+        });
         // The matrix first: a job is recorded as finished only once its cells are stored (a round whose save failed
-        // is recorded by the next successful save, which stores its cells too).
+        // is recorded by the next successful save, which stores its cells too). Its claim stays until then.
         const matrixOk = dirty ? await persistMatrix() : true;
-        if (matrixOk) { for (const [k, v] of awaiting) done[k] = v; awaiting.length = 0; }
-        const ok = matrixOk && await persistRecord();
-        failures = ok ? 0 : failures + 1;
+        if (matrixOk) { for (const [k, v] of awaiting) { done[k] = v; delete claims[k]; } awaiting.length = 0; }
+        const recordOk = await persistRecord();
+        failures = matrixOk && recordOk ? 0 : failures + 1;
         return failures < MAX_SAVE_FAILURES;
       } });
     if (!run.ok || run.dryRun) return { ...run, ...(runId ? { runId } : {}) };
+    let changed = unsent.size > 0 || awaiting.length > 0;
     if (dirty && await persistMatrix()) { // the last round's save failed: try once more before returning
-      for (const [k, v] of awaiting) done[k] = v; awaiting.length = 0; await persistRecord();
+      for (const [k, v] of awaiting) { done[k] = v; delete claims[k]; } awaiting.length = 0; changed = true;
     }
-    return { ...run, runId, alreadyDone, storeOrigin, saved, saves, ...(saveError && (dirty || !saved?.saved) ? { saveError } : {}) };
+    // Known outcomes whose cells could not be stored: the claim is released (the job is bought again on resume, as
+    // before); outcomes without cells are recorded. Jobs claimed but never sent (a failed claim write) are released.
+    for (const [k, v] of awaiting) { if (v.outcome !== 'cells') done[k] = v; delete claims[k]; }
+    awaiting.length = 0;
+    for (const k of unsent) delete claims[k];
+    if (changed) await persistRecord(); // if this fails the claims stay, and a resume reports them as ambiguous
+    return { ...run, runId, alreadyDone, storeOrigin, saved, saves, ambiguous: ambiguousOf(done, claims).map(a => a.key),
+      ...(claimError ? { claimError } : {}), ...(saveError && (dirty || !saved?.saved) ? { saveError } : {}) };
   } finally {
     if (lease?.ok) await releaseLease(store, storeOrigin, lease, clock());
   }
 }
 
-module.exports = { handler, isCalendarJobEvent, RESERVE_MS, SAVE_ALLOWANCE_MS, MAX_SAVE_FAILURES, reserveFor, _internal: { intercityOf, jobsOf, runIdOf, jobKey, acquireLease } };
+module.exports = { handler, isCalendarJobEvent, RESERVE_MS, SAVE_ALLOWANCE_MS, MAX_SAVE_FAILURES, reserveFor, _internal: { intercityOf, jobsOf, runIdOf, jobKey, acquireLease, fingerprint, ambiguousOf, AMBIGUOUS, DEFINITIVE } };

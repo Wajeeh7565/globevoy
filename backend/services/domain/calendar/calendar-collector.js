@@ -47,15 +47,19 @@ function createCollector({ source, matrix, clock = Date.now }) {
   // left (one round of requests at IGNAV_TIMEOUT_MS plus a save must finish before the platform timeout); the
   // unstarted jobs come back as deferredJobs. onRound(round, results) (optional) runs after every round, so the caller
   // can persist progress (cells and which jobs finished) and a timeout loses at most one round.
+  // beforeRound(round) (optional) runs before a round is sent; it returns false when the round's paid requests could not
+  // be claimed durably, and then nothing more is sent (stopped: calendar-claim-failed; the round comes back deferred).
+  // skip (optional): job keys (from>to|month) never planned, e.g. already finished or claimed in this run.
   async function runScheduled({ origin, destinations, intercity = [], hot = new Set(), months = 6, env = process.env, approved = false, dryRun = false, deadlineMs = 600000, concurrency = 4, jobs = null,
-    remainingMs = null, reserveMs = 20000, onRound = null } = {}) {
+    remainingMs = null, reserveMs = 20000, onRound = null, beforeRound = null, skip = null } = {}) {
     if (!on(env, 'IGNAV_CALENDAR_COLLECT')) return { ok: false, reason: 'calendar-collection-off' };
     if (!approved) return { ok: false, reason: 'calendar-collection-not-approved' };
     if (!source.integrated && !dryRun) return { ok: false, reason: 'calendar-source-not-integrated' };
     const now = clock(), stop = now + deadlineMs;
     const candidates = Array.isArray(jobs) ? jobs.map(j => ({ from: j.from, to: j.to, month: j.month, kind: j.kind || 'outbound', demand: 1 })) : pairsForOrigin(origin, destinations, { intercity, hot });
-    const plan = prioritise({ candidates, matrix, nowMs: now,
+    const plan = prioritise({ candidates: skip && Array.isArray(jobs) ? candidates.filter(c => !skip.has(c.from + '>' + c.to + '|' + c.month)) : candidates, matrix, nowMs: now,
       budget: bounded(env.IGNAV_CALENDAR_MAX_REQUESTS, 100, 0, 1000), months: monthsFrom(now, months) });
+    if (skip && !Array.isArray(jobs)) plan.selected = plan.selected.filter(j => !skip.has(j.from + '>' + j.to + '|' + j.month));
     if (dryRun) return { ok: true, dryRun: true, selected: plan.selected, deferred: plan.deferred.length };
     const results = [];
     let stopped = null;
@@ -64,6 +68,7 @@ function createCollector({ source, matrix, clock = Date.now }) {
       const left = typeof remainingMs === 'function' ? Number(remainingMs()) : Infinity;
       if (left < reserveMs) { stopped = 'calendar-time-budget'; break; }
       const round = plan.selected.slice(i, i + concurrency);
+      if (beforeRound && (await beforeRound(round)) === false) { stopped = 'calendar-claim-failed'; break; }
       const batch = await Promise.all(round.map(job => fetchPairMonth(job, { env })));
       results.push(...batch);
       // onRound(round, batch) persists progress; it returns false when storage keeps failing (stop sending).
