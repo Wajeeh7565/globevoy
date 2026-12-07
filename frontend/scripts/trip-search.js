@@ -274,8 +274,23 @@
 
     const seen = refresh ? readSeen(search, member) : [];
     const failed = readFailed(search).map(x => x.route);
+    const altKey=key+':verified-alternative';
+    let alternative;
+    if(!member&&window.GLOBEVOY_CONFIG?.verifiedAlternatives===true)try{
+      const sessionId='globevoy.verified-alternative.session';
+      let id=sessionStorage.getItem(sessionId);
+      if(!id){
+        id=Array.from(window.crypto.getRandomValues(new Uint8Array(18)),x=>x.toString(16).padStart(2,'0')).join('');
+        sessionStorage.setItem(sessionId,id);
+      }
+      alternative={session:id,token:refresh?sessionStorage.getItem(altKey):null};
+    }catch(_){ /* Ordinary verification stays available. */ }
+    const exactKey = failedKey(search) + '.exact';
+    let failedChecks = [];
+    try { failedChecks = (JSON.parse(sessionStorage.getItem(exactKey) || '[]')).filter(x => x.until > Date.now()); } catch (_) {}
     const ask = list => api.getGeneratedTour({ ...apiParams(search, 'best-balance', 1), ...lineage, pool: '1', poolShow: member ? '3' : '1', seenRoutes: JSON.stringify(list),
-      ...(failed.length ? { failedRoutes: JSON.stringify(failed) } : {}) });
+      ...(failed.length ? { failedRoutes: JSON.stringify(failed) } : {}),
+      ...(failedChecks.length ? { failedChecks: JSON.stringify(failedChecks.map(x=>x.check)) } : {}) }, alternative);
     let payload = null;
     let requestError;
     try { payload = await ask(seen); } catch (error) { requestError = error; }
@@ -301,8 +316,18 @@
         const role = ROLES.find(r => r.id === (tour.tourRole || tour.fareMapRole)) || ROLES[0];
         return { tour, role: role.id, meta: role };
       });
+      if(alternative)try {
+        if(payload.verifiedAlternativeToken)sessionStorage.setItem(altKey,payload.verifiedAlternativeToken);
+        else sessionStorage.removeItem(altKey);
+      }catch(_){ /* Ordinary verification stays available. */ }
       writeSeen(search, member, seen.concat(payload?.poolShownRoutes || []));
       writeFailed(search, payload?.poolFailedRoutes);
+      if (Array.isArray(payload?.poolFailedChecks)) {
+        const fresh = payload.poolFailedChecks.filter(x=>/^[0-9a-f]{64}$/.test(x?.check)&&x.retryAfterMs>0)
+          .map(x=>({check:x.check,until:Date.now()+Math.min(x.retryAfterMs,6*3600000)}));
+        const next=failedChecks.filter(x=>!fresh.some(f=>f.check===x.check)).concat(fresh).slice(-40);
+        try { sessionStorage.setItem(exactKey, JSON.stringify(next)); } catch (_) {}
+      }
       const result = { at: Date.now(), trips: labelled, noTrip: labelled.length ? null : (payload.noTrip || null),
         poolSize: Number(payload.poolSize) || 0, poolRemaining: Number(payload.poolRemaining) || 0,
         multiCityHint: labelled.length && payload.multiCityHint ? payload.multiCityHint : null };

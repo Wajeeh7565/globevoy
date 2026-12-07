@@ -87,3 +87,23 @@ test('shadow uses the same planned routes and reads as V48 and guest traffic can
   assert.deepEqual(active.reads, incumbent.reads);
   assert.ok(active.order.length <= 8 && active.verification.sends <= incumbent.verification.sends);
 });
+
+test('archive preserves the actual protected verification floor for every useful shape', () => {
+  const { trial } = require('../../backend/services/domain/planner-v2/archive-rollout');
+  const single = { cities: ['A'], planningUsd: 900, pWithinLimit: 0.9 };
+  const three = { cities: ['A','B','C'], planningUsd: 2284, pWithinLimit: 0.9 };
+  const higher = { ...three, planningUsd: 2400 };
+  const fallback = { ...three, planningUsd: 1500, pWithinLimit: 0.7 };
+  const baseline = [single, three, higher, fallback];
+  const run = order => ({ all: baseline, scope: {}, plan: { ranked: baseline, order, verification: { sends: 11 } } });
+  const options = { mode:'team', baseline, limitUsd:2500, baselinePlan:run([single,three]).plan,
+    baselineSends:11, remainingMs:1000, elapsed:()=>0 };
+  const bad = trial({ ...options, run:()=>run([single,higher,fallback]) });
+  assert.equal(bad.candidate,null);
+  assert.equal(bad.diagnostics.status,'shape-price-floor-regression');
+  assert.equal(bad.diagnostics.outputRegression.surface,'order');
+  assert.ok(trial({ ...options, run:()=>run([single,three]) }).candidate);
+  const changedRanking=run([single,three]);
+  changedRanking.plan.ranked=[single,higher,fallback];
+  assert.equal(trial({ ...options, run:()=>changedRanking }).diagnostics.outputRegression.surface,'ranked');
+});
