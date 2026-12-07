@@ -1,7 +1,8 @@
 'use strict';
 // GV-REC-V2-V52: NUITEE_EARLY_STAYS and NUITEE_STAY_GRACE_MS apply to verified team searches only, unless
 // NUITEE_RELIABILITY_SCOPE=all (an owner decision after the team experiment). Guests and members are unchanged by default.
-function nuiteeReliabilityScoped(env,team){return String(env.NUITEE_RELIABILITY_SCOPE||'').trim().toLowerCase()==='all'||team===true;}
+// GV-V54: cohort===true is a verified account on NUITEE_V1_COHORT_SUBS (planner-v2/team-access.js), kept on V1.
+function nuiteeReliabilityScoped(env,team,cohort){return String(env.NUITEE_RELIABILITY_SCOPE||'').trim().toLowerCase()==='all'||team===true||cohort===true;}
 // GV-FLIGHT-650A / GV-FLOW-651A: backend source for the generated tour visualizer.
 // Uses the existing route planner, then optionally enriches flight legs with cheap
 // one-way date observations from Travelpayouts/Aviasales.
@@ -3763,8 +3764,9 @@ async function getFareMapGeneratedTourCore(query,options) {
     Number.isFinite(availableMs)?Math.max(0,availableMs-700):Infinity),maxSends:options.liveCheckMaxSends??sharedBudget?.sends,
     // GV-REC-V2-V52 (NUITEE_STAY_GRACE_MS, default 0): pending hotel quotes of a candidate whose flights passed may finish
     // after the deadline, within the search's remaining time; no new send starts during the grace.
-    graceMs:nuiteeReliabilityScoped(options.env||process.env,v2Team)?require('../live-fares/verification-session').staysGraceMs(options.env||process.env):0,hardLimitMs:Number.isFinite(availableMs)?Math.max(0,availableMs-700):Infinity}):null;
+    graceMs:nuiteeReliabilityScoped(options.env||process.env,v2Team,options.nuiteeV1Cohort===true)?require('../live-fares/verification-session').staysGraceMs(options.env||process.env):0,hardLimitMs:Number.isFinite(availableMs)?Math.max(0,availableMs-700):Infinity}):null;
   const verificationSummaries=[];
+  const reliabilityArm={earlyStays:0,earlyStaysUsed:0};// GV-V54: logged with the verification record
   let verificationChecks=0;
   let reportedVerification=false;
   let estimatedPoolSize=(result.pool||[]).length;
@@ -3772,6 +3774,8 @@ async function getFareMapGeneratedTourCore(query,options) {
     let meteredIgnav;
     if(session){
       const telemetry=session.snapshot(estimatedPoolSize,tours.length);
+      if(options.nuiteeV1Cohort===true&&!v2Team)telemetry.cohort='nuitee-v1';
+      if(reliabilityArm.earlyStays>0){telemetry.earlyStays=reliabilityArm.earlyStays;telemetry.earlyStaysUsed=reliabilityArm.earlyStaysUsed;}
       meteredIgnav=telemetry.usage.ignav;
       diagnostics.verification={estimatedPoolSize:telemetry.estimatedPoolSize,verifiedShownCount:tours.length,stopReason:telemetry.stopReason};
       options.onVerification?.(telemetry);
@@ -4042,9 +4046,10 @@ async function getFareMapGeneratedTourCore(query,options) {
   // NUITEE_EARLY_STAYS_MAX candidates checked (default 2, 1-4), so their hotel quotes run alongside their flights
   // instead of starting after them. Same send cap, deadline, budget rules and request bodies; a candidate whose live
   // flights move a check-in is quoted again for that stay, exactly as before (the extra send is bounded by the max).
-  const earlyStays=(()=>{const env=options.env||process.env;if(String(env.NUITEE_EARLY_STAYS||'').trim().toLowerCase()!=='on'||options.applyNuiteeLiveStays||!nuiteeReliabilityScoped(env,v2Team))return 0;
+  const earlyStays=(()=>{const env=options.env||process.env;if(String(env.NUITEE_EARLY_STAYS||'').trim().toLowerCase()!=='on'||options.applyNuiteeLiveStays||!nuiteeReliabilityScoped(env,v2Team,options.nuiteeV1Cohort===true))return 0;
     const n=Math.round(Number(env.NUITEE_EARLY_STAYS_MAX));return Number.isFinite(n)?Math.max(1,Math.min(4,n)):2;})();
   let earlyStaysUsed=0;
+  reliabilityArm.earlyStays=earlyStays;
   const hotelPrefetch=v2HotelPrefetch||earlyStays>0;
   // V53: with PLANNER_V2_HOTEL_PREFETCH=on, a V2 team search already prefetches every candidate's stays, so
   // NUITEE_EARLY_STAYS adds nothing there; recorded so a team experiment is not read as its effect.
@@ -4052,7 +4057,7 @@ async function getFareMapGeneratedTourCore(query,options) {
   const withPrefetch=fn=>hotelPrefetch?(t,verification)=>{
     const early=!v2HotelPrefetch;
     if(!early||earlyStaysUsed<earlyStays){
-      if(early)earlyStaysUsed++;
+      if(early){earlyStaysUsed++;reliabilityArm.earlyStaysUsed=earlyStaysUsed;}
       try{require('../live-fares/nuitee-live-stays').prefetchNuiteeStays(t,pricingQuery,{...options,rateCache,verification,requirePrivateRoom:!!pilot});
         if(early)diagnostics.earlyStays=(diagnostics.earlyStays||0)+1;else diagnostics.v2HotelPrefetch=(diagnostics.v2HotelPrefetch||0)+1;}catch(_){}
     }
