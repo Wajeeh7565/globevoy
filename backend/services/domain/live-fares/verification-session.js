@@ -112,9 +112,33 @@ function liveStayCosts(tour) {
     allStaysQuoted: stops.length > 0 && amounts.length === stops.length };
 }
 
-function createVerificationSession({ deadlineMs = DEFAULT_DEADLINE_MS, maxSends = DEFAULT_MAX_SENDS } = {}) {
+// GV-REC-V2-V52 (NUITEE_STAY_GRACE_MS, 0-6000, default 0 = unchanged): when the deadline arrives while a candidate
+// whose flights already passed is waiting only for its hotel quotes, those quotes get up to graceMs more to answer.
+// During the grace no new send starts and no other candidate moves on (remainingMs() is 0), so it never adds a
+// provider request; graceMs is also bounded by hardLimitMs (the search's remaining time). Budget rules are unchanged.
+function staysGraceMs(env = process.env) {
+  const n = Math.round(Number(env.NUITEE_STAY_GRACE_MS));
+  return Number.isFinite(n) && n > 0 ? Math.min(6000, n) : 0;
+}
+
+// GV-REC-V2-V52: why a candidate's hotels did or did not verify, kept apart so a provider or deadline timeout is never
+// read as "no hotel available" (counts analytics and experiment reports; it changes no decision).
+//   ok           - the candidate verified
+//   timeout      - a hotel quote was cut off (client timeout or the search deadline) before it answered
+//   unavailable  - every hotel quote answered, and the stays still failed (no suitable room or rate)
+//   not-reached  - no hotel quote was sent (the candidate stopped earlier, or quotes came from cache)
+function hotelOutcome(attempt, nuiteeRows) {
+  if (attempt.reason === 'ok') return 'ok';
+  if (nuiteeRows.some(r => r.outcome === 'timeout' || r.outcome === 'deadline-cancelled' || r.outcome === 'cancelled' || !r.outcome)) return 'timeout';
+  if (nuiteeRows.length && /hotel|stay/.test(String(attempt.reason || ''))) return 'unavailable';
+  return 'not-reached';
+}
+
+function createVerificationSession({ deadlineMs = DEFAULT_DEADLINE_MS, maxSends = DEFAULT_MAX_SENDS, graceMs = 0, hardLimitMs = Infinity } = {}) {
   const started = Date.now();
   const deadline = started + Math.max(0, deadlineMs);
+  const grace = Math.max(0, Math.min(Number(graceMs) || 0, 6000, Number.isFinite(hardLimitMs) ? hardLimitMs - deadlineMs : Infinity));
+  let graceUsed = 0;
   const controller = new AbortController();
   const attempts = [];
   const requests = [];
@@ -133,11 +157,21 @@ function createVerificationSession({ deadlineMs = DEFAULT_DEADLINE_MS, maxSends 
     for (const request of requests) finish(request, outcome);
   }
   let timer;
+  // Candidates in the stays stage with a hotel quote still pending (flights already passed).
+  const inStays = new Set();
+  const waitingOnStays = () => attempts.filter(a => inStays.has(a.attempt) && requests.some(r => r.attempt === a.attempt && r.provider === 'nuitee' && !r.outcome));
   const expired = new Promise(resolve => {
-    timer = setTimeout(() => {
+    const stop = () => {
       cancelPending('deadline-cancelled');
       controller.abort();
       resolve({ stage: 'verification', reason: 'stopped-live-check-time-limit' });
+    };
+    timer = setTimeout(() => {
+      if (grace > 0 && waitingOnStays().length) {
+        graceUsed = grace;
+        for (const a of waitingOnStays()) a.graceMs = grace;
+        timer = setTimeout(stop, grace);
+      } else stop();
     }, remainingMs());
   });
 
@@ -182,7 +216,8 @@ function createVerificationSession({ deadlineMs = DEFAULT_DEADLINE_MS, maxSends 
       if (flights.reason) return flights;
       if (!remainingMs()) return { stage: 'verification', reason: 'stopped-live-check-time-limit' };
       timing.staysStartedMs = Date.now() - started;
-      const result = await verifyStays(tour, flights, verification);
+      inStays.add(verification.attempt.attempt);
+      const result = await verifyStays(tour, flights, verification).finally(() => inStays.delete(verification.attempt.attempt));
       if (!verification.signal.aborted) timing.staysMs = Date.now() - started - timing.staysStartedMs;
       return result;
     });
@@ -215,7 +250,9 @@ function createVerificationSession({ deadlineMs = DEFAULT_DEADLINE_MS, maxSends 
           startedMs: row.started - started, latencyMs: row.latencyMs ?? null, rateFailure: row.rateFailure
         })),
         sends: Object.fromEntries(['ignav', 'nuitee'].map(provider => [provider,
-          requests.filter(row => row.provider === provider && row.attempt === attempt.attempt).length])) })) };
+          requests.filter(row => row.provider === provider && row.attempt === attempt.attempt).length])),
+        hotelOutcome: hotelOutcome(attempt, requests.filter(row => row.provider === 'nuitee' && row.attempt === attempt.attempt)) })),
+      ...(grace ? { staysGraceMs: grace, graceUsedMs: graceUsed } : {}) };
   }
 
   return { verify, run, remainingSends, remainingMs, stopReason, snapshot, close() { clearTimeout(timer); cancelPending('cancelled'); controller.abort(); } };
@@ -239,5 +276,5 @@ function stableSearchSeed(query = {}, now = Date.now()) {
   return createHash('sha256').update(`gv-stable-v1:${identity}`).digest('hex').slice(0, 24);
 }
 
-module.exports = { POLICY_VERSION, DEFAULT_DEADLINE_MS, DEFAULT_MAX_SENDS, budgetMinor, verificationStage1Enabled, verificationBudget, torontoPolicy, fallbackTiersOn, availabilityFirstOn, rescueFactors, projectedLive, projectedUse, rescueConfidence,
+module.exports = { staysGraceMs, hotelOutcome, POLICY_VERSION, DEFAULT_DEADLINE_MS, DEFAULT_MAX_SENDS, budgetMinor, verificationStage1Enabled, verificationBudget, torontoPolicy, fallbackTiersOn, availabilityFirstOn, rescueFactors, projectedLive, projectedUse, rescueConfidence,
   confirmedFlightFloorMinor, liveStayCosts, createVerificationSession, stableVisitorSeed, stableSearchSeed };
