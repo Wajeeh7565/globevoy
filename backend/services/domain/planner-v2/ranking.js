@@ -80,13 +80,20 @@ function createRanker({ weights = WEIGHTS, model = null } = {}) {
   const w = { ...WEIGHTS, ...weights };
   const score = (trip, ctx) => { const f = features(trip, ctx); return { score: Number((model ? model(f, trip) : linear(f, w)).toFixed(6)), features: f }; };
   // Ranked, diversified list: greedy MMR, deterministic (ties by trip key and start date).
-  function rank(trips, ctx, { topN = 12 } = {}) {
+  function rank(trips, ctx, { topN = 12, groupOf = null } = {}) {
     const pool = trips.map(t => ({ ...t, ranking: score(t, ctx) })).sort((a, b) => b.ranking.score - a.ranking.score || (a.key + a.start < b.key + b.start ? -1 : 1));
-    const out = [];
+    const out = [], usedGroups = new Set();
     while (out.length < topN && pool.length) {
-      let bi = 0, bs = -Infinity;
-      pool.forEach((t, i) => { const s = t.ranking.score - w.similarity * Math.max(0, ...out.map(o => similarity(o, t, ctx))); if (s > bs + 1e-12) { bs = s; bi = i; } });
-      out.push(pool.splice(bi, 1)[0]);
+      let bi = -1, bs = -Infinity;
+      pool.forEach((t, i) => {
+        if (groupOf && usedGroups.has(groupOf(t))) return;
+        const s = t.ranking.score - w.similarity * Math.max(0, ...out.map(o => similarity(o, t, ctx)));
+        if (s > bs + 1e-12) { bs = s; bi = i; }
+      });
+      if (bi < 0) break;
+      const chosen = pool.splice(bi, 1)[0];
+      out.push(chosen);
+      if (groupOf) usedGroups.add(groupOf(chosen));
     }
     return out;
   }

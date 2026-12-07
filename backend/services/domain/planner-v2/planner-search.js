@@ -104,6 +104,7 @@ function search(instance, query, options = {}) {
     if (run.stats.truncated) { cut = run.stats.truncated; break; }
     lastFull = n;
   }
+  o.observeScope?.({ bounds: b, orderedCities: ranked, stagedThrough: stages.at(-1)?.cities ?? 0, startDates });
   let trips = [...all.values()];
   if (o.archivePolicy) {
     const archive = createBoundedArchive({ capacity: o.keepTop, policy: o.archivePolicy,
