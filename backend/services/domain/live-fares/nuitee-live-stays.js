@@ -331,6 +331,14 @@ function upgradeHotels(rows, hotelBudgetUsd, usdRate, policy = null) {
   return { attempted: true, upgradedCount, budgetUsd: Math.round(cap), spentUsd: Math.round(startLeft - left), leftUsd: Math.round(left), ...(policy ? { policy } : {}) };
 }
 
+const STANDARD_ERRORS = new Set(['Error', 'TypeError', 'RangeError', 'ReferenceError', 'SyntaxError', 'AbortError', 'TimeoutError']);
+// A safe label for an unclassified error: a short code such as ECONNRESET, or a standard error name; never its message.
+function errorClass(error) {
+  const code = typeof error?.code === 'string' ? error.code : '';
+  if (/^[A-Za-z0-9_-]{1,40}$/.test(code)) return code;
+  return STANDARD_ERRORS.has(error?.name) ? error.name : 'unknown';
+}
+
 async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
   const env = options.env || process.env;
   const base = { ...status(env), attempted: false, applied: false, appliedCount: 0 };
@@ -353,9 +361,14 @@ async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
       const started = Date.now();
       const requestAccounting = { count: 0 };
       const row = await priceStop(stop, index, tour, query, env, { ...options, requestAccounting, timeoutMs: options.timeoutMs || RATE_TIMEOUT_MS }, apiKey, currency)
-        .catch(error => ({ index, applied: false,
-          reason: ['verification-provider-budget','verification-deadline','rates-timeout','rates-insufficient-time'].includes(error?.code)
-            ? error.code : 'rates-error' }));
+        .catch(error => {
+          const known = ['verification-provider-budget','verification-deadline','rates-timeout','rates-insufficient-time'].includes(error?.code);
+          // GV-V54 P2: an unclassified failure also reports its error class (code or standard name only: no message,
+          // no provider content) and whether this stop sent its own provider request (a shared, cached request it
+          // reused counts as none), so a local or infrastructure failure is told apart from a provider failure.
+          return { index, applied: false, reason: known ? error.code : 'rates-error',
+            ...(known ? {} : { errorClass: errorClass(error), errorStage: requestAccounting.count ? 'after-own-provider-request' : 'no-own-provider-request' }) };
+        });
       return { ...row, providerRequests: requestAccounting.count, ms: Date.now() - started };
     })()));
 
@@ -434,6 +447,7 @@ async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
       budgetUpgrade: upgrade,
       rows: rows.map(r => ({ index: r.index, applied: r.applied, reason: r.reason || null, hotelId: r.offer?.hotelId || null, ms: r.ms ?? null,
         ...(r.responseBytes != null ? { responseBytes: r.responseBytes } : {}),
+        ...(r.errorClass ? { errorClass: r.errorClass, errorStage: r.errorStage } : {}),
         ...(r.providerTimeoutS != null ? { providerTimeoutS: r.providerTimeoutS } : {}),
         ...(r.hotelsReturned != null ? { hotelsReturned: r.hotelsReturned, offersReturned: r.offersReturned, usableOffers: r.usableOffers ?? null } : {}),
         ...(r.rateFailure ? { rateFailure: r.rateFailure } : {}),

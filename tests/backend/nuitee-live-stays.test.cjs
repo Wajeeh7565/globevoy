@@ -134,6 +134,24 @@ test('two callers sharing failed rate requests count only the original fetches',
   assert.equal(cacheHits.length, 2);
   assert.equal(results.reduce((sum, result) => sum + result.summary.providerRequests, 0), fetches);
   assert.ok(results.every(result => result.summary.rows.every(row => row.reason === 'rates-error')));
+  // GV-V54 P2: the error class and stage are reported; the private message is not.
+  const rows = results.flatMap(result => result.summary.rows);
+  assert.ok(rows.every(row => row.errorClass === 'Error'));
+  assert.ok(rows.every(row => ['after-own-provider-request', 'no-own-provider-request'].includes(row.errorStage)));
+  assert.doesNotMatch(JSON.stringify(results.map(r => r.summary)), /private transport error/);
+});
+
+test('a failure before any provider request is reported as local, with its error class only', async () => {
+  const fetch = async () => { throw Object.assign(new TypeError('should not be called'), {}); };
+  const options = { env: ENV, getSecretValue: prodSecret, fetch, timeoutMs: 'not-a-number',
+    verification: { signal: new AbortController().signal, beginSend: () => { throw new RangeError('local budget accounting failed'); }, cache() {} } };
+  const { summary } = await applyNuiteeLiveStays(tour(), QUERY, options);
+  const row = summary.rows[0];
+  assert.equal(row.reason, 'rates-error');
+  assert.equal(row.errorClass, 'RangeError');
+  assert.equal(row.errorStage, 'no-own-provider-request');
+  assert.equal(summary.providerRequests, 0);
+  assert.doesNotMatch(JSON.stringify(summary), /local budget accounting failed/);
 });
 
 test('private-room verification uses the existing mapping request and reports quote exclusions per stop', async () => {
