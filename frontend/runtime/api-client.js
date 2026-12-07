@@ -77,12 +77,17 @@
     return params;
   }
 
-  async function getGeneratedTour(params) {
+  async function getGeneratedTour(params, alternatives) {
     if (!isConfigured()) throw new Error('Live API is not configured.');
     // Trip searches price flights and hotels live and can take 20-50 s; the general
     // API timeout (20 s) cut them off and the page showed no trips.
     const timeoutMs = Number(config().generatedTourTimeoutMs || 55000);
-    return fetchJson(buildUrl('/api/generated-tour', withFarePreview(params)), timeoutMs, teamHeaders());
+    const headers=teamHeaders()||{};
+    if(alternatives?.session){
+      headers['X-GV-Alternative-Session']=alternatives.session;
+      if(alternatives.token)headers['X-GV-Alternative-Token']=alternatives.token;
+    }
+    return fetchJson(buildUrl('/api/generated-tour', withFarePreview(params)), timeoutMs, headers);
   }
 
   // GV-REC-V2 team testing: a team member who opted in on this browser (?gvteam=v2; ?gvteam=off undoes it) sends their

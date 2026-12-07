@@ -133,7 +133,7 @@ exports.handler = async function handler(event, context = {}) {
       headers: {
         ...corsHeaders(),
         'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type,X-GV-Admin-Token,X-GV-Provider-Canary,Authorization'
+        'Access-Control-Allow-Headers': 'Content-Type,X-GV-Admin-Token,X-GV-Provider-Canary,Authorization,X-GV-Alternative-Session,X-GV-Alternative-Token'
       },
       body: ''
     };
@@ -550,6 +550,7 @@ exports.handler = async function handler(event, context = {}) {
       // keeps the global setting. Off unless both team settings are present.
       const team = await require('./services/domain/planner-v2/team-access').teamModeFor(event);
       const result = await getGeneratedTour(generatedTourQuery687BP1(canary683K.query, event.headers || {}), {
+        ...require('./services/domain/tours/verified-alternative-headers').options(event.headers),
         onVerification: context[CAPTURE_VERIFICATION], getRemainingTimeInMillis: context.getRemainingTimeInMillis?.bind(context),
         ...(team.mode ? { plannerV2Mode: team.mode, plannerV2Team: team.subHash } : {})
       });
@@ -557,7 +558,7 @@ exports.handler = async function handler(event, context = {}) {
         const token = bookingEvidence.issue(tour);
         if (token) tour.bookingEvidence = token;
       }
-      return { statusCode: 200, headers: corsHeaders(), body: JSON.stringify(result) };
+      return { statusCode: 200, headers: (result.verifiedAlternativeToken||result.diagnostics?.verifiedAlternativeReused)?{...corsHeaders(),'Cache-Control':'private, no-store'}:corsHeaders(), body: JSON.stringify(result) };
     } catch (error) {
       if (isMultiCityValidationError(error)) {
         return { statusCode: 400, headers: corsHeaders(), body: JSON.stringify(buildMultiCityValidationErrorResponse(error)) };
