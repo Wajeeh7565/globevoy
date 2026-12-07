@@ -28,7 +28,11 @@
       "moveDistanceKm": 11006.8,
       "sourceUrl": "https://www.geonames.org/search.html?q=Saint%20Martin&country=MF",
       "retrievedAt": "2026-12-07",
-      "justification": "Corrected catastrophic Johannesburg coordinates (-26.235, 28.201) to Marigot / Saint Martin center."
+      "justification": "Corrected catastrophic Johannesburg coordinates (-26.235, 28.201) to Marigot / Saint Martin center.",
+      "geonameId": 3578851,
+      "recordUrl": "https://www.geonames.org/3578851/",
+      "recordDistanceKm": 0.2,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "umueri-ng",
@@ -43,7 +47,9 @@
       "moveDistanceKm": 1520.3,
       "sourceUrl": "https://www.geonames.org/search.html?q=Umueri&country=NG",
       "retrievedAt": "2026-12-07",
-      "justification": "Fixed West longitude sign error (-6.878 placed city in Atlantic Ocean instead of Anambra, Nigeria)."
+      "justification": "Fixed West longitude sign error (-6.878 placed city in Atlantic Ocean instead of Anambra, Nigeria).",
+      "geonameId": null,
+      "provenanceNote": "No GeoNames record found on 2026-12-07; the correction only flips the longitude sign of the existing point (-6.88 -> 6.88), which moves it from the Atlantic Ocean into Anambra State."
     },
     {
       "cityId": "khost-af",
@@ -58,7 +64,11 @@
       "moveDistanceKm": 265.9,
       "sourceUrl": "https://www.geonames.org/search.html?q=Khost&country=AF",
       "retrievedAt": "2026-12-07",
-      "justification": "Corrected rough coordinates in northern Pakistan (35, 72) to Khost, Afghanistan."
+      "justification": "Corrected rough coordinates in northern Pakistan (35, 72) to Khost, Afghanistan.",
+      "geonameId": 1136469,
+      "recordUrl": "https://www.geonames.org/1136469/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "phnom-penh-kh",
@@ -73,7 +83,11 @@
       "moveDistanceKm": 160.9,
       "sourceUrl": "https://www.geonames.org/search.html?q=Phnom%20Penh%20(Ta%20Khmau)&country=KH",
       "retrievedAt": "2026-12-07",
-      "justification": "Corrected displaced provincial coordinates (12.5, 106.05) to Phnom Penh city center."
+      "justification": "Corrected displaced provincial coordinates (12.5, 106.05) to Phnom Penh city center.",
+      "geonameId": 1821306,
+      "recordUrl": "https://www.geonames.org/1821306/",
+      "recordDistanceKm": 1.5,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "sun-city-za",
@@ -88,7 +102,11 @@
       "moveDistanceKm": 113,
       "sourceUrl": "https://www.geonames.org/search.html?q=Sun%20City&country=ZA",
       "retrievedAt": "2026-12-07",
-      "justification": "Corrected Johannesburg/Sandton coordinates (-26.033, 27.917) to Sun City Resort, North West Province."
+      "justification": "Corrected Johannesburg/Sandton coordinates (-26.033, 27.917) to Sun City Resort, North West Province.",
+      "geonameId": 12718839,
+      "recordUrl": "https://www.geonames.org/12718839/",
+      "recordDistanceKm": 0.7,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "gabala-az",
@@ -103,7 +121,11 @@
       "moveDistanceKm": 65.1,
       "sourceUrl": "https://www.geonames.org/search.html?q=Gabala&country=AZ",
       "retrievedAt": "2026-12-07",
-      "justification": "Corrected displaced southern coordinates (40.494, 47.425) to Gabala (Qabala) city center."
+      "justification": "Corrected displaced southern coordinates (40.494, 47.425) to Gabala (Qabala) city center.",
+      "geonameId": 585231,
+      "recordUrl": "https://www.geonames.org/585231/",
+      "recordDistanceKm": 0.3,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "tokyo-jp",
@@ -118,7 +140,11 @@
       "moveDistanceKm": 63.7,
       "sourceUrl": "https://www.geonames.org/search.html?q=Tokyo&country=JP",
       "retrievedAt": "2026-12-07",
-      "justification": "Replaced Narita Airport (NRT) centroid (~63 km east) with central Tokyo coordinates."
+      "justification": "Replaced Narita Airport (NRT) centroid (~63 km east) with central Tokyo coordinates.",
+      "geonameId": 1850147,
+      "recordUrl": "https://www.geonames.org/1850147/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "dalanzadgad-mn",
@@ -133,7 +159,11 @@
       "moveDistanceKm": 49.3,
       "sourceUrl": "https://www.geonames.org/search.html?q=Dalanzadgad&country=MN",
       "retrievedAt": "2026-12-07",
-      "justification": "Replaced displaced desert coordinates (~49 km north) with Dalanzadgad center."
+      "justification": "Replaced displaced desert coordinates (~49 km north) with Dalanzadgad center.",
+      "geonameId": 2032007,
+      "recordUrl": "https://www.geonames.org/2032007/",
+      "recordDistanceKm": 0.7,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "seoul-kr",
@@ -148,7 +178,11 @@
       "moveDistanceKm": 48.9,
       "sourceUrl": "https://www.geonames.org/search.html?q=Seoul&country=KR",
       "retrievedAt": "2026-12-07",
-      "justification": "Replaced Incheon Airport (ICN) centroid (~49 km west) with central Seoul coordinates."
+      "justification": "Replaced Incheon Airport (ICN) centroid (~49 km west) with central Seoul coordinates.",
+      "geonameId": 1835848,
+      "recordUrl": "https://www.geonames.org/1835848/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "gwangju-kr",
@@ -163,7 +197,11 @@
       "moveDistanceKm": 46.7,
       "sourceUrl": "https://www.geonames.org/search.html?q=Gwangju&country=KR",
       "retrievedAt": "2026-12-07",
-      "justification": "Replaced Muan Airport (MWX) coordinates with Gwangju Metropolitan City center."
+      "justification": "Replaced Muan Airport (MWX) coordinates with Gwangju Metropolitan City center.",
+      "geonameId": 1841811,
+      "recordUrl": "https://www.geonames.org/1841811/",
+      "recordDistanceKm": 5.8,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "donegal-ie",
@@ -178,7 +216,11 @@
       "moveDistanceKm": 45.6,
       "sourceUrl": "https://www.geonames.org/search.html?q=Donegal&country=IE",
       "retrievedAt": "2026-12-07",
-      "justification": "Replaced Carrickfinn Airport (CFN) coordinates (~45 km north) with Donegal Town center."
+      "justification": "Replaced Carrickfinn Airport (CFN) coordinates (~45 km north) with Donegal Town center.",
+      "geonameId": 2964752,
+      "recordUrl": "https://www.geonames.org/2964752/",
+      "recordDistanceKm": 0.3,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "osaka-jp",
@@ -193,7 +235,11 @@
       "moveDistanceKm": 37.8,
       "sourceUrl": "https://www.geonames.org/search.html?q=Osaka&country=JP",
       "retrievedAt": "2026-12-07",
-      "justification": "Replaced Kansai Airport (KIX) centroid (~35 km southwest) with central Osaka coordinates."
+      "justification": "Replaced Kansai Airport (KIX) centroid (~35 km southwest) with central Osaka coordinates.",
+      "geonameId": 1853909,
+      "recordUrl": "https://www.geonames.org/1853909/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "georgetown-gy",
@@ -208,7 +254,11 @@
       "moveDistanceKm": 35.1,
       "sourceUrl": "https://www.geonames.org/search.html?q=Georgetown&country=GY",
       "retrievedAt": "2026-12-07",
-      "justification": "Replaced Cheddi Jagan Airport (GEO) coordinates (~35 km south) with central Georgetown."
+      "justification": "Replaced Cheddi Jagan Airport (GEO) coordinates (~35 km south) with central Georgetown.",
+      "geonameId": 3378644,
+      "recordUrl": "https://www.geonames.org/3378644/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "istanbul-tr",
@@ -223,7 +273,11 @@
       "moveDistanceKm": 34,
       "sourceUrl": "https://www.geonames.org/search.html?q=Istanbul&country=TR",
       "retrievedAt": "2026-12-07",
-      "justification": "Replaced Istanbul Airport (IST) perimeter coordinates (~33 km northwest) with historic Istanbul center."
+      "justification": "Replaced Istanbul Airport (IST) perimeter coordinates (~33 km northwest) with historic Istanbul center.",
+      "geonameId": 745044,
+      "recordUrl": "https://www.geonames.org/745044/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "nagoya-jp",
@@ -238,7 +292,11 @@
       "moveDistanceKm": 33.5,
       "sourceUrl": "https://www.geonames.org/search.html?q=Nagoya&country=JP",
       "retrievedAt": "2026-12-07",
-      "justification": "Replaced Chubu Centrair Airport (NGO) island coordinates (~32 km south) with central Nagoya."
+      "justification": "Replaced Chubu Centrair Airport (NGO) island coordinates (~32 km south) with central Nagoya.",
+      "geonameId": 1856057,
+      "recordUrl": "https://www.geonames.org/1856057/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "bodrum-tr",
@@ -253,7 +311,11 @@
       "moveDistanceKm": 31.2,
       "sourceUrl": "https://www.geonames.org/320995/",
       "retrievedAt": "2026-12-07",
-      "justification": "Replaced Milas-Bodrum Airport (BJV) coordinates (~33 km northeast) with Bodrum center."
+      "justification": "Replaced Milas-Bodrum Airport (BJV) coordinates (~33 km northeast) with Bodrum center.",
+      "geonameId": 320995,
+      "recordUrl": "https://www.geonames.org/320995/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "dammam-sa",
@@ -268,7 +330,11 @@
       "moveDistanceKm": 30.7,
       "sourceUrl": "https://www.geonames.org/search.html?q=Dammam&country=SA",
       "retrievedAt": "2026-12-07",
-      "justification": "Replaced King Fahd Airport (DMM) coordinates (~32 km west) with Dammam city center."
+      "justification": "Replaced King Fahd Airport (DMM) coordinates (~32 km west) with Dammam city center.",
+      "geonameId": 110336,
+      "recordUrl": "https://www.geonames.org/110336/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "san-salvador-sv",
@@ -283,7 +349,11 @@
       "moveDistanceKm": 30.6,
       "sourceUrl": "https://www.geonames.org/search.html?q=San%20Salvador&country=SV",
       "retrievedAt": "2026-12-07",
-      "justification": "Replaced Comalapa Airport (SAL) coordinates (~33 km south) with San Salvador city center."
+      "justification": "Replaced Comalapa Airport (SAL) coordinates (~33 km south) with San Salvador city center.",
+      "geonameId": 3583361,
+      "recordUrl": "https://www.geonames.org/3583361/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "guangzhou-cn",
@@ -298,7 +368,11 @@
       "moveDistanceKm": 30.5,
       "sourceUrl": "https://www.geonames.org/search.html?q=Guangzhou&country=CN",
       "retrievedAt": "2026-12-07",
-      "justification": "Replaced Baiyun Airport (CAN) coordinates (~27 km north) with central Guangzhou."
+      "justification": "Replaced Baiyun Airport (CAN) coordinates (~27 km north) with central Guangzhou.",
+      "geonameId": 1809858,
+      "recordUrl": "https://www.geonames.org/1809858/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "riyadh-sa",
@@ -313,7 +387,11 @@
       "moveDistanceKm": 30.3,
       "sourceUrl": "https://www.geonames.org/search.html?q=Riyadh&country=SA",
       "retrievedAt": "2026-12-07",
-      "justification": "Replaced King Khalid Airport (RUH) coordinates (~23 km north) with central Riyadh."
+      "justification": "Replaced King Khalid Airport (RUH) coordinates (~23 km north) with central Riyadh.",
+      "geonameId": 108410,
+      "recordUrl": "https://www.geonames.org/108410/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "taipei-tw",
@@ -328,7 +406,11 @@
       "moveDistanceKm": 30,
       "sourceUrl": "https://www.geonames.org/search.html?q=Taipei&country=TW",
       "retrievedAt": "2026-12-07",
-      "justification": "Replaced Taoyuan Airport (TPE) coordinates (~32 km west) with central Taipei."
+      "justification": "Replaced Taoyuan Airport (TPE) coordinates (~32 km west) with central Taipei.",
+      "geonameId": 1668341,
+      "recordUrl": "https://www.geonames.org/1668341/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "brasov-ro",
@@ -343,7 +425,11 @@
       "moveDistanceKm": 29.8,
       "sourceUrl": "https://www.geonames.org/search.html?q=Brasov&country=RO",
       "retrievedAt": "2026-12-07",
-      "justification": "Corrected displaced Fagaras-side coordinates to Brasov city center."
+      "justification": "Corrected displaced Fagaras-side coordinates to Brasov city center.",
+      "geonameId": 683844,
+      "recordUrl": "https://www.geonames.org/683844/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "trieste-it",
@@ -358,7 +444,11 @@
       "moveDistanceKm": 29.6,
       "sourceUrl": "https://www.geonames.org/search.html?q=Trieste&country=IT",
       "retrievedAt": "2026-12-07",
-      "justification": "Replaced Ronchi Airport (TRS) coordinates (~28 km northwest) with central Trieste."
+      "justification": "Replaced Ronchi Airport (TRS) coordinates (~28 km northwest) with central Trieste.",
+      "geonameId": 3165185,
+      "recordUrl": "https://www.geonames.org/3165185/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "bengaluru-in",
@@ -373,7 +463,11 @@
       "moveDistanceKm": 28,
       "sourceUrl": "https://www.geonames.org/search.html?q=Bengaluru&country=IN",
       "retrievedAt": "2026-12-07",
-      "justification": "Replaced Kempegowda Airport (BLR) coordinates (~24 km north) with central Bengaluru."
+      "justification": "Replaced Kempegowda Airport (BLR) coordinates (~24 km north) with central Bengaluru.",
+      "geonameId": 1277333,
+      "recordUrl": "https://www.geonames.org/1277333/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "bangkok-th",
@@ -388,7 +482,11 @@
       "moveDistanceKm": 27.8,
       "sourceUrl": "https://www.geonames.org/search.html?q=Bangkok&country=TH",
       "retrievedAt": "2026-12-07",
-      "justification": "Replaced Suvarnabhumi Airport (BKK) coordinates (~25 km east) with central Bangkok."
+      "justification": "Replaced Suvarnabhumi Airport (BKK) coordinates (~25 km east) with central Bangkok.",
+      "geonameId": 1609350,
+      "recordUrl": "https://www.geonames.org/1609350/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "amman-jo",
@@ -403,7 +501,11 @@
       "moveDistanceKm": 26.5,
       "sourceUrl": "https://www.geonames.org/search.html?q=Amman&country=JO",
       "retrievedAt": "2026-12-07",
-      "justification": "Replaced Queen Alia Airport (AMM) coordinates (~29 km south) with central Amman."
+      "justification": "Replaced Queen Alia Airport (AMM) coordinates (~29 km south) with central Amman.",
+      "geonameId": 250441,
+      "recordUrl": "https://www.geonames.org/250441/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "abuja-ng",
@@ -418,7 +520,11 @@
       "moveDistanceKm": 25.4,
       "sourceUrl": "https://www.geonames.org/search.html?q=Abuja&country=NG",
       "retrievedAt": "2026-12-07",
-      "justification": "Replaced Nnamdi Azikiwe Airport (ABV) coordinates (~22 km west) with central Abuja."
+      "justification": "Replaced Nnamdi Azikiwe Airport (ABV) coordinates (~22 km west) with central Abuja.",
+      "geonameId": 2352778,
+      "recordUrl": "https://www.geonames.org/2352778/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     }
   ],
   "changes": [
@@ -452,7 +558,11 @@
       "retrievedAt": "2026-12-07",
       "confidence": "verified",
       "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
-      "justification": "Replaced Queen Alia Airport (AMM) coordinates (~29 km south) with central Amman."
+      "justification": "Replaced Queen Alia Airport (AMM) coordinates (~29 km south) with central Amman.",
+      "geonameId": 250441,
+      "recordUrl": "https://www.geonames.org/250441/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "antigua-guatemala-gt",
@@ -497,7 +607,11 @@
       "retrievedAt": "2026-12-07",
       "confidence": "verified",
       "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
-      "justification": "Replaced Suvarnabhumi Airport (BKK) coordinates (~25 km east) with central Bangkok."
+      "justification": "Replaced Suvarnabhumi Airport (BKK) coordinates (~25 km east) with central Bangkok.",
+      "geonameId": 1609350,
+      "recordUrl": "https://www.geonames.org/1609350/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "bodrum-tr",
@@ -516,7 +630,11 @@
       "retrievedAt": "2026-12-07",
       "confidence": "verified",
       "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
-      "justification": "Replaced Milas-Bodrum Airport (BJV) coordinates (~33 km northeast) with Bodrum center."
+      "justification": "Replaced Milas-Bodrum Airport (BJV) coordinates (~33 km northeast) with Bodrum center.",
+      "geonameId": 320995,
+      "recordUrl": "https://www.geonames.org/320995/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "bristol-gb",
@@ -867,7 +985,11 @@
       "retrievedAt": "2026-12-07",
       "confidence": "verified",
       "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
-      "justification": "Replaced Istanbul Airport (IST) perimeter coordinates (~33 km northwest) with historic Istanbul center."
+      "justification": "Replaced Istanbul Airport (IST) perimeter coordinates (~33 km northwest) with historic Istanbul center.",
+      "geonameId": 745044,
+      "recordUrl": "https://www.geonames.org/745044/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "izmir-tr",
@@ -1071,7 +1193,11 @@
       "retrievedAt": "2026-12-07",
       "confidence": "verified",
       "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
-      "justification": "Replaced Kansai Airport (KIX) centroid (~35 km southwest) with central Osaka coordinates."
+      "justification": "Replaced Kansai Airport (KIX) centroid (~35 km southwest) with central Osaka coordinates.",
+      "geonameId": 1853909,
+      "recordUrl": "https://www.geonames.org/1853909/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "ouro-preto-br",
@@ -1301,7 +1427,11 @@
       "retrievedAt": "2026-12-07",
       "confidence": "verified",
       "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
-      "justification": "Replaced Incheon Airport (ICN) centroid (~49 km west) with central Seoul coordinates."
+      "justification": "Replaced Incheon Airport (ICN) centroid (~49 km west) with central Seoul coordinates.",
+      "geonameId": 1835848,
+      "recordUrl": "https://www.geonames.org/1835848/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "sintra-pt",
@@ -1352,7 +1482,11 @@
       "retrievedAt": "2026-12-07",
       "confidence": "verified",
       "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
-      "justification": "Replaced Taoyuan Airport (TPE) coordinates (~32 km west) with central Taipei."
+      "justification": "Replaced Taoyuan Airport (TPE) coordinates (~32 km west) with central Taipei.",
+      "geonameId": 1668341,
+      "recordUrl": "https://www.geonames.org/1668341/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "tokyo-jp",
@@ -1371,7 +1505,11 @@
       "retrievedAt": "2026-12-07",
       "confidence": "verified",
       "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
-      "justification": "Replaced Narita Airport (NRT) centroid (~63 km east) with central Tokyo coordinates."
+      "justification": "Replaced Narita Airport (NRT) centroid (~63 km east) with central Tokyo coordinates.",
+      "geonameId": 1850147,
+      "recordUrl": "https://www.geonames.org/1850147/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "trieste-it",
@@ -1390,7 +1528,11 @@
       "retrievedAt": "2026-12-07",
       "confidence": "verified",
       "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
-      "justification": "Replaced Ronchi Airport (TRS) coordinates (~28 km northwest) with central Trieste."
+      "justification": "Replaced Ronchi Airport (TRS) coordinates (~28 km northwest) with central Trieste.",
+      "geonameId": 3165185,
+      "recordUrl": "https://www.geonames.org/3165185/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "wadi-musa-jo",
@@ -1441,7 +1583,11 @@
       "retrievedAt": "2026-12-07",
       "confidence": "verified",
       "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
-      "justification": "Replaced Comalapa Airport (SAL) coordinates (~33 km south) with San Salvador city center."
+      "justification": "Replaced Comalapa Airport (SAL) coordinates (~33 km south) with San Salvador city center.",
+      "geonameId": 3583361,
+      "recordUrl": "https://www.geonames.org/3583361/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "georgetown-gy",
@@ -1460,7 +1606,11 @@
       "retrievedAt": "2026-12-07",
       "confidence": "verified",
       "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
-      "justification": "Replaced Cheddi Jagan Airport (GEO) coordinates (~35 km south) with central Georgetown."
+      "justification": "Replaced Cheddi Jagan Airport (GEO) coordinates (~35 km south) with central Georgetown.",
+      "geonameId": 3378644,
+      "recordUrl": "https://www.geonames.org/3378644/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "baghdad-iq",
@@ -1536,7 +1686,11 @@
       "retrievedAt": "2026-12-07",
       "confidence": "verified",
       "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
-      "justification": "Replaced Nnamdi Azikiwe Airport (ABV) coordinates (~22 km west) with central Abuja."
+      "justification": "Replaced Nnamdi Azikiwe Airport (ABV) coordinates (~22 km west) with central Abuja.",
+      "geonameId": 2352778,
+      "recordUrl": "https://www.geonames.org/2352778/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "port-of-spain-tt",
@@ -1610,7 +1764,11 @@
       "retrievedAt": "2026-12-07",
       "confidence": "verified",
       "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
-      "justification": "Corrected catastrophic Johannesburg coordinates (-26.235, 28.201) to Marigot / Saint Martin center."
+      "justification": "Corrected catastrophic Johannesburg coordinates (-26.235, 28.201) to Marigot / Saint Martin center.",
+      "geonameId": 3578851,
+      "recordUrl": "https://www.geonames.org/3578851/",
+      "recordDistanceKm": 0.2,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "chongqing-cn",
@@ -1705,7 +1863,11 @@
       "retrievedAt": "2026-12-07",
       "confidence": "verified",
       "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
-      "justification": "Replaced Chubu Centrair Airport (NGO) island coordinates (~32 km south) with central Nagoya."
+      "justification": "Replaced Chubu Centrair Airport (NGO) island coordinates (~32 km south) with central Nagoya.",
+      "geonameId": 1856057,
+      "recordUrl": "https://www.geonames.org/1856057/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "gwangju-kr",
@@ -1724,7 +1886,11 @@
       "retrievedAt": "2026-12-07",
       "confidence": "verified",
       "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
-      "justification": "Replaced Muan Airport (MWX) coordinates with Gwangju Metropolitan City center."
+      "justification": "Replaced Muan Airport (MWX) coordinates with Gwangju Metropolitan City center.",
+      "geonameId": 1841811,
+      "recordUrl": "https://www.geonames.org/1841811/",
+      "recordDistanceKm": 5.8,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "antofagasta-cl",
@@ -1807,7 +1973,11 @@
       "retrievedAt": "2026-12-07",
       "confidence": "verified",
       "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
-      "justification": "Replaced Carrickfinn Airport (CFN) coordinates (~45 km north) with Donegal Town center."
+      "justification": "Replaced Carrickfinn Airport (CFN) coordinates (~45 km north) with Donegal Town center.",
+      "geonameId": 2964752,
+      "recordUrl": "https://www.geonames.org/2964752/",
+      "recordDistanceKm": 0.3,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "brasov-ro",
@@ -1826,7 +1996,11 @@
       "retrievedAt": "2026-12-07",
       "confidence": "verified",
       "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
-      "justification": "Corrected displaced Fagaras-side coordinates to Brasov city center."
+      "justification": "Corrected displaced Fagaras-side coordinates to Brasov city center.",
+      "geonameId": 683844,
+      "recordUrl": "https://www.geonames.org/683844/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "caracas-ve",
@@ -1864,7 +2038,11 @@
       "retrievedAt": "2026-12-07",
       "confidence": "verified",
       "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
-      "justification": "Replaced King Fahd Airport (DMM) coordinates (~32 km west) with Dammam city center."
+      "justification": "Replaced King Fahd Airport (DMM) coordinates (~32 km west) with Dammam city center.",
+      "geonameId": 110336,
+      "recordUrl": "https://www.geonames.org/110336/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "gabala-az",
@@ -1883,7 +2061,11 @@
       "retrievedAt": "2026-12-07",
       "confidence": "verified",
       "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
-      "justification": "Corrected displaced southern coordinates (40.494, 47.425) to Gabala (Qabala) city center."
+      "justification": "Corrected displaced southern coordinates (40.494, 47.425) to Gabala (Qabala) city center.",
+      "geonameId": 585231,
+      "recordUrl": "https://www.geonames.org/585231/",
+      "recordDistanceKm": 0.3,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "phnom-penh-kh",
@@ -1926,7 +2108,11 @@
       "retrievedAt": "2026-12-07",
       "confidence": "verified",
       "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
-      "justification": "Corrected displaced provincial coordinates (12.5, 106.05) to Phnom Penh city center."
+      "justification": "Corrected displaced provincial coordinates (12.5, 106.05) to Phnom Penh city center.",
+      "geonameId": 1821306,
+      "recordUrl": "https://www.geonames.org/1821306/",
+      "recordDistanceKm": 1.5,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "riyadh-sa",
@@ -1945,7 +2131,11 @@
       "retrievedAt": "2026-12-07",
       "confidence": "verified",
       "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
-      "justification": "Replaced King Khalid Airport (RUH) coordinates (~23 km north) with central Riyadh."
+      "justification": "Replaced King Khalid Airport (RUH) coordinates (~23 km north) with central Riyadh.",
+      "geonameId": 108410,
+      "recordUrl": "https://www.geonames.org/108410/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "umueri-ng",
@@ -2000,7 +2190,9 @@
       "retrievedAt": "2026-12-07",
       "confidence": "verified",
       "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
-      "justification": "Fixed West longitude sign error (-6.878 placed city in Atlantic Ocean instead of Anambra, Nigeria)."
+      "justification": "Fixed West longitude sign error (-6.878 placed city in Atlantic Ocean instead of Anambra, Nigeria).",
+      "geonameId": null,
+      "provenanceNote": "No GeoNames record found on 2026-12-07; the correction only flips the longitude sign of the existing point (-6.88 -> 6.88), which moves it from the Atlantic Ocean into Anambra State."
     },
     {
       "cityId": "kavala-gr",
@@ -2038,7 +2230,11 @@
       "retrievedAt": "2026-12-07",
       "confidence": "verified",
       "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
-      "justification": "Replaced Kempegowda Airport (BLR) coordinates (~24 km north) with central Bengaluru."
+      "justification": "Replaced Kempegowda Airport (BLR) coordinates (~24 km north) with central Bengaluru.",
+      "geonameId": 1277333,
+      "recordUrl": "https://www.geonames.org/1277333/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "guwahati-in",
@@ -2095,7 +2291,11 @@
       "retrievedAt": "2026-12-07",
       "confidence": "verified",
       "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
-      "justification": "Corrected Johannesburg/Sandton coordinates (-26.033, 27.917) to Sun City Resort, North West Province."
+      "justification": "Corrected Johannesburg/Sandton coordinates (-26.033, 27.917) to Sun City Resort, North West Province.",
+      "geonameId": 12718839,
+      "recordUrl": "https://www.geonames.org/12718839/",
+      "recordDistanceKm": 0.7,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "guangzhou-cn",
@@ -2114,7 +2314,11 @@
       "retrievedAt": "2026-12-07",
       "confidence": "verified",
       "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
-      "justification": "Replaced Baiyun Airport (CAN) coordinates (~27 km north) with central Guangzhou."
+      "justification": "Replaced Baiyun Airport (CAN) coordinates (~27 km north) with central Guangzhou.",
+      "geonameId": 1809858,
+      "recordUrl": "https://www.geonames.org/1809858/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "padang-id",
@@ -2152,7 +2356,11 @@
       "retrievedAt": "2026-12-07",
       "confidence": "verified",
       "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
-      "justification": "Replaced displaced desert coordinates (~49 km north) with Dalanzadgad center."
+      "justification": "Replaced displaced desert coordinates (~49 km north) with Dalanzadgad center.",
+      "geonameId": 2032007,
+      "recordUrl": "https://www.geonames.org/2032007/",
+      "recordDistanceKm": 0.7,
+      "provenanceCheckedAt": "2026-12-07"
     },
     {
       "cityId": "elat-il",
@@ -2195,7 +2403,11 @@
       "retrievedAt": "2026-12-07",
       "confidence": "verified",
       "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
-      "justification": "Corrected rough coordinates in northern Pakistan (35, 72) to Khost, Afghanistan."
+      "justification": "Corrected rough coordinates in northern Pakistan (35, 72) to Khost, Afghanistan.",
+      "geonameId": 1136469,
+      "recordUrl": "https://www.geonames.org/1136469/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
     }
   ]
 }
