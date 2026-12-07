@@ -41,7 +41,12 @@ function createCollector({ source, matrix, clock = Date.now }) {
   // Scheduled run (EventBridge in production; disabled). Returns what it did and what it deferred.
   // jobs (optional): exact directed pair-months from an approved manifest ({ from, to, month, kind }). When given, only
   // those are planned (still skipping fresh coverage, within IGNAV_CALENDAR_MAX_REQUESTS); destinations are ignored.
-  async function runScheduled({ origin, destinations, intercity = [], hot = new Set(), months = 6, env = process.env, approved = false, dryRun = false, deadlineMs = 600000, concurrency = 4, jobs = null } = {}) {
+  // remainingMs (optional): the Lambda context's getRemainingTimeInMillis. No new round starts with less than reserveMs
+  // left (one round of requests at IGNAV_TIMEOUT_MS plus a save must finish before the platform timeout); the
+  // unstarted jobs come back as deferredJobs. onRound(round, results) (optional) runs after every round, so the caller
+  // can persist progress (cells and which jobs finished) and a timeout loses at most one round.
+  async function runScheduled({ origin, destinations, intercity = [], hot = new Set(), months = 6, env = process.env, approved = false, dryRun = false, deadlineMs = 600000, concurrency = 4, jobs = null,
+    remainingMs = null, reserveMs = 20000, onRound = null } = {}) {
     if (!on(env, 'IGNAV_CALENDAR_COLLECT')) return { ok: false, reason: 'calendar-collection-off' };
     if (!approved) return { ok: false, reason: 'calendar-collection-not-approved' };
     if (!source.integrated && !dryRun) return { ok: false, reason: 'calendar-source-not-integrated' };
@@ -51,12 +56,21 @@ function createCollector({ source, matrix, clock = Date.now }) {
       budget: bounded(env.IGNAV_CALENDAR_MAX_REQUESTS, 100, 0, 1000), months: monthsFrom(now, months) });
     if (dryRun) return { ok: true, dryRun: true, selected: plan.selected, deferred: plan.deferred.length };
     const results = [];
-    for (let i = 0; i < plan.selected.length && clock() < stop; i += concurrency) {
-      const batch = await Promise.all(plan.selected.slice(i, i + concurrency).map(job => fetchPairMonth(job, { env })));
+    let stopped = null;
+    for (let i = 0; i < plan.selected.length; i += concurrency) {
+      if (clock() >= stop) { stopped = 'calendar-deadline'; break; }
+      const left = typeof remainingMs === 'function' ? Number(remainingMs()) : Infinity;
+      if (left < reserveMs) { stopped = 'calendar-time-budget'; break; }
+      const round = plan.selected.slice(i, i + concurrency);
+      const batch = await Promise.all(round.map(job => fetchPairMonth(job, { env })));
       results.push(...batch);
-      if (batch.some(b => /quota|killed|stopped/.test(b.reason || ''))) break; // spending guard said stop
+      // onRound(round, batch) persists progress; it returns false when storage keeps failing (stop sending).
+      if (onRound && (await onRound(round, batch)) === false) { stopped = 'calendar-store-failing'; break; }
+      if (batch.some(b => /quota|killed|stopped/.test(b.reason || ''))) { stopped = 'calendar-spending-guard'; break; } // spending guard said stop
     }
-    return { ok: true, attempted: results.length, succeeded: results.filter(r => r.ok).length, deferred: plan.deferred.length + plan.selected.length - results.length, totals: { ...totals } };
+    const deferredJobs = plan.selected.slice(results.length).map(({ from, to, month, kind }) => ({ from, to, month, kind: kind || 'outbound' }));
+    return { ok: true, attempted: results.length, succeeded: results.filter(r => r.ok).length, deferred: plan.deferred.length + deferredJobs.length,
+      ...(stopped ? { stopped } : {}), deferredJobs, totals: { ...totals } };
   }
 
   // On-demand: a search found pairs with no fresh calendar data. Refresh at most a few, within the deadline.
