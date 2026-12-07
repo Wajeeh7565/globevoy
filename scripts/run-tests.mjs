@@ -65,6 +65,7 @@ const groups = {
     ['node', '--test', 'tests/backend/provider-spend-guard.test.cjs'],
     ['node', '--test', 'tests/backend/price-basis.test.cjs'],
     ['node', '--test', 'tests/backend/serpapi-discovery.test.cjs'],
+    ['node', '--test', 'tests/backend/production-settings-tooling.test.cjs'],
     ['node', '--test', 'tests/backend/ignav-calendar.test.cjs'],
     ['node', '--test', 'tests/backend/ignav-calendar-time-budget.test.cjs'],
     ['node', '--test', 'tests/backend/ignav-calendar-paid-safety.test.cjs'],

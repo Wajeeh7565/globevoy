@@ -14,6 +14,10 @@
 // - Sequential, one attempt each, no retries. The key is read from the environment and never printed or written.
 // - Output (.cache/serpapi-pilot/results.json) keeps derived fields only: per itinerary the duration, number of
 //   stops, layover minutes and overnight flags, local departure/arrival times, airlines, flight numbers and price.
+// - Secret handling (GV-V54 review): the Secrets Manager value is parsed by parseSecret, which fails with a fixed
+//   message (Node 24's JSON.parse error quotes the input, so a bare-string secret would otherwise be printed). Errors
+//   are printed through safeMessage: only messages this script wrote, else the error name. --account and --run refuse
+//   before any request when no key is available.
 const fs = require('fs'), path = require('path');
 const LEGS = [
   ['PRG', 'LIS', 'burden'], ['HKT', 'DPS', 'burden'], ['PRG', 'RMO', 'burden'], ['LIS', 'VNO', 'burden'], ['RAK', 'WAW', 'burden'], ['LIS', 'RMO', 'burden'],
@@ -44,7 +48,19 @@ function derive(body) {
   }));
 }
 
-(async () => {
+// Messages written by this script carry no secret material; anything else is reduced to its error name.
+class PilotError extends Error {}
+function safeMessage(e) { return e instanceof PilotError ? e.message : String(e?.name || 'Error'); }
+// Secrets Manager value -> API key. Never echoes the value: a parse failure or a wrong shape gives a fixed message.
+const SECRET_SHAPE = 'The SerpApi secret must be a JSON object with a non-empty string "apiKey"; the value was not printed.';
+function parseSecret(secretString) {
+  let v;
+  try { v = JSON.parse(secretString); } catch (_) { throw new PilotError(SECRET_SHAPE); }
+  if (!v || typeof v !== 'object' || Array.isArray(v) || typeof v.apiKey !== 'string' || !v.apiKey.trim()) throw new PilotError(SECRET_SHAPE);
+  return v.apiKey;
+}
+
+async function main() {
   if (!has('--run') && !has('--account')) {
     console.log(JSON.stringify({ mode: 'plan', searches: searches.length, cap: CAP, legs: LEGS.length, dates: DATES }, null, 1));
     return;
@@ -52,20 +68,24 @@ function derive(body) {
   let key = process.env.SERPAPI_API_KEY;
   if (opt('--secret')) {
     const { SecretsManagerClient, GetSecretValueCommand } = require('@aws-sdk/client-secrets-manager');
-    const v = JSON.parse((await new SecretsManagerClient({ region: 'us-east-2', maxAttempts: 1 }).send(new GetSecretValueCommand({ SecretId: opt('--secret') }))).SecretString || '{}');
-    key = v.apiKey;
+    let secretString;
+    try { secretString = (await new SecretsManagerClient({ region: 'us-east-2', maxAttempts: 1 }).send(new GetSecretValueCommand({ SecretId: opt('--secret') }))).SecretString; }
+    catch (e) { throw new PilotError('Could not read the SerpApi secret (' + safeMessage(e) + ').'); }
+    key = parseSecret(secretString);
   }
+  if ((has('--account') || has('--run')) && (typeof key !== 'string' || !key.trim()))
+    throw new PilotError('No SerpApi key: set SERPAPI_API_KEY or pass --secret <id>; nothing was sent.');
   if (has('--account')) {
     const acct = await (await fetch('https://serpapi.com/account.json?' + new URLSearchParams({ api_key: key }))).json();
     console.log(JSON.stringify({ plan: acct.plan_name || acct.plan_id || null, searchesPerMonth: acct.searches_per_month ?? null, planSearchesLeft: acct.plan_searches_left ?? null,
       extraCredits: acct.extra_credits ?? null, totalSearchesLeft: acct.total_searches_left ?? null, thisMonthUsage: acct.this_month_usage ?? null, perHour: acct.account_rate_limit_per_hour ?? null, error: acct.error ? String(acct.error).slice(0, 80) : null }));
     return;
   }
-  if (process.env.SERPAPI_PILOT !== 'on' || !key || !opt('--approved-by')) throw Error('Needs SERPAPI_PILOT=on, a key (SERPAPI_API_KEY or --secret) and --approved-by.');
+  if (process.env.SERPAPI_PILOT !== 'on' || !key || !opt('--approved-by')) throw new PilotError('Needs SERPAPI_PILOT=on, a key (SERPAPI_API_KEY or --secret) and --approved-by.');
   const acct = await (await fetch('https://serpapi.com/account.json?' + new URLSearchParams({ api_key: key }))).json();
   const left = Number(acct.total_searches_left ?? acct.plan_searches_left);
   console.log(JSON.stringify({ plan: acct.plan_name || acct.plan_id || null, searchesLeft: left, perHour: acct.account_rate_limit_per_hour ?? null }));
-  if (!(left >= CAP)) throw Error('Fewer than ' + CAP + ' searches left; stopping before any search.');
+  if (!(left >= CAP)) throw new PilotError('Fewer than ' + CAP + ' searches left; stopping before any search.');
   fs.mkdirSync(out, { recursive: true });
   const results = [];
   for (const s of searches) {
@@ -81,4 +101,7 @@ function derive(body) {
   }
   fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify({ builtAt: new Date().toISOString(), approvedBy: opt('--approved-by'), results }, null, 1));
   console.log('wrote .cache/serpapi-pilot/results.json');
-})().catch(e => { console.error(e.message); process.exit(1); });
+}
+
+if (require.main === module) main().catch(e => { console.error(safeMessage(e)); process.exit(1); });
+module.exports = { parseSecret, safeMessage, PilotError };

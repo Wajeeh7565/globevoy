@@ -435,3 +435,45 @@ node ops/release/set-lambda-settings.cjs --expected-code 'PRtAYfuR2tAf7E9rPcq4pj
 
 Roll back if the no-trip rate rises above the V54 A2 baseline, a 5xx appears, Ignav requests per search rise more
 than 25%, or budget protection regresses.
+
+## 12. Production settings tooling: what the settings script refuses
+
+`ops/release/set-lambda-settings.cjs` changes feature settings only. It refuses the following names before the AWS CLI
+starts. The checks are in `tests/backend/production-settings-tooling.test.cjs`.
+
+| Refused | Examples | Where it changes instead |
+| --- | --- | --- |
+| Credential-like names (`KEY`, `SECRET`, `TOKEN`, `PASSWORD`, `SUBS`) | `SERPAPI_API_KEY`, `NUITEE_V1_COHORT_SUBS` | The approved secret process |
+| Settings outside this release | `PLANNER_V2` (the public switch), `PLANNER_V2_BALANCED_ARCHIVE_*` | Their own owner decision |
+| Provider quota settings | `IGNAV_QUOTA_*`, `SERPAPI_QUOTA_*`, any `<PROVIDER>_QUOTA_*`, `IGNAV_CONTROL_TABLE` | Section 12.1 |
+| Production-sensitive (infrastructure) settings | `AWS_*`, `LAMBDA_*`, `NODE_*`, `COGNITO_*`, and `*_TABLE`, `*_BUCKET`, `*_QUEUE`, `*_REGION`, `*_ACCOUNT`, `*_ENDPOINT`, `*_HOST`, `*_DOMAIN`, `*_ORIGIN(S)`, `*_CORS`, `*_CLIENT_ID` | Infrastructure change, reviewed separately |
+
+### 12.1 Coordinated quota change (settings + stop row, together)
+
+The quota engine (`backend/services/providers/shared/provider-quota.js`) hashes the quota settings into a configuration
+fingerprint. These are the account, period, start, daily, billing and units settings, plus the hourly setting when it
+is set. Every reservation checks that the stop row `IGNAVSTOP#<IGNAV_QUOTA_ACCOUNT>` (`sk = control`) is enabled and has
+`configuration` equal to that fingerprint. A quota setting changed on its own therefore makes every Ignav call fail closed.
+Changing the stop row needs operator credentials, because the Lambda role is denied writes to it. That is why the settings
+script refuses quota names. The 11.1 change (`IGNAV_QUOTA_DAILY` 670 → 1,200 → 670) followed these steps, one owner-approved
+procedure each way:
+
+1. **Record.** Run `set-lambda-settings.cjs --show` and note the CodeSha256, the settings count and the configuration hash.
+   Read the stop row and note `enabled` and `configuration` (the old fingerprint).
+2. **Compute.** Compute the old and new fingerprints offline: build the environment from the current settings with the one
+   quota value changed, then read `require('./backend/services/providers/flights/ignav/ignav-quota')._internal.config(env).fingerprint`.
+   Check that the old one equals the stop row's. Stop if it does not.
+3. **Change the setting.** Use `aws lambda update-function-configuration --revision-id <RevisionId just read>` with the full
+   variable set from a private temp file that is deleted afterwards. Never print values. `AWS_MAX_ATTEMPTS=1`.
+4. **Update the stop row conditionally.** Run immediately after step 3:
+   `aws dynamodb update-item --table-name <IGNAV_CONTROL_TABLE> --key '{"pk":{"S":"IGNAVSTOP#<account>"},"sk":{"S":"control"}}' --update-expression "SET #c = :new" --condition-expression "#c = :old AND #e = :yes" --expression-attribute-names '{"#c":"configuration","#e":"enabled"}' --expression-attribute-values '{":new":{"S":"<new>"},":old":{"S":"<old>"},":yes":{"BOOL":true}}'`.
+   If the condition fails, restore the setting (step 6) and stop.
+5. **Verify.** Run `--show` and check that the hash changed only by the intended setting. The fingerprint computed from the
+   live settings must equal the stop row's, and the row must still be enabled. Run one search: it returns trips and the
+   `IGNAV#<account>` counters rise by the requests sent.
+6. **Restore.** Use the same steps in reverse: the setting back to its recorded value (revision-guarded), then the stop row
+   back to the old fingerprint, conditional on the new one. Verify that the settings count, the configuration hash and the
+   fingerprint equal the values recorded in step 1. If an automated restore cannot run (for example, the AWS session
+   expired), restore by hand at once and record how long the change stayed in place, as 11.1 does.
+
+Never change the monthly (`IGNAV_QUOTA_BILLING`) or purpose caps in the same procedure as a temporary daily change.
