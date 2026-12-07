@@ -14,6 +14,7 @@
 // Offline outputs (from local captures; no request):
 //   --quality                quality counts of the captured records (no raw rows printed)
 //   --packet <file>          gv-adb-offline-v1 packet for Codex's owner-schedule normaliser (stays under .cache/)
+//   --derive [<file>]        GV-V54: derived route statistics for the planner pre-screen (route-stats.json under .cache/)
 //   --purge                  delete captures past their retain-until date
 //   --owner-manifest <file>  with --quality or --packet: read authorized owner-supplied responses in place instead of
 //                            .cache/schedules/captures. The manifest is JSON:
@@ -94,6 +95,30 @@ async function main() {
       Object.assign(out, { packet: path.relative(repo, file), packetAirports: packet.airports.length, unresolvedAirports });
     }
     console.log(JSON.stringify(out, null, 1));
+    return;
+  }
+  // GV-V54: derived route statistics (schedule-intelligence.js) for the planner pre-screen. Counts, local times of day
+  // and durations only; no flight-level row is written. An airport-day counts as covered only when its captured windows
+  // add up to the full 24 local hours.
+  if (a.derive) {
+    const si = require('../../backend/services/domain/schedules/schedule-intelligence');
+    const caps = a['owner-manifest'] ? readOwnerManifest(path.resolve(a['owner-manifest'])) : readCaptures(capturesDir);
+    const moves = caps.flatMap(c => adb.movementsFromResponse(c.response, { airport: c.meta.window.airport, airportTimeZone: c.meta.window.timeZone }));
+    const { operations } = norm.buildDataset(moves);
+    const hours = new Map();
+    for (const c of caps) {
+      const w = c.meta.window, k = w.airport + '|' + w.localDate;
+      hours.set(k, (hours.get(k) || 0) + (Date.parse(w.toLocal + 'Z') - Date.parse(w.fromLocal + 'Z')) / 3600000);
+    }
+    const windows = [...hours].map(([k, h]) => { const [airport, localDate] = k.split('|'); return { airport, localDate, status: h >= 24 ? 'ok' : 'partial' }; });
+    const fetched = caps.map(c => c.meta.fetchedAt).sort(), days = caps.map(c => c.meta.window.localDate).sort();
+    const ds = si.deriveRouteStats({ operations, windows, provenance: { provider: 'aerodatabox', collectedFrom: days[0] || null, collectedTo: days.at(-1) || null, observedAt: fetched.at(-1) || null },
+      expiryDays: num(a['expiry-days']) || undefined });
+    const file = insideCache(a.derive === true ? path.join(root, 'route-stats.json') : a.derive);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(ds));
+    console.log(JSON.stringify({ derived: path.relative(repo, file), routes: ds.routes.length, coveredAirports: ds.coverage.length,
+      fullWeekAirports: ds.coverage.filter(c => c.fullWeek).length, expiresAt: ds.expiresAt }, null, 1));
     return;
   }
 
