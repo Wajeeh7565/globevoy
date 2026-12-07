@@ -74,18 +74,36 @@ test('a killed invocation: its lease expires, the retry resumes, and only the ro
   assert.equal((await store.load('YTO')).matrix.pairs().length, JOBS.length);
 });
 
-test('empty months are recorded as finished and never bought again; transient failures are retried on resume', async () => {
+test('empty months are recorded as finished and never bought again; server errors are retried on resume', async () => {
   const store = calendarStore(memoryBackend());
-  const s1 = paidSource({ behave: async j => j.to === 'LIS' ? { ok: true, cells: [] } : j.to === 'MAD' ? { ok: false, reason: 'ignav-timeout', cells: [] } : null });
+  const s1 = paidSource({ behave: async j => j.to === 'LIS' ? { ok: true, cells: [] } : j.to === 'MAD' ? { ok: false, reason: 'ignav-http-error', status: 503, cells: [] } : null });
   const r1 = await job.handler(EVENT, { env: ENV, store, source: s1, clock: () => NOW, ...ctx() });
   assert.equal(r1.succeeded, JOBS.length - 1);
   const s2 = paidSource();
   const r2 = await job.handler(EVENT, { env: ENV, store, source: s2, clock: () => NOW + 1000, ...ctx() });
-  assert.deepEqual([...s2.bought.keys()], ['YYZ>MAD|2027-03'], 'only the timed-out job is retried; the empty one is not re-bought');
+  assert.deepEqual([...s2.bought.keys()], ['YYZ>MAD|2027-03'], 'only the job that failed with a server error is retried; the empty one is not re-bought');
   assert.equal(r2.alreadyDone, JOBS.length - 1);
   const rec = await store.readJson('YTO', `runs/${r1.runId}.json`);
   assert.equal(rec.value.done['YYZ>LIS|2027-03'].outcome, 'empty');
   assert.equal(rec.value.done['YYZ>MAD|2027-03'].outcome, 'cells');
+});
+
+// GV-V54 Phase 2: a timed-out request may already have been charged by the provider, so it is never re-sent on resume;
+// a 4xx refusal (other than 429) will not change and is not re-sent either. Both are reported by reason and status.
+test('timeouts are recorded as ambiguous and 4xx refusals as definitive: neither is re-sent on resume', async () => {
+  const store = calendarStore(memoryBackend());
+  const s1 = paidSource({ behave: async j => j.to === 'MAD' ? { ok: false, reason: 'ignav-timeout', cells: [] }
+    : j.to === 'CUN' ? { ok: false, reason: 'ignav-http-error', status: 400, cells: [] }
+    : j.to === 'LHR' ? { ok: false, reason: 'ignav-http-error', status: 429, cells: [] } : null });
+  const r1 = await job.handler(EVENT, { env: ENV, store, source: s1, clock: () => NOW, ...ctx() });
+  assert.deepEqual(r1.totals.failedByReason, { 'ignav-timeout': 1, 'ignav-http-error:400': 1, 'ignav-http-error:429': 1 });
+  const out = await store.readJson('YTO', `runs/${r1.runId}.json`);
+  assert.equal(out.value.done['YYZ>MAD|2027-03'].outcome, 'ambiguous-ignav-timeout');
+  assert.equal(out.value.done['YYZ>CUN|2027-03'].outcome, 'ignav-http-error:400');
+  assert.equal(out.value.done['YYZ>LHR|2027-03'], undefined, '429 is transient and retried');
+  const s2 = paidSource();
+  await job.handler(EVENT, { env: ENV, store, source: s2, clock: () => NOW + 1000, ...ctx() });
+  assert.deepEqual([...s2.bought.keys()], ['YYZ>LHR|2027-03']);
 });
 
 test('storage failing twice in a row stops the run: nothing more is bought while results cannot be kept', async () => {

@@ -45,7 +45,12 @@ const LEASE_DEFAULT_MS = 120000;
 const LEASE_MARGIN_MS = 10000;
 const MAX_SAVE_FAILURES = 2;
 const RUN_ID = /^[A-Za-z0-9._-]{1,64}$/;
-const DEFINITIVE = /month-past|invalid-request/;
+// Recorded as finished, so a resumed or retried run does not send them again:
+// - DEFINITIVE: refusals that will not change (past month, invalid request, a 4xx client error other than 429).
+// - AMBIGUOUS: timeouts. The provider may have completed and charged the request after we stopped waiting, so it is
+//   never re-sent automatically; an operator can include the job again in a new run deliberately.
+const DEFINITIVE = /month-past|invalid-request|ignav-http-error:4(?!29)\d\d/;
+const AMBIGUOUS = /timeout/;
 const jobKey = j => `${j.from}>${j.to}|${j.month}`;
 function runIdOf(event, jobs) {
   if (event.runId != null) return RUN_ID.test(String(event.runId)) ? String(event.runId) : false;
@@ -157,7 +162,8 @@ async function handler(event = {}, deps = {}) {
       onRound: async (round, results) => {
         if (results.some(r => r.ok && r.added > 0)) dirty = true;
         round.forEach((j, i) => { const r = results[i];
-          if (r?.ok || DEFINITIVE.test(r?.reason || '')) awaiting.push([jobKey(j), { at: new Date(clock()).toISOString(), outcome: r.ok ? (r.added > 0 ? 'cells' : 'empty') : r.reason }]); });
+          if (r?.ok || DEFINITIVE.test(r?.reason || '') || AMBIGUOUS.test(r?.reason || ''))
+            awaiting.push([jobKey(j), { at: new Date(clock()).toISOString(), outcome: r.ok ? (r.added > 0 ? 'cells' : 'empty') : AMBIGUOUS.test(r.reason) ? 'ambiguous-' + r.reason : r.reason }]); });
         // The matrix first: a job is recorded as finished only once its cells are stored (a round whose save failed
         // is recorded by the next successful save, which stores its cells too).
         const matrixOk = dirty ? await persistMatrix() : true;
