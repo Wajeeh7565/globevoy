@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { createRanker } = require('../../backend/services/domain/planner-v2/ranking');
 const { compatibleProof } = require('../../ops/planner-v2/v52-admission.cjs');
+const { addBriefEvidence } = require('../../backend/services/domain/flight-intelligence/brief-options');
 const { compare } = require('../../ops/planner-v2/v52-dataset-check.cjs');
 
 test('alternative dates cannot consume the route-set ranking limit in a distinct replay', () => {
@@ -49,4 +50,13 @@ test('dataset validation flags stable IDs and new physical ownership while allow
   assert.equal(compare([row], [row]).reviewRequired, false);
   const bad = { ...row, cityId: 'other', identity: { ...row.identity, sharedRegistryAirportOwners: ['OPO'] } };
   assert.deepEqual(compare([row], [bad]).issues.map(r => r.reason), ['stable-city-id-changed', 'new-shared-physical-airport-ownership']);
+});
+
+test('the North America brief uses the registry family inside the Americas world region', () => {
+  const cities = new Map([['YUL', { family: 'north-america', row: { unifiedRegistry: { worldRegion: 'Americas' } } }],
+    ['MEX', { family: 'latin-america', row: { unifiedRegistry: { worldRegion: 'Americas' } } }]]);
+  const assessment = { interests: { matches: [{ hits: [] }] }, travel: { usefulHours: [72] } };
+  const grade = code => addBriefEvidence({ cities: [code], assessment }, cities, { regions: ['North America'] }).briefFit.geographyOk;
+  assert.equal(grade('YUL'), true);
+  assert.equal(grade('MEX'), false);
 });

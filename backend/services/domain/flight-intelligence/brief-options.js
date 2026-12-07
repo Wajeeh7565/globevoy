@@ -12,10 +12,14 @@ const compareWhenKnown = (a, b) => a != null && b != null ? a - b : 0;
 const airportSet = cities => [...cities].sort().join('|');
 const getSets = trips => new Set(trips.flatMap(t => t.cities));
 
-function addBriefEvidence(trip, cities, brief) {
+function addBriefEvidence(trip, cities, brief, { includeRegionFamily = true } = {}) {
   const stops = trip.cities.map(c => cities.get(c) ?? {});
   const regions = stops.map(c => c.row?.unifiedRegistry?.worldRegion ?? null);
-  const geographyOk = !brief.regions?.length || regions.every(r => brief.regions.includes(r));
+  const normalizeRegion = value => String(value || '').trim().toLowerCase().replace(/\s+/g, '-');
+  const requested = new Set((brief.regions ?? []).map(normalizeRegion));
+  const geographyOk = includeRegionFamily ? !requested.size || stops.every((c, i) =>
+    [regions[i], c.family, c.region].some(r => requested.has(normalizeRegion(r)))) :
+    !brief.regions?.length || regions.every(r => brief.regions.includes(r));
   const distances = stops.slice(1).map((c, i) => distanceKm(stops[i], c));
   const crossRegion = regions.some((r, i) => i > 0 && r && regions[i - 1] && r !== regions[i - 1]);
   const unknownGeography = distances.some(d => d == null);

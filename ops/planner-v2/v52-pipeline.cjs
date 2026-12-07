@@ -208,7 +208,9 @@ async function run(cohort, brief, trace = false) {
   assert.ok(selected.length <= maxChecks && selected.every(t => protectedTrip(t, ctx.limitUsd)));
   const metrics = portfolio(distinct, selected, pool, ctx);
   assert.ok(metrics.sends <= originalMetrics.sends && metrics.budgetViolations === 0);
-  return { pool, model, portfolio: { original: originalMetrics, proposal: proposalMetrics, corrected: metrics, promotionChecks: checks },
+  const legacyBriefPool = brief.regions?.length ?
+    pool.map(t => addBriefEvidence(t, cities, brief, { includeRegionFamily: false })) : pool;
+  return { pool, legacyBriefPool, model, portfolio: { original: originalMetrics, proposal: proposalMetrics, corrected: metrics, promotionChecks: checks },
     markets: trace ? stages(model, completed, pool, before, prior, selected, distinct, !!cohort.matrix) : undefined,
     runtime: { searchAndLoadMs: runtimeMs, phases: result.timings, processPeakRssMiB: +(process.resourceUsage().maxRSS / 1024).toFixed(2),
       archive: result.archive?.status ?? null, scope: result.scope, reads: result.reads, fareBook: result.fareBook,
@@ -304,7 +306,7 @@ async function main() {
       const flex = await run(cohort, { ...brief, budget: flexibleCap });
       const options = { limitUsd: trial.model.ctx.limitUsd, submittedUsd: trial.model.query.budgetUsd,
         flexiblePool: flex.pool, flexibleLimitUsd: flex.model.ctx.limitUsd };
-      const original = recommend(trial.pool, options);
+      const original = recommend(trial.legacyBriefPool, { ...options, flexiblePool: flex.legacyBriefPool });
       const updated = recommend(trial.pool, { ...options, documentedUpgrades: true });
       const fx = brief.budget / options.submittedUsd;
       const pack = o => ({ ...Object.fromEntries(['savings', 'balanced', 'comfort', 'adventure'].map(k => [k, formatTour(o[k], fx)])),
