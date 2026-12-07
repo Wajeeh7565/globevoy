@@ -3643,6 +3643,17 @@ function currentOrPlannerV2(optimizer,query,optimizerOptions,env,teamMode,teamHa
   return require('../planner-v2/v2-optimizer').search(query,{...optimizerOptions,env:effective,currentEngine:optimizer.search,plannerV2Team:teamHash||null});
 }
 async function getFareMapGeneratedTourCore(query,options) {
+  const altEnabled=(options.env||process.env).FARE_MAP_VERIFIED_ALTERNATIVES==='on'&&!options.plannerV2Team;
+  const alternativeStore=altEnabled?require('./verified-alternatives'):null;
+  const sessionKey=options.verifiedAlternativeSession;
+  const reused=alternativeStore?.take(query,sessionKey,options.verifiedAlternativeToken,t=>
+    evaluateTour(t,query).accepted&&!recommendationEligibility(t,query).hardBlocked);
+  if(reused){
+    const route=reused.tour.stops.map(s=>String(s.cityId||s.city||'').toLowerCase()).join('>');
+    return {ok:true,supported:true,poolMode:true,tour:reused.tour,tours:[reused.tour],poolSize:1+reused.remaining,
+      poolRemaining:reused.remaining,poolShownRoutes:[route],verifiedAlternativeToken:reused.token,
+      diagnostics:{verifiedAlternativeReused:true,ignavCalls:0}};
+  }
   const scopedFailures=(options.env||process.env).FARE_MAP_EXACT_FAILURE_SCOPE==='on';
   const failureScope=scopedFailures?require('../opportunities/verification-failure-scope'):null;
   if(scopedFailures&&query.failedRoutes)query={...query,failedRoutes:undefined};
@@ -4156,7 +4167,7 @@ async function getFareMapGeneratedTourCore(query,options) {
     const guestOrder=(pilot||want===1)&&String(env.FARE_MAP_GUEST_ORDER||'').trim().toLowerCase()==='on';
     if(guestOrder){const i=queue.findIndex(t=>t.lowestCostSlot);if(i>=0&&i<queue.length-1){queue.push(...queue.splice(i,1));diagnostics.guestLowestSlotLast=true;}}
     const abroadBackups=String(env.FARE_MAP_ABROAD_BACKUPS||'').trim().toLowerCase()==='on'&&Number(result?.requested?.budgetUsd)>=1100;
-    const shown=[];let checks=0,rounds=0,spareOk=0,sparesStarted=0;
+    const shown=[], retainedSpares=[];let checks=0,rounds=0,spareOk=0,sparesStarted=0;
     const checkedReason=new Map(), exactFailures=new Map();
     const sessionBudgetMs=session?.remainingMs?.()||deadlineMs;
     // GV-AVAILABILITY-001: a lower-tier trip that passes while higher-tier trips are still unchecked
@@ -4353,7 +4364,7 @@ async function getFareMapGeneratedTourCore(query,options) {
         if(r.guardReasons)options.onFareMapRejection?.(r);
         liveAttempts.push(r.reason||'ok');
         if(r.reason||!r.tour)continue;
-        if(shown.length>=want){spareOk++;continue;}
+        if(shown.length>=want){spareOk++;if(alternativeStore&&want===1)retainedSpares.push(r.tour);continue;}
         if(tiersOn&&want===1&&!shown.length&&r.source&&queue.some(t=>tierOf(t)<tierOf(r.source))&&
           !results.some(x=>x!==r&&!x.reason&&x.tour&&x.source&&tierOf(x.source)<tierOf(r.source))){
           if(!provisional||tierOf(r.source)<tierOf(provisional.source)){if(provisional)spareOk++;provisional=r;diagnostics.fallbackProvisional=(diagnostics.fallbackProvisional||0)+1;}else spareOk++;
@@ -4391,7 +4402,7 @@ async function getFareMapGeneratedTourCore(query,options) {
       let pick=provisional;
       if(!shown.length){pick={...provisional,role:'best-balance'};if(topUpOn)pick=await optionalUpgrade(topUpBestUse,pick);if(rolePolicy)pick=await optionalUpgrade(upgradeForRole,pick);}
       shown.push(pick);diagnostics.fallbackProvisionalShown=true;
-    }else if(provisional)spareOk++;
+    }else if(provisional){spareOk++;if(alternativeStore&&want===1)retainedSpares.push(provisional.tour);}
     if(tiersOn)shown.sort((a,b)=>tierOf(a.source||a.tour)-tierOf(b.source||b.tour));
     const useOf=r=>Number(r.tour.estimatedTotalUsd)/Math.max(1,Number(r.tour.usableTripBudgetUsd));
     const labelled=shown.map(r=>({...r,role:'most-memorable'}));
@@ -4483,7 +4494,8 @@ async function getFareMapGeneratedTourCore(query,options) {
     // GV-RECS-FALLBACK-001: a single-city fallback still says what a two-city trip needs.
     const multiUsd=Number(result?.requested?.suggestedMultiCityBudgetUsd)||null;
     const multiCityHint=multiUsd&&result?.diagnostics?.singleCityFallback?(()=>{const rate=Number(result?.requested?.displayBudget?.exchangeRateFromUsd)||null,cur=String(query.currency||'USD').toUpperCase(),shown=rate&&cur!=='USD'?Math.ceil(multiUsd*rate/50)*50:Math.ceil(multiUsd/50)*50;return {suggestedBudget:shown,currency:cur,message:'A two-city trip from '+(result?.requested?.origin?.city||'here')+' starts at about '+cur+' '+shown.toLocaleString('en-US')+'.'};})():null;
-    return {...publicResult,...poolInfo,tour:tours[0],tours,...(multiCityHint?{multiCityHint}:{}),diagnostics};
+    const altToken=pilot&&want===1?alternativeStore?.retain(query,sessionKey,retainedSpares,tours):null;
+    return {...publicResult,...poolInfo,tour:tours[0],tours,...(altToken?{verifiedAlternativeToken:altToken}:{}),...(multiCityHint?{multiCityHint}:{}),diagnostics};
   }
   for(const candidateTour of candidates){
     if(earlyFilter&&!earlyFilter(candidateTour))continue;

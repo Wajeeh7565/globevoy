@@ -44,7 +44,7 @@ function sendJson(res, status, payload) {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': process.env.CORS_ORIGIN || '*',
     'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type,X-GV-Admin-Token,X-GV-Provider-Canary,Authorization',
+    'Access-Control-Allow-Headers': 'Content-Type,X-GV-Admin-Token,X-GV-Provider-Canary,Authorization,X-GV-Alternative-Session,X-GV-Alternative-Token',
     'Cache-Control': 'no-store'
   });
   res.end(body);
@@ -443,7 +443,8 @@ const server = http.createServer(async (req, res) => {
       const query = Object.fromEntries(url.searchParams.entries());
       const canary683K = generatedTourQuery683K(query, req.headers || {});
       if (canary683K.denied) return sendJson(res, 403, { ok:false, error:'683k-production-canary-admin-authorization-required' });
-      const payload = await getGeneratedTour(canary683K.query);
+      const payload = await getGeneratedTour(canary683K.query,require('./services/domain/tours/verified-alternative-headers').options(req.headers));
+      if(payload.verifiedAlternativeToken||payload.diagnostics?.verifiedAlternativeReused)res.setHeader('Cache-Control','private, no-store');
       sendJson(res, 200, payload);
     } catch (error) {
       if (isMultiCityValidationError(error)) {
