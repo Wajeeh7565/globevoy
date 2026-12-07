@@ -29,6 +29,7 @@ const flightCalibration = require('./flight-calibration');
 const feasibility = require('./feasibility');
 const archiveRollout = require('./archive-rollout');
 const fareCityCodes = require('../fare-map/fare-city-codes');
+const { createRouteRetention, compactFeasible } = require('./route-retention');
 const I = opt._internal, DAY = 86400000;
 const iso = ms => new Date(ms).toISOString().slice(0, 10);
 const num = (v, d, lo, hi) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
@@ -126,7 +127,9 @@ async function runV2(query, options = {}) {
   // Windows longer than two weeks: the first departure is limited to the 4 cheapest dates per city and month.
   const run = (q, o = {}, over = {}) => plannerSearch(make(over), { budgetUsd: over.budgetUsd || pq.budgetUsd }, { ...pq.opts, ...o, deadlineMs: Math.max(100, deadlineAt - Date.now() - 200),
     datesPerMonth: pq.dates.length > 14 ? 4 : 0 });
-  const tS = Date.now(), result = run(query); const tSearch = Date.now() - tS;
+  const rollout = archiveRollout.archiveMode(env, options.plannerV2Team, mode(env));
+  const retained = rollout ? createRouteRetention({ exactCities: pq.exactCities }) : null;
+  const tS = Date.now(), result = run(query, retained ? { retainComplete: retained.add } : {}); const tSearch = Date.now() - tS;
   if (pq.exactCities) result.all = result.all.filter(t => t.cities.length === pq.exactCities);
   const coverage = book.coverage(originCode).length;
   // options.fallback === false: no alternatives explored (benchmark engines without the intelligent fallback); the cause
@@ -136,14 +139,14 @@ async function runV2(query, options = {}) {
   const tFallback = Date.now() - tS - tSearch;
   // Within the limit, then the guard as the live check will apply it (FIX-4): a trip it would reject is never offered.
   const within = [...result.all.filter(t => t.planningUsd <= result.limitUsd), ...fb.automatic];
-  const fitsGuard = (t, guard) => {
-    const c = guard.check(t);
+  const fitsGuard = (t, track = true) => {
+    const c = feas.check(t, track);
     if (c.skipped) return true;
     t.feasibility = { nights: c.nights, offsets: c.offsets };
     if (!c.ok) t.guardReasons = c.reasons;
     return c.ok;
   };
-  const baseline = within.filter(t => fitsGuard(t, feas));
+  const baseline = within.filter(t => fitsGuard(t));
   const ranker = createRanker();
   const ctx = { limitUsd: result.limitUsd, originCountry: String(originRow?.unifiedRegistry?.countryCode || '').toUpperCase() || null,
     originPos: originRow ? { latitude: originRow.unifiedRegistry.latitude, longitude: originRow.unifiedRegistry.longitude } : null, cities, party: make().party };
@@ -164,25 +167,17 @@ async function runV2(query, options = {}) {
     return { ranked, order, verification: { model, sends } };
   }
   const incumbent = planPool(baseline);
-  const rollout = archiveRollout.archiveMode(env, options.plannerV2Team, mode(env));
   const archive = rollout && archiveRollout.trial({ mode: rollout, baseline, baselineSends: incumbent.verification.sends,
     baselineTruncated: result.scope.truncated,
-    remainingMs: deadlineAt - Date.now() - 200, run(deadlineMs) {
-      const guard = feasibility.createFeasibility({ originCode, originRow, cities, enabled: feas.enabled,
-        assumedLongHaulStops: feasibility.assumedStopsFor(env), ...(options.feasibilityOptions || {}) });
-      const instance = make();
-      const result = plannerSearch({ ...instance, stayRule: guard.stayRule,
-        restrict(codes, k) { return { ...instance.restrict(codes, k), stayRule: guard.stayRule }; } }, { budgetUsd: pq.budgetUsd }, {
-        ...pq.opts, deadlineMs, disableBeamFallback: true, archivePolicy: 'balanced',
-        archiveThemes: wantedThemes(query), datesPerMonth: pq.dates.length > 14 ? 4 : 0,
-        archiveAccept: t => (!pq.exactCities || t.cities.length === pq.exactCities) && fitsGuard(t, guard),
-      });
-      // Keep the incumbent's automatic fallbacks and the existing V48 verification planner.
-      const all = [...result.all.filter(t => t.planningUsd <= result.limitUsd && fitsGuard(t, guard)),
-        ...fb.automatic.filter(t => baseline.includes(t))];
-      return { ...result, all, plan: planPool(all) };
+    remainingMs: deadlineAt - Date.now() - 200, run() {
+      const found = retained.trips().filter(t => t.planningUsd <= result.limitUsd && fitsGuard(t, false));
+      const all = compactFeasible(baseline, found, cities, wantedThemes(query));
+      return { scope: result.scope, all, plan: planPool(all) };
     } });
   const { ranked, order, verification } = archive?.candidate?.plan || incumbent;
+  // Offline comparison receives the guarded pool and loaded priors before presentation truncation.
+  options.observePlan?.({ fits: baseline, selectedFits: archive?.candidate?.all ?? baseline,
+    ctx, feasibility: feas, instance: make(), query: pq });
   // Trip shapes the search found within the limit at the planner's confidence: count, best utility and cheapest planned
   // price per number of cities (GV-REC-V2: why V2 proposes mostly single-city trips), and how many cities had an onward leg.
   const shapes = {}; for (const t of archive?.candidate?.all || result.all) { const k = String(t.cities.length), s = shapes[k] || (shapes[k] = { found: 0, fits: 0, bestUtility: null, cheapestUsd: null });
