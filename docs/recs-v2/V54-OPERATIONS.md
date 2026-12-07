@@ -395,3 +395,43 @@ $A = "YYZ:America/Toronto,LIS:Europe/Lisbon,OPO:Europe/Lisbon,MAD:Europe/Madrid,
 node ops/schedules/collect-schedules.cjs --airports $A --from 2027-01-11 --to 2027-01-17 --units-per-call 2 --usd-per-unit 0.0015 --max-requests 196 --max-units 392 --max-usd 0.6
 # Then, with SCHEDULE_COLLECT=on and ADB_API_KEY set in the operator's shell only: the same line plus --run --approved-by <name> --plan <plan> --retain-days 7; repeat for 2027-03-08..14; then --derive.
 ```
+
+## 11. Phase 2 production changes (7 December 2026)
+
+### 11.1 Temporary Ignav daily cap for benchmark F1 (owner-authorised, restored)
+
+`IGNAV_QUOTA_DAILY` 670 → 1,200 → 670.
+- The Lambda setting (revision-guarded) and the Ignav stop row's fingerprint were changed together each way
+  (`8c3752d7…` ↔ `141a37b1…`). F1 stopped at a daily count of 900, keeping the 300-request customer reserve.
+- The monthly (4,750) and calendar (1,090) caps were never changed.
+- Restored and verified: 68 settings, hash `859fa196a9bfa28ef48847a0`, original fingerprint. The last restore ran
+  by hand after an expired AWS session blocked the automatic one; the cap stayed at 1,200 for about 7 minutes after
+  the run.
+- F1 spend: 141 Ignav fare requests (US$0.28).
+
+### 11.2 Flight-quality (layover) rule for every live check (owner-approved)
+
+Applied 17:10:47 UTC with `set-lambda-settings.cjs --apply`, revision-guarded. Code unchanged
+(`PRtAYfuR2tAf7E9rPcq4pjvpodgp+WwkKI78pKDEsu0=`, version 53, main `47e3dbd`).
+
+| Setting | Before | After |
+| --- | --- | --- |
+| `FARE_MAP_LAYOVER_RULE` | unset | `on` |
+| `FARE_MAP_MAX_STOPS` | unset | `2` |
+
+Settings 68 → 70; hash `859fa196a9bfa28ef48847a0` → `23d94e8c07a472bc418e8fab`. The quota fingerprint is unchanged
+(`8c3752d7…`, matches the stop row).
+- Effective rule, V1 and V2: each connection under 4 h, at most 2 stops, nonstop preferred within 15%.
+- Accepted side effect: Planner V2 team searches go from 1 stop to 2.
+- Evidence: the F1 matched benchmark (27 Toronto cases; 0 trips with a connection over 4 h against 12; trips shown
+  25 against 25; median price unchanged) and an offline replay (3.9% of cached legs without an acceptable fare).
+
+Rollback (one command, returns to hash `859fa196…`):
+
+```
+node ops/release/set-lambda-settings.cjs --expected-code 'PRtAYfuR2tAf7E9rPcq4pjvpodgp+WwkKI78pKDEsu0=' \
+  --unset FARE_MAP_LAYOVER_RULE --unset FARE_MAP_MAX_STOPS --apply --approved-by <owner>
+```
+
+Roll back if the no-trip rate rises above the V54 A2 baseline, a 5xx appears, Ignav requests per search rise more
+than 25%, or budget protection regresses.
