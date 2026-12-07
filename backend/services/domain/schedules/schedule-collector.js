@@ -97,13 +97,17 @@ function estimate(windows, ledger, use, { minIntervalMs = 1000 } = {}) {
 
 async function collect(options) {
   const { windows, adapter, fetch: fetchImpl, keyHeaders = {}, env = process.env, ledger, caps = {}, use, approved = false,
-    maxRetries = 2, backoffMs = 2000, now = Date.now, sleep = ms => new Promise(r => setTimeout(r, ms)), limiter = createRateLimiter({ now, sleep }),
+    maxRetries = 2, backoffMs = 2000, timeoutMs = 30000, maxConsecutiveFailures = 3, now = Date.now, sleep = ms => new Promise(r => setTimeout(r, ms)), limiter = createRateLimiter({ now, sleep }),
     saveCapture = async () => {}, baseUrl } = options;
   const plan = estimate(windows, ledger, use, options);
   const send = on(env, 'SCHEDULE_COLLECT') && approved === true && options.dryRun !== true;
   if (!send) return { dryRun: true, reason: options.dryRun === true ? 'dry-run' : !on(env, 'SCHEDULE_COLLECT') ? 'collection-off' : 'not-approved', plan };
   if (typeof fetchImpl !== 'function') throw new Error('fetch required');
-  const result = { dryRun: false, plan, sent: 0, retries: 0, ok: 0, empty: 0, failed: 0, skipped: 0, stoppedBy: null };
+  const result = { dryRun: false, plan, sent: 0, retries: 0, ok: 0, empty: 0, failed: 0, skipped: 0, stoppedBy: null, provider: null };
+  // GV-V54 Phase 2: stop on refused credentials (401/403) and after maxConsecutiveFailures failed windows in a row, so a
+  // bad key or an outage never spends the whole plan; every request has a timeout; the provider's rate-limit headers
+  // (counts only) are kept from the last response for reconciliation with the provider dashboard.
+  let consecutiveFailures = 0;
   for (const w of windows) {
     if (['ok', 'empty'].includes(ledger.window(w.key)?.status)) continue;
     if (result.stoppedBy) { ledger.mark(w.key, { status: 'skipped', reason: result.stoppedBy }); result.skipped++; continue; }
@@ -117,23 +121,30 @@ async function collect(options) {
       const fetchedAt = new Date(now()).toISOString();
       let status = null, body = null, error = null;
       try {
-        const res = await fetchImpl(adapter.fidsUrl({ airport: w.airport, fromLocal: w.fromLocal, toLocal: w.toLocal, baseUrl }), { method: 'GET', redirect: 'error', headers: { accept: 'application/json', ...keyHeaders } });
+        const res = await fetchImpl(adapter.fidsUrl({ airport: w.airport, fromLocal: w.fromLocal, toLocal: w.toLocal, baseUrl }), { method: 'GET', redirect: 'error', headers: { accept: 'application/json', ...keyHeaders }, signal: AbortSignal.timeout(timeoutMs) });
         status = res.status;
+        const limits = {};
+        for (const [k, v] of (typeof res.headers?.[Symbol.iterator] === 'function' ? res.headers : [])) if (/^x-ratelimit-/i.test(k) && /^\d+$/.test(String(v))) limits[k.toLowerCase()] = Number(v);
+        if (Object.keys(limits).length) result.provider = { ...limits, at: new Date(now()).toISOString() };
         if (status === 200) body = JSON.parse(await res.text());
       } catch (e) { error = e?.code || e?.name || 'transport-error'; }
       if (status === 200 && body) {
         const records = ['departures', 'arrivals'].reduce((n, k) => n + (Array.isArray(body[k]) ? body[k].length : 0), 0);
         await saveCapture({ window: w, response: body, fetchedAt });
         ledger.mark(w.key, { status: records ? 'ok' : 'empty', records, fetchedAt, attempts: attempt + 1, airport: w.airport, localDate: w.localDate });
-        result[records ? 'ok' : 'empty']++; done = true;
+        result[records ? 'ok' : 'empty']++; done = true; consecutiveFailures = 0;
       } else if (status === 204) {
         ledger.mark(w.key, { status: 'empty', records: 0, fetchedAt, attempts: attempt + 1, airport: w.airport, localDate: w.localDate });
-        result.empty++; done = true;
+        result.empty++; done = true; consecutiveFailures = 0;
+      } else if (status === 401 || status === 403) {
+        ledger.mark(w.key, { status: 'failed', reason: `http-${status}`, fetchedAt, attempts: attempt + 1, airport: w.airport, localDate: w.localDate });
+        result.failed++; result.stoppedBy = 'credentials-refused'; done = true;
       } else if ((status === 429 || status >= 500 || error) && attempt < maxRetries) {
         attempt++; await sleep(backoffMs * attempt);
       } else {
         ledger.mark(w.key, { status: 'failed', reason: error || `http-${status}`, fetchedAt, attempts: attempt + 1, airport: w.airport, localDate: w.localDate });
         result.failed++; done = true;
+        if (++consecutiveFailures >= maxConsecutiveFailures) result.stoppedBy = 'consecutive-failures';
       }
       ledger.save();
     }

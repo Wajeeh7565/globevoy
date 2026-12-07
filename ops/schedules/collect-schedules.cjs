@@ -8,7 +8,11 @@
 //
 // Collect (only with owner approval of the plan, the budget and the provider terms):
 //   SCHEDULE_COLLECT=on ADB_API_KEY=... node ops/schedules/collect-schedules.cjs ... --run --approved-by <name> --plan <plan>
-//     [--base-url https://aerodatabox.p.rapidapi.com] [--key-header X-RapidAPI-Key] [--retain-days 90]
+//     [--base-url https://aerodatabox.p.rapidapi.com] [--key-header X-RapidAPI-Key] [--retain-days 7]
+//   or, instead of ADB_API_KEY: --secret globevoy/production/aerodatabox (Secrets Manager JSON { apiKey, host }; read with
+//   the caller's AWS credentials, held in memory only, never printed). The host field sets --base-url.
+//   Raw captures are kept at most --retain-days (default 7, the AeroDataBox standard caching limit); expired captures are
+//   purged before every run. Derived route statistics (--derive) are aggregates and are not subject to that limit.
 //   SCHEDULE_COLLECT_KILL=on stops before the next send. A rerun with the same ledger resumes: collected windows are skipped.
 //
 // Offline outputs (from local captures; no request):
@@ -38,6 +42,20 @@ function args(argv) {
   return o;
 }
 const num = v => v == null || v === true ? null : Number(v);
+// Hours a captured window covers. Collector windows carry an inclusive toLocal minute (e.g. 11:59) and the exclusive
+// UTC end, so the UTC span is used when present; owner-manifest windows have an exclusive toLocal and no UTC span.
+function windowHours(w) {
+  const s = Date.parse(w.windowStartUtc), e = Date.parse(w.windowEndUtc);
+  if (Number.isFinite(s) && Number.isFinite(e)) return (e - s) / 3600000;
+  return (Date.parse(w.toLocal + 'Z') - Date.parse(w.fromLocal + 'Z')) / 3600000;
+}
+// Length of a local calendar day in hours: 24, or 23/25 on a clock change; 24 when the zone is unknown.
+function localDayHours(localDate, timeZone) {
+  if (!timeZone) return 24;
+  const next = new Date(Date.parse(localDate + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10);
+  const h = (norm.localToUtc(next + 'T00:00', timeZone) - norm.localToUtc(localDate + 'T00:00', timeZone)) / 3600000;
+  return Number.isFinite(h) ? h : 24;
+}
 function insideCache(file) {
   const full = path.resolve(file);
   if (!full.startsWith(path.join(repo, '.cache') + path.sep) && full.startsWith(repo + path.sep)) throw new Error('Outputs inside the repository must stay under .cache/: ' + file);
@@ -99,7 +117,7 @@ async function main() {
   }
   // GV-V54: derived route statistics (schedule-intelligence.js) for the planner pre-screen. Counts, local times of day
   // and durations only; no flight-level row is written. An airport-day counts as covered only when its captured windows
-  // add up to the full 24 local hours.
+  // add up to the whole local day (23 or 25 h on a clock-change day).
   if (a.derive) {
     const si = require('../../backend/services/domain/schedules/schedule-intelligence');
     const caps = a['owner-manifest'] ? readOwnerManifest(path.resolve(a['owner-manifest'])) : readCaptures(capturesDir);
@@ -108,9 +126,10 @@ async function main() {
     const hours = new Map();
     for (const c of caps) {
       const w = c.meta.window, k = w.airport + '|' + w.localDate;
-      hours.set(k, (hours.get(k) || 0) + (Date.parse(w.toLocal + 'Z') - Date.parse(w.fromLocal + 'Z')) / 3600000);
+      hours.set(k, (hours.get(k) || 0) + windowHours(w));
     }
-    const windows = [...hours].map(([k, h]) => { const [airport, localDate] = k.split('|'); return { airport, localDate, status: h >= 24 ? 'ok' : 'partial' }; });
+    const zones = new Map(caps.map(c => [c.meta.window.airport, c.meta.window.timeZone]));
+    const windows = [...hours].map(([k, h]) => { const [airport, localDate] = k.split('|'); return { airport, localDate, status: h >= localDayHours(localDate, zones.get(airport)) ? 'ok' : 'partial' }; });
     const fetched = caps.map(c => c.meta.fetchedAt).sort(), days = caps.map(c => c.meta.window.localDate).sort();
     const ds = si.deriveRouteStats({ operations, windows, provenance: { provider: 'aerodatabox', collectedFrom: days[0] || null, collectedTo: days.at(-1) || null, observedAt: fetched.at(-1) || null },
       expiryDays: num(a['expiry-days']) || undefined });
@@ -131,9 +150,17 @@ async function main() {
   const run = a.run === true;
   if (run && (!a['approved-by'] || !a.plan)) { console.error('--run needs --approved-by <name> and --plan <approved plan id>'); process.exit(2); }
   if (run && caps.maxRequests == null) { console.error('--run needs --max-requests'); process.exit(2); }
-  const key = process.env.ADB_API_KEY;
-  if (run && !key) { console.error('ADB_API_KEY is not set'); process.exit(2); }
-  const retainDays = Math.max(1, Math.min(365, num(a['retain-days']) || 90));
+  let key = process.env.ADB_API_KEY, secretHost = null;
+  if (run && a.secret) {
+    const { SecretsManagerClient, GetSecretValueCommand } = require('@aws-sdk/client-secrets-manager');
+    const sm = new SecretsManagerClient({ region: a.region || 'us-east-2', maxAttempts: 1 });
+    const v = JSON.parse((await sm.send(new GetSecretValueCommand({ SecretId: String(a.secret) }))).SecretString || '{}');
+    key = v.apiKey; secretHost = v.host || null;
+    if (secretHost && !/^[a-z0-9-]+(\.[a-z0-9-]+)*\.(rapidapi\.com|api\.market|aerodatabox\.com)$/.test(secretHost)) { console.error('Secret host is not an AeroDataBox endpoint; refusing to send the key there.'); process.exit(2); }
+  }
+  if (run && !key) { console.error('No key: set ADB_API_KEY or pass --secret <name>'); process.exit(2); }
+  const retainDays = Math.max(1, Math.min(7, num(a['retain-days']) || 7));
+  if (run) { const now = Date.now(); let purged = 0; for (const c of readCaptures(capturesDir)) if (Date.parse(c.meta?.retainUntil) < now) { fs.unlinkSync(c.file); purged++; } if (purged) console.log(JSON.stringify({ purgedExpiredCaptures: purged })); }
   const saveCapture = async ({ window, response, fetchedAt }) => {
     fs.mkdirSync(capturesDir, { recursive: true });
     const meta = { provider: adb.PROVIDER, window, fetchedAt, retainUntil: new Date(Date.parse(fetchedAt) + retainDays * 86400000).toISOString(),
@@ -141,7 +168,7 @@ async function main() {
     fs.writeFileSync(path.join(capturesDir, `${window.airport}_${window.fromLocal.replace(':', '')}.json`), JSON.stringify({ meta, response }));
   };
   const keyHeader = a['key-header'] || 'X-RapidAPI-Key';
-  const baseUrl = a['base-url'] || adb.DEFAULT_BASE_URL;
+  const baseUrl = a['base-url'] || (secretHost ? 'https://' + secretHost : adb.DEFAULT_BASE_URL);
   const keyHeaders = run ? { [keyHeader]: key, ...(/rapidapi\.com/.test(baseUrl) ? { 'X-RapidAPI-Host': new URL(baseUrl).host } : {}) } : {};
   const result = await col.collect({ windows, adapter: adb, fetch: run ? globalThis.fetch : null, keyHeaders, baseUrl, env: process.env,
     approved: run, dryRun: !run, ledger, caps, use, saveCapture, limiter: col.createRateLimiter({ minIntervalMs: num(a['min-interval-ms']) || 1000 }) });
@@ -149,4 +176,5 @@ async function main() {
   console.log(JSON.stringify({ ...summary, ...(coverage ? { coverage: { airportDays: coverage.airportDays, complete: coverage.complete, partial: coverage.partial, missing: coverage.missing } } : {}), ledger: path.relative(repo, ledgerFile) }, null, 1));
 }
 
-main().catch(e => { console.error(e.message); process.exit(1); });
+if (require.main === module) main().catch(e => { console.error(e.message); process.exit(1); });
+module.exports = { _internal: { windowHours, localDayHours } };
