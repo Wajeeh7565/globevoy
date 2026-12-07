@@ -71,6 +71,7 @@ const groups = {
     ['node', '--test', 'tests/backend/ignav-calendar-paid-safety.test.cjs'],
     ['node', '--test', 'tests/backend/nuitee-stay-grace.test.cjs'],
     ['node', '--test', 'tests/backend/nuitee-v1-cohort.test.cjs'],
+    ['node', '--test', 'tests/backend/factual-corrections-v54.test.cjs'],
     ['node', '--test', 'tests/backend/dataset-corrections-validator.test.cjs'],
     ['node', '--test', 'tests/backend/price-calibration.test.cjs'],
     ['node', '--test', 'tests/backend/planner-v2.test.cjs'],
