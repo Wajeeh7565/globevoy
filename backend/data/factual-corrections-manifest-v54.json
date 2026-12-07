@@ -1,0 +1,2413 @@
+{
+  "artifact": "gv-data-v54-factual-corrections-manifest",
+  "version": "54.0.0",
+  "generatedAt": "2026-12-07T09:06:50.083Z",
+  "retrievedAt": "2026-12-07",
+  "scope": "Group 1 verified factual corrections only (69 coordinates, 25 timezones, 3 text-hygiene, 3 naming/alias, 1 gateway-distance). Zero provider mutations, zero regionCluster mutations, zero 510C runtime score changes.",
+  "summary": {
+    "totalFactualChanges": 101,
+    "affectedDestinations": 98,
+    "geographicCoordinates": 69,
+    "timezones": 25,
+    "textHygiene": 3,
+    "cityNamingAndAliases": 3,
+    "gatewayDistance": 1,
+    "largeCoordinateMovesGe25KmCount": 27
+  },
+  "largeCoordinateMovesGe25Km": [
+    {
+      "cityId": "saint-martin-mf",
+      "oldValue": {
+        "latitude": -26.234987,
+        "longitude": 28.200738
+      },
+      "newValue": {
+        "latitude": 18.0667,
+        "longitude": -63.0833
+      },
+      "moveDistanceKm": 11006.8,
+      "sourceUrl": "https://www.geonames.org/search.html?q=Saint%20Martin&country=MF",
+      "retrievedAt": "2026-12-07",
+      "justification": "Corrected catastrophic Johannesburg coordinates (-26.235, 28.201) to Marigot / Saint Martin center.",
+      "geonameId": 3578851,
+      "recordUrl": "https://www.geonames.org/3578851/",
+      "recordDistanceKm": 0.2,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "umueri-ng",
+      "oldValue": {
+        "latitude": 6.27026,
+        "longitude": -6.87761
+      },
+      "newValue": {
+        "latitude": 6.2703,
+        "longitude": 6.8776
+      },
+      "moveDistanceKm": 1520.3,
+      "sourceUrl": "https://www.geonames.org/search.html?q=Umueri&country=NG",
+      "retrievedAt": "2026-12-07",
+      "justification": "Fixed West longitude sign error (-6.878 placed city in Atlantic Ocean instead of Anambra, Nigeria).",
+      "geonameId": null,
+      "provenanceNote": "No GeoNames record found on 2026-12-07; the correction only flips the longitude sign of the existing point (-6.88 -> 6.88), which moves it from the Atlantic Ocean into Anambra State."
+    },
+    {
+      "cityId": "khost-af",
+      "oldValue": {
+        "latitude": 35,
+        "longitude": 72
+      },
+      "newValue": {
+        "latitude": 33.3395,
+        "longitude": 69.9204
+      },
+      "moveDistanceKm": 265.9,
+      "sourceUrl": "https://www.geonames.org/search.html?q=Khost&country=AF",
+      "retrievedAt": "2026-12-07",
+      "justification": "Corrected rough coordinates in northern Pakistan (35, 72) to Khost, Afghanistan.",
+      "geonameId": 1136469,
+      "recordUrl": "https://www.geonames.org/1136469/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "phnom-penh-kh",
+      "oldValue": {
+        "latitude": 12.5,
+        "longitude": 106.05
+      },
+      "newValue": {
+        "latitude": 11.5564,
+        "longitude": 104.9282
+      },
+      "moveDistanceKm": 160.9,
+      "sourceUrl": "https://www.geonames.org/search.html?q=Phnom%20Penh%20(Ta%20Khmau)&country=KH",
+      "retrievedAt": "2026-12-07",
+      "justification": "Corrected displaced provincial coordinates (12.5, 106.05) to Phnom Penh city center.",
+      "geonameId": 1821306,
+      "recordUrl": "https://www.geonames.org/1821306/",
+      "recordDistanceKm": 1.5,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "sun-city-za",
+      "oldValue": {
+        "latitude": -26.033333,
+        "longitude": 27.916668
+      },
+      "newValue": {
+        "latitude": -25.3408,
+        "longitude": 27.0908
+      },
+      "moveDistanceKm": 113,
+      "sourceUrl": "https://www.geonames.org/search.html?q=Sun%20City&country=ZA",
+      "retrievedAt": "2026-12-07",
+      "justification": "Corrected Johannesburg/Sandton coordinates (-26.033, 27.917) to Sun City Resort, North West Province.",
+      "geonameId": 12718839,
+      "recordUrl": "https://www.geonames.org/12718839/",
+      "recordDistanceKm": 0.7,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "gabala-az",
+      "oldValue": {
+        "latitude": 40.4936,
+        "longitude": 47.4245
+      },
+      "newValue": {
+        "latitude": 40.9825,
+        "longitude": 47.8491
+      },
+      "moveDistanceKm": 65.1,
+      "sourceUrl": "https://www.geonames.org/search.html?q=Gabala&country=AZ",
+      "retrievedAt": "2026-12-07",
+      "justification": "Corrected displaced southern coordinates (40.494, 47.425) to Gabala (Qabala) city center.",
+      "geonameId": 585231,
+      "recordUrl": "https://www.geonames.org/585231/",
+      "recordDistanceKm": 0.3,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "tokyo-jp",
+      "oldValue": {
+        "latitude": 35.77,
+        "longitude": 140.39
+      },
+      "newValue": {
+        "latitude": 35.6895,
+        "longitude": 139.6917
+      },
+      "moveDistanceKm": 63.7,
+      "sourceUrl": "https://www.geonames.org/search.html?q=Tokyo&country=JP",
+      "retrievedAt": "2026-12-07",
+      "justification": "Replaced Narita Airport (NRT) centroid (~63 km east) with central Tokyo coordinates.",
+      "geonameId": 1850147,
+      "recordUrl": "https://www.geonames.org/1850147/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "dalanzadgad-mn",
+      "oldValue": {
+        "latitude": 43.966667,
+        "longitude": 104.683334
+      },
+      "newValue": {
+        "latitude": 43.5645,
+        "longitude": 104.4247
+      },
+      "moveDistanceKm": 49.3,
+      "sourceUrl": "https://www.geonames.org/search.html?q=Dalanzadgad&country=MN",
+      "retrievedAt": "2026-12-07",
+      "justification": "Replaced displaced desert coordinates (~49 km north) with Dalanzadgad center.",
+      "geonameId": 2032007,
+      "recordUrl": "https://www.geonames.org/2032007/",
+      "recordDistanceKm": 0.7,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "seoul-kr",
+      "oldValue": {
+        "latitude": 37.46,
+        "longitude": 126.44
+      },
+      "newValue": {
+        "latitude": 37.566,
+        "longitude": 126.9784
+      },
+      "moveDistanceKm": 48.9,
+      "sourceUrl": "https://www.geonames.org/search.html?q=Seoul&country=KR",
+      "retrievedAt": "2026-12-07",
+      "justification": "Replaced Incheon Airport (ICN) centroid (~49 km west) with central Seoul coordinates.",
+      "geonameId": 1835848,
+      "recordUrl": "https://www.geonames.org/1835848/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "gwangju-kr",
+      "oldValue": {
+        "latitude": 34.991405,
+        "longitude": 126.38281
+      },
+      "newValue": {
+        "latitude": 35.1595,
+        "longitude": 126.8526
+      },
+      "moveDistanceKm": 46.7,
+      "sourceUrl": "https://www.geonames.org/search.html?q=Gwangju&country=KR",
+      "retrievedAt": "2026-12-07",
+      "justification": "Replaced Muan Airport (MWX) coordinates with Gwangju Metropolitan City center.",
+      "geonameId": 1841811,
+      "recordUrl": "https://www.geonames.org/1841811/",
+      "recordDistanceKm": 5.8,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "donegal-ie",
+      "oldValue": {
+        "latitude": 55.041668,
+        "longitude": -8.340278
+      },
+      "newValue": {
+        "latitude": 54.6545,
+        "longitude": -8.1069
+      },
+      "moveDistanceKm": 45.6,
+      "sourceUrl": "https://www.geonames.org/search.html?q=Donegal&country=IE",
+      "retrievedAt": "2026-12-07",
+      "justification": "Replaced Carrickfinn Airport (CFN) coordinates (~45 km north) with Donegal Town center.",
+      "geonameId": 2964752,
+      "recordUrl": "https://www.geonames.org/2964752/",
+      "recordDistanceKm": 0.3,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "osaka-jp",
+      "oldValue": {
+        "latitude": 34.43,
+        "longitude": 135.24
+      },
+      "newValue": {
+        "latitude": 34.6938,
+        "longitude": 135.5011
+      },
+      "moveDistanceKm": 37.8,
+      "sourceUrl": "https://www.geonames.org/search.html?q=Osaka&country=JP",
+      "retrievedAt": "2026-12-07",
+      "justification": "Replaced Kansai Airport (KIX) centroid (~35 km southwest) with central Osaka coordinates.",
+      "geonameId": 1853909,
+      "recordUrl": "https://www.geonames.org/1853909/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "georgetown-gy",
+      "oldValue": {
+        "latitude": 6.503833,
+        "longitude": -58.25308
+      },
+      "newValue": {
+        "latitude": 6.8045,
+        "longitude": -58.1553
+      },
+      "moveDistanceKm": 35.1,
+      "sourceUrl": "https://www.geonames.org/search.html?q=Georgetown&country=GY",
+      "retrievedAt": "2026-12-07",
+      "justification": "Replaced Cheddi Jagan Airport (GEO) coordinates (~35 km south) with central Georgetown.",
+      "geonameId": 3378644,
+      "recordUrl": "https://www.geonames.org/3378644/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "istanbul-tr",
+      "oldValue": {
+        "latitude": 41.28,
+        "longitude": 28.75
+      },
+      "newValue": {
+        "latitude": 41.0138,
+        "longitude": 28.9497
+      },
+      "moveDistanceKm": 34,
+      "sourceUrl": "https://www.geonames.org/search.html?q=Istanbul&country=TR",
+      "retrievedAt": "2026-12-07",
+      "justification": "Replaced Istanbul Airport (IST) perimeter coordinates (~33 km northwest) with historic Istanbul center.",
+      "geonameId": 745044,
+      "recordUrl": "https://www.geonames.org/745044/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "nagoya-jp",
+      "oldValue": {
+        "latitude": 34.8867,
+        "longitude": 136.832397
+      },
+      "newValue": {
+        "latitude": 35.1815,
+        "longitude": 136.9064
+      },
+      "moveDistanceKm": 33.5,
+      "sourceUrl": "https://www.geonames.org/search.html?q=Nagoya&country=JP",
+      "retrievedAt": "2026-12-07",
+      "justification": "Replaced Chubu Centrair Airport (NGO) island coordinates (~32 km south) with central Nagoya.",
+      "geonameId": 1856057,
+      "recordUrl": "https://www.geonames.org/1856057/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "bodrum-tr",
+      "oldValue": {
+        "latitude": 37.25,
+        "longitude": 27.66
+      },
+      "newValue": {
+        "latitude": 37.0383,
+        "longitude": 27.4292
+      },
+      "moveDistanceKm": 31.2,
+      "sourceUrl": "https://www.geonames.org/320995/",
+      "retrievedAt": "2026-12-07",
+      "justification": "Replaced Milas-Bodrum Airport (BJV) coordinates (~33 km northeast) with Bodrum center.",
+      "geonameId": 320995,
+      "recordUrl": "https://www.geonames.org/320995/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "dammam-sa",
+      "oldValue": {
+        "latitude": 26.471111,
+        "longitude": 49.79778
+      },
+      "newValue": {
+        "latitude": 26.4344,
+        "longitude": 50.1033
+      },
+      "moveDistanceKm": 30.7,
+      "sourceUrl": "https://www.geonames.org/search.html?q=Dammam&country=SA",
+      "retrievedAt": "2026-12-07",
+      "justification": "Replaced King Fahd Airport (DMM) coordinates (~32 km west) with Dammam city center.",
+      "geonameId": 110336,
+      "recordUrl": "https://www.geonames.org/110336/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "san-salvador-sv",
+      "oldValue": {
+        "latitude": 13.445126,
+        "longitude": -89.05723
+      },
+      "newValue": {
+        "latitude": 13.6894,
+        "longitude": -89.1872
+      },
+      "moveDistanceKm": 30.6,
+      "sourceUrl": "https://www.geonames.org/search.html?q=San%20Salvador&country=SV",
+      "retrievedAt": "2026-12-07",
+      "justification": "Replaced Comalapa Airport (SAL) coordinates (~33 km south) with San Salvador city center.",
+      "geonameId": 3583361,
+      "recordUrl": "https://www.geonames.org/3583361/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "guangzhou-cn",
+      "oldValue": {
+        "latitude": 23.387861,
+        "longitude": 113.29734
+      },
+      "newValue": {
+        "latitude": 23.1167,
+        "longitude": 113.25
+      },
+      "moveDistanceKm": 30.5,
+      "sourceUrl": "https://www.geonames.org/search.html?q=Guangzhou&country=CN",
+      "retrievedAt": "2026-12-07",
+      "justification": "Replaced Baiyun Airport (CAN) coordinates (~27 km north) with central Guangzhou.",
+      "geonameId": 1809858,
+      "recordUrl": "https://www.geonames.org/1809858/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "riyadh-sa",
+      "oldValue": {
+        "latitude": 24.95929,
+        "longitude": 46.702877
+      },
+      "newValue": {
+        "latitude": 24.6877,
+        "longitude": 46.7219
+      },
+      "moveDistanceKm": 30.3,
+      "sourceUrl": "https://www.geonames.org/search.html?q=Riyadh&country=SA",
+      "retrievedAt": "2026-12-07",
+      "justification": "Replaced King Khalid Airport (RUH) coordinates (~23 km north) with central Riyadh.",
+      "geonameId": 108410,
+      "recordUrl": "https://www.geonames.org/108410/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "taipei-tw",
+      "oldValue": {
+        "latitude": 25.08,
+        "longitude": 121.23
+      },
+      "newValue": {
+        "latitude": 25.0531,
+        "longitude": 121.5264
+      },
+      "moveDistanceKm": 30,
+      "sourceUrl": "https://www.geonames.org/search.html?q=Taipei&country=TW",
+      "retrievedAt": "2026-12-07",
+      "justification": "Replaced Taoyuan Airport (TPE) coordinates (~32 km west) with central Taipei.",
+      "geonameId": 1668341,
+      "recordUrl": "https://www.geonames.org/1668341/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "brasov-ro",
+      "oldValue": {
+        "latitude": 45.79,
+        "longitude": 25.28
+      },
+      "newValue": {
+        "latitude": 45.6486,
+        "longitude": 25.6061
+      },
+      "moveDistanceKm": 29.8,
+      "sourceUrl": "https://www.geonames.org/search.html?q=Brasov&country=RO",
+      "retrievedAt": "2026-12-07",
+      "justification": "Corrected displaced Fagaras-side coordinates to Brasov city center.",
+      "geonameId": 683844,
+      "recordUrl": "https://www.geonames.org/683844/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "trieste-it",
+      "oldValue": {
+        "latitude": 45.82078,
+        "longitude": 13.485678
+      },
+      "newValue": {
+        "latitude": 45.6495,
+        "longitude": 13.7768
+      },
+      "moveDistanceKm": 29.6,
+      "sourceUrl": "https://www.geonames.org/search.html?q=Trieste&country=IT",
+      "retrievedAt": "2026-12-07",
+      "justification": "Replaced Ronchi Airport (TRS) coordinates (~28 km northwest) with central Trieste.",
+      "geonameId": 3165185,
+      "recordUrl": "https://www.geonames.org/3165185/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "bengaluru-in",
+      "oldValue": {
+        "latitude": 13.198889,
+        "longitude": 77.70556
+      },
+      "newValue": {
+        "latitude": 12.9719,
+        "longitude": 77.5937
+      },
+      "moveDistanceKm": 28,
+      "sourceUrl": "https://www.geonames.org/search.html?q=Bengaluru&country=IN",
+      "retrievedAt": "2026-12-07",
+      "justification": "Replaced Kempegowda Airport (BLR) coordinates (~24 km north) with central Bengaluru.",
+      "geonameId": 1277333,
+      "recordUrl": "https://www.geonames.org/1277333/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "bangkok-th",
+      "oldValue": {
+        "latitude": 13.69,
+        "longitude": 100.75
+      },
+      "newValue": {
+        "latitude": 13.754,
+        "longitude": 100.5014
+      },
+      "moveDistanceKm": 27.8,
+      "sourceUrl": "https://www.geonames.org/search.html?q=Bangkok&country=TH",
+      "retrievedAt": "2026-12-07",
+      "justification": "Replaced Suvarnabhumi Airport (BKK) coordinates (~25 km east) with central Bangkok.",
+      "geonameId": 1609350,
+      "recordUrl": "https://www.geonames.org/1609350/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "amman-jo",
+      "oldValue": {
+        "latitude": 31.72,
+        "longitude": 35.99
+      },
+      "newValue": {
+        "latitude": 31.9552,
+        "longitude": 35.945
+      },
+      "moveDistanceKm": 26.5,
+      "sourceUrl": "https://www.geonames.org/search.html?q=Amman&country=JO",
+      "retrievedAt": "2026-12-07",
+      "justification": "Replaced Queen Alia Airport (AMM) coordinates (~29 km south) with central Amman.",
+      "geonameId": 250441,
+      "recordUrl": "https://www.geonames.org/250441/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "abuja-ng",
+      "oldValue": {
+        "latitude": 9.004614,
+        "longitude": 7.270447
+      },
+      "newValue": {
+        "latitude": 9.0579,
+        "longitude": 7.4951
+      },
+      "moveDistanceKm": 25.4,
+      "sourceUrl": "https://www.geonames.org/search.html?q=Abuja&country=NG",
+      "retrievedAt": "2026-12-07",
+      "justification": "Replaced Nnamdi Azikiwe Airport (ABV) coordinates (~22 km west) with central Abuja.",
+      "geonameId": 2352778,
+      "recordUrl": "https://www.geonames.org/2352778/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    }
+  ],
+  "changes": [
+    {
+      "cityId": "al-wakrah-qa",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "timeZone",
+      "category": "timezone",
+      "oldValue": null,
+      "newValue": "Asia/Qatar",
+      "sourceUrl": "https://www.iana.org/time-zones",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Resolved missing or deprecated IANA timezone to Asia/Qatar (validated via ECMA-402/IANA Intl.DateTimeFormat)."
+    },
+    {
+      "cityId": "amman-jo",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 31.72,
+        "longitude": 35.99
+      },
+      "newValue": {
+        "latitude": 31.9552,
+        "longitude": 35.945
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Amman&country=JO",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Queen Alia Airport (AMM) coordinates (~29 km south) with central Amman.",
+      "geonameId": 250441,
+      "recordUrl": "https://www.geonames.org/250441/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "antigua-guatemala-gt",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "timeZone",
+      "category": "timezone",
+      "oldValue": null,
+      "newValue": "America/Guatemala",
+      "sourceUrl": "https://www.iana.org/time-zones",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Resolved missing or deprecated IANA timezone to America/Guatemala (validated via ECMA-402/IANA Intl.DateTimeFormat)."
+    },
+    {
+      "cityId": "ayutthaya-th",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "timeZone",
+      "category": "timezone",
+      "oldValue": null,
+      "newValue": "Asia/Bangkok",
+      "sourceUrl": "https://www.iana.org/time-zones",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Resolved missing or deprecated IANA timezone to Asia/Bangkok (validated via ECMA-402/IANA Intl.DateTimeFormat)."
+    },
+    {
+      "cityId": "bangkok-th",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 13.69,
+        "longitude": 100.75
+      },
+      "newValue": {
+        "latitude": 13.754,
+        "longitude": 100.5014
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Bangkok&country=TH",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Suvarnabhumi Airport (BKK) coordinates (~25 km east) with central Bangkok.",
+      "geonameId": 1609350,
+      "recordUrl": "https://www.geonames.org/1609350/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "bodrum-tr",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 37.25,
+        "longitude": 27.66
+      },
+      "newValue": {
+        "latitude": 37.0383,
+        "longitude": 27.4292
+      },
+      "sourceUrl": "https://www.geonames.org/320995/",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Milas-Bodrum Airport (BJV) coordinates (~33 km northeast) with Bodrum center.",
+      "geonameId": 320995,
+      "recordUrl": "https://www.geonames.org/320995/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "bristol-gb",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 51.386757,
+        "longitude": -2.710659
+      },
+      "newValue": {
+        "latitude": 51.4552,
+        "longitude": -2.5967
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Bristol&country=GB",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced BRS airport coordinates with central Bristol."
+    },
+    {
+      "cityId": "bruges-be",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 51.216667,
+        "longitude": 2.9
+      },
+      "newValue": {
+        "latitude": 51.2089,
+        "longitude": 3.2242
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Bruges&country=BE",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Ostend-Bruges Airport (OST) coordinates (~22 km west) with historic Bruges center."
+    },
+    {
+      "cityId": "budapest-hu",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 47.44,
+        "longitude": 19.26
+      },
+      "newValue": {
+        "latitude": 47.4984,
+        "longitude": 19.0404
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Budapest&country=HU",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced BUD airport perimeter coordinates with central Budapest."
+    },
+    {
+      "cityId": "cairo-eg",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 30.12,
+        "longitude": 31.41
+      },
+      "newValue": {
+        "latitude": 30.0444,
+        "longitude": 31.2357
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Cairo&country=EG",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced CAI airport coordinates with central Cairo."
+    },
+    {
+      "cityId": "cali-co",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 3.543056,
+        "longitude": -76.381386
+      },
+      "newValue": {
+        "latitude": 3.4372,
+        "longitude": -76.5225
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Cali&country=CO",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Palmira/CLO airport coordinates (~21 km northeast) with Cali city center."
+    },
+    {
+      "cityId": "cancun-mx",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 21.04,
+        "longitude": -86.87
+      },
+      "newValue": {
+        "latitude": 21.1743,
+        "longitude": -86.8466
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Cancun&country=MX",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced CUN airport perimeter coordinates with Cancun city center."
+    },
+    {
+      "cityId": "cape-coast-gh",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "timeZone",
+      "category": "timezone",
+      "oldValue": null,
+      "newValue": "Africa/Accra",
+      "sourceUrl": "https://www.iana.org/time-zones",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Resolved missing or deprecated IANA timezone to Africa/Accra (validated via ECMA-402/IANA Intl.DateTimeFormat)."
+    },
+    {
+      "cityId": "cape-town-za",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": -33.968906,
+        "longitude": 18.596489
+      },
+      "newValue": {
+        "latitude": -33.9258,
+        "longitude": 18.4232
+      },
+      "sourceUrl": "https://www.geonames.org/3369157/",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced CPT airport coordinates with central Cape Town."
+    },
+    {
+      "cityId": "cardiff-gb",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 51.39877,
+        "longitude": -3.339075
+      },
+      "newValue": {
+        "latitude": 51.48,
+        "longitude": -3.18
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Cardiff&country=GB",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Rhoose/CWL airport coordinates with central Cardiff."
+    },
+    {
+      "cityId": "cesky-krumlov-cz",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "timeZone",
+      "category": "timezone",
+      "oldValue": null,
+      "newValue": "Europe/Prague",
+      "sourceUrl": "https://www.iana.org/time-zones",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Resolved missing or deprecated IANA timezone to Europe/Prague (validated via ECMA-402/IANA Intl.DateTimeFormat)."
+    },
+    {
+      "cityId": "chefchaouen-ma",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "timeZone",
+      "category": "timezone",
+      "oldValue": null,
+      "newValue": "Africa/Casablanca",
+      "sourceUrl": "https://www.iana.org/time-zones",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Resolved missing or deprecated IANA timezone to Africa/Casablanca (validated via ECMA-402/IANA Intl.DateTimeFormat)."
+    },
+    {
+      "cityId": "como-it",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "timeZone",
+      "category": "timezone",
+      "oldValue": null,
+      "newValue": "Europe/Rome",
+      "sourceUrl": "https://www.iana.org/time-zones",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Resolved missing or deprecated IANA timezone to Europe/Rome (validated via ECMA-402/IANA Intl.DateTimeFormat)."
+    },
+    {
+      "cityId": "dalat-vn",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 11.749689,
+        "longitude": 108.37603
+      },
+      "newValue": {
+        "latitude": 11.9465,
+        "longitude": 108.4419
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Dalat&country=VN",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Lien Khuong Airport (DLI) coordinates (~24 km south) with Da Lat city center."
+    },
+    {
+      "cityId": "guadalajara-mx",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 20.525198,
+        "longitude": -103.29921
+      },
+      "newValue": {
+        "latitude": 20.6774,
+        "longitude": -103.3475
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Guadalajara&country=MX",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced GDL airport coordinates (~17 km south) with downtown Guadalajara."
+    },
+    {
+      "cityId": "guanajuato-mx",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "timeZone",
+      "category": "timezone",
+      "oldValue": null,
+      "newValue": "America/Mexico_City",
+      "sourceUrl": "https://www.iana.org/time-zones",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Resolved missing or deprecated IANA timezone to America/Mexico_City (validated via ECMA-402/IANA Intl.DateTimeFormat)."
+    },
+    {
+      "cityId": "gyeongju-kr",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "timeZone",
+      "category": "timezone",
+      "oldValue": null,
+      "newValue": "Asia/Seoul",
+      "sourceUrl": "https://www.iana.org/time-zones",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Resolved missing or deprecated IANA timezone to Asia/Seoul (validated via ECMA-402/IANA Intl.DateTimeFormat)."
+    },
+    {
+      "cityId": "hakone-jp",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "timeZone",
+      "category": "timezone",
+      "oldValue": null,
+      "newValue": "Asia/Tokyo",
+      "sourceUrl": "https://www.iana.org/time-zones",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Resolved missing or deprecated IANA timezone to Asia/Tokyo (validated via ECMA-402/IANA Intl.DateTimeFormat)."
+    },
+    {
+      "cityId": "hanoi-vn",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 21.214184,
+        "longitude": 105.802826
+      },
+      "newValue": {
+        "latitude": 21.0245,
+        "longitude": 105.8412
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Hanoi&country=VN",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Noi Bai Airport (HAN) coordinates (~21 km north) with central Hanoi."
+    },
+    {
+      "cityId": "hoi-an-vn",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "timeZone",
+      "category": "timezone",
+      "oldValue": null,
+      "newValue": "Asia/Ho_Chi_Minh",
+      "sourceUrl": "https://www.iana.org/time-zones",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Resolved missing or deprecated IANA timezone to Asia/Ho_Chi_Minh (validated via ECMA-402/IANA Intl.DateTimeFormat)."
+    },
+    {
+      "cityId": "indianapolis-us",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 39.714516,
+        "longitude": -86.29805
+      },
+      "newValue": {
+        "latitude": 39.7684,
+        "longitude": -86.1581
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Indianapolis&country=US",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced IND airport coordinates with downtown Indianapolis."
+    },
+    {
+      "cityId": "istanbul-tr",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 41.28,
+        "longitude": 28.75
+      },
+      "newValue": {
+        "latitude": 41.0138,
+        "longitude": 28.9497
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Istanbul&country=TR",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Istanbul Airport (IST) perimeter coordinates (~33 km northwest) with historic Istanbul center.",
+      "geonameId": 745044,
+      "recordUrl": "https://www.geonames.org/745044/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "izmir-tr",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 38.29,
+        "longitude": 27.16
+      },
+      "newValue": {
+        "latitude": 38.4127,
+        "longitude": 27.1384
+      },
+      "sourceUrl": "https://www.geonames.org/311046/",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Adnan Menderes Airport (ADB) south perimeter with Izmir city center."
+    },
+    {
+      "cityId": "kampala-ug",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "timeZone",
+      "category": "timezone",
+      "oldValue": null,
+      "newValue": "Africa/Kampala",
+      "sourceUrl": "https://www.iana.org/time-zones",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Resolved missing or deprecated IANA timezone to Africa/Kampala (validated via ECMA-402/IANA Intl.DateTimeFormat)."
+    },
+    {
+      "cityId": "koh-lanta-th",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "timeZone",
+      "category": "timezone",
+      "oldValue": null,
+      "newValue": "Asia/Bangkok",
+      "sourceUrl": "https://www.iana.org/time-zones",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Resolved missing or deprecated IANA timezone to Asia/Bangkok (validated via ECMA-402/IANA Intl.DateTimeFormat)."
+    },
+    {
+      "cityId": "lima-pe",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": -12.02,
+        "longitude": -77.11
+      },
+      "newValue": {
+        "latitude": -12.0432,
+        "longitude": -77.0282
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Lima&country=PE",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Callao/LIM airport coordinates with central Lima."
+    },
+    {
+      "cityId": "ljubljana-si",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 46.22,
+        "longitude": 14.46
+      },
+      "newValue": {
+        "latitude": 46.0511,
+        "longitude": 14.5051
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Ljubljana&country=SI",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Brnik Airport (LJU) coordinates (~19 km north) with Ljubljana city center."
+    },
+    {
+      "cityId": "matera-it",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "timeZone",
+      "category": "timezone",
+      "oldValue": null,
+      "newValue": "Europe/Rome",
+      "sourceUrl": "https://www.iana.org/time-zones",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Resolved missing or deprecated IANA timezone to Europe/Rome (validated via ECMA-402/IANA Intl.DateTimeFormat)."
+    },
+    {
+      "cityId": "medellin-co",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 6.16,
+        "longitude": -75.42
+      },
+      "newValue": {
+        "latitude": 6.245,
+        "longitude": -75.5715
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Medellin&country=CO",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Rionegro Airport (MDE) coordinates (~19 km southeast) with Medellin city center."
+    },
+    {
+      "cityId": "mexico-city-mx",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 19.44,
+        "longitude": -99.07
+      },
+      "newValue": {
+        "latitude": 19.4285,
+        "longitude": -99.1277
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Mexico%20City&country=MX",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced MEX airport perimeter coordinates with Historic Center of Mexico City."
+    },
+    {
+      "cityId": "moshi-tz",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "timeZone",
+      "category": "timezone",
+      "oldValue": null,
+      "newValue": "Africa/Dar_es_Salaam",
+      "sourceUrl": "https://www.iana.org/time-zones",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Resolved missing or deprecated IANA timezone to Africa/Dar_es_Salaam (validated via ECMA-402/IANA Intl.DateTimeFormat)."
+    },
+    {
+      "cityId": "naivasha-ke",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "timeZone",
+      "category": "timezone",
+      "oldValue": null,
+      "newValue": "Africa/Nairobi",
+      "sourceUrl": "https://www.iana.org/time-zones",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Resolved missing or deprecated IANA timezone to Africa/Nairobi (validated via ECMA-402/IANA Intl.DateTimeFormat)."
+    },
+    {
+      "cityId": "niagara-falls-ca",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "origin.gateway",
+      "category": "gateway-distance",
+      "oldValue": {
+        "airportCode": "YYZ",
+        "gatewayCity": "Toronto",
+        "mode": "nearby-airport",
+        "distanceKm": 2.3,
+        "minutes": 25
+      },
+      "newValue": {
+        "airportCode": "YYZ",
+        "gatewayCity": "Toronto",
+        "mode": "nearby-airport",
+        "distanceKm": 79,
+        "minutes": 90
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Niagara%20Falls&country=CA",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Fixed erroneous YYZ->Niagara Falls gateway distance from 2.3 km to 79 km straight-line (haversine from YYZ 43.6777,-79.6248 to Niagara Falls 43.089,-79.084) and ~90 min road transfer."
+    },
+    {
+      "cityId": "osaka-jp",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 34.43,
+        "longitude": 135.24
+      },
+      "newValue": {
+        "latitude": 34.6938,
+        "longitude": 135.5011
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Osaka&country=JP",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Kansai Airport (KIX) centroid (~35 km southwest) with central Osaka coordinates.",
+      "geonameId": 1853909,
+      "recordUrl": "https://www.geonames.org/1853909/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "ouro-preto-br",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "timeZone",
+      "category": "timezone",
+      "oldValue": null,
+      "newValue": "America/Sao_Paulo",
+      "sourceUrl": "https://www.iana.org/time-zones",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Resolved missing or deprecated IANA timezone to America/Sao_Paulo (validated via ECMA-402/IANA Intl.DateTimeFormat)."
+    },
+    {
+      "cityId": "palermo-it",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 38.18,
+        "longitude": 13.1
+      },
+      "newValue": {
+        "latitude": 38.1157,
+        "longitude": 13.3614
+      },
+      "sourceUrl": "https://www.geonames.org/6542127/",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Punta Raisi Airport (PMO) coordinates (~23 km west) with Palermo center."
+    },
+    {
+      "cityId": "panama-city-pa",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 9.07,
+        "longitude": -79.38
+      },
+      "newValue": {
+        "latitude": 8.9936,
+        "longitude": -79.5197
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Panama%20City&country=PA",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Tocumen Airport (PTY) coordinates (~20 km east) with Panama City center."
+    },
+    {
+      "cityId": "paraty-br",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "timeZone",
+      "category": "timezone",
+      "oldValue": null,
+      "newValue": "America/Sao_Paulo",
+      "sourceUrl": "https://www.iana.org/time-zones",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Resolved missing or deprecated IANA timezone to America/Sao_Paulo (validated via ECMA-402/IANA Intl.DateTimeFormat)."
+    },
+    {
+      "cityId": "puebla-mx",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 19.135,
+        "longitude": -98.3675
+      },
+      "newValue": {
+        "latitude": 19.048,
+        "longitude": -98.207
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Puebla&country=MX",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Huejotzingo Airport (PBC) coordinates (~17 km northwest) with central Puebla."
+    },
+    {
+      "cityId": "rio-de-janeiro-br",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": -22.81,
+        "longitude": -43.24
+      },
+      "newValue": {
+        "latitude": -22.9064,
+        "longitude": -43.1822
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Rio%20De%20Janeiro&country=BR",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Galeao Airport (GIG) centroid with central Rio de Janeiro."
+    },
+    {
+      "cityId": "saint-louis-sn",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "timeZone",
+      "category": "timezone",
+      "oldValue": null,
+      "newValue": "Africa/Dakar",
+      "sourceUrl": "https://www.iana.org/time-zones",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Resolved missing or deprecated IANA timezone to Africa/Dakar (validated via ECMA-402/IANA Intl.DateTimeFormat)."
+    },
+    {
+      "cityId": "salt-lake-city-us",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 40.785645,
+        "longitude": -111.980675
+      },
+      "newValue": {
+        "latitude": 40.7608,
+        "longitude": -111.8911
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Salt%20Lake%20City&country=US",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced SLC airport coordinates with downtown Salt Lake City."
+    },
+    {
+      "cityId": "san-carlos-de-bariloche-ar",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": -41.145966,
+        "longitude": -71.16109
+      },
+      "newValue": {
+        "latitude": -41.1456,
+        "longitude": -71.3082
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=San%20Carlos%20de%20Bariloche&country=AR",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced BRC airport coordinates (~17 km east) with Bariloche town center."
+    },
+    {
+      "cityId": "san-jose-cr",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 9.99,
+        "longitude": -84.21
+      },
+      "newValue": {
+        "latitude": 9.9339,
+        "longitude": -84.0849
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=San%20Jose&country=CR",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Alajuela/SJO airport coordinates with central San Jose, Costa Rica."
+    },
+    {
+      "cityId": "san-miguel-de-allende-mx",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "timeZone",
+      "category": "timezone",
+      "oldValue": null,
+      "newValue": "America/Mexico_City",
+      "sourceUrl": "https://www.iana.org/time-zones",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Resolved missing or deprecated IANA timezone to America/Mexico_City (validated via ECMA-402/IANA Intl.DateTimeFormat)."
+    },
+    {
+      "cityId": "san-pedro-de-atacama-cl",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "timeZone",
+      "category": "timezone",
+      "oldValue": null,
+      "newValue": "America/Santiago",
+      "sourceUrl": "https://www.iana.org/time-zones",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Resolved missing or deprecated IANA timezone to America/Santiago (validated via ECMA-402/IANA Intl.DateTimeFormat)."
+    },
+    {
+      "cityId": "sapa-vn",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "timeZone",
+      "category": "timezone",
+      "oldValue": null,
+      "newValue": "Asia/Ho_Chi_Minh",
+      "sourceUrl": "https://www.iana.org/time-zones",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Resolved missing or deprecated IANA timezone to Asia/Ho_Chi_Minh (validated via ECMA-402/IANA Intl.DateTimeFormat)."
+    },
+    {
+      "cityId": "seoul-kr",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 37.46,
+        "longitude": 126.44
+      },
+      "newValue": {
+        "latitude": 37.566,
+        "longitude": 126.9784
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Seoul&country=KR",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Incheon Airport (ICN) centroid (~49 km west) with central Seoul coordinates.",
+      "geonameId": 1835848,
+      "recordUrl": "https://www.geonames.org/1835848/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "sintra-pt",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "timeZone",
+      "category": "timezone",
+      "oldValue": null,
+      "newValue": "Europe/Lisbon",
+      "sourceUrl": "https://www.iana.org/time-zones",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Resolved missing or deprecated IANA timezone to Europe/Lisbon (validated via ECMA-402/IANA Intl.DateTimeFormat)."
+    },
+    {
+      "cityId": "split-hr",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 43.536526,
+        "longitude": 16.29946
+      },
+      "newValue": {
+        "latitude": 43.5089,
+        "longitude": 16.4392
+      },
+      "sourceUrl": "https://www.geonames.org/3190261/",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Kastela/SPU airport coordinates with Split city center."
+    },
+    {
+      "cityId": "taipei-tw",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 25.08,
+        "longitude": 121.23
+      },
+      "newValue": {
+        "latitude": 25.0531,
+        "longitude": 121.5264
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Taipei&country=TW",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Taoyuan Airport (TPE) coordinates (~32 km west) with central Taipei.",
+      "geonameId": 1668341,
+      "recordUrl": "https://www.geonames.org/1668341/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "tokyo-jp",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 35.77,
+        "longitude": 140.39
+      },
+      "newValue": {
+        "latitude": 35.6895,
+        "longitude": 139.6917
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Tokyo&country=JP",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Narita Airport (NRT) centroid (~63 km east) with central Tokyo coordinates.",
+      "geonameId": 1850147,
+      "recordUrl": "https://www.geonames.org/1850147/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "trieste-it",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 45.82078,
+        "longitude": 13.485678
+      },
+      "newValue": {
+        "latitude": 45.6495,
+        "longitude": 13.7768
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Trieste&country=IT",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Ronchi Airport (TRS) coordinates (~28 km northwest) with central Trieste.",
+      "geonameId": 3165185,
+      "recordUrl": "https://www.geonames.org/3165185/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "wadi-musa-jo",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "timeZone",
+      "category": "timezone",
+      "oldValue": null,
+      "newValue": "Asia/Amman",
+      "sourceUrl": "https://www.iana.org/time-zones",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Resolved missing or deprecated IANA timezone to Asia/Amman (validated via ECMA-402/IANA Intl.DateTimeFormat)."
+    },
+    {
+      "cityId": "zagreb-hr",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 45.733242,
+        "longitude": 16.06152
+      },
+      "newValue": {
+        "latitude": 45.8144,
+        "longitude": 15.978
+      },
+      "sourceUrl": "https://www.geonames.org/3186886/",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Pleso/ZAG airport coordinates with Zagreb city center."
+    },
+    {
+      "cityId": "san-salvador-sv",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 13.445126,
+        "longitude": -89.05723
+      },
+      "newValue": {
+        "latitude": 13.6894,
+        "longitude": -89.1872
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=San%20Salvador&country=SV",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Comalapa Airport (SAL) coordinates (~33 km south) with San Salvador city center.",
+      "geonameId": 3583361,
+      "recordUrl": "https://www.geonames.org/3583361/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "georgetown-gy",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 6.503833,
+        "longitude": -58.25308
+      },
+      "newValue": {
+        "latitude": 6.8045,
+        "longitude": -58.1553
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Georgetown&country=GY",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Cheddi Jagan Airport (GEO) coordinates (~35 km south) with central Georgetown.",
+      "geonameId": 3378644,
+      "recordUrl": "https://www.geonames.org/3378644/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "baghdad-iq",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 33.255554,
+        "longitude": 44.225
+      },
+      "newValue": {
+        "latitude": 33.3406,
+        "longitude": 44.4009
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Baghdad&country=IQ",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Baghdad Airport (BGW) coordinates (~17 km southwest) with central Baghdad."
+    },
+    {
+      "cityId": "bishkek-kg",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 43.05358,
+        "longitude": 74.46945
+      },
+      "newValue": {
+        "latitude": 42.87,
+        "longitude": 74.59
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Bishkek&country=KG",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Manas Airport (BSZ) coordinates (~24 km north) with central Bishkek."
+    },
+    {
+      "cityId": "lilongwe-mw",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": -13.780039,
+        "longitude": 33.780197
+      },
+      "newValue": {
+        "latitude": -13.967,
+        "longitude": 33.787
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Lilongwe&country=MW",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Kamuzu Airport (LLW) coordinates (~20 km north) with central Lilongwe."
+    },
+    {
+      "cityId": "abuja-ng",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 9.004614,
+        "longitude": 7.270447
+      },
+      "newValue": {
+        "latitude": 9.0579,
+        "longitude": 7.4951
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Abuja&country=NG",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Nnamdi Azikiwe Airport (ABV) coordinates (~22 km west) with central Abuja.",
+      "geonameId": 2352778,
+      "recordUrl": "https://www.geonames.org/2352778/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "port-of-spain-tt",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 10.602089,
+        "longitude": -61.339413
+      },
+      "newValue": {
+        "latitude": 10.6667,
+        "longitude": -61.5189
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Port%20Of%20Spain&country=TT",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Piarco Airport (POS) coordinates (~21 km southeast) with Port of Spain center."
+    },
+    {
+      "cityId": "sukhumi-ab",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "origin.airportNames",
+      "category": "text-hygiene",
+      "oldValue": [
+        "‪Sukhumi Babushara Airport"
+      ],
+      "newValue": [
+        "Sukhumi Babushara Airport"
+      ],
+      "sourceUrl": "https://unicode.org/reports/tr9/",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Removed invisible bidirectional formatting characters from airport name."
+    },
+    {
+      "cityId": "bourgas-bg",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 42.416668,
+        "longitude": 27.283333
+      },
+      "newValue": {
+        "latitude": 42.5065,
+        "longitude": 27.4689
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Bourgas&country=BG",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Corrected displaced Kameno-area coordinates to Burgas city center."
+    },
+    {
+      "cityId": "saint-martin-mf",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": -26.234987,
+        "longitude": 28.200738
+      },
+      "newValue": {
+        "latitude": 18.0667,
+        "longitude": -63.0833
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Saint%20Martin&country=MF",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Corrected catastrophic Johannesburg coordinates (-26.235, 28.201) to Marigot / Saint Martin center.",
+      "geonameId": 3578851,
+      "recordUrl": "https://www.geonames.org/3578851/",
+      "recordDistanceKm": 0.2,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "chongqing-cn",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 29.72034,
+        "longitude": 106.63408
+      },
+      "newValue": {
+        "latitude": 29.5603,
+        "longitude": 106.5577
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Chongqing&country=CN",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Jiangbei Airport (CKG) coordinates (~26 km north) with central Chongqing."
+    },
+    {
+      "cityId": "limon-cr",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 9.955833,
+        "longitude": -83.02111
+      },
+      "newValue": {
+        "latitude": 9.9907,
+        "longitude": -83.0359
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Limon&country=CR",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Updated to Puerto Limon city center coordinates."
+    },
+    {
+      "cityId": "palanga-lt",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 55.7075,
+        "longitude": 21.14278
+      },
+      "newValue": {
+        "latitude": 55.9175,
+        "longitude": 21.0686
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Palanga&country=LT",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Klaipeda coordinates (55.708, 21.143) with Palanga municipality center."
+    },
+    {
+      "cityId": "murcia-es",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 37.830263,
+        "longitude": -1.159656
+      },
+      "newValue": {
+        "latitude": 37.987,
+        "longitude": -1.13
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Murcia&country=ES",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Corvera Airport (RMU) coordinates (~16 km south) with Murcia city center."
+    },
+    {
+      "cityId": "nagoya-jp",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 34.8867,
+        "longitude": 136.832397
+      },
+      "newValue": {
+        "latitude": 35.1815,
+        "longitude": 136.9064
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Nagoya&country=JP",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Chubu Centrair Airport (NGO) island coordinates (~32 km south) with central Nagoya.",
+      "geonameId": 1856057,
+      "recordUrl": "https://www.geonames.org/1856057/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "gwangju-kr",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 34.991405,
+        "longitude": 126.38281
+      },
+      "newValue": {
+        "latitude": 35.1595,
+        "longitude": 126.8526
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Gwangju&country=KR",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Muan Airport (MWX) coordinates with Gwangju Metropolitan City center.",
+      "geonameId": 1841811,
+      "recordUrl": "https://www.geonames.org/1841811/",
+      "recordDistanceKm": 5.8,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "antofagasta-cl",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": -23.449,
+        "longitude": -70.44079
+      },
+      "newValue": {
+        "latitude": -23.6509,
+        "longitude": -70.3975
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Antofagasta&country=CL",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Cerro Moreno Airport (ANF) coordinates (~23 km north) with Antofagasta city center."
+    },
+    {
+      "cityId": "dunedin-nz",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": -45.92387,
+        "longitude": 170.19905
+      },
+      "newValue": {
+        "latitude": -45.8742,
+        "longitude": 170.5036
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Dunedin&country=NZ",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Momona Airport (DUD) coordinates (~24 km southwest) with Dunedin city center."
+    },
+    {
+      "cityId": "mersin-tr",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "timeZone",
+      "category": "timezone",
+      "oldValue": "Turkey",
+      "newValue": "Europe/Istanbul",
+      "sourceUrl": "https://www.iana.org/time-zones",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Resolved missing or deprecated IANA timezone to Europe/Istanbul (validated via ECMA-402/IANA Intl.DateTimeFormat)."
+    },
+    {
+      "cityId": "basel-switzerland-mulhouse-ch",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "displayName",
+      "category": "city-naming",
+      "oldValue": "Basel, Switzerland/Mulhouse",
+      "newValue": "Basel",
+      "sourceUrl": "https://www.geonames.org/",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Normalized airport-style label \"Basel, Switzerland/Mulhouse\" to canonical city name; preserved full string in aliases."
+    },
+    {
+      "cityId": "donegal-ie",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 55.041668,
+        "longitude": -8.340278
+      },
+      "newValue": {
+        "latitude": 54.6545,
+        "longitude": -8.1069
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Donegal&country=IE",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Carrickfinn Airport (CFN) coordinates (~45 km north) with Donegal Town center.",
+      "geonameId": 2964752,
+      "recordUrl": "https://www.geonames.org/2964752/",
+      "recordDistanceKm": 0.3,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "brasov-ro",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 45.79,
+        "longitude": 25.28
+      },
+      "newValue": {
+        "latitude": 45.6486,
+        "longitude": 25.6061
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Brasov&country=RO",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Corrected displaced Fagaras-side coordinates to Brasov city center.",
+      "geonameId": 683844,
+      "recordUrl": "https://www.geonames.org/683844/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "caracas-ve",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 10.596942,
+        "longitude": -67.00551
+      },
+      "newValue": {
+        "latitude": 10.488,
+        "longitude": -66.8792
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Caracas&country=VE",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Maiquetia Airport (CCS) coastal coordinates with central Caracas."
+    },
+    {
+      "cityId": "dammam-sa",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 26.471111,
+        "longitude": 49.79778
+      },
+      "newValue": {
+        "latitude": 26.4344,
+        "longitude": 50.1033
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Dammam&country=SA",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced King Fahd Airport (DMM) coordinates (~32 km west) with Dammam city center.",
+      "geonameId": 110336,
+      "recordUrl": "https://www.geonames.org/110336/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "gabala-az",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 40.4936,
+        "longitude": 47.4245
+      },
+      "newValue": {
+        "latitude": 40.9825,
+        "longitude": 47.8491
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Gabala&country=AZ",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Corrected displaced southern coordinates (40.494, 47.425) to Gabala (Qabala) city center.",
+      "geonameId": 585231,
+      "recordUrl": "https://www.geonames.org/585231/",
+      "recordDistanceKm": 0.3,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "phnom-penh-kh",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "aliases",
+      "category": "city-naming",
+      "oldValue": [
+        "Phnom Penh (Ta Khmau)",
+        "Phnom Penh (Ta Khmau), Cambodia",
+        "Phnom Penh (Ta Khmau) KH",
+        "KTI"
+      ],
+      "newValue": [
+        "Phnom Penh (Ta Khmau)",
+        "Phnom Penh (Ta Khmau), Cambodia",
+        "Phnom Penh (Ta Khmau) KH",
+        "KTI",
+        "Phnom Penh"
+      ],
+      "sourceUrl": "https://www.geonames.org/",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Added canonical \"Phnom Penh\" alias while preserving \"Phnom Penh (Ta Khmau)\" displayName in 668B for 668A/city-expansion compatibility."
+    },
+    {
+      "cityId": "phnom-penh-kh",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 12.5,
+        "longitude": 106.05
+      },
+      "newValue": {
+        "latitude": 11.5564,
+        "longitude": 104.9282
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Phnom%20Penh%20(Ta%20Khmau)&country=KH",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Corrected displaced provincial coordinates (12.5, 106.05) to Phnom Penh city center.",
+      "geonameId": 1821306,
+      "recordUrl": "https://www.geonames.org/1821306/",
+      "recordDistanceKm": 1.5,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "riyadh-sa",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 24.95929,
+        "longitude": 46.702877
+      },
+      "newValue": {
+        "latitude": 24.6877,
+        "longitude": 46.7219
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Riyadh&country=SA",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced King Khalid Airport (RUH) coordinates (~23 km north) with central Riyadh.",
+      "geonameId": 108410,
+      "recordUrl": "https://www.geonames.org/108410/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "umueri-ng",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "displayName",
+      "category": "text-hygiene",
+      "oldValue": "Umueri‬‏",
+      "newValue": "Umueri",
+      "sourceUrl": "https://unicode.org/reports/tr9/",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Removed invisible bidirectional formatting characters."
+    },
+    {
+      "cityId": "umueri-ng",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "aliases",
+      "category": "text-hygiene",
+      "oldValue": [
+        "Umueri‬‏",
+        "Umueri‬‏, Nigeria",
+        "Umueri‬‏ NG",
+        "ANA"
+      ],
+      "newValue": [
+        "Umueri",
+        "Umueri, Nigeria",
+        "Umueri NG",
+        "ANA"
+      ],
+      "sourceUrl": "https://unicode.org/reports/tr9/",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Removed invisible bidirectional formatting characters from aliases."
+    },
+    {
+      "cityId": "umueri-ng",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 6.27026,
+        "longitude": -6.87761
+      },
+      "newValue": {
+        "latitude": 6.2703,
+        "longitude": 6.8776
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Umueri&country=NG",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Fixed West longitude sign error (-6.878 placed city in Atlantic Ocean instead of Anambra, Nigeria).",
+      "geonameId": null,
+      "provenanceNote": "No GeoNames record found on 2026-12-07; the correction only flips the longitude sign of the existing point (-6.88 -> 6.88), which moves it from the Atlantic Ocean into Anambra State."
+    },
+    {
+      "cityId": "kavala-gr",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 40.912994,
+        "longitude": 24.619675
+      },
+      "newValue": {
+        "latitude": 40.9396,
+        "longitude": 24.4069
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Kavala&country=GR",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Chrysoupoli Airport (KVA) coordinates (~27 km east) with Kavala city center."
+    },
+    {
+      "cityId": "bengaluru-in",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 13.198889,
+        "longitude": 77.70556
+      },
+      "newValue": {
+        "latitude": 12.9719,
+        "longitude": 77.5937
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Bengaluru&country=IN",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Kempegowda Airport (BLR) coordinates (~24 km north) with central Bengaluru.",
+      "geonameId": 1277333,
+      "recordUrl": "https://www.geonames.org/1277333/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "guwahati-in",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 26.105982,
+        "longitude": 91.58881
+      },
+      "newValue": {
+        "latitude": 26.1445,
+        "longitude": 91.7362
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Guwahati&country=IN",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Lokpriya Airport (GAU) coordinates (~17 km west) with central Guwahati."
+    },
+    {
+      "cityId": "kozhikode-in",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 11.14025,
+        "longitude": 75.950584
+      },
+      "newValue": {
+        "latitude": 11.2588,
+        "longitude": 75.7804
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Kozhikode&country=IN",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Karipur Airport (CCJ) coordinates (~18 km southeast) with Kozhikode city center."
+    },
+    {
+      "cityId": "sun-city-za",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": -26.033333,
+        "longitude": 27.916668
+      },
+      "newValue": {
+        "latitude": -25.3408,
+        "longitude": 27.0908
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Sun%20City&country=ZA",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Corrected Johannesburg/Sandton coordinates (-26.033, 27.917) to Sun City Resort, North West Province.",
+      "geonameId": 12718839,
+      "recordUrl": "https://www.geonames.org/12718839/",
+      "recordDistanceKm": 0.7,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "guangzhou-cn",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 23.387861,
+        "longitude": 113.29734
+      },
+      "newValue": {
+        "latitude": 23.1167,
+        "longitude": 113.25
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Guangzhou&country=CN",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Baiyun Airport (CAN) coordinates (~27 km north) with central Guangzhou.",
+      "geonameId": 1809858,
+      "recordUrl": "https://www.geonames.org/1809858/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "padang-id",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": -0.786667,
+        "longitude": 100.280556
+      },
+      "newValue": {
+        "latitude": -0.9492,
+        "longitude": 100.3543
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Padang&country=ID",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced Minangkabau Airport (PDG) coordinates (~21 km northwest) with Padang city center."
+    },
+    {
+      "cityId": "dalanzadgad-mn",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 43.966667,
+        "longitude": 104.683334
+      },
+      "newValue": {
+        "latitude": 43.5645,
+        "longitude": 104.4247
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Dalanzadgad&country=MN",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Replaced displaced desert coordinates (~49 km north) with Dalanzadgad center.",
+      "geonameId": 2032007,
+      "recordUrl": "https://www.geonames.org/2032007/",
+      "recordDistanceKm": 0.7,
+      "provenanceCheckedAt": "2026-12-07"
+    },
+    {
+      "cityId": "elat-il",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "aliases",
+      "category": "city-naming",
+      "oldValue": [
+        "Elat",
+        "Elat, Israel",
+        "Elat IL",
+        "ETM"
+      ],
+      "newValue": [
+        "Elat",
+        "Elat, Israel",
+        "Elat IL",
+        "ETM",
+        "Eilat"
+      ],
+      "sourceUrl": "https://www.geonames.org/",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Added canonical \"Eilat\" alias while preserving \"Elat\" displayName in 668B for 668A/city-expansion compatibility."
+    },
+    {
+      "cityId": "khost-af",
+      "dataset": "backend/data/unified-city-registry-1000-668b.json",
+      "field": "latitude/longitude",
+      "category": "geographic-coordinates",
+      "oldValue": {
+        "latitude": 35,
+        "longitude": 72
+      },
+      "newValue": {
+        "latitude": 33.3395,
+        "longitude": 69.9204
+      },
+      "sourceUrl": "https://www.geonames.org/search.html?q=Khost&country=AF",
+      "retrievedAt": "2026-12-07",
+      "confidence": "verified",
+      "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
+      "justification": "Corrected rough coordinates in northern Pakistan (35, 72) to Khost, Afghanistan.",
+      "geonameId": 1136469,
+      "recordUrl": "https://www.geonames.org/1136469/",
+      "recordDistanceKm": 0,
+      "provenanceCheckedAt": "2026-12-07"
+    }
+  ]
+}

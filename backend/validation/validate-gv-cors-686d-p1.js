@@ -44,7 +44,7 @@ async function main() {
 
     for (const response of [prodOptions, previewOptions, unknownOptions]) {
       assert.strictEqual(response.headers['Access-Control-Allow-Methods'], 'GET,POST,OPTIONS');
-      assert.strictEqual(response.headers['Access-Control-Allow-Headers'], 'Content-Type,X-GV-Admin-Token,X-GV-Provider-Canary,Authorization');
+      assert.strictEqual(response.headers['Access-Control-Allow-Headers'], 'Content-Type,X-GV-Admin-Token,X-GV-Provider-Canary,Authorization,X-GV-Alternative-Session,X-GV-Alternative-Token');
       assert.strictEqual(response.headers.Vary, 'Origin');
     }
 
