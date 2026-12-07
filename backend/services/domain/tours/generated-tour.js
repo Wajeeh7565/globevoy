@@ -4046,6 +4046,9 @@ async function getFareMapGeneratedTourCore(query,options) {
     const n=Math.round(Number(env.NUITEE_EARLY_STAYS_MAX));return Number.isFinite(n)?Math.max(1,Math.min(4,n)):2;})();
   let earlyStaysUsed=0;
   const hotelPrefetch=v2HotelPrefetch||earlyStays>0;
+  // V53: with PLANNER_V2_HOTEL_PREFETCH=on, a V2 team search already prefetches every candidate's stays, so
+  // NUITEE_EARLY_STAYS adds nothing there; recorded so a team experiment is not read as its effect.
+  if(earlyStays>0&&v2HotelPrefetch)diagnostics.earlyStaysCoveredByV2Prefetch=true;
   const withPrefetch=fn=>hotelPrefetch?(t,verification)=>{
     const early=!v2HotelPrefetch;
     if(!early||earlyStaysUsed<earlyStays){

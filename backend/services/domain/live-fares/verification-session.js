@@ -125,13 +125,24 @@ function staysGraceMs(env = process.env) {
 // read as "no hotel available" (counts analytics and experiment reports; it changes no decision).
 //   ok           - the candidate verified
 //   timeout      - a hotel quote was cut off (client timeout or the search deadline) before it answered
-//   unavailable  - every hotel quote answered, and the stays still failed (no suitable room or rate)
+//   provider-error - a hotel quote failed in transport or came back as an error reply (authentication, invalid
+//                    request, rate limit, 5xx, malformed); not evidence about availability
+//   over-budget  - the stays were priced, and the trip came in over the protected limit
+//   unavailable  - the supplier answered with no inventory (nuitee-rate-outcome: inventory-unavailable, empty-offers)
+//   rejected     - offers came back, and none passed the stay rules (private room, class, fees)
 //   not-reached  - no hotel quote was sent (the candidate stopped earlier, or quotes came from cache)
+//   other-stage  - hotel quotes answered, and the candidate failed for a reason outside the stays (itinerary guard)
+const NO_INVENTORY = new Set(['inventory-unavailable', 'empty-offers']);
 function hotelOutcome(attempt, nuiteeRows) {
-  if (attempt.reason === 'ok') return 'ok';
+  const reason = String(attempt.reason || '');
+  if (reason === 'ok') return 'ok';
   if (nuiteeRows.some(r => r.outcome === 'timeout' || r.outcome === 'deadline-cancelled' || r.outcome === 'cancelled' || !r.outcome)) return 'timeout';
-  if (nuiteeRows.length && /hotel|stay/.test(String(attempt.reason || ''))) return 'unavailable';
-  return 'not-reached';
+  if (nuiteeRows.some(r => r.outcome === 'transport-error' || (r.rateFailure && !NO_INVENTORY.has(r.rateFailure.category)))) return 'provider-error';
+  if (!nuiteeRows.length) return 'not-reached';
+  if (/exceeds?-protected-budget/.test(reason)) return 'over-budget';
+  if (nuiteeRows.some(r => r.rateFailure && NO_INVENTORY.has(r.rateFailure.category))) return 'unavailable';
+  if (/hotel|stay/.test(reason)) return 'rejected';
+  return 'other-stage';
 }
 
 function createVerificationSession({ deadlineMs = DEFAULT_DEADLINE_MS, maxSends = DEFAULT_MAX_SENDS, graceMs = 0, hardLimitMs = Infinity } = {}) {
