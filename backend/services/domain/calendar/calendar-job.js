@@ -50,6 +50,7 @@ function reserveFor(env = process.env) {
 // - Quota: every request is still reserved in the Ignav ledger (purpose 'calendar') before it is sent, so caps hold
 //   across retries and interrupted invocations; a reservation made by a killed invocation stays counted.
 const LEASE_NAME = 'lock.json';
+const UNRESOLVED_NAME = 'unresolved-claims.json';
 const LEASE_DEFAULT_MS = 120000;
 const LEASE_MARGIN_MS = 10000;
 const MAX_SAVE_FAILURES = 2;
@@ -128,6 +129,25 @@ async function reconcile(store, storeOrigin, runId, apply, clock) {
   try {
     await store.writeJson(storeOrigin, `runs/${runId}.json`, { ...rec.value, updatedAt: at, done, claims }, { ifMatch: rec.etag });
   } catch (e) { return { ok: false, reason: 'calendar-reconcile-write-failed', error: String(e?.code || e?.name || 'error'), runId, ambiguous: report }; }
+  // Clear resolved keys from the origin-wide unresolved claims ledger so future runs with any runId see clean state.
+  try {
+    const uRec = await store.readJson(storeOrigin, UNRESOLVED_NAME);
+    if (uRec?.value?.entries) {
+      const nextEntries = { ...uRec.value.entries };
+      let uChanged = false;
+      for (const k of resolved) {
+        if (nextEntries[k] && (!nextEntries[k].runId || nextEntries[k].runId === runId)) {
+          delete nextEntries[k];
+          uChanged = true;
+        }
+      }
+      if (uChanged) {
+        await store.writeJson(storeOrigin, UNRESOLVED_NAME,
+          { ...uRec.value, updatedAt: at, entries: nextEntries },
+          { ifMatch: uRec.etag });
+      }
+    }
+  } catch (_) { /* best-effort mirror cleanup; runs/<runId>.json is already reconciled */ }
   return { ok: true, reconcile: true, runId, storeOrigin, applied: true, sent: 0, ambiguous: report, resolved, unresolved };
 }
 
@@ -214,16 +234,33 @@ async function handler(event = {}, deps = {}) {
     if (!lease.ok) return { ok: false, reason: 'calendar-job-already-running', heldBy: lease.heldBy, expiresAt: lease.expiresAt || null };
   }
   try {
+    let unresolvedRec = null, unresolvedEntries = {}, unresolvedEtag = null;
     if (runId && !dryRun) {
       record = await store.readJson(storeOrigin, `runs/${runId}.json`);
       done = record?.value?.done || {};
       claims = { ...(record?.value?.claims || {}) };
+      unresolvedRec = await store.readJson(storeOrigin, UNRESOLVED_NAME);
+      unresolvedEntries = { ...(unresolvedRec?.value?.entries || {}) };
+      unresolvedEtag = unresolvedRec?.etag || null;
     }
+    const allowRebuyUnresolved = event.allowRebuyUnresolved === true;
+    // GV-V55 (cross-runId duplicate-purchase prevention): an unresolved claim or ambiguous outcome left by a prior
+    // runId stays protected across runId changes unless the operator explicitly sets allowRebuyUnresolved: true.
+    const crossRunKeys = allowRebuyUnresolved
+      ? new Set()
+      : new Set(Object.entries(unresolvedEntries).filter(([, v]) => v && v.runId !== runId).map(([k]) => k));
+    const sameRunAmbiguous = ambiguousOf(done, claims).map(a => a.key);
+    const crossRunAmbiguous = jobs
+      ? [...new Set(jobs.map(jobKey).filter(k => crossRunKeys.has(k)))].sort()
+      : [...crossRunKeys].sort();
     // A job claimed without an outcome may already have been charged: it is reported, never re-sent automatically.
-    const ambiguous = ambiguousOf(done, claims).map(a => a.key);
-    const pending = jobs ? jobs.filter(j => !done[jobKey(j)] && !claims[jobKey(j)]) : null;
+    const ambiguous = [...new Set([...sameRunAmbiguous, ...crossRunAmbiguous])].sort();
+    const pending = jobs ? jobs.filter(j => { const k = jobKey(j); return !done[k] && !claims[k] && !crossRunKeys.has(k); }) : null;
     const alreadyDone = jobs ? jobs.filter(j => done[jobKey(j)]).length : 0;
-    if (jobs && !pending.length) return { ok: true, runId, attempted: 0, succeeded: 0, alreadyDone, ambiguous, deferred: 0, deferredJobs: [], storeOrigin };
+    if (jobs && !pending.length) {
+      return { ok: true, runId, attempted: 0, succeeded: 0, alreadyDone, ambiguous,
+        ...(crossRunAmbiguous.length ? { crossRunAmbiguous } : {}), deferred: 0, deferredJobs: [], storeOrigin };
+    }
     let { matrix, etag } = await store.load(storeOrigin);
     const collector = createCollector({ source: deps.source || createIgnavCalendarSource(), matrix, clock: deps.clock });
     // Progress is saved after every round (matrix conditional on the ETag, merged on a conflict; then the run record),
@@ -237,6 +274,36 @@ async function handler(event = {}, deps = {}) {
         saveError = saved.reason || 'calendar-store-conflict'; return false;
       } catch (e) { saveError = String(e?.code || e?.name || 'calendar-store-error'); saved = { saved: false, reason: saveError }; return false; }
     }
+    async function persistUnresolved() {
+      if (!runId) return true;
+      try {
+        const w = await store.writeJson(storeOrigin, UNRESOLVED_NAME,
+          { origin, storeOrigin, updatedAt: new Date(clock()).toISOString(), entries: unresolvedEntries },
+          unresolvedEtag ? { ifMatch: unresolvedEtag } : { ifNoneMatch: '*' });
+        unresolvedEtag = w.etag; return true;
+      } catch (e) { saveError = String(e?.code || e?.name || 'calendar-unresolved-claims-error'); return false; }
+    }
+    function syncUnresolvedKeys(keys) {
+      for (const k of keys) {
+        if (claims[k]) {
+          unresolvedEntries[k] = {
+            runId,
+            state: claims[k].state || 'claimed-no-outcome',
+            claimedAt: claims[k].at || null,
+            baseline: claims[k].baseline || null
+          };
+        } else if (done[k] && AMBIGUOUS_OUTCOME.test(done[k].outcome || '')) {
+          unresolvedEntries[k] = {
+            runId,
+            state: done[k].outcome,
+            claimedAt: done[k].claimedAt || null,
+            baseline: done[k].baseline || null
+          };
+        } else if (unresolvedEntries[k] && (!unresolvedEntries[k].runId || unresolvedEntries[k].runId === runId || allowRebuyUnresolved)) {
+          delete unresolvedEntries[k];
+        }
+      }
+    }
     async function persistRecord() {
       if (!runId) return true;
       try {
@@ -247,19 +314,28 @@ async function handler(event = {}, deps = {}) {
     }
     const run = await collector.runScheduled({ origin, destinations, jobs: pending, intercity: intercityOf(event.intercity), months: event.months || 6, approved, dryRun,
       env: { ...env, ...(event.maxRequests ? { IGNAV_CALENDAR_MAX_REQUESTS: String(event.maxRequests) } : {}) },
-      remainingMs: deps.getRemainingTimeInMillis, reserveMs: deps.reserveMs ?? reserveFor(env), skip: new Set([...Object.keys(done), ...Object.keys(claims)]),
+      remainingMs: deps.getRemainingTimeInMillis, reserveMs: deps.reserveMs ?? reserveFor(env), skip: new Set([...Object.keys(done), ...Object.keys(claims), ...crossRunKeys]),
       // Claim the round durably before sending it; if the claim cannot be written, nothing is sent.
       beforeRound: async round => {
         const at = new Date(clock()).toISOString();
+        const keys = round.map(jobKey);
+        const prevUnresolved = new Map(keys.map(k => [k, unresolvedEntries[k]]));
         for (const j of round) claims[jobKey(j)] = { at, baseline: fingerprint(matrix, j) };
-        if (await persistRecord()) return true;
+        syncUnresolvedKeys(keys);
+        if (await persistRecord() && await persistUnresolved()) return true;
         claimError = saveError;
-        for (const j of round) unsent.add(jobKey(j));
+        for (const k of keys) {
+          unsent.add(k);
+          const prev = prevUnresolved.get(k);
+          if (prev === undefined) delete unresolvedEntries[k]; else unresolvedEntries[k] = prev;
+        }
         return false;
       },
       onRound: async (round, results) => {
         if (results.some(r => r.ok && r.added > 0)) dirty = true;
+        const roundKeys = [];
         round.forEach((j, i) => { const r = results[i], k = jobKey(j);
+          roundKeys.push(k);
           if (r?.ok || DEFINITIVE.test(r?.reason || '') || AMBIGUOUS.test(r?.reason || '')) {
             const amb = !r.ok && AMBIGUOUS.test(r.reason);
             const hasCells = r?.ok && r.added > 0;
@@ -272,21 +348,25 @@ async function handler(event = {}, deps = {}) {
         // The matrix first: a job is recorded as finished only once its cells are stored (a round whose save failed
         // is recorded by the next successful save, which stores its cells too). Its claim stays until then.
         const matrixOk = dirty ? await persistMatrix() : true;
-        if (matrixOk) { for (const [k, v] of awaiting) { const { cells: _c, ...entry } = v; done[k] = entry; delete claims[k]; } awaiting.length = 0; }
+        if (matrixOk) { for (const [k, v] of awaiting) { const { cells: _c, ...entry } = v; done[k] = entry; delete claims[k]; roundKeys.push(k); } awaiting.length = 0; }
+        syncUnresolvedKeys(roundKeys);
         const recordOk = await persistRecord();
-        failures = matrixOk && recordOk ? 0 : failures + 1;
+        const unresolvedOk = recordOk ? await persistUnresolved() : false;
+        failures = matrixOk && recordOk && unresolvedOk ? 0 : failures + 1;
         return failures < MAX_SAVE_FAILURES;
       } });
     if (!run.ok || run.dryRun) return { ...run, ...(runId ? { runId } : {}) };
     let changed = unsent.size > 0 || awaiting.length > 0;
+    const touchedKeys = new Set([...unsent]);
     if (dirty && await persistMatrix()) { // the last round's save failed: try once more before returning
-      for (const [k, v] of awaiting) { const { cells: _c, ...entry } = v; done[k] = entry; delete claims[k]; } awaiting.length = 0; changed = true;
+      for (const [k, v] of awaiting) { const { cells: _c, ...entry } = v; done[k] = entry; delete claims[k]; touchedKeys.add(k); } awaiting.length = 0; changed = true;
     }
     // GV-V54-RC2: a successful provider response whose matrix write failed MUST NOT release its claim, because the
     // provider may already have billed the request. Retain the claim in 'matrix-save-failed' state with bounded
     // recoveredCells so an identical resume sends 0 for that identity and reconcile({ apply: true }) recovers the
     // matrix without re-buying. Only non-sent (unsent) or safe retryable failures release their claims.
     for (const [k, v] of awaiting) {
+      touchedKeys.add(k);
       if (v.outcome === 'cells') {
         claims[k] = {
           ...(claims[k] || { at: v.at }),
@@ -303,8 +383,14 @@ async function handler(event = {}, deps = {}) {
     }
     awaiting.length = 0;
     for (const k of unsent) delete claims[k];
-    if (changed) await persistRecord(); // even if this fails, the pre-send claims stay and resume reports them as ambiguous
-    return { ...run, runId, alreadyDone, storeOrigin, saved, saves, ambiguous: ambiguousOf(done, claims).map(a => a.key),
+    if (changed) {
+      syncUnresolvedKeys(touchedKeys);
+      await persistRecord(); // even if this fails, the pre-send claims stay and resume reports them as ambiguous
+      await persistUnresolved();
+    }
+    const finalAmbiguous = [...new Set([...ambiguousOf(done, claims).map(a => a.key), ...crossRunAmbiguous])].sort();
+    return { ...run, runId, alreadyDone, storeOrigin, saved, saves, ambiguous: finalAmbiguous,
+      ...(crossRunAmbiguous.length ? { crossRunAmbiguous } : {}),
       ...(claimError ? { claimError } : {}), ...(saveError && (dirty || !saved?.saved) ? { saveError } : {}) };
   } finally {
     if (lease?.ok) await releaseLease(store, storeOrigin, lease, clock());

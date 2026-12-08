@@ -146,16 +146,47 @@ async function loadFare(key, input, options, table, now) {
   return { ok: false, reason: 'ignav-cache-lease-wait-expired' };
 }
 
-// Wait on a shared in-flight lookup without letting one caller's abort cancel or poison other joined callers.
-function awaitWithSignal(promise, signal) {
-  if (!signal) return promise;
-  if (signal.aborted) return Promise.resolve({ ok: false, reason: 'ignav-caller-aborted' });
+// Combine a caller's direct AbortSignal and verification session AbortSignal (if any).
+function callerSignalOf(options = {}) {
+  const s1 = options.signal || null;
+  const s2 = options.verification?.signal || null;
+  if (s1 && s2) return AbortSignal.any([s1, s2]);
+  return s2 || s1;
+}
+function abortReasonOf(options = {}) {
+  return options.verification?.signal?.aborted ? 'verification-deadline' : 'ignav-caller-aborted';
+}
+
+// Wait on a shared in-flight lookup without letting one caller's abort (via options.signal OR
+// options.verification.signal) cancel or poison other joined callers. If ALL active waiters abort,
+// abort the shared upstream AbortController so no orphaned fetch lingers.
+function awaitSharedEntry(entry, options, { coalesced = false } = {}) {
+  const signal = callerSignalOf(options);
+  if (signal?.aborted) return Promise.resolve({ ok: false, reason: abortReasonOf(options) });
+  const waiter = { active: true };
+  entry.waiters.add(waiter);
+  const releaseWaiter = () => {
+    if (!waiter.active) return;
+    waiter.active = false;
+    entry.waiters.delete(waiter);
+    if (entry.waiters.size === 0 && !entry.settled) entry.controller.abort();
+  };
+  const wrap = val => (coalesced && val?.ok ? { ...val, fromCoalesced: true } : val);
+  if (!signal) {
+    return entry.promise.then(
+      val => { waiter.active = false; entry.waiters.delete(waiter); return wrap(val); },
+      err => { waiter.active = false; entry.waiters.delete(waiter); throw err; }
+    );
+  }
   return new Promise((resolve, reject) => {
-    const onAbort = () => resolve({ ok: false, reason: 'ignav-caller-aborted' });
+    const onAbort = () => {
+      releaseWaiter();
+      resolve({ ok: false, reason: abortReasonOf(options) });
+    };
     signal.addEventListener('abort', onAbort, { once: true });
-    promise.then(
-      val => { signal.removeEventListener('abort', onAbort); resolve(val); },
-      err => { signal.removeEventListener('abort', onAbort); reject(err); }
+    entry.promise.then(
+      val => { signal.removeEventListener('abort', onAbort); waiter.active = false; entry.waiters.delete(waiter); resolve(wrap(val)); },
+      err => { signal.removeEventListener('abort', onAbort); waiter.active = false; entry.waiters.delete(waiter); reject(err); }
     );
   });
 }
@@ -173,17 +204,32 @@ async function searchOneWayCached(input = {}, options = {}) {
   if (pending.has(key)) {
     record(options, 'joined', { endpoint: 'fare' });
     options.verification?.cache('ignav', 'joined');
-    const matching = await awaitWithSignal(pending.get(key), options.signal);
-    return matching?.ok ? { ...matching, fromCoalesced: true } : matching;
+    return awaitSharedEntry(pending.get(key), options, { coalesced: true });
   }
-  // Detach the shared upstream lookup from the initiating caller's AbortSignal so one late cancellation
-  // never aborts or poisons joined waiters; each caller still honours its own AbortSignal via awaitWithSignal.
-  const sharedOptions = options.signal ? { ...options, signal: undefined } : options;
+  // If the initiating caller is already aborted before sending, fail fast without starting an upstream send.
+  const initSignal = callerSignalOf(options);
+  if (initSignal?.aborted) return { ok: false, reason: abortReasonOf(options) };
+  // Detach the shared upstream lookup from the initiating caller's AbortSignal AND verification.signal so one
+  // caller's deadline/abort never cancels or poisons joined waiters; the shared controller aborts only when all
+  // active waiters have aborted.
+  const sharedController = new AbortController();
+  const sharedVerification = options.verification
+    ? { ...options.verification, signal: sharedController.signal }
+    : undefined;
+  const sharedOptions = {
+    ...options,
+    signal: undefined,
+    ...(sharedVerification ? { verification: sharedVerification } : {})
+  };
+  const sharedEntry = { controller: sharedController, waiters: new Set(), settled: false, promise: null };
   const promise = loadFare(key, input, sharedOptions, table, now);
-  const tracked = promise.finally(() => { if (pending.get(key) === tracked) pending.delete(key); });
-  tracked.catch(() => {});
-  pending.set(key, tracked);
-  return awaitWithSignal(tracked, options.signal);
+  sharedEntry.promise = promise.finally(() => {
+    sharedEntry.settled = true;
+    if (pending.get(key) === sharedEntry) pending.delete(key);
+  });
+  sharedEntry.promise.catch(() => {});
+  pending.set(key, sharedEntry);
+  return awaitSharedEntry(sharedEntry, options, { coalesced: false });
 }
 
 module.exports = { VERSION: 'GV-IGNAV-CACHE-001', TTL_MS, searchOneWayCached, _internal: { keyFor, usable, memory, leaseKey } };

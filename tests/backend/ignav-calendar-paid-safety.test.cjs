@@ -169,7 +169,7 @@ test('quota: the shared ledger caps purchases across a killed run and its retry'
   const again = await job.handler(EVENT, { env: ENV, store, source: same, clock: () => NOW + 96000, ...ctx() });
   assert.equal(same.calls(), 0); assert.equal(again.ambiguous.length, 4);
   const s2 = paidSource({ ledger });
-  const r = await job.handler({ ...EVENT, runId: 'quota-new-run' }, { env: ENV, store, source: s2, clock: () => NOW + 200000, ...ctx() });
+  const r = await job.handler({ ...EVENT, runId: 'quota-new-run', allowRebuyUnresolved: true }, { env: ENV, store, source: s2, clock: () => NOW + 200000, ...ctx() });
   assert.equal(r.stopped, 'calendar-spending-guard');
   assert.equal(ledger.used, 10, 'the retry cannot exceed the cap');
   assert.equal(s2.calls(), 0);

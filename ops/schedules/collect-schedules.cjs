@@ -198,16 +198,50 @@ function packetExpired(packet, now) {
   }
   return Math.min(...times) + MAX_RETAIN_DAYS * DAY <= now;
 }
-function purgeExpiredRawPackets(dir, now) {
-  if (!dir || !fs.existsSync(dir)) return 0;
-  let removed = 0;
-  for (const f of fs.readdirSync(dir).filter(n => n.endsWith('.json'))) {
-    const file = path.join(dir, f);
+function scanRawPacketsInTree(baseDir, now, out = [], seen = new Set()) {
+  if (!baseDir || !fs.existsSync(baseDir)) return out;
+  let stat;
+  try { stat = fs.lstatSync(baseDir); } catch { return out; }
+  if (stat.isSymbolicLink()) return out;
+  if (stat.isFile()) {
+    const full = path.resolve(baseDir);
+    if (seen.has(full) || !full.endsWith('.json') || stat.size > 25 * 1024 * 1024) return out;
+    seen.add(full);
     let parsed = null;
-    try { parsed = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { continue; }
-    if (parsed?.schema === 'gv-adb-offline-v1' && packetExpired(parsed, now)) {
-      fs.unlinkSync(file);
-      removed++;
+    try { parsed = JSON.parse(fs.readFileSync(full, 'utf8')); } catch { return out; }
+    if (parsed?.schema === 'gv-adb-offline-v1') {
+      const times = Array.isArray(parsed.captures) && parsed.captures.length
+        ? parsed.captures.map(c => Date.parse(c?.fetchedAt)).filter(Number.isFinite)
+        : [Date.parse(parsed.asOf)].filter(Number.isFinite);
+      out.push({
+        file: full,
+        expired: packetExpired(parsed, now),
+        oldestFetchedAt: times.length ? new Date(Math.min(...times)).toISOString() : null,
+        captures: Array.isArray(parsed.captures) ? parsed.captures.length : 0
+      });
+    }
+    return out;
+  }
+  if (!stat.isDirectory()) return out;
+  const dirFull = path.resolve(baseDir);
+  if (seen.has(dirFull)) return out;
+  seen.add(dirFull);
+  let entries = [];
+  try { entries = fs.readdirSync(dirFull, { withFileTypes: true }); } catch { return out; }
+  for (const ent of entries) {
+    if (ent.name === 'node_modules' || ent.name === '.git') continue;
+    const child = path.join(dirFull, ent.name);
+    if (ent.isDirectory()) scanRawPacketsInTree(child, now, out, seen);
+    else if (ent.isFile() && ent.name.endsWith('.json')) scanRawPacketsInTree(child, now, out, seen);
+  }
+  return out;
+}
+function purgeExpiredRawPackets(dir, now, { purgeAll = false } = {}) {
+  const found = scanRawPacketsInTree(dir, now);
+  let removed = 0;
+  for (const item of found) {
+    if (purgeAll || item.expired) {
+      try { fs.unlinkSync(item.file); removed++; } catch {}
     }
   }
   return removed;
@@ -272,11 +306,36 @@ async function main(argv = process.argv.slice(2), deps = {}) {
 
   // Retention runs first on every path, so no later step can read an expired raw capture or stale raw packet copy.
   const purgedCaptures = purgeExpired(capturesDir, now());
-  const packetDirs = [...new Set([path.dirname(capturesDir), root])];
-  const purgedPackets = packetDirs.reduce((n, d) => n + purgeExpiredRawPackets(d, now()), 0);
+  const extraPurgePaths = typeof a['purge-paths'] === 'string'
+    ? a['purge-paths'].split(',').map(s => s.trim()).filter(Boolean).map(p => path.resolve(p))
+    : [];
+  const packetDirs = [...new Set([path.dirname(capturesDir), root, path.join(repo, '.cache'), ...extraPurgePaths])];
+  if (a['inventory-raw']) {
+    const seen = new Set();
+    const rawPackets = [];
+    for (const d of packetDirs) scanRawPacketsInTree(d, now(), rawPackets, seen);
+    const out = {
+      rawPackets: rawPackets.map(p => ({ file: path.relative(repo, p.file), expired: p.expired, oldestFetchedAt: p.oldestFetchedAt, captures: p.captures })),
+      totalCount: rawPackets.length,
+      expiredCount: rawPackets.filter(p => p.expired).length
+    };
+    log(JSON.stringify(out, null, 1));
+    return out;
+  }
+  const purgeAllRaw = a['purge-all-raw'] === true;
+  const seenPurge = new Set();
+  const candidates = [];
+  for (const d of packetDirs) scanRawPacketsInTree(d, now(), candidates, seenPurge);
+  const removedFiles = [];
+  for (const item of candidates) {
+    if (purgeAllRaw || item.expired) {
+      try { fs.unlinkSync(item.file); removedFiles.push(path.relative(repo, item.file)); } catch {}
+    }
+  }
+  const purgedPackets = removedFiles.length;
   const purged = purgedCaptures + purgedPackets;
   if (a.purge) {
-    const out = { purged, purgedCaptures, purgedPackets };
+    const out = { purged, purgedCaptures, purgedPackets, removedFiles };
     log(JSON.stringify(out));
     return out;
   }
