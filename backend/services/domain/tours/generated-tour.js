@@ -4219,6 +4219,33 @@ async function getFareMapGeneratedTourCore(query,options) {
     // order changes: the guest page still stops at the first trip that passes (no extra checks).
     const guestOrder=(pilot||want===1)&&String(env.FARE_MAP_GUEST_ORDER||'').trim().toLowerCase()==='on';
     if(guestOrder){const i=queue.findIndex(t=>t.lowestCostSlot);if(i>=0&&i<queue.length-1){queue.push(...queue.splice(i,1));diagnostics.guestLowestSlotLast=true;}}
+    // GV-V54 Phase 3 (SCHEDULE_PRESCREEN=off|shadow|on, default off): advisory AeroDataBox schedule screen on the
+    // verification queue. Shadow records counts only; on demotes impractical candidates behind non-impractical ones
+    // without dropping any candidate and never penalizing unknown/unobserved routes.
+    const schedIntel=require('../schedules/schedule-intelligence');
+    const schedMode=schedIntel.prescreenMode(env);
+    if(schedMode!=='off'){
+      const schedIdx=options.scheduleIndex||schedIntel.loadScheduleIndex(env,{dataset:options.scheduleDataset,now:options.now||Date.now()});
+      const summary={mode:schedMode,loaded:!!schedIdx,screened:queue.length,practical:0,caution:0,impractical:0,unknown:0,demoted:0,multiCarrierLegs:0,overnightLegs:0};
+      if(schedIdx&&queue.length){
+        const impracticalSet=new Set();
+        for(const t of queue){
+          const shortTrip=(Number(t.totalNights||t.tripDurationNights)||0)<=5;
+          const legSpecs=(t.legs||[]).map(l=>({from:l.fromCode||l.from?.airportCode||l.from?.code,to:l.toCode||l.to?.airportCode||l.to?.code,date:l.departureDate,shortTrip}));
+          const s=schedIntel.screenItinerary(legSpecs,schedIdx,{now:options.now||Date.now()});
+          summary[s.status]=(summary[s.status]||0)+1;
+          summary.multiCarrierLegs+=s.multiCarrierLegs;
+          summary.overnightLegs+=s.overnightLegs;
+          if(s.status==='impractical')impracticalSet.add(t);
+        }
+        if(schedMode==='on'&&impracticalSet.size&&impracticalSet.size<queue.length){
+          const keep=queue.filter(t=>!impracticalSet.has(t)),demoted=queue.filter(t=>impracticalSet.has(t));
+          queue.splice(0,queue.length,...keep,...demoted);
+          summary.demoted=demoted.length;
+        }
+      }
+      diagnostics.schedulePrescreen=summary;
+    }
     const abroadBackups=String(env.FARE_MAP_ABROAD_BACKUPS||'').trim().toLowerCase()==='on'&&Number(result?.requested?.budgetUsd)>=1100;
     const shown=[], retainedSpares=[];let checks=0,rounds=0,spareOk=0,sparesStarted=0;
     const checkedReason=new Map(), exactFailures=new Map();
@@ -4287,8 +4314,11 @@ async function getFareMapGeneratedTourCore(query,options) {
       // fallback from another tier; otherwise it is, of the next three realistic trips in the head's
       // tier, the one planned to use the most of the budget (as the guest order picks after a failure).
       if(tiersOn&&lead&&!provisional&&rounds===0&&queue.length>1){
-        const width=Math.max(2,Math.min(3,Math.round(Number(env.FARE_MAP_GUEST_FIRST_ROUND))||3));
+        const adaptiveGuestRound=want===1&&String(env.FARE_MAP_GUEST_ADAPTIVE_ROUND||'').trim().toLowerCase()==='on';
+        const configuredWidth=Math.max(2,Math.min(3,Math.round(Number(env.FARE_MAP_GUEST_FIRST_ROUND))||3));
         const head=queue[0],ht=tierOf(head),picks=[head];
+        const width=adaptiveGuestRound&&confidenceOf(head)>=0.12?2:configuredWidth;
+        if(adaptiveGuestRound&&width<configuredWidth)diagnostics.guestAdaptiveRoundWidth=width;
         const pickFirst=(pred,prefer=realisticFit)=>queue.find(t=>!picks.includes(t)&&pred(t)&&prefer(t))||queue.find(t=>!picks.includes(t)&&pred(t));
         // Availability first: the second slot is reserved for the most confident affordable trip
         // (any tier or shape); the third follows the rules below.

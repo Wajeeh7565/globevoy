@@ -23,6 +23,7 @@
 //     (stay-burden.arrivalDayOffset).
 const { evaluateTour, diagnose, _internal: rf } = require('../routing/route-feasibility');
 const burden = require('../routing/stay-burden');
+const { scheduleArrivalOffset } = require('../schedules/schedule-intelligence');
 
 const DAY_MS = 86400000;
 const AIRPORT_OVERHEAD_HOURS = 3.5; // route-feasibility.estimateLegTravelHours: door-to-door minus time in the air
@@ -35,12 +36,14 @@ function nodeOf(row) {
 
 // assumedLongHaulStops: stops assumed for a leg of 3,000 km or more whose fare has none (default 1; 0 = nonstop).
 // arrivalOffsets: false ignores overnight arrivals (benchmark sensitivity only).
-function createFeasibility({ originCode, originRow, cities, enabled = true, assumedLongHaulStops = 1, arrivalOffsets = true } = {}) {
+// scheduleIndex: optional derived AeroDataBox schedule index; when a covered direct route has every observed flight
+// arriving next day (minArrivalDayOffset >= 1), the offset floor incorporates it so destination-local stays stay valid.
+function createFeasibility({ originCode, originRow, cities, enabled = true, assumedLongHaulStops = 1, arrivalOffsets = true, scheduleIndex = null, now = Date.now() } = {}) {
   const nodes = new Map();
   if (originRow) nodes.set(originCode, nodeOf(originRow));
   for (const [code, c] of cities || []) nodes.set(code, nodeOf(c.row || c));
   const node = code => nodes.get(code) || null;
-  const stats = { checked: 0, accepted: 0, rejected: 0, reasons: {} };
+  const stats = { checked: 0, accepted: 0, rejected: 0, reasons: {}, scheduleOvernightApplied: 0 };
 
   // A leg as the live check is expected to see it.
   const legCache = new Map();
@@ -61,9 +64,11 @@ function createFeasibility({ originCode, originRow, cities, enabled = true, assu
       const stops = known ? Number(timed ? schedule.stops : fare.stops) : (distanceKm >= burden.LONG.km ? assumedLongHaulStops : 0);
       const travelHours = rf.estimateLegTravelHours({ transfers: stops, durationMinutes: dur }, distanceKm);
       const airborneHours = Math.max(0, travelHours - AIRPORT_OVERHEAD_HOURS);
-      const offset = timed ? (Date.parse(schedule.arrivalDate) - Date.parse(date)) / DAY_MS : !arrivalOffsets ? 0 : burden.arrivalDayOffset({ airborneHours, distanceKm, departureDate: date, fromTimeZone: a?.timeZone, toTimeZone: b?.timeZone,
+      const modelOffset = timed ? (Date.parse(schedule.arrivalDate) - Date.parse(date)) / DAY_MS : !arrivalOffsets ? 0 : burden.arrivalDayOffset({ airborneHours, distanceKm, departureDate: date, fromTimeZone: a?.timeZone, toTimeZone: b?.timeZone,
         fromLongitude: a?.longitude, toLongitude: b?.longitude });
-      x = { distanceKm, stops, stopsAssumed: !known, durationMinutes: dur, travelHours, offset, scheduled: timed };
+      const schedOffset = !timed && arrivalOffsets && scheduleIndex ? scheduleArrivalOffset(from, to, scheduleIndex, { now }) : null;
+      const offset = schedOffset != null && schedOffset > modelOffset ? (stats.scheduleOvernightApplied++, schedOffset) : modelOffset;
+      x = { distanceKm, stops, stopsAssumed: !known, durationMinutes: dur, travelHours, offset, scheduled: timed, scheduleOvernightApplied: schedOffset != null && schedOffset > modelOffset };
       legCache.set(k, x);
     }
     return x;

@@ -135,6 +135,7 @@ function deriveRouteStats({ operations, windows, provenance = {}, derivedAt = ne
       earliestDepartureMin: dep.length ? Math.min(...dep) : null, latestDepartureMin: dep.length ? Math.max(...dep) : null,
       minDurationMin: Math.min(...ops.map(o => o.durationMin).filter(Number.isFinite)),
       medianDurationMin: median(ops.map(o => o.durationMin)),
+      minArrivalDayOffset: arrDayOffsets.length ? Math.min(...arrDayOffsets) : null,
       maxArrivalDayOffset: arrDayOffsets.length ? Math.max(...arrDayOffsets) : null,
       operatorsResolved: [...new Set(ops.filter(o => o.operatorResolved).map(o => o.operator))].sort(),
       evidence: 'published-schedule', isTicketOrSeat: false,
@@ -177,15 +178,86 @@ function screenLeg({ from, to, shortTrip = false }, index, { now = Date.now(), r
   if (r.minDurationMin > rules.maxDirectBlockMin) reasons.push('direct-block-time-over-16h');
   if (r.frequency === 'infrequent') reasons.push('infrequent-direct-service');
   const impractical = shortTrip && ((r.frequency === 'infrequent' && (allLate || allEarly)) || r.minDurationMin > rules.maxDirectBlockMin);
-  return { status: impractical ? 'impractical' : reasons.length ? 'caution' : 'practical', reasons, evidence: { frequency: r.frequency, daysWithService: r.daysWithService, departuresLocal: r.departuresLocal, arrivalsLocal: r.arrivalsLocal, minDurationMin: r.minDurationMin, expiresAt: r.expiresAt } };
+  return { status: impractical ? 'impractical' : reasons.length ? 'caution' : 'practical', reasons, evidence: { frequency: r.frequency, daysWithService: r.daysWithService, departuresLocal: r.departuresLocal, arrivalsLocal: r.arrivalsLocal, minDurationMin: r.minDurationMin, minArrivalDayOffset: r.minArrivalDayOffset ?? null, maxArrivalDayOffset: r.maxArrivalDayOffset ?? null, operatorsCount: Array.isArray(r.operatorsResolved) ? r.operatorsResolved.length : 0, months: Array.isArray(r.months) ? r.months : [], expiresAt: r.expiresAt } };
 }
 
-// Screen an itinerary's legs. The result is advisory; only the live check decides.
+// Advisory connectivity & practicality score for one planned leg.
+// Rules:
+//   - Missing/unobserved/expired evidence ('unknown') scores 0 (neutral: never penalized, never treated as unavailable).
+//   - Frequent service is NEVER treated as cheap (this scores schedule practicality/reliability, never price).
+//   - Rewards high-frequency, multi-carrier competition, daytime timing, and confirmed seasonal month coverage;
+//     penalizes 'caution' and 'impractical' legs modestly so verification order favors practical routes first.
+function scoreLeg(leg, index, options = {}) {
+  const screened = screenLeg(leg, index, options);
+  if (screened.status === 'unknown') {
+    return { ...screened, score: 0, multiCarrier: false, overnightOffset: null, seasonalMatch: null };
+  }
+  const ev = screened.evidence || {};
+  const freqScore = ev.frequency === 'daily' ? 0.04 : ev.frequency === 'frequent' ? 0.02 : -0.03;
+  const multiCarrier = (ev.operatorsCount || 0) >= 2;
+  const competitionBonus = multiCarrier ? 0.02 : 0;
+  let timingPenalty = 0;
+  if (screened.reasons.includes('every-observed-arrival-is-late-night')) timingPenalty -= 0.03;
+  if (screened.reasons.includes('every-observed-departure-is-before-6am')) timingPenalty -= 0.02;
+  if (screened.reasons.includes('direct-block-time-over-16h')) timingPenalty -= 0.04;
+  let seasonalMatch = null, seasonalAdj = 0;
+  const targetMonth = typeof leg.date === 'string' && /^\d{4}-\d{2}/.test(leg.date) ? leg.date.slice(0, 7) : null;
+  if (targetMonth && Array.isArray(ev.months) && ev.months.length) {
+    const m = ev.months.find(x => x.month === targetMonth);
+    if (m && m.coveredDays >= 7) {
+      seasonalMatch = m.daysWithService > 0;
+      seasonalAdj = seasonalMatch ? 0.015 : -0.025;
+    }
+  }
+  const base = screened.status === 'impractical' ? -0.10 : freqScore + competitionBonus + timingPenalty + seasonalAdj;
+  const score = Math.max(-0.12, Math.min(0.08, Number(base.toFixed(4))));
+  const overnightOffset = Number.isInteger(ev.minArrivalDayOffset) && ev.minArrivalDayOffset > 0 ? ev.minArrivalDayOffset : null;
+  return { ...screened, score, multiCarrier, overnightOffset, seasonalMatch };
+}
+
+// Screen and score an itinerary's legs. Strictly advisory; only the live check and final guard decide.
 function screenItinerary(legs, index, options = {}) {
-  const screens = (legs || []).map(l => ({ from: l.from, to: l.to, ...screenLeg(l, index, options) }));
+  const screens = (legs || []).map(l => ({ from: l.from, to: l.to, ...scoreLeg(l, index, options) }));
   const status = screens.some(s => s.status === 'impractical') ? 'impractical' : screens.some(s => s.status === 'caution') ? 'caution'
-    : screens.every(s => s.status === 'practical') ? 'practical' : 'unknown';
-  return { status, legs: screens };
+    : screens.length && screens.every(s => s.status === 'practical') ? 'practical' : 'unknown';
+  const known = screens.filter(s => s.status !== 'unknown');
+  const score = known.length ? Number((known.reduce((sum, s) => sum + s.score, 0) / screens.length).toFixed(4)) : 0;
+  const multiCarrierLegs = screens.filter(s => s.multiCarrier).length;
+  const overnightLegs = screens.filter(s => s.overnightOffset && s.overnightOffset > 0).length;
+  return { status, score, knownLegs: known.length, multiCarrierLegs, overnightLegs, legs: screens };
 }
 
-module.exports = { prescreenMode, coveredDays, longestRun, frequencyRun, weeksOf, frequencyClass, deriveRouteStats, indexStats, screenLeg, screenItinerary, DEFAULT_RULES };
+// Minimum observed arrival-day offset from covered direct schedule stats (null if unknown/expired/0).
+function scheduleArrivalOffset(from, to, index, { now = Date.now() } = {}) {
+  if (!index || (index.expiresAt && Date.parse(index.expiresAt) <= now)) return null;
+  const r = index.routes.get(from + '>' + to);
+  if (!r || !r.fullWeekCovered) return null;
+  return Number.isInteger(r.minArrivalDayOffset) && r.minArrivalDayOffset > 0 ? r.minArrivalDayOffset : null;
+}
+
+// Safe runtime loader for permitted derived schedule stats (gv-schedule-route-stats-v1 only; never raw captures).
+const loadedStatsCache = new Map();
+function loadScheduleIndex(env = process.env, { dataset = null, now = Date.now(), fsModule = null } = {}) {
+  if (dataset) {
+    if (dataset.schema !== 'gv-schedule-route-stats-v1') return null;
+    if (dataset.expiresAt && Date.parse(dataset.expiresAt) <= now) return null;
+    return indexStats(dataset);
+  }
+  const filePath = String(env.SCHEDULE_STATS_PATH || '').trim();
+  if (!filePath) return null;
+  const cached = loadedStatsCache.get(filePath);
+  if (cached && cached.until > now) return cached.index && (!cached.index.expiresAt || Date.parse(cached.index.expiresAt) > now) ? cached.index : null;
+  try {
+    const fs = fsModule || require('node:fs');
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    if (!parsed || parsed.schema !== 'gv-schedule-route-stats-v1') return null;
+    if (parsed.expiresAt && Date.parse(parsed.expiresAt) <= now) return null;
+    const idx = indexStats(parsed);
+    loadedStatsCache.set(filePath, { index: idx, until: now + 300_000 });
+    return idx;
+  } catch (_) {
+    return null;
+  }
+}
+
+module.exports = { prescreenMode, coveredDays, longestRun, frequencyRun, weeksOf, frequencyClass, deriveRouteStats, indexStats, screenLeg, scoreLeg, screenItinerary, scheduleArrivalOffset, loadScheduleIndex, DEFAULT_RULES };
