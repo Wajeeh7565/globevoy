@@ -24,9 +24,10 @@ unset, generated-tour output is unchanged (`tests/backend/v54-shuffle-parity.tes
 
 ## Rollout order: backend first
 
-The page sends `X-GV-Alternative-Session` and `X-GV-Alternative-Token` only on a Shuffle that has a stored token.
-These are custom headers, so the browser sends a CORS preflight first. The backend must allow them before the page
-sends them.
+The page sends `X-GV-Alternative-Session` (anonymous `sessionStorage` ID, no account registration/login) and, on a
+Shuffle with a stored token, `X-GV-Alternative-Token`. Because these are custom headers, the browser sends a CORS
+preflight first. The backend must allow them before the page enables `verifiedAlternatives: true` (while disabled,
+the page sends zero `X-GV-Alternative-*` headers).
 
 1. Deploy the backend that allows these headers (`backend/lambda.js` and `backend/server.js` CORS lists), with
    `FARE_MAP_VERIFIED_ALTERNATIVES` still off.
@@ -35,6 +36,8 @@ sends them.
 
 To roll back, reverse the order: turn the frontend config off first, then the backend flag.
 
-A first search sends no alternative headers. A token issued without a session header is bound to the search alone.
-It is a single-use, 192-bit secret that lasts 90 s, and the reply is private and no-store. A token issued with a
-session header must come back with that same session.
+Anonymous browser sessions are required to issue or redeem a verified-spare token; sessionless requests never receive
+or redeem tokens and fall back cleanly to normal verification. Each token is a single-use, 192-bit secret bound to the
+anonymous browser session and normalized search parameters, expires after 90 s, and is returned with `Cache-Control:
+private, no-store`. Redeeming a token atomically invalidates it (preventing concurrent double-redemption) and mints a
+fresh single-use token if a second spare remains.

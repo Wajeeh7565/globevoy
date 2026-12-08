@@ -119,6 +119,27 @@ test('C3: FARE_MAP_VERIFIED_ALTERNATIVES is read like the other flags (trimmed, 
   assert.equal(off.result.verifiedAlternativeToken, undefined);
 });
 
+test('C4: sessionless requests never receive or redeem tokens, and concurrent redemption falls back cleanly', async () => {
+  const noSession = await h.page({}, { env: ALT });
+  assert.equal(noSession.result.verifiedAlternativeToken, undefined, 'no token issued without anonymous session');
+  const first = await h.page({}, { env: ALT, session: h.SESSION });
+  assert.ok(first.result.verifiedAlternativeToken);
+  const tok = first.result.verifiedAlternativeToken;
+  // Sessionless redemption falls back cleanly to normal verification
+  const fallback = await h.page(shuffleOf(first.result), { env: ALT, token: tok });
+  assert.notEqual(fallback.result.diagnostics?.verifiedAlternativeReused, true);
+  assert.ok(fallback.result.tours.length >= 1, 'normal verification still succeeds');
+  // Concurrent redemption with valid session: at most one reuses, the other falls back to normal verification
+  const [r1, r2] = await Promise.all([
+    h.page(shuffleOf(first.result), { env: ALT, session: h.SESSION, token: tok }),
+    h.page(shuffleOf(first.result), { env: ALT, session: h.SESSION, token: tok })
+  ]);
+  const reusedCount = [r1, r2].filter(r => r.result.diagnostics?.verifiedAlternativeReused === true).length;
+  assert.equal(reusedCount, 1, 'exactly one concurrent Shuffle reuses the single-use token');
+  const other = r1.result.diagnostics?.verifiedAlternativeReused ? r2 : r1;
+  assert.ok(other.result.tours.length >= 1, 'loser falls back to normal verification');
+});
+
 // Default off: the projection below was recorded on the PR #300 head (03d3d19) before these corrections.
 function projection({ result, telemetry }) {
   const d = result.diagnostics || {};

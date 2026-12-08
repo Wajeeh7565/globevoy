@@ -275,21 +275,30 @@
     const seen = refresh ? readSeen(search, member) : [];
     const failed = readFailed(search).map(x => x.route);
     const altKey=key+':verified-alternative';
-    // Verified spare reuse (backend FARE_MAP_VERIFIED_ALTERNATIVES): the X-GV-Alternative-* headers are custom headers
-    // (a CORS preflight, and a backend that allows them), so they are sent only on a Shuffle with a stored token.
-    // Deploy the backend first: config verifiedAlternatives stays false until it is live (docs/recs-v2/V54-SHUFFLE-FLAGS.md).
+    // Verified spare reuse (backend FARE_MAP_VERIFIED_ALTERNATIVES): tokens require an anonymous browser session
+    // (sessionStorage, no registration/login), are single-use and expire after 90 s.
+    // Deploy the backend CORS allow-list first: config verifiedAlternatives stays false until it is live
+    // (docs/recs-v2/V54-SHUFFLE-FLAGS.md), so zero custom headers are sent while disabled.
     let alternative;
     const alternativesOn=!member&&window.GLOBEVOY_CONFIG?.verifiedAlternatives===true;
-    if(alternativesOn&&refresh)try{
-      const token=sessionStorage.getItem(altKey);
-      if(token){
-        const sessionId='globevoy.verified-alternative.session';
-        let id=sessionStorage.getItem(sessionId);
-        if(!id){
-          id=Array.from(window.crypto.getRandomValues(new Uint8Array(18)),x=>x.toString(16).padStart(2,'0')).join('');
-          sessionStorage.setItem(sessionId,id);
+    if(alternativesOn)try{
+      const sessionId='globevoy.verified-alternative.session';
+      let id=sessionStorage.getItem(sessionId);
+      if(!id){
+        id=Array.from(window.crypto.getRandomValues(new Uint8Array(18)),x=>x.toString(16).padStart(2,'0')).join('');
+        sessionStorage.setItem(sessionId,id);
+      }
+      if(refresh){
+        const token=sessionStorage.getItem(altKey);
+        if(token){
+          // Consume locally before dispatch so concurrent/double clicks cannot replay the same single-use token.
+          sessionStorage.removeItem(altKey);
+          alternative={session:id,token};
+        }else{
+          alternative={session:id};
         }
-        alternative={session:id,token};
+      }else{
+        alternative={session:id};
       }
     }catch(_){ /* Ordinary verification stays available. */ }
     const exactKey = failedKey(search) + '.exact';

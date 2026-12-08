@@ -1,7 +1,8 @@
 'use strict';
-// PR #300 review (C4): the verified-alternative headers (X-GV-Alternative-Session/-Token) are custom headers, so every
-// request that carries them needs a CORS preflight and a backend that allows them. The page sends them only on a
-// Shuffle that has a stored token; a first search and a Shuffle without a token send none.
+// V54 RC: verified-alternative headers require an anonymous browser session (no login/registration).
+// While config verifiedAlternatives is false (default), zero X-GV-Alternative-* headers are sent (no extra CORS preflight).
+// Once enabled (after backend CORS deploy), guest searches send X-GV-Alternative-Session so the backend can bind any
+// spare token to that session, and Shuffles with a stored token send both headers while consuming the stored token immediately.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -11,10 +12,10 @@ const FIX = JSON.parse(fs.readFileSync('tests/frontend/fixtures/generated-tour-s
 const SEARCH = { origin: 'Lisbon (LIS)', budget: 3000, currency: 'EUR', adults: 1, month: '', pace: 'balanced' };
 const store = () => { const m = new Map(); return { getItem: k => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) }; };
 
-function loadTripSearch(answers) {
+function loadTripSearch(answers, enabled = true) {
   const calls = [];
   const window = {
-    GLOBEVOY_CONFIG: { verifiedAlternatives: true },
+    GLOBEVOY_CONFIG: { verifiedAlternatives: enabled },
     crypto: { getRandomValues: a => a.fill(7) },
     GlobevoyApi: { isConfigured: () => true, sendSearchOutcome() {},
       getGeneratedTour: async (params, alternative) => { calls.push({ params, alternative }); return JSON.parse(JSON.stringify(answers.shift())); } }
@@ -26,20 +27,36 @@ function loadTripSearch(answers) {
 }
 const pooled = (tour, extra = {}) => ({ ...FIX['best-balance'], tour, tours: [tour], poolMode: true, poolShownRoutes: [String(tour.routeId)], ...extra });
 
-test('trip search: alternative headers only on a Shuffle with a stored token', async () => {
+test('trip search: sends zero alternative headers while config verifiedAlternatives is off', async () => {
+  const { S, calls } = loadTripSearch([pooled(FIX['best-balance'].tour, { verifiedAlternativeToken: 'a'.repeat(32) }), pooled(FIX['most-memorable'].tour)], false);
+  await S.findTrips(SEARCH, { member: false, force: true });
+  await S.findTrips(SEARCH, { member: false, refresh: true });
+  assert.equal(calls[0].alternative, undefined);
+  assert.equal(calls[1].alternative, undefined);
+});
+
+test('trip search: sends anonymous session on guest search and consumes single-use token on Shuffle', async () => {
   const tokenA = 'a'.repeat(32), tokenB = 'b'.repeat(32);
   const second = { ...FIX['most-memorable'].tour, routeId: 'second' }, third = { ...FIX['lowest-cost'].tour, routeId: 'third' };
-  const { S, calls } = loadTripSearch([pooled(FIX['best-balance'].tour), pooled(second, { verifiedAlternativeToken: tokenA }),
-    pooled(third, { verifiedAlternativeToken: tokenB }), pooled(FIX['best-balance'].tour)]);
+  const { S, calls } = loadTripSearch([
+    pooled(FIX['best-balance'].tour, { verifiedAlternativeToken: tokenA }),
+    pooled(second, { verifiedAlternativeToken: tokenB }),
+    pooled(third),
+    pooled(FIX['best-balance'].tour)
+  ], true);
   await S.findTrips(SEARCH, { member: false, force: true });
-  assert.equal(calls[0].alternative, undefined, 'first search: no alternative headers');
+  assert.match(String(calls[0].alternative?.session), /^[0-9a-f]{36}$/, 'first guest search sends anonymous session');
+  assert.equal(calls[0].alternative?.token, undefined, 'first search sends no token');
+  const sess = calls[0].alternative.session;
   await S.findTrips(SEARCH, { member: false, refresh: true });
-  assert.equal(calls[1].alternative, undefined, 'Shuffle without a stored token: no alternative headers');
+  assert.equal(calls[1].alternative?.session, sess, 'Shuffle reuses same anonymous session');
+  assert.equal(calls[1].alternative?.token, tokenA, 'Shuffle sends stored single-use token');
   await S.findTrips(SEARCH, { member: false, refresh: true });
-  assert.equal(calls[2].alternative?.token, tokenA, 'Shuffle with the stored token sends it');
-  assert.match(String(calls[2].alternative?.session), /^[0-9a-f]{36}$/);
+  assert.equal(calls[2].alternative?.session, sess);
+  assert.equal(calls[2].alternative?.token, tokenB, 'next Shuffle uses rotated token');
   await S.findTrips(SEARCH, { member: false, force: true });
-  assert.equal(calls[3].alternative, undefined, 'a new search (not a Shuffle) sends none, even with a token stored');
+  assert.equal(calls[3].alternative?.session, sess, 'new search keeps anonymous session');
+  assert.equal(calls[3].alternative?.token, undefined, 'new search sends no token');
 });
 
 function loadApiClient() {
@@ -52,13 +69,15 @@ function loadApiClient() {
   return { api: window.GlobevoyApi, requests };
 }
 
-test('api client: the session header is never sent without a token', async () => {
+test('api client: sends session alone when provided, session+token together, never token without session', async () => {
   const { api, requests } = loadApiClient();
   await api.getGeneratedTour({ origin: 'Lisbon' }, { session: 'f'.repeat(36) });
   await api.getGeneratedTour({ origin: 'Lisbon' }, { session: 'f'.repeat(36), token: 'c'.repeat(32) });
+  await api.getGeneratedTour({ origin: 'Lisbon' }, { token: 'c'.repeat(32) });
   await api.getGeneratedTour({ origin: 'Lisbon' });
   const custom = r => Object.keys(r.headers).filter(k => /^x-gv-alternative/i.test(k)).sort();
-  assert.deepEqual(custom(requests[0]), []);
+  assert.deepEqual(custom(requests[0]), ['X-GV-Alternative-Session']);
   assert.deepEqual(custom(requests[1]), ['X-GV-Alternative-Session', 'X-GV-Alternative-Token']);
-  assert.deepEqual(custom(requests[2]), []);
+  assert.deepEqual(custom(requests[2]), [], 'never sends token without session');
+  assert.deepEqual(custom(requests[3]), []);
 });

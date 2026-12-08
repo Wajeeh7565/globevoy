@@ -82,10 +82,12 @@
     // Trip searches price flights and hotels live and can take 20-50 s; the general
     // API timeout (20 s) cut them off and the page showed no trips.
     const headers=teamHeaders()||{};
-    // Verified spare reuse: only a Shuffle with a stored token sends these (custom headers need a CORS preflight).
-    if(alternatives?.session&&alternatives.token){
+    // Verified spare reuse: requires an anonymous browser session (no login/registration).
+    // Only sent when verifiedAlternatives is enabled in frontend config (after backend CORS rollout).
+    // Never sends a token without a session.
+    if(alternatives?.session){
       headers['X-GV-Alternative-Session']=alternatives.session;
-      headers['X-GV-Alternative-Token']=alternatives.token;
+      if(alternatives.token)headers['X-GV-Alternative-Token']=alternatives.token;
     }
     const timeoutMs = Number(config().generatedTourTimeoutMs || 55000);
     return fetchJson(buildUrl('/api/generated-tour', withFarePreview(params)), timeoutMs, headers);
