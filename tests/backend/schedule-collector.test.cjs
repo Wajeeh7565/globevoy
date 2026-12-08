@@ -172,3 +172,43 @@ test('storage template: private, TLS only, expiring raw captures, and a collecto
   assert.match(actions, /secretsmanager:GetSecretValue/);
   assert.doesNotMatch(yml, /AWS::Lambda::|AWS::Events::|AWS::Scheduler::/);
 });
+
+// GV-V54 Phase 2 (RapidAPI pilot): refused credentials stop the run at once, repeated failures stop it, every request has
+// a timeout, and the provider's rate-limit counters are kept (counts only) for reconciliation.
+test('401/403 stop the run after one request; three failed windows in a row stop it; requests carry a timeout signal', async () => {
+  const windows = col.planWindows({ airports: [YYZ], fromDate: '2027-01-12', toDate: '2027-01-14' });
+  const seen = [];
+  const r401 = await col.collect({ windows, adapter: adb, fetch: async (u, o) => { seen.push(o); return { status: 401, text: async () => '' }; },
+    env: { SCHEDULE_COLLECT: 'on' }, approved: true, ledger: col.createLedger(col.memoryStore()), use: use2, ...fast });
+  assert.deepEqual([r401.sent, r401.failed, r401.stoppedBy, r401.skipped], [1, 1, 'credentials-refused', windows.length - 1]);
+  assert.ok(seen[0].signal instanceof AbortSignal);
+  const r404 = await col.collect({ windows, adapter: adb, fetch: async () => ({ status: 404, text: async () => '' }),
+    env: { SCHEDULE_COLLECT: 'on' }, approved: true, ledger: col.createLedger(col.memoryStore()), use: use2, ...fast });
+  assert.deepEqual([r404.sent, r404.failed, r404.stoppedBy], [3, 3, 'consecutive-failures']);
+});
+
+test('rate-limit headers from the provider are kept as counts only', async () => {
+  const windows = col.planWindows({ airports: [YYZ], fromDate: '2027-01-12', toDate: '2027-01-12' }).slice(0, 1);
+  const headers = new Headers({ 'x-ratelimit-requests-remaining': '19990', 'x-ratelimit-units-remaining': '4980', 'x-api-key-echo': 'secret' });
+  const r = await col.collect({ windows, adapter: adb, fetch: async () => ({ status: 200, headers, text: async () => JSON.stringify(sample()) }),
+    env: { SCHEDULE_COLLECT: 'on' }, approved: true, ledger: col.createLedger(col.memoryStore()), use: use2, ...fast });
+  assert.equal(r.provider['x-ratelimit-requests-remaining'], 19990);
+  assert.equal(r.provider['x-ratelimit-units-remaining'], 4980);
+  assert.equal(JSON.stringify(r.provider).includes('secret'), false);
+});
+
+// GV-V54 Phase 2: --derive coverage. Collector windows carry an inclusive toLocal minute, so their UTC span is used;
+// a clock-change day is fully covered at 23 h (or 25 h), not 24.
+test('derive coverage: collector windows use the UTC span and clock-change days use the local day length', () => {
+  const { windowHours, localDayHours } = require('../../ops/schedules/collect-schedules.cjs')._internal;
+  const [am, pm] = col.planWindows({ airports: [{ code: 'YYZ', timeZone: 'America/Toronto' }], fromDate: '2027-01-11', toDate: '2027-01-11' });
+  assert.equal(am.toLocal, '2027-01-11T11:59');
+  assert.equal(windowHours(am) + windowHours(pm), 24);
+  assert.equal(windowHours({ fromLocal: '2027-01-11T00:00', toLocal: '2027-01-11T12:00' }), 12, 'owner windows: exclusive toLocal');
+  const dst = col.planWindows({ airports: [{ code: 'YYZ', timeZone: 'America/Toronto' }], fromDate: '2027-03-14', toDate: '2027-03-14' });
+  assert.equal(dst.reduce((h, w) => h + windowHours(w), 0), 23);
+  assert.equal(localDayHours('2027-03-14', 'America/Toronto'), 23);
+  assert.equal(localDayHours('2027-03-14', 'Africa/Casablanca'), 23);
+  assert.equal(localDayHours('2027-01-11', 'Europe/Madrid'), 24);
+  assert.equal(localDayHours('2027-01-11', undefined), 24);
+});
