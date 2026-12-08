@@ -131,6 +131,17 @@ function buildCases() {
   ];
 }
 
+function buildHeldOutCases() {
+  return [
+    { id: 'HELD|YYZ|3600|CAD|fixedRet', origin: 'Toronto (YYZ)', query: { origin: 'Toronto (YYZ)', budget: 3600, currency: 'CAD', adults: 1, departureDate: `${MONTH}-08`, returnDate: `${MONTH}-15` }, highBudget: false },
+    { id: 'HELD|YVR|4500|CAD|solo', origin: 'Vancouver (YVR)', query: { origin: 'Vancouver (YVR)', budget: 4500, currency: 'CAD', adults: 1, month: MONTH }, highBudget: true },
+    { id: 'HELD|YUL|3200|CAD|solo', origin: 'Montreal (YUL)', query: { origin: 'Montreal (YUL)', budget: 3200, currency: 'CAD', adults: 1, month: MONTH }, highBudget: false },
+    { id: 'HELD|ORD|3400|USD|solo', origin: 'Chicago (ORD)', query: { origin: 'Chicago (ORD)', budget: 3400, currency: 'USD', adults: 1, month: MONTH }, highBudget: false },
+    { id: 'HELD|FRA|3200|EUR|couple', origin: 'Frankfurt (FRA)', query: { origin: 'Frankfurt (FRA)', budget: 3200, currency: 'EUR', adults: 2, month: MONTH }, highBudget: true },
+    { id: 'HELD|SYD|5200|USD|solo', origin: 'Sydney (SYD)', query: { origin: 'Sydney (SYD)', budget: 5200, currency: 'USD', adults: 1, month: MONTH }, highBudget: true }
+  ];
+}
+
 function createMockProviders(world, hotelEvidence, { injectFaultRate = 0.06, delayMs = 3 } = {}) {
   const stats = { ignavHttpCalls: 0, ignavFailures: 0, nuiteeHttpCalls: 0, nuiteeFailures: 0 };
   const cityByName = new Map();
@@ -286,6 +297,10 @@ function verifyInvariants(tours, query) {
     const stops = tour.stops || [];
     if (!stops.length || !stops.every(s => s.hotel?.livePriceVerified === true)) violations.push('unverified-hotel-stop');
     if (query.departureDate && legs[0]?.departureDate && legs[0].departureDate !== query.departureDate) violations.push('departure-date-mismatch');
+    if (query.returnDate && legs.at(-1)?.departureDate && legs.at(-1).departureDate !== query.returnDate) violations.push(`return-date-mismatch:${legs.at(-1).departureDate}!=${query.returnDate}`);
+    const reqNights = Number(query.nights ?? query.totalNights) || null;
+    const actualNights = stops.reduce((s, st) => s + Math.max(0, Number(st.nights) || 0), 0);
+    if (reqNights && actualNights && Math.abs(actualNights - reqNights) > 1) violations.push(`nights-mismatch:${actualNights}!=${reqNights}`);
   }
   if (tours.length > 1) {
     const low = tours.find(t => t.tourRole === 'lowest-cost');
@@ -334,7 +349,23 @@ const ARMS = [
   { name: 'V2_existing_hybrid', env: { PLANNER_V2_TEAM_MODE: 'on', PLANNER_V2_TEAM_HYBRID: 'on' }, plannerV2Mode: 'on', plannerV2Team: true },
   { name: 'V54_quality', env: { PLANNER_V2_TEAM_MODE: 'on', PLANNER_V2_TEAM_HYBRID: 'on', PLANNER_V2_QUALITY_V54: 'on', FARE_MAP_TARGET_BAND: '80-86' }, plannerV2Mode: 'on', plannerV2Team: true },
   {
-    name: 'V55_full',
+    name: 'V55_quality_slots2',
+    env: {
+      PLANNER_V2_TEAM_MODE: 'on',
+      PLANNER_V2_TEAM_HYBRID: 'on',
+      PLANNER_V2_QUALITY_V55: 'on',
+      PLANNER_V2_HOTEL_EVIDENCE: 'on',
+      FARE_MAP_TARGET_BAND: '80-86',
+      FARE_MAP_ADAPTIVE_REPAIR: 'on',
+      FARE_MAP_ADAPTIVE_UPGRADE: 'on',
+      FARE_MAP_DEADLINE_SCHEDULER: 'on',
+      PLANNER_V2_LIVE_SLOTS: '2'
+    },
+    plannerV2Mode: 'on',
+    plannerV2Team: true
+  },
+  {
+    name: 'V55_quality_guest1',
     env: {
       PLANNER_V2_TEAM_MODE: 'on',
       PLANNER_V2_TEAM_HYBRID: 'on',
@@ -468,32 +499,42 @@ async function runArm(arm, cases, want) {
 
 async function main() {
   const cases = buildCases();
+  const heldOut = buildHeldOutCases();
   const report = {
-    benchmark: 'gv-quality-v55-cache-enabled-serving-replay',
+    benchmark: 'gv-quality-v55-r2-cache-enabled-serving-replay',
     generatedAt: new Date().toISOString(),
     node: process.version,
     fareCacheEnabled: true,
     sharedCacheEnabled: false,
     casesCount: cases.length,
+    heldOutCount: heldOut.length,
     guest: [],
-    member: []
+    member: [],
+    heldOutGuest: [],
+    heldOutMember: []
   };
   for (const arm of ARMS) {
     report.guest.push(await runArm(arm, cases, 1));
     report.member.push(await runArm(arm, cases, 3));
+    report.heldOutGuest.push(await runArm(arm, heldOut, 1));
+    report.heldOutMember.push(await runArm(arm, heldOut, 3));
   }
   const fmt = list => list.map(({ rows, ...s }) => s);
-  console.log('\n=== V55 CACHE-ENABLED SERVING REPLAY — GUEST (want=1, 13 cases) ===');
+  console.log('\n=== V55-R2 CACHE-ENABLED SERVING REPLAY — GUEST (want=1, 13 cases) ===');
   console.table(fmt(report.guest));
-  console.log('\n=== V55 CACHE-ENABLED SERVING REPLAY — MEMBER (want=3, 13 cases) ===');
+  console.log('\n=== V55-R2 CACHE-ENABLED SERVING REPLAY — MEMBER (want=3, 13 cases) ===');
   console.table(fmt(report.member));
+  console.log('\n=== V55-R2 HELD-OUT COHORT — GUEST (want=1, 6 cases) ===');
+  console.table(fmt(report.heldOutGuest));
+  console.log('\n=== V55-R2 HELD-OUT COHORT — MEMBER (want=3, 6 cases) ===');
+  console.table(fmt(report.heldOutMember));
   if (SAVE) {
     const outPath = path.join(__dirname, '../../.cache/v55-quality-benchmark.json');
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
     fs.writeFileSync(outPath, JSON.stringify(report, null, 2));
     console.log(`\nSaved full benchmark JSON to ${outPath}`);
   }
-  const totalViol = [...report.guest, ...report.member].reduce((s, a) => s + a.invariantViolations, 0);
+  const totalViol = [...report.guest, ...report.member, ...report.heldOutGuest, ...report.heldOutMember].reduce((s, a) => s + a.invariantViolations, 0);
   if (totalViol > 0) {
     console.error(`INVARIANT VIOLATIONS DETECTED: ${totalViol}`);
     process.exitCode = 1;

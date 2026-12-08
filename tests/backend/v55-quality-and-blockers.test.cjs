@@ -307,29 +307,33 @@ test('Cases 3, 4 & 5: AWS PI#city + MEM#hotel evidence integration fixes Barcelo
     basePrior, baseNightly: c => baseRates[c.code], priceIndex, hotelRatios, holidayCalibration: true
   });
 
-  // Barcelona: old V2 $75/n -> V55 ~$185-205/n (tight sd because PI 2.52 and MEM 2.477 agree!)
+  // Barcelona: old V2 $75/n -> V55 ~$170-195/n (tight sd because PI 3* and MEM 2.477 agree!)
   const bcn = evPrior.prior({ code: 'BCN', cityId: 'barcelona-es', countryCode: 'ES', region: 'europe' }, '2027-01-12', 'standard', 5);
-  assert.ok(bcn.medianUsd >= 175 && bcn.medianUsd <= 215, `BCN expected ~190, got ${bcn.medianUsd}`);
+  assert.ok(bcn.medianUsd >= 165 && bcn.medianUsd <= 215, `BCN expected ~179, got ${bcn.medianUsd}`);
   assert.ok(bcn.logSd <= 0.26, `BCN agreement tightens sd: ${bcn.logSd}`);
   assert.equal(bcn.taxesIncluded, true, 'no 12% double-taxation on MEM/PI blended prior');
+  assert.equal(bcn.currency, 'USD');
+  assert.equal(bcn.occupancyBasis, 'per-room-double');
+  assert.ok(typeof bcn.taxBasis === 'string' && bcn.taxBasis.length > 0);
 
-  // New York on Dec 24 (Christmas holiday peak): old V2 $115/n -> AWS PI+MEM (~$295) x 1.42 holiday peak -> ~$415+/n!
+  // New York on Dec 24 (Christmas holiday peak): old V2 $115/n -> AWS PI+MEM (~$284) x 1.42 holiday peak -> ~$400+/n!
   const nycJan = evPrior.prior({ code: 'NYC', cityId: 'new-york-us', countryCode: 'US', region: 'north-america' }, '2027-01-12', 'standard', 5);
   const nycXmas = evPrior.prior({ code: 'NYC', cityId: 'new-york-us', countryCode: 'US', region: 'north-america' }, '2026-12-24', 'standard', 5);
-  assert.ok(nycJan.medianUsd >= 280 && nycJan.medianUsd <= 335, `NYC Jan expected ~300, got ${nycJan.medianUsd}`);
+  assert.ok(nycJan.medianUsd >= 265 && nycJan.medianUsd <= 335, `NYC Jan expected ~284, got ${nycJan.medianUsd}`);
   assert.ok(nycXmas.medianUsd >= nycJan.medianUsd * 1.35, `NYC Dec-24 (${nycXmas.medianUsd}) must reflect holiday peak over Jan (${nycJan.medianUsd})`);
   assert.equal(isWinterHolidayDate('2026-12-24'), true);
   assert.equal(isWinterHolidayDate('2027-01-12'), false);
 
-  // Porto + Madrid 8n [4,4]: old V2 = $600 USD (~C$828); V55 AWS PI+MEM = ~$935 USD (~C$1,290 vs actual live C$1,257.80!)
+  // Porto + Madrid 8n [4,4]: old V2 = $600 USD (~C$828); V55 AWS PI+MEM = ~$887 USD (~C$1,224 vs actual live C$1,257.80!)
   const opo = evPrior.prior({ code: 'OPO', cityId: 'porto-pt', countryCode: 'PT', region: 'europe' }, '2027-01-05', 'standard', 4);
   const mad = evPrior.prior({ code: 'MAD', cityId: 'madrid-es', countryCode: 'ES', region: 'europe' }, '2027-01-09', 'standard', 4);
   const opoMad8nUsd = opo.medianUsd * 4 + mad.medianUsd * 4;
-  assert.ok(opoMad8nUsd >= 880 && opoMad8nUsd <= 1050, `OPO+MAD 8n expected ~$940 USD (close to live C$1,258), got $${opoMad8nUsd}`);
+  assert.ok(opoMad8nUsd >= 840 && opoMad8nUsd <= 1050, `OPO+MAD 8n expected ~$887 USD (within ~3% of live C$1,258), got $${opoMad8nUsd}`);
 
-  // Cartagena: PI (2.823) and MEM (1.01) disagree -> uncertainty sd widens automatically!
+  // Cartagena: PI (3* $100.2 = 1.54x) and MEM (1.01) disagree -> uncertainty sd widens cleanly, without over-inflating median!
   const ctg = evPrior.prior({ code: 'CTG', cityId: 'cartagena-co', countryCode: 'CO', region: 'latin-america' }, '2027-01-04', 'standard', 6);
-  assert.ok(ctg.logSd >= 0.35, `CTG PI/MEM disagreement must widen logSd (${ctg.logSd})`);
+  assert.ok(ctg.logSd >= 0.28, `CTG PI/MEM disagreement widens logSd (${ctg.logSd})`);
+  assert.ok(ctg.medianUsd >= 65 && ctg.medianUsd <= 95, `CTG median stays accurate (~$79/n vs live $72/n), got ${ctg.medianUsd}`);
 
   // Guadalajara: cheap city stays cheap (~$45-$58/n, not inflated!)
   const gdl = evPrior.prior({ code: 'GDL', cityId: 'guadalajara-mx', countryCode: 'MX', region: 'latin-america' }, '2027-02-01', 'standard', 5);
@@ -493,3 +497,424 @@ test('Case 8: Deadline scheduler skips doomed late 2-city check, low-cost fallba
   });
   assert.ok((dlRes.result.diagnostics.deadlineSchedulerSkipped || 0) >= 1, 'deadline scheduler skipped 2-city candidates with < 9.5 s remaining');
 });
+
+// ---------------------------------------------------------------------------
+// PART 3: GV-QUALITY-V55-R2 — Permanent Codex Independent Fault-Probe Tests
+// ---------------------------------------------------------------------------
+
+test('R2 Probe 1 (A1): Fixed-return and fixed-nights searches MUST NEVER be trimmed by adaptive repair', async () => {
+  const realSearch = optimizer.search;
+  let repairAttempted = false;
+  try {
+    optimizer.search = async (q, o) => {
+      const r = await realSearch(q, o);
+      const mc = (r.pool || []).find(t => (t.stops || []).length >= 2) || r.pool[0];
+      const cloned = structuredClone(mc);
+      const lastStop = cloned.stops.at(-1);
+      if (lastStop.nights < 4) {
+        const add = 4 - lastStop.nights;
+        const shift = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+        lastStop.nights = 4;
+        lastStop.departureDate = shift(lastStop.departureDate, add);
+        const lastLeg = cloned.legs.at(-1);
+        lastLeg.departureDate = lastStop.departureDate;
+        lastLeg.dateLabel = lastStop.departureDate;
+        if (lastLeg.providerDateEvidence) lastLeg.providerDateEvidence.departureDate = lastStop.departureDate;
+        cloned.totalNights = cloned.stops.reduce((s, st) => s + st.nights, 0);
+        cloned.tripDurationNights = cloned.totalNights;
+      }
+      return { ...r, pool: [cloned], tours: [cloned], singleCityBackups: [], fallbackBackups: [], rescueBackups: [] };
+    };
+    const flightsHook = (tour, q) => {
+      if (tour._v55Repaired) repairAttempted = true;
+      return h.quoteFlights(tour, q, 355);
+    };
+    const hotelsHook = (tour, q) => {
+      const observedAt = new Date().toISOString();
+      const stops = tour.stops.map(stop => ({
+        ...stop,
+        hotel: {
+          ...stop.hotel, name: 'Private hotel', provider: 'nuitee', livePriceVerified: true,
+          estimatedStayUsd: (stop.nights >= 4 ? 629 : 470) * 0.735, totalStayUsd: (stop.nights >= 4 ? 629 : 470) * 0.735,
+          nuiteeLiveRate: { sourceType: 'LIVE', privateRoom: true, amount: stop.nights >= 4 ? 629 : 470, currency: 'CAD', totalUsd: (stop.nights >= 4 ? 629 : 470) * 0.735, observedAt, checkin: stop.arrivalDate, checkout: stop.departureDate, payAtHotelAmount: 0 }
+        }
+      }));
+      return { tour: require('../../backend/services/domain/pricing/traveller-pricing').applyTravellerPricingToTour({ ...tour, stops }, q), summary: { applied: true } };
+    };
+
+    // Fixed returnDate MUST refuse repair!
+    const fixedRet = await h.page({ budget: 2500, poolShow: '1', departureDate: '2027-03-01', returnDate: '2027-03-09' }, {
+      env: { FARE_MAP_ADAPTIVE_REPAIR: 'on' }, flights: flightsHook, hotels: hotelsHook
+    });
+    assert.equal(repairAttempted, false, 'fixed returnDate must NEVER trigger stay-trim repair');
+    assert.equal(fixedRet.result.tours.length, 0);
+
+    // Fixed nights MUST refuse repair!
+    const fixedNights = await h.page({ budget: 2500, poolShow: '1', nights: 8 }, {
+      env: { FARE_MAP_ADAPTIVE_REPAIR: 'on' }, flights: flightsHook, hotels: hotelsHook
+    });
+    assert.equal(repairAttempted, false, 'fixed nights must NEVER trigger stay-trim repair');
+    assert.equal(fixedNights.result.tours.length, 0);
+  } finally {
+    optimizer.search = realSearch;
+  }
+});
+
+test('R2 Probe 2 (A2): Expired hotel evidence is rejected at use time on warm-cache hits, failed refreshes, and prior()', async () => {
+  const piStore = require('../../backend/services/domain/pricing/hotel-price-index/store');
+  const hotelMemory = require('../../backend/services/domain/live-fares/hotel-price-memory');
+  piStore._internal.reset();
+  hotelMemory._internal.reset();
+
+  const t0 = Date.parse('2026-12-08T12:00:00Z');
+  const piEnv = { FARE_MAP_TABLE: 'tbl', PRICE_INDEX_STORAGE: 'on', PRICE_INDEX_PLANNING: 'on' };
+  const ttlSec = Math.floor((t0 + 60_000) / 1000); // expires in 60 s (inside 10-min warm cache window!)
+  let failDb = false;
+  const mockDb = {
+    async send() {
+      if (failDb) throw new Error('ddb-unavailable');
+      return {
+        Items: [{
+          pk: { S: 'PI#city' }, sk: { S: 'barcelona-es' },
+          ttl: { N: String(ttlSec) },
+          summary: { S: JSON.stringify({ cityId: 'barcelona-es', levelRatio: 2.52, goodHotelMedianUsd: 189, byStars: { '3': 167 } }) }
+        }]
+      };
+    }
+  };
+  const freshPi = await piStore.loadAll({ env: piEnv, dynamo: mockDb, clock: () => t0 });
+  assert.equal(freshPi.has('barcelona-es'), true, 'unexpired entry loads');
+
+  // 2 minutes later (still inside 10-min warm cache!): entry TTL has expired -> warm cache MUST drop it!
+  const warmAfterExpiry = await piStore.loadAll({ env: piEnv, dynamo: mockDb, clock: () => t0 + 120_000 });
+  assert.equal(warmAfterExpiry.size, 0, 'warm-cache hit MUST enforce item TTL at use time');
+
+  // 15 minutes later (cache stale -> refresh attempted and FAILS): MUST NOT serve expired cached fallback!
+  failDb = true;
+  const failedRefresh = await piStore.loadAll({ env: piEnv, dynamo: mockDb, clock: () => t0 + 900_000 });
+  assert.equal(failedRefresh.size, 0, 'failed refresh MUST NOT serve expired cached fallback');
+  piStore._internal.reset();
+
+  // Hotel memory: same check across 60d MAX_AGE_MS on warm cache and failed refresh!
+  let failMemDb = false;
+  const oldAt = t0 - 60 * 86400_000 + 10_000; // 10 seconds before 60d expiry
+  const memDb = {
+    async send() {
+      if (failMemDb) throw new Error('ddb-unavailable');
+      return { Item: { r_barcelona_es: { N: '2.5' }, n_barcelona_es: { N: '10' }, t_barcelona_es: { N: String(oldAt) } } };
+    }
+  };
+  const mFresh = await hotelMemory.load({ env: { FARE_MAP_TABLE: 'tbl' }, dynamo: memDb, clock: () => t0 });
+  assert.equal(mFresh.has('barcelona_es'), true);
+  // 20 seconds later (inside 60 s warm cache, past 60d MAX_AGE_MS): MUST drop stale entry!
+  const mWarmExpired = await hotelMemory.load({ env: { FARE_MAP_TABLE: 'tbl' }, dynamo: memDb, clock: () => t0 + 20_000 });
+  assert.equal(mWarmExpired.size, 0, 'warm-cache hotelMemory MUST filter entries past 60d MAX_AGE_MS');
+  failMemDb = true;
+  const mFailedRefresh = await hotelMemory.load({ env: { FARE_MAP_TABLE: 'tbl' }, dynamo: memDb, clock: () => t0 + 120_000 });
+  assert.equal(mFailedRefresh.size, 0, 'failed hotelMemory refresh MUST NOT return stale entries');
+  hotelMemory._internal.reset();
+
+  // Use-time check inside createV2HotelEvidencePrior directly: expired PI & expired MEM fall back cleanly to regional constant!
+  const expiredPi = new Map([['barcelona-es', { cityId: 'barcelona-es', levelRatio: 2.52, byStars: { '3': 167 }, collectedAt: '2026-10-01T00:00:00Z' }]]);
+  const expiredMem = new Map([['barcelona_es', { ratio: 2.5, n: 20, at: t0 - 90 * 86400_000 }]]);
+  const basePrior = createHotelPrior({ baseNightly: () => 75, v55Calibration: false });
+  const ev = createV2HotelEvidencePrior({ basePrior, baseNightly: () => 75, priceIndex: expiredPi, hotelRatios: expiredMem, clock: () => t0 });
+  const p = ev.prior({ code: 'BCN', cityId: 'barcelona-es', countryCode: 'ES', region: 'europe' }, '2027-01-12', 'standard', 4);
+  assert.equal(p.level, 'own-constant', 'expired PI and MEM must fall back cleanly to own regional constant');
+  assert.equal(ev.stats().expiredPiSkipped, 1);
+  assert.equal(ev.stats().expiredMemSkipped, 1);
+});
+
+test('R2 Probe 3 & 4 (A2): Exact check-in date cache keys in planner-instance AND per-night partial holiday scaling', () => {
+  const { buildInstance } = require('../../backend/services/domain/planner-v2/planner-instance');
+  const { createFareBook } = require('../../backend/services/domain/planner-v2/fare-book');
+  const basePrior = createHotelPrior({ baseNightly: () => 100, v55Calibration: true });
+  // Daily seasonality gives 1.35 on 2027-01-10 and 0.85 on 2027-01-13 (same month!).
+  const pi = new Map([['porto-pt', { cityId: 'porto-pt', levelRatio: 1.0, byStars: { '3': 100 } }]]);
+  const ev = createV2HotelEvidencePrior({
+    basePrior, baseNightly: () => 100, priceIndex: pi,
+    dailySeasonality: (_summary, day) => day === '2027-01-10' ? 1.35 : day === '2027-01-13' ? 0.85 : 1.0,
+    holidayCalibration: true
+  });
+  const inst = buildInstance({
+    origin: 'YYZ', dates: ['2027-01-10', '2027-01-13'], fareBook: createFareBook({ nowMs: NOW, home: 'YYZ' }),
+    catalogue: [{ code: 'OPO', cityId: 'porto-pt', countryCode: 'PT', region: 'europe', minNights: 2, maxNights: 7, value: () => 1 }],
+    hotelPrior: ev, query: { adults: 1 }, nowMs: NOW, minTier: 'standard'
+  });
+  const s10 = inst.stay('OPO', '2027-01-10', 4);
+  const s13 = inst.stay('OPO', '2027-01-13', 4);
+  assert.ok(s10.nightlyUsd > s13.nightlyUsd * 1.4, `same-month different check-in dates must not collide (${s10.nightlyUsd} vs ${s13.nightlyUsd})`);
+
+  // Probe 4: Partial holiday stay (Dec 16 for 5 nights: 2 normal nights Dec 16-17 + 3 winter holiday nights Dec 18-20)
+  const evHol = createV2HotelEvidencePrior({ basePrior, baseNightly: () => 100, priceIndex: pi, holidayCalibration: true });
+  const dec10 = evHol.prior({ code: 'OPO', cityId: 'porto-pt', countryCode: 'PT', region: 'europe' }, '2026-12-10', 'standard', 5);
+  const dec16 = evHol.prior({ code: 'OPO', cityId: 'porto-pt', countryCode: 'PT', region: 'europe' }, '2026-12-16', 'standard', 5);
+  const dec24 = evHol.prior({ code: 'OPO', cityId: 'porto-pt', countryCode: 'PT', region: 'europe' }, '2026-12-24', 'standard', 5);
+  assert.equal(dec10.holidayNights, 0);
+  assert.equal(dec16.holidayNights, 3);
+  assert.equal(dec24.holidayNights, 5);
+  assert.ok(dec16.medianUsd > dec10.medianUsd * 1.20 && dec16.medianUsd < dec24.medianUsd * 0.92,
+    `partial holiday stay (${dec16.medianUsd}) must sit strictly between regular (${dec10.medianUsd}) and full holiday (${dec24.medianUsd})`);
+});
+
+test('R2 Probe 5 & 6 (A3): Legacy V54 unresolved claims backfill AND interrupted reconciliation mirror cleanup', async () => {
+  const { createCalendarMatrix } = require('../../backend/services/domain/calendar/calendar-matrix');
+  const oneJob = [{ from: 'MAD', to: 'OPO', month: '2027-03', kind: 'intercity' }];
+
+  // Probe 5A: Legacy V54 run left an unresolved claim in runs/legacy-v54.json with NO unresolved-claims.json yet.
+  const backend1 = memoryBackend(), store1 = calendarStore(backend1);
+  await store1.writeJson('YTO', 'runs/legacy-v54.json', {
+    runId: 'legacy-v54', origin: 'YYZ', storeOrigin: 'YTO',
+    done: {}, claims: { 'MAD>OPO|2027-03': { at: new Date(NOW - 60_000).toISOString(), state: 'claimed-no-outcome', baseline: { cells: 0, digest: 'abc' } } }
+  });
+  const sNew = calSource();
+  const rNew = await calJob.handler(
+    { globevoyJob: 'ignav-calendar', origin: 'YYZ', storeOrigin: 'YTO', runId: 'v55-new-run', jobs: oneJob, maxRequests: 1 },
+    { env: CAL_ENV, store: store1, source: sNew, clock: () => NOW, getRemainingTimeInMillis: () => 85000 }
+  );
+  assert.equal(sNew.calls(), 0, 'legacy V54 unresolved claim auto-backfilled -> 0 duplicate sends on new runId');
+  assert.deepEqual(rNew.crossRunAmbiguous, ['MAD>OPO|2027-03']);
+  assert.equal(rNew.legacyBackfilledClaims, 1);
+
+  // Probe 5B: Store WITHOUT listRunIds and WITH existing matrix data -> MUST fail closed until operator backfills!
+  const backend2 = memoryBackend(), rawStore2 = calendarStore(backend2);
+  const m = createCalendarMatrix();
+  m.put({ from: 'YYZ', to: 'LIS', date: '2027-03-10', priceUsd: 350, stops: 0, durationMinutes: 420, observedAt: new Date(NOW).toISOString() });
+  await rawStore2.save('YTO', m, null);
+  await rawStore2.writeJson('YTO', 'runs/legacy-v54.json', {
+    runId: 'legacy-v54', origin: 'YYZ', storeOrigin: 'YTO',
+    done: {}, claims: { 'MAD>OPO|2027-03': { at: new Date(NOW - 60_000).toISOString(), state: 'claimed-no-outcome', baseline: { cells: 0, digest: 'abc' } } }
+  });
+  const noListStore = { ...rawStore2, listRunIds: async () => null };
+  const sBlocked = calSource();
+  const rBlocked = await calJob.handler(
+    { globevoyJob: 'ignav-calendar', origin: 'YYZ', storeOrigin: 'YTO', runId: 'v55-run', jobs: oneJob, maxRequests: 1 },
+    { env: CAL_ENV, store: noListStore, source: sBlocked, clock: () => NOW, getRemainingTimeInMillis: () => 85000 }
+  );
+  assert.equal(rBlocked.ok, false);
+  assert.equal(rBlocked.reason, 'calendar-legacy-claims-backfill-required');
+  assert.equal(sBlocked.calls(), 0);
+  // Explicit operator backfill with legacyRunIds succeeds with 0 paid calls and protects the claim!
+  const bf = await calJob.handler(
+    { globevoyJob: 'ignav-calendar', origin: 'YYZ', storeOrigin: 'YTO', backfillLegacy: true, legacyRunIds: ['legacy-v54'] },
+    { env: CAL_ENV, store: noListStore, source: sBlocked, clock: () => NOW + 1000, getRemainingTimeInMillis: () => 85000 }
+  );
+  assert.equal(bf.ok, true);
+  assert.equal(bf.sent, 0);
+  assert.equal(bf.imported.length, 1);
+
+  // Probe 6: Interrupted reconciliation — mirror write fails -> failure is VISIBLE, and retrying reconcile RESUMES cleanup!
+  const backend3 = memoryBackend(), store3 = calendarStore(backend3);
+  const put3 = backend3.put.bind(backend3);
+  let failMatrix = true, failMirror = false;
+  backend3.put = async (k, ...rest) => {
+    if (failMatrix && k.endsWith('matrix.json.gz')) throw Object.assign(new Error('slow'), { name: 'SlowDown' });
+    if (failMirror && k.endsWith('unresolved-claims.json')) throw Object.assign(new Error('mirror-err'), { name: 'ServiceUnavailable' });
+    return put3(k, ...rest);
+  };
+  await calJob.handler(
+    { globevoyJob: 'ignav-calendar', origin: 'YYZ', storeOrigin: 'YTO', runId: 'rec-int', jobs: oneJob, maxRequests: 1 },
+    { env: CAL_ENV, store: store3, source: calSource(), clock: () => NOW, getRemainingTimeInMillis: () => 85000 }
+  );
+  failMatrix = false;
+  failMirror = true;
+  const rInt = await calJob.handler(
+    { globevoyJob: 'ignav-calendar', origin: 'YYZ', storeOrigin: 'YTO', runId: 'rec-int', reconcile: true, apply: true },
+    { env: CAL_ENV, store: store3, source: calSource(), clock: () => NOW + 1000, getRemainingTimeInMillis: () => 85000 }
+  );
+  assert.equal(rInt.ok, false, 'mirror cleanup failure must be visible, never swallowed');
+  assert.equal(rInt.reason, 'calendar-reconcile-mirror-cleanup-failed');
+  assert.equal(rInt.mirrorCleanupError, 'ServiceUnavailable');
+  // Retry once storage recovers -> resumes and cleans the mirror with 0 paid calls!
+  failMirror = false;
+  const rResume = await calJob.handler(
+    { globevoyJob: 'ignav-calendar', origin: 'YYZ', storeOrigin: 'YTO', runId: 'rec-int', reconcile: true, apply: true },
+    { env: CAL_ENV, store: store3, source: calSource(), clock: () => NOW + 2000, getRemainingTimeInMillis: () => 85000 }
+  );
+  assert.equal(rResume.ok, true);
+  assert.deepEqual(rResume.mirrorCleaned, ['MAD>OPO|2027-03']);
+  const uAfter = await store3.readJson('YTO', 'unresolved-claims.json');
+  assert.equal(uAfter.value.entries['MAD>OPO|2027-03'], undefined);
+});
+
+test('R2 Probe 7 (A4): Cross-invocation file-backed experiment budget enforces limits through generated-tour dispatch & beginSend', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gv-v55-exp-budget-'));
+  const ledgerPath = path.join(tmpDir, 'cohort-ledger.json');
+  try {
+    // Invocation 1: cap at 2 Ignav, 2 Nuitee, 4 total. Reserve 2 Ignav via real budget1.
+    const b1 = createExperimentBudget({ experimentId: 'cohort-1', maxIgnav: 2, maxNuitee: 2, maxTotal: 4, ledgerPath });
+    assert.equal(b1.reserveSend('ignav', 'search-1').ok, true);
+    assert.equal(b1.reserveSend('ignav', 'search-1').ok, true);
+
+    // Invocation 2 (brand new instance reading same ledgerPath!): Ignav allowance is 0 -> getGeneratedTour MUST block pre-dispatch!
+    const b2 = createExperimentBudget({ experimentId: 'cohort-1', maxIgnav: 2, maxNuitee: 2, maxTotal: 4, ledgerPath });
+    let providerCalled = false;
+    const { getGeneratedTour } = require('../../backend/services/domain/tours/generated-tour');
+    const oldFlag = process.env.ENABLE_GENERATED_TOUR_651A;
+    process.env.ENABLE_GENERATED_TOUR_651A = 'true';
+    try {
+      const blocked = await getGeneratedTour({ ...h.QUERY, budget: 2500 }, {
+        env: h.BASE_ENV,
+        experimentBudget: b2,
+        applyIgnavLiveFares: () => { providerCalled = true; return h.quoteFlights(); },
+        applyNuiteeLiveStays: () => { providerCalled = true; return h.quoteHotels(); }
+      });
+      assert.equal(blocked.ok, false);
+      assert.equal(blocked.reason, 'experiment-ignav-allowance-exhausted');
+      assert.equal(blocked.diagnostics.experimentBlockedPreDispatch, true);
+      assert.equal(providerCalled, false, 'pre-dispatch guard blocked BEFORE any provider call');
+    } finally {
+      if (oldFlag === undefined) delete process.env.ENABLE_GENERATED_TOUR_651A; else process.env.ENABLE_GENERATED_TOUR_651A = oldFlag;
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('R2 Probe 8 (A5): Pre-send shared-flight cancellation blocks before upstream admission when sole waiter aborts, and promotes active waiter', async () => {
+  fareCache._internal.memory.clear();
+  const env = { ENABLE_IGNAV_FLIGHTS: 'true', IGNAV_API_KEY: 'offline-key', IGNAV_FARE_COALESCE: 'on', FARE_MAP_TABLE: 'tbl' };
+  const reqGuard = ignav._internal.createGuard();
+
+  // Probe 8A: Sole waiter aborts DURING async readShared BEFORE upstream admission -> 0 upstream fetches!
+  let releaseSharedRead, upstreamCalls = 0;
+  const slowDynamo = {
+    send: () => new Promise(resolve => { releaseSharedRead = () => resolve({}); })
+  };
+  const fetchFn = async () => {
+    upstreamCalls++;
+    return {
+      ok: true, status: 200,
+      text: async () => JSON.stringify({
+        observed_at: new Date().toISOString(),
+        itineraries: [{ ignav_id: 'ig-pre-1', price: { amount: 400, currency: 'CAD', status: 'verified' }, outbound: { carrier: 'AC', duration_minutes: 300, stops: 0, segments: [{ departure: { airport: 'YYZ', local_time: '2027-02-10T10:00:00' }, arrival: { airport: 'LIS', local_time: '2027-02-10T20:00:00' } }] } }]
+      })
+    };
+  };
+  const makeVer = (ac, onBegin = () => {}) => ({
+    signal: ac.signal,
+    remainingMs: () => ac.signal.aborted ? 0 : 10000,
+    stopReason: () => ac.signal.aborted ? 'verification-deadline' : null,
+    cache: () => {},
+    beginSend(p) {
+      if (ac.signal.aborted) return { blocked: 'verification-deadline' };
+      onBegin(p);
+      return { headers: () => {}, finish: () => {} };
+    }
+  });
+
+  const acSole = new AbortController();
+  const pSole = fareCache.searchOneWayCached(
+    { origin: 'YYZ', destination: 'LIS', departureDate: '2027-02-10', adults: 1, currency: 'CAD' },
+    { env, fetchFn, cacheDynamo: slowDynamo, requestGuard: reqGuard, verification: makeVer(acSole) }
+  );
+  await new Promise(r => setImmediate(r));
+  acSole.abort(); // Aborts BEFORE readShared completes!
+  releaseSharedRead();
+  const rSole = await pSole;
+  assert.equal(rSole.ok, false);
+  assert.equal(rSole.reason, 'verification-deadline');
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(upstreamCalls, 0, 'aborted sole waiter MUST block pre-send with 0 upstream Ignav calls');
+
+  // Probe 8B: Initiator A aborts during readShared while joined waiter B is active -> B is promoted as beginSend sponsor and succeeds!
+  fareCache._internal.memory.clear();
+  upstreamCalls = 0;
+  let sponsorUsed = null;
+  const acA = new AbortController(), acB = new AbortController();
+  const input2 = { origin: 'YYZ', destination: 'LIS', departureDate: '2027-02-12', adults: 1, currency: 'CAD' };
+  const pA = fareCache.searchOneWayCached(input2, { env, fetchFn, cacheDynamo: slowDynamo, requestGuard: reqGuard, verification: makeVer(acA, () => { sponsorUsed = 'A'; }) });
+  const pB = fareCache.searchOneWayCached(input2, { env, fetchFn, cacheDynamo: slowDynamo, requestGuard: reqGuard, verification: makeVer(acB, () => { sponsorUsed = 'B'; }) });
+  await new Promise(r => setImmediate(r));
+  acA.abort();
+  releaseSharedRead();
+  const [rA, rB] = await Promise.all([pA, pB]);
+  assert.equal(rA.ok, false);
+  assert.equal(rB.ok, true, 'joined waiter B must succeed when initiator A aborted pre-send');
+  assert.equal(rB.fromCoalesced, true);
+  assert.equal(sponsorUsed, 'B', 'active joined waiter B was promoted as beginSend sponsor');
+  assert.equal(upstreamCalls, 1);
+});
+
+test('R2 Probe 9 (A6): Legacy AeroDataBox rows without monthStats stay unknown (no cross-month timing leak) & validateDerivedDataset catches raw fields', () => {
+  const legacyDs = {
+    schema: 'gv-schedule-route-stats-v1',
+    derivedAt: '2026-12-08T00:00:00Z',
+    expiresAt: '2027-06-01T00:00:00Z',
+    coverage: [{ airport: 'YYZ', days: ['2027-01-11', '2027-01-12', '2027-01-13', '2027-01-14', '2027-01-15', '2027-01-16', '2027-01-17'], fullWeek: true }],
+    routes: [{
+      from: 'YYZ', to: 'LIS', fullWeekCovered: true, frequency: 'infrequent', daysWithService: 2,
+      // Pooled March late-night/early-morning times on a legacy row WITHOUT monthStats:
+      departuresLocal: ['04:15'], arrivalsLocal: ['01:30'], minDurationMin: 1100, minArrivalDayOffset: 1,
+      months: [{ month: '2027-01', coveredDays: 7, daysWithService: 7, operations: 7, fullMonthCovered: false }],
+      expiresAt: '2027-06-01T00:00:00Z'
+    }]
+  };
+  const idx = si.indexStats(legacyDs);
+  const now = Date.parse('2026-12-20T00:00:00Z');
+  const scr = si.scoreLeg({ from: 'YYZ', to: 'LIS', date: '2027-01-12', shortTrip: true }, idx, { now });
+  assert.equal(scr.status, 'unknown', 'legacy row without monthStats must NOT leak pooled timing onto January');
+  assert.equal(scr.score, 0);
+  assert.equal(si.scheduleArrivalOffset('YYZ', 'LIS', idx, { now, date: '2027-01-12' }), null);
+  assert.equal(si.validateDerivedDataset(legacyDs, { now, requirePeriodStats: true }).ok, false);
+
+  // Artifact with raw flight fields MUST fail validation and loadScheduleIndex returns null!
+  const rawContaminated = structuredClone(legacyDs);
+  rawContaminated.routes[0].flightNumber = 'AC801';
+  assert.equal(si.validateDerivedDataset(rawContaminated, { now }).ok, false);
+  assert.equal(si.loadScheduleIndex({}, { dataset: rawContaminated, now }), null);
+});
+
+test('R2 Probe 10 (A6): --inventory-raw is strictly read-only and reports oversized, unreadable, and undeletable raw files', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gv-v55-ro-inv-'));
+  const capDir = path.join(tmpDir, 'captures');
+  const scanDir = path.join(tmpDir, 'extra');
+  fs.mkdirSync(capDir, { recursive: true });
+  fs.mkdirSync(scanDir, { recursive: true });
+  const expiredCap = path.join(capDir, 'YYZ_20261101.json');
+  const expiredPkt = path.join(scanDir, 'old-pkt.json');
+  const badJson = path.join(scanDir, 'corrupt.json');
+  const bigJson = path.join(scanDir, 'huge.json');
+  fs.writeFileSync(expiredCap, JSON.stringify({ meta: { fetchedAt: '2026-11-01T00:00:00Z', retainUntil: '2026-11-08T00:00:00Z' }, response: {} }));
+  fs.writeFileSync(expiredPkt, JSON.stringify({ schema: 'gv-adb-offline-v1', asOf: '2026-11-01T00:00:00Z', captures: [{ fetchedAt: '2026-11-01T00:00:00Z' }] }));
+  fs.writeFileSync(badJson, '{ not valid json');
+  fs.writeFileSync(bigJson, JSON.stringify({ pad: 'x'.repeat(2048) }));
+  try {
+    const inv = await collectSchedules.main(
+      ['--inventory-raw', '--captures-dir', capDir, '--purge-paths', scanDir],
+      { log: () => {}, now: () => NOW, maxScanBytes: 1024 }
+    );
+    assert.equal(inv.readOnly, true);
+    assert.equal(fs.existsSync(expiredCap), true, '--inventory-raw MUST NOT delete expired captures');
+    assert.equal(fs.existsSync(expiredPkt), true, '--inventory-raw MUST NOT delete expired raw packets');
+    assert.ok(inv.oversizedFiles.some(x => x.file.endsWith('huge.json')), 'oversized file reported');
+    assert.ok(inv.unreadableFiles.some(x => x.file.endsWith('corrupt.json')), 'unreadable file reported');
+
+    // Purge with failing unlinkSync MUST report undeletableFiles visibly!
+    const purgeFail = await collectSchedules.main(
+      ['--purge', '--captures-dir', capDir, '--purge-paths', scanDir],
+      { log: () => {}, now: () => NOW, maxScanBytes: 1024, unlinkSync: () => { throw Object.assign(new Error('eperm'), { code: 'EACCES' }); } }
+    );
+    assert.ok(purgeFail.undeletableFiles.some(x => x.file.endsWith('old-pkt.json') && x.error === 'EACCES'), 'undeletable file reported');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('R2 Probe 11 (A7): Lowest cost stays cheapest after upgrades AND preserved low-cost fallback is only replaced by strictly higher independent quality', async () => {
+  // Two cards where Best Use receives top-up / repricing -> Lowest cost MUST still be strictly <= Best Use!
+  let idx = 0;
+  const res = await h.page({ budget: 2500, poolShow: '2' }, {
+    env: { FARE_MAP_FALLBACK_TIERS: 'on', FARE_MAP_AVAILABILITY_FIRST: 'on', FARE_MAP_BEST_USE_TOPUP: 'on', FARE_MAP_ADAPTIVE_UPGRADE: 'on' },
+    flights: (tour, q) => h.quoteFlights(tour, q, idx++ === 0 ? 220 : 320),
+    hotels: (tour, q) => h.quoteHotels(tour, q, 180)
+  });
+  assert.equal(res.result.tours.length, 2);
+  const low = res.result.tours.find(t => t.tourRole === 'lowest-cost');
+  const best = res.result.tours.find(t => t.tourRole === 'best-balance');
+  assert.ok(low && best);
+  assert.ok(low.displayBudget.lineItems.exactTotal <= best.displayBudget.lineItems.exactTotal,
+    `Lowest cost (${low.displayBudget.lineItems.exactTotal}) MUST stay <= Best use (${best.displayBudget.lineItems.exactTotal}) after all upgrades`);
+});
+
+

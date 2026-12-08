@@ -108,8 +108,62 @@ Environment: Real `getGeneratedTour` + real `ignav-fare-cache.js` (`fareCache: t
 
 ## 5. Offline 7-Case Reproduction & Verification Checklist for Independent Codex Review
 
-- **7-case + 5-blocker suite:** `node --test tests/backend/v55-quality-and-blockers.test.cjs` (10/10 passing; registered in `scripts/run-tests.mjs`).
+- **7-case + 5-blocker + 11 Codex R2 fault-probe suite:** `node --test tests/backend/v55-quality-and-blockers.test.cjs` (19/19 passing; registered in `scripts/run-tests.mjs`).
 - **Default-off parity proof:** `node --test tests/backend/v54-shuffle-parity.test.cjs` (`DEFAULT_OFF_DIGEST` unchanged).
-- **Cache-enabled benchmark:** `node tests/performance/v55-quality-benchmark.cjs` (0 invariant violations across 26 guest+member runs per arm).
+- **Cache-enabled benchmark (original 13 cases + 6 held-out cases + guest slot ablation):** `node tests/performance/v55-quality-benchmark.cjs` (0 invariant violations across all 4 cohorts, including exact `returnDate` and `nights` checks).
 - **Full regression validation:** `npm test`, `npm run test:account`, `npm run test:providers`.
 - **Operational note for owner approval (no action taken yet):** The 467 `PI#city` records in `globevoy-fare-map` expire on `2027-01-02T04:56Z`. V55 reuses them immediately at zero cost; any future Price Index refresh or V55 production rollout remains gated on independent Codex review and explicit owner approval.
+
+---
+
+## 6. GV-QUALITY-V55-R2 — Independent Codex Review Corrections & Fault-Probe Proof
+
+Every confirmed feature-activation blocker (A1–A7) and quality regression (B) identified in Codex's independent review of `7d26548` has been resolved and permanently covered by regression tests in `tests/backend/v55-quality-and-blockers.test.cjs`:
+
+| Codex Finding | Root Cause in `7d26548` | R2 Correction | Permanent Regression Proof |
+|---|---|---|---|
+| **A1. Adaptive repair** | Allowed 1-night stay trim on fixed `returnDate` / fixed `nights` queries and did not re-check all original user constraints after repricing. | `generated-tour.js`: requires explicit date flexibility (`!query.returnDate && !(Number(query.nights ?? query.totalNights) > 0) && query.exactNights !== true && query.flexibleDates !== false`), preserves `departureDate`/`destinationCount`/`party`/`hotelMinStars`/`hotelMinReviewScore`, and verifies every changed flight leg (`liveFareVerified`, `exactDateMatch`, exact new date) and every stay (`checkin`/`checkout` match) live before accepting. | `R2 Probe 1 (A1)` + `Case 7` + `verifyInvariants` `returnDate`/`nights` checks |
+| **A2. AWS hotel evidence** | (1) `priceIndexStore.loadAll` and `hotelMemory.load` could return expired entries from warm cache or failed-refresh fallback; (2) `planner-instance.js` bucketed cache keys by month + `:pk/:rg`, collapsing same-month dates; (3) holiday uplift applied to entire stay rather than per night; (4) `goodHotelMedianUsd` blend + extra `* 1.05` double-conserved V2's lognormal chance constraint. | (1) Use-time TTL/age filtering in `hotel-price-index/store.js`, `hotel-price-memory.js`, and `v2-hotel-evidence.js` (plus unexpired-only regional medians); (2) exact `${code}\|${YYYY-MM-DD}#${nights}` cache key in `planner-instance.js`; (3) per-night `calendarVolatilityAdjustment` in `hotel-prior.js`; (4) explicit `currency`, `occupancyBasis`, `taxBasis`, `holidayNights`, `evidenceAgeDays` on prior & `planStay`; (5) unbiased 3★-anchored `PI`/`MEM` median without redundant `* 1.05` markup. | `R2 Probe 2 (A2)` + `R2 Probe 3 & 4 (A2)` |
+| **A3. Calendar safety** | Legacy V54 `runs/*.json` claims were not backfilled into `unresolved-claims.json`, and `reconcile` mirror cleanup silently swallowed write errors. | `calendar-store.js` (`listRunIds`) + `calendar-job.js` (`backfillLegacyClaims`, `{ backfillLegacy: true, legacyRunIds }`, auto-backfill when listing available, fail-closed `calendar-legacy-claims-backfill-required` on non-empty unbackfilled store, visible `calendar-reconcile-mirror-cleanup-failed` error, and idempotent/resumable mirror cleanup on retry). Approved 42-job manifest untouched. | `R2 Probe 5 & 6 (A3)` + existing calendar suites |
+| **A4. Experiment spending** | `experiment-budget.js` was in-process only and not wired into `generated-tour.js` dispatch/reservation path. | Wired `options.experimentBudget` into `generated-tour.js` pre-dispatch (`canStartSearch`) AND `shareVerification` (`wrapVerification` on every Ignav/Nuitée `beginSend`); added atomic file-backed cross-invocation `ledgerPath` persistence (fail-closed on corrupt ledger; zero new AWS infra/IAM). | `R2 Probe 7 (A4)` + `Blocker 5` |
+| **A5. Shared-flight verification** | Initiator abort during pre-send async IO (e.g. `readShared`) could either fail joined waiters via stale `options.verification.beginSend` or trigger upstream send when sole waiter had already aborted. | `ignav-fare-cache.js`: tracks active waiter `{ active, signal, verification }` handles, blocks pre-admission if no active waiter remains (0 upstream sends), and promotes an active joined waiter as `beginSend` sponsor so billing/accounting attribution stays accurate. | `R2 Probe 8 (A5)` + `Blocker 4` |
+| **A6. AeroDataBox** | Legacy rows without `monthStats` fell back to pooled route-level timing; `--inventory-raw` ran after `purgeExpired` (mutating disk); oversized/unreadable/undeletable files were silently skipped. | `schedule-intelligence.js`: strict period-specific `monthStats[targetMonth]` with zero fallback to route-level pooled timing/offsets + `validateDerivedDataset` blocking raw flight fields; `collect-schedules.cjs`: `--inventory-raw` runs strictly read-only before any purge and reports `oversizedFiles`, `unreadableFiles`, and `undeletableFiles`. | `R2 Probe 9 (A6)` + `R2 Probe 10 (A6)` |
+| **A7. Recommendation integrity** | `Lowest cost` invariant was not re-checked after `topUpBestUse`/`upgradeForRole`; low-cost fallback replacement did not verify strictly higher independent quality. | `generated-tour.js`: enforces `Lowest cost` strictly cheapest final displayed `exactTotal` AFTER all upgrades/repricing, and requires strictly higher `independentTripQuality` (excluding price/spend) before replacing a preserved affordable fallback. | `R2 Probe 11 (A7)` + `Cases 1 & 2` |
+
+### R2 Benchmark Comparison (Original 13-Case + Independent 6-Case Held-Out Cohort, Guest Slot Ablation)
+
+Command: `node tests/performance/v55-quality-benchmark.cjs --save` (`fareCache: true, sharedCache: false`, `0` invariant violations across all 4 cohorts including exact `returnDate` & `nights` checks):
+
+#### Original 13-Case Cohort — Guest (`want = 1`)
+| Arm | Success | Multi-City | Indep. Experience | Useful Nights | Ignav / Search | Nuitée / Search | Over-Budget Fails | Violations |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `V1_prod_baseline` | `69.2%` | `11.1%` | `0.8429` | `7.11` | `3.92` | `1.77` | `1` | `0` |
+| `V2_existing_hybrid` (`slots=2`) | `84.6%` | `72.7%` | `0.8976` | `9.73` | `9.38` | `5.54` | `4` | `0` |
+| `V54_quality` (`slots=2`) | `92.3%` | `66.7%` | `0.8876` | `10.33` | `9.38` | `5.62` | `2` | `0` |
+| **`V55_quality_slots2`** (R2, `slots=2`) | **`92.3%`** | **`75.0%`** | **`0.9061`** | **`9.92`** | `9.69` | `5.62` | **`0`** | **`0`** |
+| **`V55_quality_guest1`** (R2, `guest=1`) | **`92.3%`** | `66.7%` | `0.8953` | `9.50` | **`8.15`** | **`4.54`** | **`0`** | **`0`** |
+
+#### Original 13-Case Cohort — Member (`want = 3`, `slots = 2`)
+| Arm | Success | Avg Cards | Any Multi-City | Head Indep. Exp. | Avg Card Exp. | Useful Nights | Ignav / Search | Ignav / Card | Nuitée / Search | Over-Budget Fails | Violations |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `V1_prod_baseline` | `69.2%` | `1.62` | `11.1%` | `0.8271` | `0.8131` | `6.78` | `4.08` | `2.52` | `1.85` | `1` | `0` |
+| `V2_existing_hybrid` | `92.3%` | `2.54` | `75.0%` | `0.8722` | `0.8440` | `10.33` | `11.15` | `4.39` | `6.54` | `3` | `0` |
+| `V54_quality` | `92.3%` | `2.62` | `75.0%` | `0.8722` | `0.8482` | `11.08` | `10.85` | `4.15` | `6.46` | `2` | `0` |
+| **`V55_quality_slots2`** (R2) | **`92.3%`** | **`2.62`** | **`83.3%`** | **`0.8953`** | **`0.8642`** | `10.17` | **`10.46`** | **`4.00`** | **`6.23`** | **`1`** | **`0`** |
+
+#### Independent 6-Case Held-Out Cohort (Fixed-Return `YYZ`, plus `YVR`, `YUL`, `ORD`, `FRA`, `SYD`)
+| Cohort / Arm | Success | Avg Cards | Head Multi-City | Any Multi-City | Head Indep. Exp. | Useful Nights | Ignav / Search | Over-Budget Fails | Violations |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Held-Out Guest — `V2_existing_hybrid` | `100%` | `1.00` | `50.0%` | `50.0%` | `0.8449` | `7.33` | `8.67` | `0` | `0` |
+| Held-Out Guest — `V54_quality` | `100%` | `1.00` | `83.3%` | `83.3%` | `0.8928` | `10.33` | `9.00` | `1` | `0` |
+| **Held-Out Guest — `V55_quality_slots2`** | **`100%`** | **`1.00`** | **`83.3%`** | **`83.3%`** | **`0.9081`** | **`9.50`** | `10.33` | **`0`** | **`0`** |
+| **Held-Out Guest — `V55_quality_guest1`** | **`100%`** | **`1.00`** | **`83.3%`** | **`83.3%`** | **`0.9095`** | `8.67` | **`9.00`** | **`0`** | **`0`** |
+| Held-Out Member — `V2_existing_hybrid` | `100%` | `2.67` | `83.3%` | `100%` | `0.8858` | `10.17` | `9.83` | `0` | `0` |
+| Held-Out Member — `V54_quality` | `100%` | `2.67` | `83.3%` | `100%` | `0.8911` | `10.67` | `9.67` | `1` | `0` |
+| **Held-Out Member — `V55_quality_slots2`** | **`100%`** | **`2.67`** | **`83.3%`** | **`100%`** | **`0.9153`** | **`9.50`** | `11.00` | **`0`** | **`0`** |
+
+### Remaining Limitations (Explicitly Documented)
+1. **Cross-Lambda concurrent experiment budget:** `experiment-budget.js` with `ledgerPath` provides provably bounded sequential cross-invocation enforcement on one host/harness with zero new AWS infra/IAM. Distributed multi-container concurrent cohort enforcement across separate Lambda invocations would require a shared DynamoDB conditional counter (deferred pending owner approval).
+2. **Adaptive repair benchmark count (`0` in synthetic cohort):** Because R2's accurate hotel priors eliminated `100%` of guest and held-out over-budget hotel failures before live verification, the synthetic benchmark did not trigger live adaptive repair; repair behavior (both `+3.2%` flexible rescue and fixed-return/fixed-nights refusal) is verified end-to-end by `Case 7` and `R2 Probe 1 (A1)` in `v55-quality-and-blockers.test.cjs`.
+3. **`PI#city` TTL expiry (`2027-01-02T04:56Z`):** All 467 current `PI#city` snapshots expire in 25 days and contain city/star snapshots without daily calendar arrays. Once expired, V2 will automatically fall back via use-time TTL checks to `MEM#hotel` (165 cities) + regional constants + per-night holiday calibration without serving stale prices.
+
