@@ -25,6 +25,8 @@ const groups = {
     ['node', '--test', 'tests/backend/ignav-live-fares.test.cjs'],
     ['node', '--test', 'tests/backend/flight-quality-rule.test.cjs'],
     ['node', '--test', 'tests/backend/flight-quality-v48.test.cjs'],
+    ['node', '--test', 'tests/backend/layover-rule-replay.test.cjs'],
+    ['node', '--test', 'tests/backend/evidence-export-protections.test.cjs'],
     ['node', '--test', 'tests/backend/calendar-gap-plan.test.cjs'],
     ['node', '--test', 'tests/backend/airport-corrections.test.cjs'],
     ['node', '--test', 'tests/backend/layover-rule-scenarios.test.cjs'],
