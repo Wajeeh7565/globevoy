@@ -163,7 +163,7 @@ function abortReasonOf(options = {}) {
 function awaitSharedEntry(entry, options, { coalesced = false } = {}) {
   const signal = callerSignalOf(options);
   if (signal?.aborted) return Promise.resolve({ ok: false, reason: abortReasonOf(options) });
-  const waiter = { active: true };
+  const waiter = { active: true, signal, verification: options.verification || null };
   entry.waiters.add(waiter);
   const releaseWaiter = () => {
     if (!waiter.active) return;
@@ -202,26 +202,65 @@ async function searchOneWayCached(input = {}, options = {}) {
   const table = options.sharedCache === false ? '' : store.tableName(env);
   if (env.IGNAV_FARE_COALESCE === 'off') return loadFare(key, input, options, table, now);
   if (pending.has(key)) {
+    const existing = pending.get(key);
+    const sig = callerSignalOf(options);
+    if (sig?.aborted) return { ok: false, reason: abortReasonOf(options) };
     record(options, 'joined', { endpoint: 'fare' });
     options.verification?.cache('ignav', 'joined');
-    return awaitSharedEntry(pending.get(key), options, { coalesced: true });
+    return awaitSharedEntry(existing, options, { coalesced: true });
   }
   // If the initiating caller is already aborted before sending, fail fast without starting an upstream send.
   const initSignal = callerSignalOf(options);
   if (initSignal?.aborted) return { ok: false, reason: abortReasonOf(options) };
-  // Detach the shared upstream lookup from the initiating caller's AbortSignal AND verification.signal so one
-  // caller's deadline/abort never cancels or poisons joined waiters; the shared controller aborts only when all
-  // active waiters have aborted.
+  // GV-QUALITY-V55-R2: resolve cancellation BEFORE upstream provider admission, and promote an active
+  // joined waiter as the beginSend sponsor if the initiating caller aborted during pre-send async IO
+  // (e.g. shared cache read). If all waiters aborted pre-send, block BEFORE reserving quota or billing.
   const sharedController = new AbortController();
-  const sharedVerification = options.verification
-    ? { ...options.verification, signal: sharedController.signal }
-    : undefined;
+  const sharedEntry = { controller: sharedController, waiters: new Set(), settled: false, promise: null };
+  const sponsorOf = () => {
+    for (const w of sharedEntry.waiters) {
+      if (w.active && !w.signal?.aborted && w.verification && !w.verification.signal?.aborted) return w.verification;
+    }
+    return null;
+  };
+  const hasAnyActiveWaiter = () => {
+    for (const w of sharedEntry.waiters) if (w.active && !w.signal?.aborted) return true;
+    return false;
+  };
+  const sharedVerification = {
+    ...(options.verification || {}),
+    signal: sharedController.signal,
+    cache(provider, layer) { sponsorOf()?.cache?.(provider, layer); },
+    remainingMs() {
+      const rem = [...sharedEntry.waiters]
+        .filter(w => w.active && !w.signal?.aborted && typeof w.verification?.remainingMs === 'function')
+        .map(w => w.verification.remainingMs());
+      return rem.length ? Math.max(...rem) : (hasAnyActiveWaiter() ? Infinity : 0);
+    },
+    stopReason() {
+      if (!hasAnyActiveWaiter() || sharedController.signal.aborted) return 'verification-deadline';
+      const sp = sponsorOf();
+      return sp?.stopReason?.() || null;
+    },
+    beginSend(provider) {
+      if (!hasAnyActiveWaiter() || sharedController.signal.aborted) {
+        sharedController.abort();
+        return { blocked: 'verification-deadline' };
+      }
+      const sp = sponsorOf();
+      if (sp) return sp.beginSend(provider);
+      // Active waiter without a verification object (direct caller): allow send unblocked.
+      return { headers() {}, finish() {} };
+    }
+  };
   const sharedOptions = {
     ...options,
     signal: undefined,
-    ...(sharedVerification ? { verification: sharedVerification } : {})
+    verification: sharedVerification
   };
-  const sharedEntry = { controller: sharedController, waiters: new Set(), settled: false, promise: null };
+  // Register initiating waiter BEFORE starting loadFare so pre-admission abort checks see it synchronously.
+  const initWaiter = { active: true, signal: initSignal, verification: options.verification || null };
+  sharedEntry.waiters.add(initWaiter);
   const promise = loadFare(key, input, sharedOptions, table, now);
   sharedEntry.promise = promise.finally(() => {
     sharedEntry.settled = true;
@@ -229,6 +268,8 @@ async function searchOneWayCached(input = {}, options = {}) {
   });
   sharedEntry.promise.catch(() => {});
   pending.set(key, sharedEntry);
+  // Hand off initiating waiter tracking to awaitSharedEntry without double-adding.
+  sharedEntry.waiters.delete(initWaiter);
   return awaitSharedEntry(sharedEntry, options, { coalesced: false });
 }
 

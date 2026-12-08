@@ -41,8 +41,10 @@ function buildInstance({ origin, dates, matrix, fareBook, catalogue, hotelPrior,
     const city = cities.get(code); if (!city) return null;
     const dateAware = hotelPrior?.dateAware === true;
     const period = dateAware ? checkIn.slice(0, 10) : checkIn.slice(0, 7);
+    // GV-QUALITY-V55-R2: include exact check-in date AND stay length in date-aware cache keys so
+    // different check-in dates within one month and partial holiday stays never collide.
     const k = dateAware
-      ? code + checkIn.slice(0, 7) + ((checkIn.slice(5, 7) === '12' && Number(checkIn.slice(8, 10)) >= 18) || (checkIn.slice(5, 7) === '01' && Number(checkIn.slice(8, 10)) <= 4) ? ':pk' : ':rg') + '#' + nights
+      ? `${code}|${period}#${nights}`
       : code + checkIn.slice(0, 7) + '#' + nights;
     if (!stayCache.has(k)) {
       const plan = planStay({ hotelPrior, city, month: period, nights, party, minTier, allowDorm });

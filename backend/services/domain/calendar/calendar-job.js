@@ -109,7 +109,43 @@ async function reconcile(store, storeOrigin, runId, apply, clock) {
   });
   const resolved = items.filter(a => a.evidence).map(a => a.key), unresolved = items.filter(a => !a.evidence).map(a => a.key);
   const report = items.map(({ key, state, claimedAt, evidence }) => ({ key, state, claimedAt, evidence }));
-  if (!apply || !resolved.length) return { ok: true, reconcile: true, runId, storeOrigin, applied: !!apply, sent: 0, ambiguous: report, resolved: apply ? [] : resolved, unresolved };
+  const at = new Date(clock()).toISOString();
+  // Helper: resumable, visible cleanup of unresolved-claims.json for keys belonging to `runId` that are
+  // now cleanly finished in `done` (not ambiguous and not in `claims`). Never swallows write failures.
+  async function cleanupUnresolvedMirror(keysToCheck) {
+    const uRec = await store.readJson(storeOrigin, UNRESOLVED_NAME);
+    if (!uRec?.value?.entries) return { ok: true, cleaned: [] };
+    const nextEntries = { ...uRec.value.entries };
+    const cleaned = [];
+    for (const [k, entry] of Object.entries(nextEntries)) {
+      if (!entry || (entry.runId && entry.runId !== runId)) continue;
+      const cleanlyDone = done[k] && !AMBIGUOUS_OUTCOME.test(done[k].outcome || '') && !claims[k];
+      if (keysToCheck.has(k) || cleanlyDone) {
+        delete nextEntries[k];
+        cleaned.push(k);
+      }
+    }
+    if (!cleaned.length) return { ok: true, cleaned: [] };
+    try {
+      await store.writeJson(storeOrigin, UNRESOLVED_NAME,
+        { ...uRec.value, updatedAt: at, entries: nextEntries },
+        { ifMatch: uRec.etag });
+      return { ok: true, cleaned };
+    } catch (e) {
+      return { ok: false, error: String(e?.code || e?.name || 'error'), cleanedPending: cleaned };
+    }
+  }
+  if (!apply) return { ok: true, reconcile: true, runId, storeOrigin, applied: false, sent: 0, ambiguous: report, resolved, unresolved };
+  if (!resolved.length) {
+    // Even if runs/<runId>.json was already reconciled on an earlier interrupted attempt, resume mirror cleanup!
+    const mirror = await cleanupUnresolvedMirror(new Set());
+    if (!mirror.ok) {
+      return { ok: false, reason: 'calendar-reconcile-mirror-cleanup-failed', mirrorCleanupError: mirror.error,
+        pendingMirrorCleanup: mirror.cleanedPending, reconcile: true, runId, storeOrigin, applied: true, sent: 0, ambiguous: report, resolved: [], unresolved };
+    }
+    return { ok: true, reconcile: true, runId, storeOrigin, applied: true, sent: 0, ambiguous: report, resolved: [], unresolved,
+      ...(mirror.cleaned.length ? { mirrorCleaned: mirror.cleaned } : {}) };
+  }
   // Persist recovered cells into the stored matrix BEFORE clearing claims so nothing is ever lost.
   const toRecover = items.filter(a => a.evidence?.source === 'claim-recovered-cells');
   if (toRecover.length) {
@@ -121,7 +157,6 @@ async function reconcile(store, storeOrigin, runId, apply, clock) {
       return { ok: false, reason: 'calendar-reconcile-matrix-save-failed', error: String(e?.code || e?.name || 'error'), runId, ambiguous: report };
     }
   }
-  const at = new Date(clock()).toISOString();
   for (const a of items) if (a.evidence) {
     done[a.key] = { at, outcome: 'cells', reconciled: { from: a.state, claimedAt: a.claimedAt, evidence: a.evidence } };
     delete claims[a.key];
@@ -129,26 +164,37 @@ async function reconcile(store, storeOrigin, runId, apply, clock) {
   try {
     await store.writeJson(storeOrigin, `runs/${runId}.json`, { ...rec.value, updatedAt: at, done, claims }, { ifMatch: rec.etag });
   } catch (e) { return { ok: false, reason: 'calendar-reconcile-write-failed', error: String(e?.code || e?.name || 'error'), runId, ambiguous: report }; }
-  // Clear resolved keys from the origin-wide unresolved claims ledger so future runs with any runId see clean state.
-  try {
-    const uRec = await store.readJson(storeOrigin, UNRESOLVED_NAME);
-    if (uRec?.value?.entries) {
-      const nextEntries = { ...uRec.value.entries };
-      let uChanged = false;
-      for (const k of resolved) {
-        if (nextEntries[k] && (!nextEntries[k].runId || nextEntries[k].runId === runId)) {
-          delete nextEntries[k];
-          uChanged = true;
-        }
-      }
-      if (uChanged) {
-        await store.writeJson(storeOrigin, UNRESOLVED_NAME,
-          { ...uRec.value, updatedAt: at, entries: nextEntries },
-          { ifMatch: uRec.etag });
+  const mirror = await cleanupUnresolvedMirror(new Set(resolved));
+  if (!mirror.ok) {
+    return { ok: false, reason: 'calendar-reconcile-mirror-cleanup-failed', mirrorCleanupError: mirror.error,
+      pendingMirrorCleanup: mirror.cleanedPending, reconcile: true, runId, storeOrigin, applied: true, sent: 0, ambiguous: report, resolved, unresolved };
+  }
+  return { ok: true, reconcile: true, runId, storeOrigin, applied: true, sent: 0, ambiguous: report, resolved, unresolved,
+    ...(mirror.cleaned.length ? { mirrorCleaned: mirror.cleaned } : {}) };
+}
+
+// Backfill unresolved claims from legacy V54 runs/<runId>.json files into unresolved-claims.json. Never sends requests.
+async function backfillLegacyClaims(store, storeOrigin, origin, { legacyRunIds = null, clock = Date.now } = {}) {
+  const listed = Array.isArray(legacyRunIds) ? [...new Set(legacyRunIds.map(String).filter(Boolean))]
+    : (typeof store.listRunIds === 'function' ? await store.listRunIds(storeOrigin) : null);
+  if (listed === null) return { ok: false, reason: 'calendar-legacy-claims-backfill-required', scannedRuns: 0, imported: [] };
+  const uRec = await store.readJson(storeOrigin, UNRESOLVED_NAME);
+  const entries = { ...(uRec?.value?.entries || {}) };
+  const imported = [];
+  for (const rid of listed) {
+    const r = await store.readJson(storeOrigin, `runs/${rid}.json`);
+    if (!r?.value) continue;
+    for (const a of ambiguousOf(r.value.done || {}, r.value.claims || {})) {
+      if (!entries[a.key]) {
+        entries[a.key] = { runId: rid, state: a.state, claimedAt: a.claimedAt, baseline: a.baseline, legacyBackfilled: true };
+        imported.push({ key: a.key, runId: rid, state: a.state });
       }
     }
-  } catch (_) { /* best-effort mirror cleanup; runs/<runId>.json is already reconciled */ }
-  return { ok: true, reconcile: true, runId, storeOrigin, applied: true, sent: 0, ambiguous: report, resolved, unresolved };
+  }
+  const at = new Date(clock()).toISOString();
+  const payload = { origin, storeOrigin, updatedAt: at, legacyBackfilled: true, entries };
+  const w = await store.writeJson(storeOrigin, UNRESOLVED_NAME, payload, uRec ? { ifMatch: uRec.etag } : { ifNoneMatch: '*' });
+  return { ok: true, scannedRuns: listed.length, imported, entries, etag: w.etag, payload };
 }
 
 async function acquireLease(store, origin, runId, nowMs, leaseMs) {
@@ -213,6 +259,15 @@ async function handler(event = {}, deps = {}) {
     try { return await reconcile(store, storeOrigin, rid, event.apply === true, clock); }
     finally { await releaseLease(store, storeOrigin, l, clock()); }
   }
+  if (event.backfillLegacy === true) { // operator backfill of legacy V54 runs/<id>.json into unresolved-claims.json; sends nothing
+    const left = typeof deps.getRemainingTimeInMillis === 'function' ? Number(deps.getRemainingTimeInMillis()) : NaN;
+    const l = await acquireLease(store, storeOrigin, 'legacy-backfill', clock(), Number.isFinite(left) ? left + LEASE_MARGIN_MS : LEASE_DEFAULT_MS);
+    if (!l.ok) return { ok: false, reason: 'calendar-job-already-running', heldBy: l.heldBy, expiresAt: l.expiresAt || null };
+    try {
+      const bf = await backfillLegacyClaims(store, storeOrigin, origin, { legacyRunIds: event.legacyRunIds || null, clock });
+      return { ...bf, backfillLegacy: true, storeOrigin, sent: 0 };
+    } finally { await releaseLease(store, storeOrigin, l, clock()); }
+  }
   const approved = String(env.IGNAV_CALENDAR_APPROVED || '') === 'true';
   const jobs = jobsOf(event.jobs);
   if (jobs === false) return { ok: false, reason: 'calendar-job-jobs-invalid' };
@@ -234,14 +289,33 @@ async function handler(event = {}, deps = {}) {
     if (!lease.ok) return { ok: false, reason: 'calendar-job-already-running', heldBy: lease.heldBy, expiresAt: lease.expiresAt || null };
   }
   try {
-    let unresolvedRec = null, unresolvedEntries = {}, unresolvedEtag = null;
+    let unresolvedRec = null, unresolvedEntries = {}, unresolvedEtag = null, legacyImported = [];
+    let { matrix, etag } = await store.load(storeOrigin);
     if (runId && !dryRun) {
       record = await store.readJson(storeOrigin, `runs/${runId}.json`);
       done = record?.value?.done || {};
       claims = { ...(record?.value?.claims || {}) };
       unresolvedRec = await store.readJson(storeOrigin, UNRESOLVED_NAME);
-      unresolvedEntries = { ...(unresolvedRec?.value?.entries || {}) };
-      unresolvedEtag = unresolvedRec?.etag || null;
+      if (!unresolvedRec || unresolvedRec.value?.legacyBackfilled !== true) {
+        // GV-QUALITY-V55-R2: before allowing paid collection on a store without a backfilled unresolved-claims.json,
+        // automatically backfill legacy V54 runs/<id>.json when listing is available (or explicit legacyRunIds given),
+        // or fail closed if prior matrix data exists and legacy runs cannot be enumerated.
+        const bf = await backfillLegacyClaims(store, storeOrigin, origin, { legacyRunIds: event.legacyRunIds || null, clock });
+        if (bf.ok) {
+          unresolvedEntries = { ...bf.entries };
+          unresolvedEtag = bf.etag;
+          legacyImported = bf.imported;
+        } else if (matrix.size() > 0 && event.confirmNoLegacyClaims !== true) {
+          return { ok: false, reason: 'calendar-legacy-claims-backfill-required', runId, storeOrigin, sent: 0,
+            hint: 'Run { backfillLegacy: true, legacyRunIds: [...] } or confirmNoLegacyClaims: true after verifying legacy V54 runs.' };
+        } else {
+          unresolvedEntries = { ...(unresolvedRec?.value?.entries || {}) };
+          unresolvedEtag = unresolvedRec?.etag || null;
+        }
+      } else {
+        unresolvedEntries = { ...(unresolvedRec?.value?.entries || {}) };
+        unresolvedEtag = unresolvedRec?.etag || null;
+      }
     }
     const allowRebuyUnresolved = event.allowRebuyUnresolved === true;
     // GV-V55 (cross-runId duplicate-purchase prevention): an unresolved claim or ambiguous outcome left by a prior
@@ -259,9 +333,10 @@ async function handler(event = {}, deps = {}) {
     const alreadyDone = jobs ? jobs.filter(j => done[jobKey(j)]).length : 0;
     if (jobs && !pending.length) {
       return { ok: true, runId, attempted: 0, succeeded: 0, alreadyDone, ambiguous,
-        ...(crossRunAmbiguous.length ? { crossRunAmbiguous } : {}), deferred: 0, deferredJobs: [], storeOrigin };
+        ...(crossRunAmbiguous.length ? { crossRunAmbiguous } : {}),
+        ...(legacyImported.length ? { legacyBackfilledClaims: legacyImported.length } : {}),
+        deferred: 0, deferredJobs: [], storeOrigin };
     }
-    let { matrix, etag } = await store.load(storeOrigin);
     const collector = createCollector({ source: deps.source || createIgnavCalendarSource(), matrix, clock: deps.clock });
     // Progress is saved after every round (matrix conditional on the ETag, merged on a conflict; then the run record),
     // so a Lambda timeout loses at most the round in flight.
@@ -278,7 +353,7 @@ async function handler(event = {}, deps = {}) {
       if (!runId) return true;
       try {
         const w = await store.writeJson(storeOrigin, UNRESOLVED_NAME,
-          { origin, storeOrigin, updatedAt: new Date(clock()).toISOString(), entries: unresolvedEntries },
+          { origin, storeOrigin, updatedAt: new Date(clock()).toISOString(), legacyBackfilled: true, entries: unresolvedEntries },
           unresolvedEtag ? { ifMatch: unresolvedEtag } : { ifNoneMatch: '*' });
         unresolvedEtag = w.etag; return true;
       } catch (e) { saveError = String(e?.code || e?.name || 'calendar-unresolved-claims-error'); return false; }

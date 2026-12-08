@@ -43,7 +43,25 @@ function calendarStore(backend, { prefix = 'fare-calendar' } = {}) {
     const r = await backend.put(`${prefix}/${origin}/${name}`, Buffer.from(JSON.stringify(value)), cond);
     return { etag: r?.etag || null };
   }
-  return { load, save, readJson, writeJson };
+  // Optional run-record enumeration for legacy V54 claim backfill: works directly on memoryBackend and any
+  // backend providing list(prefix); returns null when bucket listing is unavailable (zero IAM changes).
+  async function listRunIds(origin) {
+    const runPrefix = `${prefix}/${origin}/runs/`;
+    let keys = null;
+    if (typeof backend.list === 'function') {
+      try { keys = await backend.list(runPrefix); } catch (_) { return null; }
+    } else if (backend.objects instanceof Map) {
+      keys = [...backend.objects.keys()].filter(k => k.startsWith(runPrefix));
+    } else {
+      return null;
+    }
+    return keys
+      .filter(k => k.startsWith(runPrefix) && k.endsWith('.json'))
+      .map(k => k.slice(runPrefix.length, -'.json'.length))
+      .filter(Boolean)
+      .sort();
+  }
+  return { load, save, readJson, writeJson, listRunIds };
 }
 
 function storeFromEnv(env = process.env, deps = {}) {

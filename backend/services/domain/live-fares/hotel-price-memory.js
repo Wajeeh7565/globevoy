@@ -23,11 +23,23 @@ const clamp = r => Math.min(MAX_RATIO, Math.max(MIN_RATIO, r));
 
 function client(options) { return options.dynamo || store._internal.client(options); }
 
-// Map of attr(cityId) -> { ratio, n, at }.
+function filterFreshMemory(map, now) {
+  const out = new Map();
+  if (!map) return out;
+  for (const [id, entry] of map) {
+    if (entry && Number.isFinite(entry.ratio) && now - Number(entry.at || 0) <= MAX_AGE_MS) {
+      out.set(id, entry);
+    }
+  }
+  return out;
+}
+
+// Map of attr(cityId) -> { ratio, n, at }. Always enforces MAX_AGE_MS at use time,
+// including on warm-cache hits and failed-refresh fallback.
 async function load(options = {}) {
   const env = options.env || process.env, now = (options.clock || Date.now)();
   if (!store.tableName(env) || options.hotelMemory === false) return new Map();
-  if (cached && now - cached.at < CACHE_MS && !options.fresh) return cached.map;
+  if (cached && now - cached.at < CACHE_MS && !options.fresh) return filterFreshMemory(cached.map, now);
   // A new Lambda copy needs over a second to open its first database connection: the
   // search waits at most READ_TIMEOUT_MS, and a slower read still fills the cache for
   // the next search on this copy.
@@ -47,8 +59,8 @@ async function load(options = {}) {
       .then(res => { const map = parse(res); cached = { at: now, map }; return map; })
       .catch(() => null).finally(() => { pending = null; });
     const map = await Promise.race([pending, new Promise(resolve => setTimeout(() => resolve(null), READ_TIMEOUT_MS))]);
-    return map || cached?.map || new Map();
-  } catch (_) { return cached?.map || new Map(); }
+    return filterFreshMemory(map || cached?.map, now);
+  } catch (_) { return filterFreshMemory(cached?.map, now); }
 }
 
 // Learned ratio for a city, or null.

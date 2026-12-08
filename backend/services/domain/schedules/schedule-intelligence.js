@@ -186,6 +186,26 @@ function validExpiryMs(expiresAt, now) {
   return ms > now ? ms : null;
 }
 
+const RAW_FORBIDDEN_FIELDS = new Set(['number', 'flightNumber', 'callSign', 'raw', 'response', 'departures', 'arrivals', 'movements']);
+function hasForbiddenRawFields(obj, depth = 0) {
+  if (!obj || typeof obj !== 'object' || depth > 4) return false;
+  if (Array.isArray(obj)) return obj.some(x => hasForbiddenRawFields(x, depth + 1));
+  for (const [k, v] of Object.entries(obj)) {
+    if (RAW_FORBIDDEN_FIELDS.has(k)) return true;
+    if (v && typeof v === 'object' && hasForbiddenRawFields(v, depth + 1)) return true;
+  }
+  return false;
+}
+
+function isValidMonthStatsEntry(ms) {
+  if (!ms || typeof ms !== 'object') return false;
+  if (ms.departuresLocal != null && (!Array.isArray(ms.departuresLocal) || !ms.departuresLocal.every(x => typeof x === 'string'))) return false;
+  if (ms.arrivalsLocal != null && (!Array.isArray(ms.arrivalsLocal) || !ms.arrivalsLocal.every(x => typeof x === 'string'))) return false;
+  if (ms.minDurationMin != null && !Number.isFinite(ms.minDurationMin)) return false;
+  if (ms.operatorsCount != null && !Number.isFinite(ms.operatorsCount)) return false;
+  return true;
+}
+
 function isValidRouteRow(r) {
   if (!r || typeof r !== 'object') return false;
   if (typeof r.from !== 'string' || !/^[A-Z]{3}$/.test(r.from)) return false;
@@ -195,7 +215,37 @@ function isValidRouteRow(r) {
   if (!Array.isArray(r.arrivalsLocal) || !r.arrivalsLocal.every(x => typeof x === 'string')) return false;
   if (r.minDurationMin != null && !Number.isFinite(r.minDurationMin)) return false;
   if (r.months != null && (!Array.isArray(r.months) || !r.months.every(m => m && typeof m.month === 'string' && Number.isFinite(m.coveredDays) && Number.isFinite(m.daysWithService)))) return false;
+  if (r.monthStats != null && (typeof r.monthStats !== 'object' || Array.isArray(r.monthStats) || !Object.values(r.monthStats).every(isValidMonthStatsEntry))) return false;
+  if (hasForbiddenRawFields(r)) return false;
   return true;
+}
+
+// Validate a derived schedule artifact before activation (schema, expiry, no raw flight rows, valid routes/coverage).
+function validateDerivedDataset(dataset, { now = Date.now(), requirePeriodStats = false, allowMalformedRows = false } = {}) {
+  const errors = [];
+  if (!dataset || typeof dataset !== 'object') return { ok: false, errors: ['dataset-not-an-object'] };
+  if (dataset.schema !== 'gv-schedule-route-stats-v1') errors.push('invalid-schema');
+  if (!validExpiryMs(dataset.expiresAt, now)) errors.push('expired-or-invalid-expiresAt');
+  if (!Array.isArray(dataset.routes)) errors.push('missing-routes-array');
+  if (!Array.isArray(dataset.coverage)) errors.push('missing-coverage-array');
+  if (hasForbiddenRawFields(dataset)) errors.push('contains-raw-provider-fields');
+  if (Array.isArray(dataset.routes)) {
+    for (let i = 0; i < dataset.routes.length; i++) {
+      const r = dataset.routes[i];
+      if (!isValidRouteRow(r)) {
+        if (!allowMalformedRows) errors.push(`invalid-route-row:${i}`);
+        continue;
+      }
+      if (requirePeriodStats && Array.isArray(r.months)) {
+        for (const m of r.months) {
+          if (m.coveredDays >= 7 && m.daysWithService > 0 && !r.monthStats?.[m.month]) {
+            errors.push(`missing-month-stats:${r.from}>${r.to}|${m.month}`);
+          }
+        }
+      }
+    }
+  }
+  return { ok: errors.length === 0, errors };
 }
 
 function indexStats(dataset) {
@@ -251,19 +301,27 @@ function screenLeg({ from, to, date = null, shortTrip = false }, index, { now = 
       return { status: 'unknown', reasons: ['no-direct-service-observed-in-travel-month'] };
     }
   }
-  const mStats = matchedMonth ? (r.monthStats?.[targetMonth] || matchedMonth) : null;
-  const activeFrequency = matchedMonth
-    ? (typeof mStats?.frequency === 'string' && mStats.frequency !== 'insufficient-coverage'
-      ? mStats.frequency
-      : frequencyClass(Math.round((matchedMonth.daysWithService / matchedMonth.coveredDays) * 7), true))
-    : r.frequency;
-  const activeDepartures = mStats && Array.isArray(mStats.departuresLocal) ? mStats.departuresLocal : r.departuresLocal;
-  const activeArrivals = mStats && Array.isArray(mStats.arrivalsLocal) ? mStats.arrivalsLocal : r.arrivalsLocal;
-  const activeMinDuration = mStats && Number.isFinite(mStats.minDurationMin) ? mStats.minDurationMin : r.minDurationMin;
-  const activeMinArrOffset = mStats && mStats.minArrivalDayOffset !== undefined ? mStats.minArrivalDayOffset : (r.minArrivalDayOffset ?? null);
-  const activeMaxArrOffset = mStats && mStats.maxArrivalDayOffset !== undefined ? mStats.maxArrivalDayOffset : (r.maxArrivalDayOffset ?? null);
-  const activeOperatorsCount = mStats && Number.isFinite(mStats.operatorsCount)
-    ? mStats.operatorsCount
+  // GV-QUALITY-V55-R2: when a travel date is provided, require period-specific monthStats[targetMonth]
+  // (never fall back to route-level pooled departuresLocal/arrivalsLocal/minDurationMin/minArrivalDayOffset
+  // from a legacy row, and leave missing individual metrics unknown rather than cross-month contaminated).
+  let mStats = null;
+  if (targetMonth) {
+    mStats = r.monthStats?.[targetMonth] || null;
+    if (!mStats || typeof mStats !== 'object') {
+      return { status: 'unknown', reasons: ['missing-period-specific-schedule-stats'] };
+    }
+    if (typeof mStats.frequency !== 'string' || mStats.frequency === 'insufficient-coverage' || mStats.frequency === 'no-direct-observed') {
+      return { status: 'unknown', reasons: ['insufficient-period-frequency-evidence'] };
+    }
+  }
+  const activeFrequency = matchedMonth ? mStats.frequency : r.frequency;
+  const activeDepartures = matchedMonth ? (Array.isArray(mStats.departuresLocal) ? mStats.departuresLocal : []) : r.departuresLocal;
+  const activeArrivals = matchedMonth ? (Array.isArray(mStats.arrivalsLocal) ? mStats.arrivalsLocal : []) : r.arrivalsLocal;
+  const activeMinDuration = matchedMonth ? (Number.isFinite(mStats.minDurationMin) ? mStats.minDurationMin : null) : r.minDurationMin;
+  const activeMinArrOffset = matchedMonth ? (Number.isInteger(mStats.minArrivalDayOffset) ? mStats.minArrivalDayOffset : null) : (r.minArrivalDayOffset ?? null);
+  const activeMaxArrOffset = matchedMonth ? (Number.isInteger(mStats.maxArrivalDayOffset) ? mStats.maxArrivalDayOffset : null) : (r.maxArrivalDayOffset ?? null);
+  const activeOperatorsCount = matchedMonth
+    ? (Number.isFinite(mStats.operatorsCount) ? mStats.operatorsCount : null)
     : (Array.isArray(r.operatorsResolved) ? r.operatorsResolved.length : 0);
   const activeDaysWithService = matchedMonth ? matchedMonth.daysWithService : r.daysWithService;
   const reasons = [];
@@ -336,9 +394,9 @@ function scheduleArrivalOffset(from, to, index, { now = Date.now(), date = null 
     if (!Array.isArray(r.months) || !r.months.length) return null;
     const m = r.months.find(x => x.month === targetMonth);
     if (!m || m.coveredDays < 7 || m.daysWithService <= 0) return null;
-    const mStats = r.monthStats?.[targetMonth] || m;
-    const off = mStats.minArrivalDayOffset !== undefined ? mStats.minArrivalDayOffset : r.minArrivalDayOffset;
-    return Number.isInteger(off) && off > 0 ? off : null;
+    const mStats = r.monthStats?.[targetMonth];
+    if (!mStats || !Number.isInteger(mStats.minArrivalDayOffset)) return null;
+    return mStats.minArrivalDayOffset > 0 ? mStats.minArrivalDayOffset : null;
   }
   return Number.isInteger(r.minArrivalDayOffset) && r.minArrivalDayOffset > 0 ? r.minArrivalDayOffset : null;
 }
@@ -347,8 +405,7 @@ function scheduleArrivalOffset(from, to, index, { now = Date.now(), date = null 
 const loadedStatsCache = new Map();
 function loadScheduleIndex(env = process.env, { dataset = null, now = Date.now(), fsModule = null } = {}) {
   if (dataset) {
-    if (!dataset || typeof dataset !== 'object' || dataset.schema !== 'gv-schedule-route-stats-v1') return null;
-    if (!validExpiryMs(dataset.expiresAt, now)) return null;
+    if (!validateDerivedDataset(dataset, { now, allowMalformedRows: true }).ok) return null;
     const idx = indexStats(dataset);
     return idx.valid ? idx : null;
   }
@@ -359,8 +416,7 @@ function loadScheduleIndex(env = process.env, { dataset = null, now = Date.now()
   try {
     const fs = fsModule || require('node:fs');
     const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    if (!parsed || typeof parsed !== 'object' || parsed.schema !== 'gv-schedule-route-stats-v1') return null;
-    if (!validExpiryMs(parsed.expiresAt, now)) return null;
+    if (!validateDerivedDataset(parsed, { now, allowMalformedRows: true }).ok) return null;
     const idx = indexStats(parsed);
     if (!idx.valid) return null;
     loadedStatsCache.set(filePath, { index: idx, until: now + 300_000 });
@@ -370,4 +426,4 @@ function loadScheduleIndex(env = process.env, { dataset = null, now = Date.now()
   }
 }
 
-module.exports = { prescreenMode, coveredDays, longestRun, frequencyRun, weeksOf, frequencyClass, deriveRouteStats, indexStats, screenLeg, scoreLeg, screenItinerary, scheduleArrivalOffset, loadScheduleIndex, DEFAULT_RULES };
+module.exports = { prescreenMode, coveredDays, longestRun, frequencyRun, weeksOf, frequencyClass, deriveRouteStats, validateDerivedDataset, indexStats, screenLeg, scoreLeg, screenItinerary, scheduleArrivalOffset, loadScheduleIndex, DEFAULT_RULES };

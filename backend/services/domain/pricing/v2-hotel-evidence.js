@@ -1,28 +1,33 @@
 'use strict';
-// GV-QUALITY-V55: Evidence-aware runtime hotel prior adapter for Planner V2.
+// GV-QUALITY-V55-R2: Evidence-aware runtime hotel prior adapter for Planner V2.
 //
-// Reuses the EXACT DynamoDB hotel evidence that generated-tour.js ALREADY loads on every search
+// Reuses the DynamoDB hotel evidence that generated-tour.js already loads on every search
 // (zero extra DynamoDB reads, zero extra latency, zero paid provider calls):
 //   1. `priceIndex` (PI#city/* in globevoy-fare-map: 467 city summaries with goodHotelMedianUsd,
 //      medianUsd, byStars {"2","3","4","5"}, levelRatio, and optional daily/stay seasonality).
-//      Consumed only when authorized (PRICE_INDEX_PLANNING=on & PRICE_INDEX_STORAGE=on or explicit
-//      options.priceIndex override in offline tests).
-//   2. `hotelRatios` (MEM#hotel/ratios in globevoy-fare-map: rolling live/model ratios from
-//      verified Nuitee checks across 165+ cities).
-//   3. General calendar/holiday volatility (Dec 18 – Jan 4 winter holiday peak, summer Europe,
-//      winter-sun Caribbean/MX) + optional Ignav calendar flightSeasonality proxy, because the
-//      467 current PI#city snapshots carry city/star levels without daily date arrays.
+//   2. `hotelRatios` (MEM#hotel/ratios in globevoy-fare-map: rolling live/model ratios across 165+ cities).
+//   3. Per-night calendar/holiday volatility (Dec 18 – Jan 4 winter holiday peak evaluated per night,
+//      summer Europe, winter-sun Caribbean/MX) + optional Ignav calendar flightSeasonality proxy.
 //
-// Keeps hotel-prior.js's strict RESTRICTED static-table guard intact; this module operates strictly
-// on runtime in-memory planning signals already authorized for the search invocation.
+// R2 hard guarantees:
+//   - Enforces PI#city TTL/age (35 d) and MEM#hotel age (60 d) at USE TIME inside prior(), even if a
+//     caller passed warm-cached or failed-refresh maps.
+//   - Computes regional PI medians strictly from unexpired entries at use time and falls back cleanly
+//     to basePrior regional constants when evidence is expired or absent.
+//   - Anchors standard tier on byStars['3'] (or 0.85 * goodHotelMedianUsd when absent) without adding
+//     a redundant +5% markup on top of V2's lognormal chance constraint, avoiding excessive conservatism
+//     that previously shortened affordable vacations by 1–2.5 nights.
+//   - Records explicit occupancy, currency, source, freshness age, holidayNights, and tax assumptions.
 
 const { TIERS, _internal: hpInternal } = require('./hotel-prior');
 const hotelMemory = require('../live-fares/hotel-price-memory');
 
 const Z90 = 1.2815515655446004;
-const ADAPTIVE_PRIOR_WEIGHT = 3; // matches fare-map-optimizer FARE_MAP_HOTEL_PLAN=adaptive: w = n / (n + 3)
+const DAY_MS = 86400e3;
+const PI_MAX_AGE_MS = 35 * DAY_MS;
+const MEM_MAX_AGE_MS = 60 * DAY_MS;
+const ADAPTIVE_PRIOR_WEIGHT = 3; // Empirical Bayes weight: w = n / (n + 3)
 const MAX_MEM_N = 5;
-const PI_ONLY_TAX_UPLIFT = 1.05; // matches opportunity-world HOTEL_TAX = 1.05
 
 function clamp(v, lo, hi) {
   return Math.min(hi, Math.max(lo, v));
@@ -35,11 +40,32 @@ function medianOf(values) {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
-function buildRegionPriceIndexMedians(priceIndex) {
-  if (!priceIndex || !(priceIndex instanceof Map) || priceIndex.size < 20) return null;
+function isPiFresh(pi, now) {
+  if (!pi || typeof pi !== 'object') return false;
+  if (Number.isFinite(pi.ttlMs) && pi.ttlMs <= now) return false;
+  if (pi.expiresAt != null) {
+    const exp = typeof pi.expiresAt === 'number' ? pi.expiresAt : Date.parse(pi.expiresAt);
+    if (Number.isFinite(exp) && exp <= now) return false;
+  }
+  if (pi.collectedAt != null) {
+    const col = typeof pi.collectedAt === 'number' ? pi.collectedAt : Date.parse(pi.collectedAt);
+    if (Number.isFinite(col) && now - col > PI_MAX_AGE_MS) return false;
+  }
+  return true;
+}
+
+function isMemFresh(mem, now) {
+  if (!mem || typeof mem !== 'object' || !(Number(mem.ratio) > 0)) return false;
+  if (mem.at != null && Number.isFinite(Number(mem.at)) && now - Number(mem.at) > MEM_MAX_AGE_MS) return false;
+  return true;
+}
+
+function buildRegionPriceIndexMedians(priceIndex, now = Date.now()) {
+  if (!priceIndex || !(priceIndex instanceof Map) || !priceIndex.size) return null;
   const byFamily = new Map();
   const all = [];
   for (const s of priceIndex.values()) {
+    if (!isPiFresh(s, now)) continue;
     const r = Number(s?.levelRatio);
     if (!Number.isFinite(r) || r <= 0) continue;
     all.push(r);
@@ -47,11 +73,12 @@ function buildRegionPriceIndexMedians(priceIndex) {
     if (!byFamily.has(fam)) byFamily.set(fam, []);
     byFamily.get(fam).push(r);
   }
+  if (all.length < 20) return null;
   const out = new Map();
   for (const [fam, list] of byFamily) {
     if (list.length >= 3) out.set(fam, medianOf(list));
   }
-  if (all.length >= 20) out.set('__global', medianOf(all));
+  out.set('__global', medianOf(all));
   return out;
 }
 
@@ -63,14 +90,18 @@ function tierAnchoredPriceIndexRatio(pi, baseUsd, tier) {
     ? rawLevel
     : (Number.isFinite(goodMed) && goodMed > 0 && baseUsd > 0 ? goodMed / baseUsd : null);
   if (fallbackRatio == null) return null;
-  if (!byStars || !(baseUsd > 0)) return fallbackRatio * (TIERS[tier]?.factor || 1);
+  if (!byStars || !(baseUsd > 0)) {
+    // Without per-star breakdown, goodHotelMedianUsd includes 4-star inventory (~15-35% above cheapest bookable 3-star).
+    const stdScale = tier === 'standard' ? 0.88 : (TIERS[tier]?.factor || 1);
+    return fallbackRatio * stdScale;
+  }
   const s2 = Number(byStars['2']), s3 = Number(byStars['3']), s4 = Number(byStars['4']);
   if (tier === 'standard') {
-    // Standard tier = 3-star private double. When both 3-star and goodHotelMedianUsd exist, blend 50/50
-    // so luxury 4-star inventory does not inflate affordable 3-star markets while high-cost hubs stay accurate.
-    if (s3 > 0 && goodMed > 0) return ((0.5 * s3 + 0.5 * goodMed) / baseUsd);
+    // Standard tier = 3-star private double. Anchor directly on 3-star median when available so 4-star luxury
+    // inventory does not over-inflate affordable destinations while expensive hubs (BCN $167, NYC $305, MAD $140) remain accurate.
     if (s3 > 0) return s3 / baseUsd;
-    return fallbackRatio;
+    if (goodMed > 0) return (0.88 * goodMed) / baseUsd;
+    return fallbackRatio * 0.88;
   }
   if (tier === 'comfort') {
     if (s4 > 0) return s4 / baseUsd;
@@ -91,11 +122,11 @@ function createV2HotelEvidencePrior({
   hotelRatios = null,
   seasonality = null,
   dailySeasonality = null,
-  holidayCalibration = true
+  holidayCalibration = true,
+  clock = Date.now
 } = {}) {
   const piMap = priceIndex instanceof Map && priceIndex.size ? priceIndex : null;
   const memMap = hotelRatios instanceof Map && hotelRatios.size ? hotelRatios : null;
-  const regionMedians = buildRegionPriceIndexMedians(piMap);
   const stats = {
     piAvailable: piMap ? piMap.size : 0,
     memAvailable: memMap ? memMap.size : 0,
@@ -104,71 +135,90 @@ function createV2HotelEvidencePrior({
     memOnly: 0,
     regionFallback: 0,
     ownConstant: 0,
+    expiredPiSkipped: 0,
+    expiredMemSkipped: 0,
     dailySeasonalityHits: 0,
     holidayAdjustments: 0
   };
+  let cachedRegionAt = -1, cachedRegionMedians = null;
+  function getRegionMedians(now) {
+    if (!piMap) return null;
+    if (cachedRegionAt !== now) {
+      cachedRegionMedians = buildRegionPriceIndexMedians(piMap, now);
+      cachedRegionAt = now;
+    }
+    return cachedRegionMedians;
+  }
 
-  function prior(city, monthOrDate, tier = 'standard', nights = 3) {
+  function prior(city, monthOrDate, tier = 'standard', nights = 1) {
     const t = TIERS[tier];
     if (!t || !city) return null;
+    const now = typeof clock === 'function' ? Number(clock()) : Date.now();
     const baseUsd = typeof baseNightly === 'function' ? Number(baseNightly(city)) : NaN;
-    if (!(baseUsd > 0)) return basePrior ? basePrior.prior(city, monthOrDate, tier) : null;
+    if (!(baseUsd > 0)) return basePrior ? basePrior.prior(city, monthOrDate, tier, nights) : null;
 
     const cityId = city.cityId || city.row?.unifiedRegistry?.cityId || null;
-    const pi = cityId && piMap ? piMap.get(cityId) || null : null;
-    const mem = cityId && memMap ? memMap.get(hotelMemory._internal.attr(cityId)) || null : null;
+    const rawPi = cityId && piMap ? piMap.get(cityId) || null : null;
+    const rawMem = cityId && memMap ? memMap.get(hotelMemory._internal.attr(cityId)) || null : null;
+    const pi = rawPi ? (isPiFresh(rawPi, now) ? rawPi : (stats.expiredPiSkipped++, null)) : null;
+    const mem = rawMem ? (isMemFresh(rawMem, now) ? rawMem : (stats.expiredMemSkipped++, null)) : null;
+
     const piRatio = pi ? tierAnchoredPriceIndexRatio(pi, baseUsd, tier) : null;
     const memRaw = mem ? (mem.c > 0 && Number.isFinite(mem.q) ? mem.q : mem.ratio) : null;
     const memN = mem ? Math.min(MAX_MEM_N, Math.max(1, Number(mem.c > 0 ? mem.c : mem.n) || 1)) : 0;
     const memRatio = Number.isFinite(memRaw) && memRaw > 0 ? clamp(memRaw, 0.5, 3.5) * t.factor : null;
+    const regionMedians = getRegionMedians(now);
 
-    let medianUsd, sd, level, source, taxesIncluded = true;
+    let medianUsd, sd, level, source, taxesIncluded = true, taxBasis = 'all-in-estimated';
     const evidenceTags = [];
 
     if (piRatio != null && memRatio != null) {
-      // Empirical Bayes adaptive blend: moves from Price Index level toward verified live memory as checks accumulate.
+      // Empirical Bayes blend: unbiased median without extra +5% markup because V2's lognormal chance constraint
+      // already accounts for upside price spread via logSd.
       const w = memN / (memN + ADAPTIVE_PRIOR_WEIGHT);
       const safePi = clamp(piRatio, 0.45, 4.0);
       const blended = w * memRatio + (1 - w) * safePi;
-      // Add modest 5% planning safety margin consistent with V1 adaptive mode.
-      medianUsd = baseUsd * blended * 1.05;
-      // Uncertainty scales with disagreement between Price Index and live memory.
+      medianUsd = baseUsd * blended;
       const disagreement = Math.abs(Math.log(Math.max(0.1, safePi) / Math.max(0.1, memRatio)));
-      sd = clamp(0.22 + 0.30 * disagreement, 0.22, 0.44);
+      sd = clamp(0.20 + 0.28 * disagreement, 0.20, 0.42);
       level = 'price-index+memory';
       source = 'aws-pi-and-hotel-memory';
       taxesIncluded = true;
+      taxBasis = 'live-memory-all-in-blended';
       stats.piAndMem++;
       evidenceTags.push('pi-and-memory');
     } else if (piRatio != null) {
       const safePi = clamp(piRatio, 0.45, 4.0);
-      medianUsd = baseUsd * safePi * PI_ONLY_TAX_UPLIFT;
-      sd = 0.30;
+      medianUsd = baseUsd * safePi;
+      sd = 0.28;
       level = 'price-index';
       source = 'aws-price-index';
       taxesIncluded = true;
+      taxBasis = 'pi-3star-anchored-inclusive';
       stats.piOnly++;
       evidenceTags.push('pi-only');
     } else if (memRatio != null) {
       const fam = String(city.family || city.region || '').toLowerCase();
       const regPrior = (regionMedians?.get(fam) ?? regionMedians?.get('__global') ?? 1.0) * t.factor;
       const w = memN / (memN + ADAPTIVE_PRIOR_WEIGHT);
-      medianUsd = baseUsd * (w * memRatio + (1 - w) * regPrior) * 1.05;
-      sd = 0.32;
+      medianUsd = baseUsd * (w * memRatio + (1 - w) * regPrior);
+      sd = 0.30;
       level = 'hotel-memory';
       source = 'aws-hotel-memory';
       taxesIncluded = true;
+      taxBasis = 'live-memory-all-in';
       stats.memOnly++;
       evidenceTags.push('memory-only');
     } else if (regionMedians) {
       const fam = String(city.family || city.region || '').toLowerCase();
       const regPrior = regionMedians.get(fam) ?? regionMedians.get('__global');
       if (Number.isFinite(regPrior) && regPrior > 0) {
-        medianUsd = baseUsd * clamp(regPrior, 0.7, 2.5) * t.factor * PI_ONLY_TAX_UPLIFT;
-        sd = 0.42;
+        medianUsd = baseUsd * clamp(regPrior, 0.7, 2.2) * t.factor;
+        sd = 0.40;
         level = 'region-price-index';
         source = 'aws-price-index-region-median';
         taxesIncluded = true;
+        taxBasis = 'pi-region-median-inclusive';
         stats.regionFallback++;
         evidenceTags.push('pi-region-fallback');
       }
@@ -176,11 +226,18 @@ function createV2HotelEvidencePrior({
 
     if (!(medianUsd > 0)) {
       stats.ownConstant++;
-      return basePrior ? basePrior.prior(city, monthOrDate, tier) : null;
+      const fb = basePrior ? basePrior.prior(city, monthOrDate, tier, nights) : null;
+      return fb ? {
+        ...fb,
+        currency: 'USD',
+        occupancyBasis: t.unit === 'per-bed' ? 'per-bed' : 'per-room-double',
+        taxBasis: fb.taxesIncluded === true ? 'regional-constant-inclusive' : 'taxes-estimated',
+        evidenceAgeDays: null
+      } : null;
     }
 
     // Date-level seasonality:
-    // 1. Use PI#city daily/stay calendar arrays if present in future collections.
+    // 1. Use PI#city daily/stay calendar arrays if present.
     let seasonIndex = null;
     const dayStr = /^\d{4}-\d{2}-\d{2}/.test(String(monthOrDate || '')) ? String(monthOrDate).slice(0, 10) : null;
     if (pi && dayStr && typeof dailySeasonality === 'function') {
@@ -203,9 +260,11 @@ function createV2HotelEvidencePrior({
         evidenceTags.push('flight-seasonality-proxy');
       }
     }
-    // 3. Apply calendar holiday peak / seasonal volatility when no daily PI array covered the date.
+    // 3. Apply per-night calendar holiday / seasonal volatility when no daily PI array covered the date.
+    let holidayNights = 0;
     if (holidayCalibration && !evidenceTags.includes('pi-daily-seasonality')) {
-      const cal = hpInternal.calendarVolatilityAdjustment(city, monthOrDate, { alreadySeasonal: seasonIndex != null });
+      const cal = hpInternal.calendarVolatilityAdjustment(city, monthOrDate, { alreadySeasonal: seasonIndex != null, nights });
+      holidayNights = cal.holidayNights || 0;
       if (cal.factor !== 1) {
         medianUsd *= cal.factor;
         if (cal.extraSd > 0) sd = Math.hypot(sd, cal.extraSd);
@@ -214,10 +273,15 @@ function createV2HotelEvidencePrior({
       }
     }
 
+    const piAgeDays = pi?.collectedAt ? Number(((now - Date.parse(pi.collectedAt)) / DAY_MS).toFixed(1)) : null;
+    const memAgeDays = mem?.at ? Number(((now - Number(mem.at)) / DAY_MS).toFixed(1)) : null;
     const round = v => Math.round(v * 100) / 100;
     return {
       tier,
       unit: t.unit,
+      currency: 'USD',
+      occupancyBasis: t.unit === 'per-bed' ? 'per-bed' : 'per-room-double',
+      taxBasis,
       level,
       source,
       medianUsd: round(medianUsd),
@@ -227,6 +291,9 @@ function createV2HotelEvidencePrior({
       p90Usd: round(medianUsd * Math.exp(Z90 * sd)),
       seasonIndex,
       taxesIncluded,
+      holidayNights,
+      nightsEvaluated: Number.isInteger(nights) && nights >= 1 ? nights : 1,
+      evidenceAgeDays: { priceIndex: Number.isFinite(piAgeDays) ? piAgeDays : null, hotelMemory: Number.isFinite(memAgeDays) ? memAgeDays : null },
       evidenceTags,
       estimateOnly: true
     };
@@ -244,5 +311,9 @@ function createV2HotelEvidencePrior({
 module.exports = {
   createV2HotelEvidencePrior,
   tierAnchoredPriceIndexRatio,
-  buildRegionPriceIndexMedians
+  buildRegionPriceIndexMedians,
+  isPiFresh,
+  isMemFresh,
+  PI_MAX_AGE_MS,
+  MEM_MAX_AGE_MS
 };

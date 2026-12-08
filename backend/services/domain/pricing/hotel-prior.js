@@ -38,7 +38,12 @@ function isWinterHolidayDate(monthOrDate) {
   return (mm === '12' && dd >= 18) || (mm === '01' && dd <= 4);
 }
 
-function calendarVolatilityAdjustment(city, monthOrDate, { alreadySeasonal = false } = {}) {
+function addIsoDays(isoDate, delta) {
+  const ms = Date.parse(String(isoDate || '').slice(0, 10) + 'T00:00:00Z');
+  return Number.isFinite(ms) ? new Date(ms + delta * 86400e3).toISOString().slice(0, 10) : null;
+}
+
+function singleNightVolatility(city, monthOrDate, { alreadySeasonal = false } = {}) {
   const mm = String(monthOrDate || '').slice(5, 7) || null;
   let factor = 1, extraSd = 0;
   const tags = [];
@@ -62,6 +67,34 @@ function calendarVolatilityAdjustment(city, monthOrDate, { alreadySeasonal = fal
     }
   }
   return { factor, extraSd, tags };
+}
+
+// Per-night stay volatility: evaluates each individual night of the stay (so partial holiday stays like
+// Dec 16 for 5 nights apply holiday uplift ONLY to Dec 18, 19, 20 — never to Dec 16 and 17).
+function calendarVolatilityAdjustment(city, monthOrDate, { alreadySeasonal = false, nights = 1 } = {}) {
+  const fullDate = /^(\d{4})-(\d{2})-(\d{2})/.test(String(monthOrDate || '')) ? String(monthOrDate).slice(0, 10) : null;
+  const stayNights = Number.isInteger(nights) && nights >= 1 ? nights : 1;
+  if (!fullDate || stayNights <= 1) {
+    const one = singleNightVolatility(city, monthOrDate, { alreadySeasonal });
+    return { ...one, holidayNights: isWinterHolidayDate(monthOrDate) ? stayNights : 0, nightsEvaluated: stayNights };
+  }
+  let sumFactor = 0, sumVar = 0, holidayNights = 0;
+  const tagSet = new Set();
+  for (let i = 0; i < stayNights; i++) {
+    const d = addIsoDays(fullDate, i);
+    const n = singleNightVolatility(city, d, { alreadySeasonal });
+    sumFactor += n.factor;
+    sumVar += n.extraSd * n.extraSd;
+    if (isWinterHolidayDate(d)) holidayNights++;
+    for (const tg of n.tags) tagSet.add(tg);
+  }
+  return {
+    factor: Number((sumFactor / stayNights).toFixed(4)),
+    extraSd: Number(Math.sqrt(sumVar / stayNights).toFixed(4)),
+    tags: [...tagSet],
+    holidayNights,
+    nightsEvaluated: stayNights
+  };
 }
 
 function shrinkObservedRatio(entry) {
@@ -111,8 +144,8 @@ function createHotelPrior({ table = [], baseNightly, seasonality = () => null, v
     }
   }
 
-  // city: { code, countryCode, region, row } ; month 'YYYY-MM' or 'YYYY-MM-DD' ; tier
-  function prior(city, month, tier = 'standard') {
+  // city: { code, countryCode, region, row } ; month 'YYYY-MM' or 'YYYY-MM-DD' ; tier ; nights
+  function prior(city, month, tier = 'standard', nights = 1) {
     const t = TIERS[tier];
     if (!t || !city) return null;
     const mm = String(month || '').slice(5, 7) || null;
@@ -148,7 +181,7 @@ function createHotelPrior({ table = [], baseNightly, seasonality = () => null, v
         sd = Math.hypot(sd, 0.30);
         calibrationTags.push('high-variance-gateway');
       }
-      const cal = calendarVolatilityAdjustment(city, month, { alreadySeasonal: seasonal || seasonIndex != null });
+      const cal = calendarVolatilityAdjustment(city, month, { alreadySeasonal: seasonal || seasonIndex != null, nights });
       if (cal.factor !== 1) {
         median *= cal.factor;
         if (cal.extraSd > 0) sd = Math.hypot(sd, cal.extraSd);

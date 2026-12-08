@@ -198,48 +198,62 @@ function packetExpired(packet, now) {
   }
   return Math.min(...times) + MAX_RETAIN_DAYS * DAY <= now;
 }
-function scanRawPacketsInTree(baseDir, now, out = [], seen = new Set()) {
-  if (!baseDir || !fs.existsSync(baseDir)) return out;
+const MAX_SCAN_JSON_BYTES = 25 * 1024 * 1024;
+function scanRawPacketsInTree(baseDir, now, result = { rawPackets: [], oversizedFiles: [], unreadableFiles: [] }, seen = new Set(), maxBytes = MAX_SCAN_JSON_BYTES) {
+  if (!baseDir || !fs.existsSync(baseDir)) return result;
   let stat;
-  try { stat = fs.lstatSync(baseDir); } catch { return out; }
-  if (stat.isSymbolicLink()) return out;
+  try { stat = fs.lstatSync(baseDir); } catch (e) {
+    result.unreadableFiles.push({ file: path.resolve(baseDir), error: String(e?.code || e?.name || 'stat-error') });
+    return result;
+  }
+  if (stat.isSymbolicLink()) return result;
   if (stat.isFile()) {
     const full = path.resolve(baseDir);
-    if (seen.has(full) || !full.endsWith('.json') || stat.size > 25 * 1024 * 1024) return out;
+    if (seen.has(full) || !full.endsWith('.json')) return result;
     seen.add(full);
+    if (stat.size > maxBytes) {
+      result.oversizedFiles.push({ file: full, sizeBytes: stat.size, maxBytes });
+      return result;
+    }
     let parsed = null;
-    try { parsed = JSON.parse(fs.readFileSync(full, 'utf8')); } catch { return out; }
+    try { parsed = JSON.parse(fs.readFileSync(full, 'utf8')); } catch (e) {
+      result.unreadableFiles.push({ file: full, error: String(e?.code || e?.name || 'parse-error') });
+      return result;
+    }
     if (parsed?.schema === 'gv-adb-offline-v1') {
       const times = Array.isArray(parsed.captures) && parsed.captures.length
         ? parsed.captures.map(c => Date.parse(c?.fetchedAt)).filter(Number.isFinite)
         : [Date.parse(parsed.asOf)].filter(Number.isFinite);
-      out.push({
+      result.rawPackets.push({
         file: full,
         expired: packetExpired(parsed, now),
         oldestFetchedAt: times.length ? new Date(Math.min(...times)).toISOString() : null,
         captures: Array.isArray(parsed.captures) ? parsed.captures.length : 0
       });
     }
-    return out;
+    return result;
   }
-  if (!stat.isDirectory()) return out;
+  if (!stat.isDirectory()) return result;
   const dirFull = path.resolve(baseDir);
-  if (seen.has(dirFull)) return out;
+  if (seen.has(dirFull)) return result;
   seen.add(dirFull);
   let entries = [];
-  try { entries = fs.readdirSync(dirFull, { withFileTypes: true }); } catch { return out; }
+  try { entries = fs.readdirSync(dirFull, { withFileTypes: true }); } catch (e) {
+    result.unreadableFiles.push({ file: dirFull, error: String(e?.code || e?.name || 'readdir-error') });
+    return result;
+  }
   for (const ent of entries) {
     if (ent.name === 'node_modules' || ent.name === '.git') continue;
     const child = path.join(dirFull, ent.name);
-    if (ent.isDirectory()) scanRawPacketsInTree(child, now, out, seen);
-    else if (ent.isFile() && ent.name.endsWith('.json')) scanRawPacketsInTree(child, now, out, seen);
+    if (ent.isDirectory()) scanRawPacketsInTree(child, now, result, seen, maxBytes);
+    else if (ent.isFile() && ent.name.endsWith('.json')) scanRawPacketsInTree(child, now, result, seen, maxBytes);
   }
-  return out;
+  return result;
 }
 function purgeExpiredRawPackets(dir, now, { purgeAll = false } = {}) {
-  const found = scanRawPacketsInTree(dir, now);
+  const scan = scanRawPacketsInTree(dir, now);
   let removed = 0;
-  for (const item of found) {
+  for (const item of scan.rawPackets) {
     if (purgeAll || item.expired) {
       try { fs.unlinkSync(item.file); removed++; } catch {}
     }
@@ -304,38 +318,50 @@ async function main(argv = process.argv.slice(2), deps = {}) {
   const ledgerFile = insideCache(a.ledger || path.join(root, 'ledger.json'));
   const capturesDir = insideCache(a['captures-dir'] || path.join(root, 'captures'));
 
-  // Retention runs first on every path, so no later step can read an expired raw capture or stale raw packet copy.
-  const purgedCaptures = purgeExpired(capturesDir, now());
   const extraPurgePaths = typeof a['purge-paths'] === 'string'
     ? a['purge-paths'].split(',').map(s => s.trim()).filter(Boolean).map(p => path.resolve(p))
     : [];
   const packetDirs = [...new Set([path.dirname(capturesDir), root, path.join(repo, '.cache'), ...extraPurgePaths])];
+  const scanMaxBytes = num(a['max-scan-bytes']) || deps.maxScanBytes || MAX_SCAN_JSON_BYTES;
+  // GV-QUALITY-V55-R2: --inventory-raw is STRICTLY READ-ONLY and runs BEFORE any capture/packet purge.
   if (a['inventory-raw']) {
     const seen = new Set();
-    const rawPackets = [];
-    for (const d of packetDirs) scanRawPacketsInTree(d, now(), rawPackets, seen);
+    const scan = { rawPackets: [], oversizedFiles: [], unreadableFiles: [] };
+    for (const d of packetDirs) scanRawPacketsInTree(d, now(), scan, seen, scanMaxBytes);
     const out = {
-      rawPackets: rawPackets.map(p => ({ file: path.relative(repo, p.file), expired: p.expired, oldestFetchedAt: p.oldestFetchedAt, captures: p.captures })),
-      totalCount: rawPackets.length,
-      expiredCount: rawPackets.filter(p => p.expired).length
+      readOnly: true,
+      rawPackets: scan.rawPackets.map(p => ({ file: path.relative(repo, p.file), expired: p.expired, oldestFetchedAt: p.oldestFetchedAt, captures: p.captures })),
+      totalCount: scan.rawPackets.length,
+      expiredCount: scan.rawPackets.filter(p => p.expired).length,
+      oversizedFiles: scan.oversizedFiles.map(x => ({ file: path.relative(repo, x.file), sizeBytes: x.sizeBytes, maxBytes: x.maxBytes })),
+      unreadableFiles: scan.unreadableFiles.map(x => ({ file: path.relative(repo, x.file), error: x.error }))
     };
     log(JSON.stringify(out, null, 1));
     return out;
   }
+  // Retention runs first on every mutating or read-capture path, so no later step can read an expired raw capture or stale raw packet copy.
+  const purgedCaptures = purgeExpired(capturesDir, now());
   const purgeAllRaw = a['purge-all-raw'] === true;
   const seenPurge = new Set();
-  const candidates = [];
-  for (const d of packetDirs) scanRawPacketsInTree(d, now(), candidates, seenPurge);
-  const removedFiles = [];
-  for (const item of candidates) {
+  const scan = { rawPackets: [], oversizedFiles: [], unreadableFiles: [] };
+  for (const d of packetDirs) scanRawPacketsInTree(d, now(), scan, seenPurge, scanMaxBytes);
+  const removedFiles = [], undeletableFiles = [];
+  const unlinkFn = deps.unlinkSync || fs.unlinkSync;
+  for (const item of scan.rawPackets) {
     if (purgeAllRaw || item.expired) {
-      try { fs.unlinkSync(item.file); removedFiles.push(path.relative(repo, item.file)); } catch {}
+      try { unlinkFn(item.file); removedFiles.push(path.relative(repo, item.file)); }
+      catch (e) { undeletableFiles.push({ file: path.relative(repo, item.file), error: String(e?.code || e?.name || 'unlink-error') }); }
     }
   }
   const purgedPackets = removedFiles.length;
   const purged = purgedCaptures + purgedPackets;
   if (a.purge) {
-    const out = { purged, purgedCaptures, purgedPackets, removedFiles };
+    const out = {
+      purged, purgedCaptures, purgedPackets, removedFiles,
+      oversizedFiles: scan.oversizedFiles.map(x => ({ file: path.relative(repo, x.file), sizeBytes: x.sizeBytes, maxBytes: x.maxBytes })),
+      unreadableFiles: scan.unreadableFiles.map(x => ({ file: path.relative(repo, x.file), error: x.error })),
+      undeletableFiles
+    };
     log(JSON.stringify(out));
     return out;
   }
