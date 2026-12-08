@@ -41,7 +41,8 @@ jobs:
           node-version: '24'
 
       - name: Show Node, ICU, and tzdata versions
-        run: node -e "console.log({ node: process.version, icu: process.versions.icu, tz: process.versions.tz })"
+        run: |
+          node -e "console.log({ node: process.version, icu: process.versions.icu, tz: process.versions.tz })"
 
       - name: Unified baseline test suite
         run: npm test

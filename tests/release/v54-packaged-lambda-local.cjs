@@ -34,17 +34,19 @@ async function main() {
     const manifestPath = path.join(pkgDir, 'launch-manifest.json');
     assert.ok(fs.existsSync(manifestPath), 'launch-manifest.json missing from package');
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const recorded = manifest.sourceCommit || manifest.gitCommit || manifest.commit || '';
+    assert.ok(/^[0-9a-f]{40}$/i.test(recorded), `launch-manifest missing 40-char sourceCommit (got ${recorded})`);
+    assert.equal(manifest.expectedLambdaHandler, 'src/lambda.handler');
+    assert.equal(manifest.productionAccountsIncluded, true);
     if (expectHead) {
-      const recorded = manifest.gitCommit || manifest.commit || manifest.head || '';
-      assert.ok(
-        recorded.startsWith(expectHead.slice(0, 7)) || expectHead.startsWith(recorded.slice(0, 7)),
-        `launch-manifest commit (${recorded}) does not match expected HEAD (${expectHead})`
-      );
+      assert.equal(recorded, expectHead, `launch-manifest sourceCommit (${recorded}) does not match expected HEAD (${expectHead})`);
     }
 
     // 2. Baked settings & disabled-by-default V54 feature flags
-    const bakedPath = path.join(pkgDir, 'backend', 'config', 'lambda-settings.json');
-    assert.ok(fs.existsSync(bakedPath), 'backend/config/lambda-settings.json missing from package');
+    const bakedPath = fs.existsSync(path.join(pkgDir, 'config', 'lambda-settings.json'))
+      ? path.join(pkgDir, 'config', 'lambda-settings.json')
+      : path.join(pkgDir, 'backend', 'config', 'lambda-settings.json');
+    assert.ok(fs.existsSync(bakedPath), 'config/lambda-settings.json missing from package');
     const baked = JSON.parse(fs.readFileSync(bakedPath, 'utf8')).settings || {};
     const mustBeOff = [
       'PLANNER_V2', 'PLANNER_V2_QUALITY_V54', 'FARE_MAP_GUEST_ADAPTIVE_ROUND',
@@ -122,7 +124,7 @@ async function main() {
     ]);
     const warmConcurrentMs = Number((performance.now() - tWarm0).toFixed(1));
     assert.ok(batch.slice(0, 4).every(r => r.statusCode === 204));
-    assert.ok(batch.slice(4).every(r => r.statusCode === 200 || r.statusCode === 404));
+    assert.ok(batch.slice(4).every(r => r.statusCode === 400 && String(r.body || '').includes('INVALID_ORIGIN')));
 
     // 8. Provider fault resilience: unconfigured/blocked search fails safely without throwing or leaking secrets
     const faultRes = await lambdaMod.handler({
@@ -145,7 +147,7 @@ async function main() {
     const report = {
       ok: true,
       pkgDir,
-      manifestCommit: manifest.gitCommit || manifest.commit || manifest.head || null,
+      manifestCommit: recorded,
       bakedSettingsCount: Object.keys(baked).length,
       coldImportMs,
       coldInvokeMs,
