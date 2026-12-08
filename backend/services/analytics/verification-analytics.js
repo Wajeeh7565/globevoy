@@ -71,6 +71,10 @@ function invocation({ event, context, query, env, algorithmVersion, searchId, st
         nights: Number.isInteger(Number(query.totalNights ?? query.nights)) ? Number(query.totalNights ?? query.nights) : null } : {})
     },
     verification: {
+      ...(telemetry.cohort === 'nuitee-v1' ? { cohort: 'nuitee-v1' } : {}),
+      // GV-V54: the hotel-reliability arm, recorded only when a control is active (absent: today's record unchanged).
+      ...(Number.isFinite(telemetry.staysGraceMs) ? { staysGraceMs: telemetry.staysGraceMs, graceUsedMs: telemetry.graceUsedMs ?? 0 } : {}),
+      ...(Number.isInteger(telemetry.earlyStays) && telemetry.earlyStays > 0 ? { earlyStays: telemetry.earlyStays, earlyStaysUsed: telemetry.earlyStaysUsed ?? 0 } : {}),
       policy: telemetry.policy, deadlineMs: telemetry.deadlineMs, maxSends: telemetry.maxSends, elapsedMs: telemetry.elapsedMs,
       estimatedPoolSize: telemetry.estimatedPoolSize, verifiedShownCount: telemetry.verifiedShownCount, stopReason: telemetry.stopReason,
       usage: telemetry.usage,
