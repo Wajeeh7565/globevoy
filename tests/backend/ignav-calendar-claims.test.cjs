@@ -214,3 +214,96 @@ test('network errors, invalid JSON and response mismatches are ambiguous and not
   assert.deepEqual([...s2.bought.keys()], ['YYZ>CDG|2027-03']);
   assert.deepEqual([...r2.ambiguous].sort(), ['YYZ>CUN|2027-03', 'YYZ>LHR|2027-03', 'YYZ>MAD|2027-03']);
 });
+
+// GV-V54-RC2: Codex single-job persistent matrix-write failure probe + total storage failure + concurrent resume.
+test('single-job provider success with persistent SlowDown on matrix.json.gz never re-buys on resume and recovers via reconcile', async () => {
+  const backend = memoryBackend(), store = calendarStore(backend);
+  const put = backend.put.bind(backend);
+  let matrixFail = true;
+  backend.put = async (k, ...rest) => {
+    if (matrixFail && k.endsWith('matrix.json.gz')) throw Object.assign(new Error('slow down'), { name: 'SlowDown' });
+    return put(k, ...rest);
+  };
+  const oneJob = [{ from: 'MAD', to: 'OPO', month: '2027-03', kind: 'intercity' }];
+  const ev = { globevoyJob: 'ignav-calendar', origin: 'YYZ', storeOrigin: 'YTO', runId: 'rc2-single-slowdown', jobs: oneJob, maxRequests: 1 };
+  const s1 = paidSource();
+  const r1 = await job.handler(ev, { env: ENV, store, source: s1, clock: () => NOW, ...ctx() });
+  assert.equal(r1.ok, true);
+  assert.equal(s1.calls(), 1);
+  assert.equal(r1.saveError, 'SlowDown');
+  assert.deepEqual(r1.ambiguous, ['MAD>OPO|2027-03'], 'claim is preserved instead of deleted');
+  const rec1 = await store.readJson('YTO', 'runs/rc2-single-slowdown.json');
+  assert.equal(rec1.value.claims['MAD>OPO|2027-03'].state, 'matrix-save-failed');
+  assert.equal(rec1.value.claims['MAD>OPO|2027-03'].recoveredCells.length, 31);
+
+  // Identical resume while matrix still failing OR after matrix recovers MUST send 0 requests.
+  const s2 = paidSource();
+  const r2 = await job.handler(ev, { env: ENV, store, source: s2, clock: () => NOW + 1000, ...ctx() });
+  assert.equal(r2.ok, true);
+  assert.equal(s2.calls(), 0, 'identical resume sends zero duplicate requests');
+  assert.deepEqual(r2.ambiguous, ['MAD>OPO|2027-03']);
+
+  // Reconcile apply while matrix still fails must fail closed and retain the claim.
+  const noSend = paidSource();
+  const badRec = await job.handler({ globevoyJob: 'ignav-calendar', origin: 'YYZ', storeOrigin: 'YTO', runId: 'rc2-single-slowdown', reconcile: true, apply: true },
+    { env: ENV, store, source: noSend, clock: () => NOW + 2000, ...ctx() });
+  assert.equal(badRec.ok, false);
+  assert.equal(badRec.reason, 'calendar-reconcile-matrix-save-failed');
+  assert.equal(noSend.calls(), 0);
+  const recStill = await store.readJson('YTO', 'runs/rc2-single-slowdown.json');
+  assert.ok(recStill.value.claims['MAD>OPO|2027-03'], 'claim stays intact when reconcile matrix save fails');
+
+  // Once matrix storage recovers, reconcile apply restores the cells with zero provider calls.
+  matrixFail = false;
+  const okRec = await job.handler({ globevoyJob: 'ignav-calendar', origin: 'YYZ', storeOrigin: 'YTO', runId: 'rc2-single-slowdown', reconcile: true, apply: true },
+    { env: ENV, store, source: noSend, clock: () => NOW + 3000, ...ctx() });
+  assert.equal(okRec.ok, true);
+  assert.equal(okRec.applied, true);
+  assert.deepEqual(okRec.resolved, ['MAD>OPO|2027-03']);
+  assert.deepEqual(okRec.unresolved, []);
+  assert.equal(noSend.calls(), 0);
+  assert.equal((await store.load('YTO')).matrix.datesFor('MAD', 'OPO', { start: '2027-03-01', end: '2027-03-31' }).length, 31);
+});
+
+test('when both matrix write and terminal run-record write fail after provider success, pre-send claim still blocks re-buy on resume', async () => {
+  const backend = memoryBackend(), store = calendarStore(backend);
+  const put = backend.put.bind(backend);
+  let runPuts = 0, failAll = false;
+  backend.put = async (k, ...rest) => {
+    if (k.includes('/runs/')) {
+      runPuts++;
+      if (runPuts >= 2 && failAll) throw Object.assign(new Error('denied'), { name: 'ServiceUnavailable' });
+    }
+    if (k.endsWith('matrix.json.gz') && failAll) throw Object.assign(new Error('slow down'), { name: 'SlowDown' });
+    return put(k, ...rest);
+  };
+  const oneJob = [{ from: 'MAD', to: 'PRG', month: '2027-01', kind: 'intercity' }];
+  const ev = { globevoyJob: 'ignav-calendar', origin: 'YYZ', storeOrigin: 'YTO', runId: 'rc2-total-fail', jobs: oneJob, maxRequests: 1 };
+  const s1 = paidSource({ onSend: () => { failAll = true; } });
+  const r1 = await job.handler(ev, { env: ENV, store, source: s1, clock: () => NOW, ...ctx() });
+  assert.equal(s1.calls(), 1);
+  assert.deepEqual(r1.ambiguous, ['MAD>PRG|2027-01']);
+
+  failAll = false;
+  const s2 = paidSource();
+  const r2 = await job.handler(ev, { env: ENV, store, source: s2, clock: () => NOW + 1000, ...ctx() });
+  assert.equal(s2.calls(), 0, 'pre-send durable claim still blocks repurchase even when terminal record write failed');
+  assert.deepEqual(r2.ambiguous, ['MAD>PRG|2027-01']);
+});
+
+test('concurrent identical resume attempts are serialized by the lease and never double-buy', async () => {
+  const store = calendarStore(memoryBackend());
+  const oneJob = [{ from: 'WAW', to: 'PRG', month: '2027-02', kind: 'intercity' }];
+  const ev = { globevoyJob: 'ignav-calendar', origin: 'YYZ', storeOrigin: 'YTO', runId: 'rc2-concurrent', jobs: oneJob, maxRequests: 1 };
+  let release;
+  const gate = new Promise(r => { release = r; });
+  const s1 = paidSource({ behave: async () => { await gate; return null; } });
+  const s2 = paidSource();
+  const p1 = job.handler(ev, { env: ENV, store, source: s1, clock: () => NOW, ...ctx() });
+  const p2 = job.handler(ev, { env: ENV, store, source: s2, clock: () => NOW, ...ctx() });
+  await settle();
+  release();
+  const [r1, r2] = await Promise.all([p1, p2]);
+  assert.equal(s1.calls() + s2.calls(), 1, 'exactly one concurrent caller buys the job');
+  assert.ok((r1.ok && r2.reason === 'calendar-job-already-running') || (r2.ok && r1.reason === 'calendar-job-already-running'));
+});

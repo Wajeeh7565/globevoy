@@ -84,7 +84,10 @@ function evidenceFor(matrix, key, baseline) {
 }
 function ambiguousOf(done, claims) {
   const out = [];
-  for (const [key, c] of Object.entries(claims || {})) if (!done[key]) out.push({ key, state: 'claimed-no-outcome', claimedAt: c.at || null, baseline: c.baseline || null });
+  for (const [key, c] of Object.entries(claims || {})) if (!done[key]) out.push({
+    key, state: c.state || 'claimed-no-outcome', claimedAt: c.at || null, baseline: c.baseline || null,
+    ...(Array.isArray(c.recoveredCells) && c.recoveredCells.length ? { recoveredCells: c.recoveredCells } : {})
+  });
   for (const [key, d] of Object.entries(done || {})) if (AMBIGUOUS_OUTCOME.test(d?.outcome || '')) out.push({ key, state: d.outcome, claimedAt: d.claimedAt || null, baseline: d.baseline || null });
   return out.sort((a, b) => a.key.localeCompare(b.key));
 }
@@ -93,11 +96,30 @@ async function reconcile(store, storeOrigin, runId, apply, clock) {
   const rec = await store.readJson(storeOrigin, `runs/${runId}.json`);
   if (!rec) return { ok: false, reason: 'calendar-run-record-not-found', runId };
   const done = { ...(rec.value?.done || {}) }, claims = { ...(rec.value?.claims || {}) };
-  const { matrix } = await store.load(storeOrigin);
-  const items = ambiguousOf(done, claims).map(a => ({ ...a, evidence: evidenceFor(matrix, a.key, a.baseline) }));
+  const { matrix, etag: matrixEtag } = await store.load(storeOrigin);
+  const items = ambiguousOf(done, claims).map(a => {
+    const stored = evidenceFor(matrix, a.key, a.baseline);
+    if (stored) return { ...a, evidence: stored };
+    if (Array.isArray(a.recoveredCells) && a.recoveredCells.length) {
+      const latestObservedAt = a.recoveredCells.reduce((m, c) => (c.observedAt > m ? c.observedAt : m), '') || null;
+      return { ...a, evidence: { source: 'claim-recovered-cells', cells: a.recoveredCells.length, latestObservedAt } };
+    }
+    return { ...a, evidence: null };
+  });
   const resolved = items.filter(a => a.evidence).map(a => a.key), unresolved = items.filter(a => !a.evidence).map(a => a.key);
   const report = items.map(({ key, state, claimedAt, evidence }) => ({ key, state, claimedAt, evidence }));
   if (!apply || !resolved.length) return { ok: true, reconcile: true, runId, storeOrigin, applied: !!apply, sent: 0, ambiguous: report, resolved: apply ? [] : resolved, unresolved };
+  // Persist recovered cells into the stored matrix BEFORE clearing claims so nothing is ever lost.
+  const toRecover = items.filter(a => a.evidence?.source === 'claim-recovered-cells');
+  if (toRecover.length) {
+    for (const a of toRecover) for (const cell of a.recoveredCells || []) matrix.put(cell);
+    try {
+      const saved = await store.save(storeOrigin, matrix, matrixEtag);
+      if (!saved?.saved) return { ok: false, reason: 'calendar-reconcile-matrix-save-failed', error: String(saved?.reason || 'calendar-store-conflict'), runId, ambiguous: report };
+    } catch (e) {
+      return { ok: false, reason: 'calendar-reconcile-matrix-save-failed', error: String(e?.code || e?.name || 'error'), runId, ambiguous: report };
+    }
+  }
   const at = new Date(clock()).toISOString();
   for (const a of items) if (a.evidence) {
     done[a.key] = { at, outcome: 'cells', reconciled: { from: a.state, claimedAt: a.claimedAt, evidence: a.evidence } };
@@ -240,14 +262,17 @@ async function handler(event = {}, deps = {}) {
         round.forEach((j, i) => { const r = results[i], k = jobKey(j);
           if (r?.ok || DEFINITIVE.test(r?.reason || '') || AMBIGUOUS.test(r?.reason || '')) {
             const amb = !r.ok && AMBIGUOUS.test(r.reason);
-            awaiting.push([k, { at: new Date(clock()).toISOString(), outcome: r.ok ? (r.added > 0 ? 'cells' : 'empty') : amb ? 'ambiguous-' + r.reason : r.reason,
+            const hasCells = r?.ok && r.added > 0;
+            const cells = hasCells ? matrix.datesFor(j.from, j.to, { start: j.month + '-01', end: j.month + '-31' }).slice(0, 64) : null;
+            awaiting.push([k, { at: new Date(clock()).toISOString(), outcome: r.ok ? (hasCells ? 'cells' : 'empty') : amb ? 'ambiguous-' + r.reason : r.reason,
+              ...(cells?.length ? { cells } : {}),
               ...(amb ? { claimedAt: claims[k]?.at || null, baseline: claims[k]?.baseline || null } : {}) }]);
           } else delete claims[k]; // a known, retryable outcome (429, 5xx, quota): the claim is released
         });
         // The matrix first: a job is recorded as finished only once its cells are stored (a round whose save failed
         // is recorded by the next successful save, which stores its cells too). Its claim stays until then.
         const matrixOk = dirty ? await persistMatrix() : true;
-        if (matrixOk) { for (const [k, v] of awaiting) { done[k] = v; delete claims[k]; } awaiting.length = 0; }
+        if (matrixOk) { for (const [k, v] of awaiting) { const { cells: _c, ...entry } = v; done[k] = entry; delete claims[k]; } awaiting.length = 0; }
         const recordOk = await persistRecord();
         failures = matrixOk && recordOk ? 0 : failures + 1;
         return failures < MAX_SAVE_FAILURES;
@@ -255,14 +280,30 @@ async function handler(event = {}, deps = {}) {
     if (!run.ok || run.dryRun) return { ...run, ...(runId ? { runId } : {}) };
     let changed = unsent.size > 0 || awaiting.length > 0;
     if (dirty && await persistMatrix()) { // the last round's save failed: try once more before returning
-      for (const [k, v] of awaiting) { done[k] = v; delete claims[k]; } awaiting.length = 0; changed = true;
+      for (const [k, v] of awaiting) { const { cells: _c, ...entry } = v; done[k] = entry; delete claims[k]; } awaiting.length = 0; changed = true;
     }
-    // Known outcomes whose cells could not be stored: the claim is released (the job is bought again on resume, as
-    // before); outcomes without cells are recorded. Jobs claimed but never sent (a failed claim write) are released.
-    for (const [k, v] of awaiting) { if (v.outcome !== 'cells') done[k] = v; delete claims[k]; }
+    // GV-V54-RC2: a successful provider response whose matrix write failed MUST NOT release its claim, because the
+    // provider may already have billed the request. Retain the claim in 'matrix-save-failed' state with bounded
+    // recoveredCells so an identical resume sends 0 for that identity and reconcile({ apply: true }) recovers the
+    // matrix without re-buying. Only non-sent (unsent) or safe retryable failures release their claims.
+    for (const [k, v] of awaiting) {
+      if (v.outcome === 'cells') {
+        claims[k] = {
+          ...(claims[k] || { at: v.at }),
+          state: 'matrix-save-failed',
+          fetchedAt: v.at,
+          saveError: saveError || 'calendar-store-error',
+          ...(Array.isArray(v.cells) && v.cells.length ? { recoveredCells: v.cells } : {})
+        };
+      } else {
+        const { cells: _c, ...entry } = v;
+        done[k] = entry;
+        delete claims[k];
+      }
+    }
     awaiting.length = 0;
     for (const k of unsent) delete claims[k];
-    if (changed) await persistRecord(); // if this fails the claims stay, and a resume reports them as ambiguous
+    if (changed) await persistRecord(); // even if this fails, the pre-send claims stay and resume reports them as ambiguous
     return { ...run, runId, alreadyDone, storeOrigin, saved, saves, ambiguous: ambiguousOf(done, claims).map(a => a.key),
       ...(claimError ? { claimError } : {}), ...(saveError && (dirty || !saved?.saved) ? { saveError } : {}) };
   } finally {

@@ -109,7 +109,7 @@ test('timeouts are recorded as ambiguous and 4xx refusals as definitive: neither
   assert.deepEqual([...s2.bought.keys()], ['YYZ>LHR|2027-03']);
 });
 
-test('storage failing twice in a row stops the run: nothing more is bought while results cannot be kept', async () => {
+test('storage failing twice in a row stops the run and preserves durable claims so resume never re-buys successful responses', async () => {
   const backend = memoryBackend(), store = calendarStore(backend);
   const put = backend.put.bind(backend);
   let failing = true;
@@ -121,11 +121,24 @@ test('storage failing twice in a row stops the run: nothing more is bought while
   assert.equal(s.calls(), 8, 'two rounds, then stop');
   assert.equal(r.deferredJobs.length, 4);
   assert.equal(r.saveError, 'SlowDown');
-  // Nothing was recorded as finished (its cells were never stored), so a resume buys those jobs again.
+  assert.equal(r.ambiguous.length, 8, 'all 8 succeeded-but-unpersisted jobs remain durably claimed');
+  // Resuming once storage recovers must NOT re-buy the 8 claimed jobs: only the 4 unsent deferred jobs are bought.
   failing = false;
   const s2 = paidSource();
   const r2 = await job.handler(EVENT, { env: ENV, store, source: s2, clock: () => NOW + 1000, ...ctx() });
-  assert.equal(r2.alreadyDone, 0); assert.equal(s2.calls(), JOBS.length);
+  assert.equal(r2.alreadyDone, 0);
+  assert.equal(s2.calls(), 4, 'only the 4 never-sent deferred jobs are bought; 0 duplicate purchases');
+  assert.equal(r2.ambiguous.length, 8, 'the 8 claimed jobs remain ambiguous until reconciled');
+  // Reconciling recovers the 8 jobs from their durable claim cells with 0 paid calls.
+  const noSend = paidSource();
+  const rec = await job.handler({ ...EVENT, runId: r.runId, reconcile: true, apply: true },
+    { env: ENV, store, source: noSend, clock: () => NOW + 2000, ...ctx() });
+  assert.equal(rec.ok, true);
+  assert.equal(rec.applied, true);
+  assert.equal(rec.resolved.length, 8);
+  assert.deepEqual(rec.unresolved, []);
+  assert.equal(noSend.calls(), 0, 'recovery sends zero paid requests');
+  assert.equal((await store.load('YTO')).matrix.pairs().length, JOBS.length, 'all 12 pairs recovered into stored matrix');
 });
 
 test('a single failed save does not stop the run; the next round saves everything', async () => {
