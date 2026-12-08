@@ -229,16 +229,33 @@
     try { sessionStorage.setItem(failedKey(search), JSON.stringify(merged)); } catch (_) { /* storage full */ }
   }
 
+  // Track page teardown so an in-flight fetch aborted by navigation/tab-close is not misreported as api_error.
+  let pageUnloading = false;
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    const markUnloading = () => { pageUnloading = true; };
+    window.addEventListener('pagehide', markUnloading);
+    window.addEventListener('beforeunload', markUnloading);
+  }
+  const inFlightSearches = new Map();
+
   // One request returns up to three live trips from the search's pool. options.refresh
   // skips the saved result and the trips already shown, retaining the prior card
   // if the pool is used up. An older API without pool mode falls back to one request
   // per option.
   async function findTrips(search, options) {
     const member = !!(options && options.member);
-    if (member) identify(search);
     const refresh = !!(options && options.refresh);
     const force = !!options?.force;
     const key = cacheKey(search, member);
+    const flightKey = key + ':' + (refresh ? 'r' : force ? 'f' : 'n');
+    if (inFlightSearches.has(flightKey)) return inFlightSearches.get(flightKey);
+    const promise = findTripsCore(search, options, { member, refresh, force, key });
+    inFlightSearches.set(flightKey, promise);
+    try { return await promise; } finally { inFlightSearches.delete(flightKey); }
+  }
+
+  async function findTripsCore(search, options, { member, refresh, force, key }) {
+    if (member) identify(search);
     const saved = savedResults(key);
     let parentSid;
     try { if (refresh) parentSid = sessionStorage.getItem(shuffleParentKey(search, member)); } catch (_) {}
@@ -310,10 +327,12 @@
     let payload = null;
     let requestError;
     try { payload = await ask(seen); } catch (error) { requestError = error; }
-    const torontoCad = search.currency === 'CAD' && search.budget >= 1000 && search.budget <= 4000 &&
-      /^(?:YYZ|YTO|YTZ|Toronto(?:\s*\((?:YYZ|YTO|YTZ)\))?)$/i.test(String(search.origin || '').trim());
-    // A transport error may arrive after the first request already started paid work.
-    if (!payload && (torontoCad || refresh)) {
+    // Any transport/timeout/HTTP error may arrive after the first request already started paid work
+    // (or because the user navigated away). Never fan out into legacy findTripsByRole on an error.
+    if (!payload) {
+      if (pageUnloading) {
+        return { at: Date.now(), trips: [], noTrip: null, failed: false, aborted: true, poolSize: 0, poolRemaining: 0 };
+      }
       return complete({ at: Date.now(), trips: [], noTrip: null, failed: true, poolSize: 0, poolRemaining: 0 },
         requestError?.code === 'timeout' ? 'timeout' : 'api_error');
     }

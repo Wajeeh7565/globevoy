@@ -793,5 +793,10 @@
   }
 
   window.GlobevoyResults = { getState: () => ({ trips: trips.length, active, playing, elapsed, duration, activeCity }) };
-  run();
+  // Never start paid live searches while the browser is only prerendering this page.
+  if (typeof document !== 'undefined' && document.prerendering) {
+    document.addEventListener('prerenderingchange', run, { once: true });
+  } else {
+    run();
+  }
 })();

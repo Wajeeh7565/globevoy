@@ -137,6 +137,7 @@ const groups = {
     ['node', 'frontend/validation/validate-gv-data-701c.js'],
     ['node', '--test', 'tests/frontend/trip-search.test.cjs'],
     ['node', '--test', 'tests/frontend/v54-alternative-headers.test.cjs'],
+    ['node', '--test', 'tests/frontend/v54-frontend-reliability.test.cjs'],
     ['node', 'frontend/validation/validate-gv-web-fe-r3-1b.js']
   ],
 
