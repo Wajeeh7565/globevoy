@@ -53,11 +53,12 @@ function choose(left, chosen, { maxSends, sends, similarity, ctx, failedCities, 
     const risk = 0.5 ** t.cities.filter(c => failedCities.has(c)).length;
     const pPass = t.pWithinLimit ?? 0.5;
     const confidence = ignavEfficient && pPass < 0.5 ? pPass * pPass * 2 : pPass;
-    const freshFlights = flightSendsOf(t).filter(k => !sends.set.has(k)).length;
-    const cost = hotelPrefetch
-      ? (ignavEfficient ? 1 + 0.22 * Math.max(0, freshFlights - 1) : 1)
-      : Math.sqrt(Math.max(1, fresh));
-    const sc = confidence * risk * value * Math.max(0.1, same ? 0.1 : novelty) * completion(t, { hotelPrefetch }) / cost;
+    const flightKeys = flightSendsOf(t);
+    const sharedFlights = chosen.length ? flightKeys.filter(k => sends.set.has(k)).length : 0;
+    // Never penalize the lead candidate for multi-city leg count; on subsequent candidates reward shared Ignav legs.
+    const shareBonus = ignavEfficient && hotelPrefetch && sharedFlights > 0 ? 1 + 0.08 * sharedFlights : 1;
+    const cost = hotelPrefetch ? 1 : Math.sqrt(Math.max(1, fresh));
+    const sc = confidence * risk * value * Math.max(0.1, same ? 0.1 : novelty) * completion(t, { hotelPrefetch }) * shareBonus / cost;
     if (sc > bs + 1e-12) { bs = sc; bi = i; }
   });
   return bi;
