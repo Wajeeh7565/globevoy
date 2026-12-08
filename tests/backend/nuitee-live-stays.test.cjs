@@ -478,3 +478,45 @@ test('the unreconciled SAHARA quote fails closed without filtering other hotels 
   assert.deepEqual(feeRejections, { 'property-fees-unreconciled': 1 });
   assert.equal(_internal.chooseOffer(payload, 'CAD', { env: {} }).hotelId, 'lpVegas');
 });
+
+test('RC2 diagnostics: rate errors record explicit quoteSource and stage for live, prefetched, and coalesced failures', async () => {
+  const { prefetchNuiteeStays } = require('../../backend/services/domain/live-fares/nuitee-live-stays');
+  const errFetch = async () => { throw Object.assign(new Error('socket hung up with secret provider detail'), { code: 'ECONNRESET' }); };
+  // 1. Direct live failure
+  const live = await applyNuiteeLiveStays(tour(), QUERY, { env: ENV, getSecretValue: prodSecret, fetch: errFetch });
+  assert.equal(live.summary.rows[0].errorClass, 'ECONNRESET');
+  assert.equal(live.summary.rows[0].quoteSource, 'live');
+  assert.equal(live.summary.rows[0].stage, 'verify');
+  // 2. Inherited prefetched failure via rateCache
+  const prefetchCache = new Map();
+  const releasePrefetches = [];
+  const slowErrFetch = async () => new Promise((_, reject) => {
+    releasePrefetches.push(() => reject(Object.assign(new Error('upstream reset'), { code: 'ECONNRESET' })));
+  });
+  await prefetchNuiteeStays(tour(), QUERY, { env: ENV, getSecretValue: prodSecret, rateCache: prefetchCache, fetch: slowErrFetch });
+  const prefPromise = applyNuiteeLiveStays(tour(), QUERY, { env: ENV, getSecretValue: prodSecret, rateCache: prefetchCache, fetch: errFetch });
+  await new Promise(r => setImmediate(r));
+  releasePrefetches.forEach(fn => fn());
+  const pref = await prefPromise;
+  assert.equal(pref.summary.rows[0].errorClass, 'ECONNRESET');
+  assert.equal(pref.summary.rows[0].quoteSource, 'prefetched');
+  assert.equal(pref.summary.rows[0].stage, 'prefetch');
+  assert.equal(pref.summary.rows[0].errorStage, 'no-own-provider-request');
+  // 3. Inherited coalesced failure via concurrent applyNuiteeLiveStays calls sharing rateCache
+  const sharedCache = new Map();
+  const rejects = [];
+  const coalFetch = async () => new Promise((_, reject) => {
+    rejects.push(() => reject(Object.assign(new Error('reset'), { code: 'ECONNRESET' })));
+  });
+  const t1 = { ...tour(), stops: [tour().stops[0]] };
+  const pA = applyNuiteeLiveStays(t1, QUERY, { env: ENV, getSecretValue: prodSecret, rateCache: sharedCache, fetch: coalFetch });
+  const pB = applyNuiteeLiveStays(t1, QUERY, { env: ENV, getSecretValue: prodSecret, rateCache: sharedCache, fetch: coalFetch });
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  rejects.forEach(fn => fn());
+  const [rA, rB] = await Promise.all([pA, pB]);
+  const sources = [rA.summary.rows[0].quoteSource, rB.summary.rows[0].quoteSource].sort();
+  assert.deepEqual(sources, ['coalesced', 'live']);
+  assert.equal(rA.summary.rows[0].stage, 'verify');
+  assert.equal(rB.summary.rows[0].stage, 'verify');
+});

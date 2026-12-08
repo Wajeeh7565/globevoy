@@ -252,7 +252,11 @@ function stopRequest(stop, index, tour, query, env, currency) {
   return { stayWindow, countryCode, verifyMarket, body };
 }
 
+const RATE_CACHE_META = new WeakMap();
+
 async function priceStop(stop, index, tour, query, env, options, apiKey, currency) {
+  const trace = options.quoteTrace || null;
+  if (trace) { trace.quoteSource = 'local'; trace.stage = 'local'; }
   const req = stopRequest(stop, index, tour, query, env, currency);
   if (!req.body) return { index, applied: false, reason: req.reason };
   const { stayWindow, countryCode, verifyMarket, body } = req;
@@ -260,8 +264,18 @@ async function priceStop(stop, index, tour, query, env, options, apiKey, currenc
   // without upgrades, then with its role's upgrade limit); the second pass reuses the reply.
   const cacheKey = options.rateCache ? JSON.stringify(body) : null;
   const hit = Boolean(cacheKey && options.rateCache.has(cacheKey));
-  if (hit) options.verification?.cache('nuitee', 'request');
-  if (cacheKey && !hit) options.rateCache.set(cacheKey, nuitee.postJson(RATE_URL, body, apiKey, options).catch(e => { options.rateCache.delete(cacheKey); throw e; }));
+  if (hit) {
+    options.verification?.cache('nuitee', 'request');
+    const meta = RATE_CACHE_META.get(options.rateCache.get(cacheKey));
+    if (trace) { trace.quoteSource = meta?.quoteSource || 'coalesced'; trace.stage = meta?.stage || 'verify'; }
+  } else {
+    if (trace) { trace.quoteSource = 'live'; trace.stage = 'verify'; }
+  }
+  if (cacheKey && !hit) {
+    const p = nuitee.postJson(RATE_URL, body, apiKey, options).catch(e => { options.rateCache.delete(cacheKey); throw e; });
+    RATE_CACHE_META.set(p, { quoteSource: 'coalesced', stage: 'verify' });
+    options.rateCache.set(cacheKey, p);
+  }
   const result = cacheKey ? await options.rateCache.get(cacheKey) : await nuitee.postJson(RATE_URL, body, apiKey, options);
   if (cacheKey && result.status !== 200) options.rateCache.delete(cacheKey);
   // Reply size and the provider time limit used, for the per-stop timing rows (no provider content).
@@ -381,13 +395,15 @@ async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
     (async () => {
       const started = Date.now();
       const requestAccounting = { count: 0 };
-      const row = await priceStop(stop, index, tour, query, env, { ...options, requestAccounting, timeoutMs: options.timeoutMs || RATE_TIMEOUT_MS }, apiKey, currency)
+      const quoteTrace = { quoteSource: 'local', stage: 'local' };
+      const row = await priceStop(stop, index, tour, query, env, { ...options, requestAccounting, quoteTrace, timeoutMs: options.timeoutMs || RATE_TIMEOUT_MS }, apiKey, currency)
         .catch(error => {
           const known = ['verification-provider-budget','verification-deadline','rates-timeout','rates-insufficient-time'].includes(error?.code);
-          // GV-V54 P2: an unclassified failure also reports its error class (code or standard name only: no message,
-          // no provider content) and whether this stop sent its own provider request (a shared, cached request it
-          // reused counts as none), so a local or infrastructure failure is told apart from a provider failure.
+          // GV-V54 P2 + RC2: an unclassified failure reports its approved errorClass, errorStage, and explicit
+          // quoteSource ('live' | 'prefetched' | 'coalesced' | 'local') + stage ('prefetch' | 'verify' | 'local')
+          // so inherited prefetched/coalesced failures are cleanly distinguished from local failures.
           return { index, applied: false, reason: known ? error.code : 'rates-error',
+            quoteSource: quoteTrace.quoteSource, stage: quoteTrace.stage,
             ...(known ? {} : { errorClass: errorClass(error), errorStage: requestAccounting.count ? 'after-own-provider-request' : 'no-own-provider-request' }) };
         });
       return { ...row, providerRequests: requestAccounting.count, ms: Date.now() - started };
@@ -469,6 +485,7 @@ async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
       rows: rows.map(r => ({ index: r.index, applied: r.applied, reason: r.reason || null, hotelId: r.offer?.hotelId || null, ms: r.ms ?? null,
         ...(r.responseBytes != null ? { responseBytes: r.responseBytes } : {}),
         ...(r.errorClass ? { errorClass: r.errorClass, errorStage: r.errorStage } : {}),
+        ...(r.quoteSource ? { quoteSource: r.quoteSource, stage: r.stage } : {}),
         ...(r.providerTimeoutS != null ? { providerTimeoutS: r.providerTimeoutS } : {}),
         ...(r.hotelsReturned != null ? { hotelsReturned: r.hotelsReturned, offersReturned: r.offersReturned, usableOffers: r.usableOffers ?? null } : {}),
         ...(r.rateFailure ? { rateFailure: r.rateFailure } : {}),
@@ -503,6 +520,7 @@ async function prefetchNuiteeStays(tour = {}, query = {}, options = {}) {
       const pending = nuitee.postJson(RATE_URL, req.body, apiKey, { ...options, requestAccounting: { count: 0 }, timeoutMs: options.timeoutMs || RATE_TIMEOUT_MS })
         .catch(error => { options.rateCache.delete(key); throw error; });
       pending.catch(() => {});
+      RATE_CACHE_META.set(pending, { quoteSource: 'prefetched', stage: 'prefetch' });
       options.rateCache.set(key, pending);
       started++;
     });

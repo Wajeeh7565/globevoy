@@ -95,6 +95,64 @@ test('pagehide during an in-flight fetch suppresses false api_error analytics', 
   assert.equal(outcomes.length, 0, 'no false api_error emitted on navigation/page teardown');
 });
 
+test('bfcache restore: after pagehide then persisted pageshow, later fetch failure reports api_error and explicit retry succeeds', async () => {
+  let attempt = 0;
+  const pooled = {
+    ...FIX['best-balance'],
+    poolMode: true,
+    poolSize: 4,
+    poolRemaining: 3,
+    poolShownRoutes: [FIX['best-balance'].tour.routeId],
+    tour: FIX['best-balance'].tour,
+    tours: [FIX['best-balance'].tour]
+  };
+  const { S, calls, outcomes, emit } = loadTripSearch(async () => {
+    attempt++;
+    if (attempt === 1) throw new TypeError('Failed to fetch');
+    return JSON.parse(JSON.stringify(pooled));
+  });
+  const search = { origin: 'Toronto (YYZ)', budget: 2500, currency: 'CAD', adults: 1, month: '', pace: 'balanced' };
+  // User navigates away (pagehide), then returns from back/forward cache (persisted pageshow).
+  emit('pagehide');
+  emit('pageshow');
+  // A real fetch failure after bfcache restore must NOT be suppressed as aborted.
+  const failed = await S.findTrips(search, { member: false, force: true });
+  assert.equal(failed.aborted, undefined);
+  assert.equal(failed.failed, true);
+  assert.equal(outcomes.length, 1);
+  assert.equal(outcomes[0].outcome, 'api_error');
+  // Explicit retry succeeds cleanly.
+  const retried = await S.findTrips(search, { member: false, force: true });
+  assert.equal(retried.failed, undefined);
+  assert.equal(retried.trips.length, 1);
+  assert.equal(calls.length, 2);
+});
+
+test('overlapping normal, force, and refresh requests remain cleanly separated without corrupting same-mode dedupe', async () => {
+  const gates = [];
+  const pooled = {
+    ...FIX['best-balance'],
+    poolMode: true,
+    poolSize: 4,
+    poolRemaining: 3,
+    poolShownRoutes: [FIX['best-balance'].tour.routeId],
+    tour: FIX['best-balance'].tour,
+    tours: [FIX['best-balance'].tour]
+  };
+  const { S, calls } = loadTripSearch(() => new Promise(resolve => {
+    gates.push(() => resolve(JSON.parse(JSON.stringify(pooled))));
+  }));
+  const search = { origin: 'Toronto (YYZ)', budget: 2500, currency: 'CAD', adults: 1, month: '', pace: 'balanced' };
+  const pNorm1 = S.findTrips(search, { member: false });
+  const pNorm2 = S.findTrips(search, { member: false }); // coalesces with pNorm1
+  const pForce = S.findTrips(search, { member: false, force: true }); // distinct mode key
+  const pRefresh = S.findTrips(search, { member: false, refresh: true }); // distinct mode key
+  assert.equal(calls.length, 3, 'same-mode calls coalesce (normal x2 -> 1), while force and refresh stay distinct');
+  gates.forEach(fn => fn());
+  const results = await Promise.all([pNorm1, pNorm2, pForce, pRefresh]);
+  assert.ok(results.every(r => r.trips.length === 1));
+});
+
 test('results.js defers search execution while document.prerendering is true', () => {
   const src = fs.readFileSync('frontend/scripts/results.js', 'utf8');
   assert.match(src, /document\.prerendering/);

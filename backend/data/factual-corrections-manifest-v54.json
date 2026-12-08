@@ -13,6 +13,9 @@
   },
   "coordinateSemantics": {
     "reference": "city-centre",
+    "allowedExceptions": [
+      "airport-area-sign-flip"
+    ],
     "datum": "WGS84",
     "units": "decimal-degrees",
     "maxDecimals": 4,
@@ -2269,14 +2272,14 @@
         "latitude": 6.2703,
         "longitude": 6.8776
       },
-      "sourceUrl": "https://www.geonames.org/search.html?q=Umueri&country=NG",
+      "sourceUrl": "https://ourairports.com/airports/DNAN/",
       "retrievedAt": "2026-12-07",
-      "confidence": "verified",
+      "confidence": "sign-flip-unverified-town-centre",
       "license": "GeoNames CC-BY / OurAirports Public Domain / IANA TZDB Public Domain / ISO 3166",
-      "justification": "Fixed West longitude sign error (-6.878 placed city in Atlantic Ocean instead of Anambra, Nigeria).",
+      "justification": "Fixed West longitude sign error (-6.878 placed point in Atlantic Ocean instead of Anambra, Nigeria); coordinates remain consistent with the DNAN area pending town-centre verification.",
       "geonameId": null,
-      "provenanceNote": "No GeoNames record found on 2026-12-07; the correction only flips the longitude sign of the existing point (-6.88 -> 6.88), which moves it from the Atlantic Ocean into Anambra State.",
-      "coordinateReference": "city-centre"
+      "provenanceNote": "No GeoNames town-centre record found on 2026-12-07; the correction only flips the longitude sign of the existing point (-6.87761 -> 6.8776, consistent with Anambra International Cargo Airport DNAN area) to move it from the Atlantic Ocean into Anambra State. Pre-existing airport and provider mappings remain unchanged until independently verified.",
+      "coordinateReference": "airport-area-sign-flip"
     },
     {
       "cityId": "kavala-gr",

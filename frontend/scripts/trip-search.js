@@ -229,12 +229,13 @@
     try { sessionStorage.setItem(failedKey(search), JSON.stringify(merged)); } catch (_) { /* storage full */ }
   }
 
-  // Track page teardown so an in-flight fetch aborted by navigation/tab-close is not misreported as api_error.
+  // Track page teardown via pagehide (not beforeunload) and reset cleanly on pageshow (including bfcache restore),
+  // using an epoch so only fetches already in flight when pagehide fired are treated as teardown aborts.
   let pageUnloading = false;
+  let pageHideEpoch = 0;
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-    const markUnloading = () => { pageUnloading = true; };
-    window.addEventListener('pagehide', markUnloading);
-    window.addEventListener('beforeunload', markUnloading);
+    window.addEventListener('pagehide', () => { pageUnloading = true; pageHideEpoch += 1; });
+    window.addEventListener('pageshow', () => { pageUnloading = false; });
   }
   const inFlightSearches = new Map();
 
@@ -324,13 +325,14 @@
     const ask = list => api.getGeneratedTour({ ...apiParams(search, 'best-balance', 1), ...lineage, pool: '1', poolShow: member ? '3' : '1', seenRoutes: JSON.stringify(list),
       ...(failed.length ? { failedRoutes: JSON.stringify(failed) } : {}),
       ...(failedChecks.length ? { failedChecks: JSON.stringify(failedChecks.map(x=>x.check)) } : {}) }, alternative);
+    const startHideEpoch = pageHideEpoch;
     let payload = null;
     let requestError;
     try { payload = await ask(seen); } catch (error) { requestError = error; }
     // Any transport/timeout/HTTP error may arrive after the first request already started paid work
     // (or because the user navigated away). Never fan out into legacy findTripsByRole on an error.
     if (!payload) {
-      if (pageUnloading) {
+      if (pageUnloading || pageHideEpoch !== startHideEpoch) {
         return { at: Date.now(), trips: [], noTrip: null, failed: false, aborted: true, poolSize: 0, poolRemaining: 0 };
       }
       return complete({ at: Date.now(), trips: [], noTrip: null, failed: true, poolSize: 0, poolRemaining: 0 },

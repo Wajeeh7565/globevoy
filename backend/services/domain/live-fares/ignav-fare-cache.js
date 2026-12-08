@@ -146,6 +146,20 @@ async function loadFare(key, input, options, table, now) {
   return { ok: false, reason: 'ignav-cache-lease-wait-expired' };
 }
 
+// Wait on a shared in-flight lookup without letting one caller's abort cancel or poison other joined callers.
+function awaitWithSignal(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.resolve({ ok: false, reason: 'ignav-caller-aborted' });
+  return new Promise((resolve, reject) => {
+    const onAbort = () => resolve({ ok: false, reason: 'ignav-caller-aborted' });
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      val => { signal.removeEventListener('abort', onAbort); resolve(val); },
+      err => { signal.removeEventListener('abort', onAbort); reject(err); }
+    );
+  });
+}
+
 async function searchOneWayCached(input = {}, options = {}) {
   const env = options.env || process.env;
   const key = keyFor(input, env);
@@ -159,13 +173,17 @@ async function searchOneWayCached(input = {}, options = {}) {
   if (pending.has(key)) {
     record(options, 'joined', { endpoint: 'fare' });
     options.verification?.cache('ignav', 'joined');
-    const matching = await pending.get(key);
+    const matching = await awaitWithSignal(pending.get(key), options.signal);
     return matching?.ok ? { ...matching, fromCoalesced: true } : matching;
   }
-  const promise = loadFare(key, input, options, table, now);
-  pending.set(key, promise);
-  try { return await promise; }
-  finally { pending.delete(key); }
+  // Detach the shared upstream lookup from the initiating caller's AbortSignal so one late cancellation
+  // never aborts or poisons joined waiters; each caller still honours its own AbortSignal via awaitWithSignal.
+  const sharedOptions = options.signal ? { ...options, signal: undefined } : options;
+  const promise = loadFare(key, input, sharedOptions, table, now);
+  const tracked = promise.finally(() => { if (pending.get(key) === tracked) pending.delete(key); });
+  tracked.catch(() => {});
+  pending.set(key, tracked);
+  return awaitWithSignal(tracked, options.signal);
 }
 
 module.exports = { VERSION: 'GV-IGNAV-CACHE-001', TTL_MS, searchOneWayCached, _internal: { keyFor, usable, memory, leaseKey } };

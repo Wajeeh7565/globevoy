@@ -105,13 +105,21 @@ test('corrected coordinates follow the documented reference semantics (city cent
   assert.equal(s.datum, 'WGS84');
   assert.equal(s.units, 'decimal-degrees');
   const decimals = x => (String(x).split('.')[1] || '').length;
+  const allowedRefs = new Set([s.reference, ...(s.allowedExceptions || [])]);
   for (const c of manifest.changes.filter(c => c.field === 'latitude/longitude')) {
-    assert.equal(c.coordinateReference, s.reference, c.cityId);
+    assert.ok(allowedRefs.has(c.coordinateReference), c.cityId);
+    if (c.coordinateReference !== s.reference) {
+      assert.equal(c.geonameId, null, `${c.cityId}: non-city-centre exception must declare geonameId=null`);
+      assert.ok(c.provenanceNote, `${c.cityId}: non-city-centre exception must include provenanceNote`);
+      assert.notEqual(c.confidence, 'verified', `${c.cityId}: unverified town-centre exception cannot claim confidence=verified`);
+    }
     const { latitude, longitude } = c.newValue;
     assert.ok(Number.isFinite(latitude) && Number.isFinite(longitude) && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180, c.cityId);
     assert.ok(decimals(latitude) <= s.maxDecimals && decimals(longitude) <= s.maxDecimals, c.cityId);
-    // the corrected point is never described as an airport location
-    assert.doesNotMatch(c.justification.split(/ with | to /i).slice(1).join(' '), /airport/i, c.cityId);
+    // city-centre points are never described as airport locations
+    if (c.coordinateReference === s.reference) {
+      assert.doesNotMatch(c.justification.split(/ with | to /i).slice(1).join(' '), /airport/i, c.cityId);
+    }
     if (c.geonameId !== undefined) {
       if (c.geonameId === null) assert.ok(c.provenanceNote, c.cityId);
       else {

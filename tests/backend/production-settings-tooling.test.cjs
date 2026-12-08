@@ -52,6 +52,48 @@ test('ordinary feature settings still pass validation and reach the (unavailable
   }
 });
 
+test('RC2 set-lambda-settings --apply waits for function-updated-v2 and verifies final Active/Successful revision & hash', () => {
+  const { run, hashVars } = require(SETTINGS);
+  const calls = [];
+  let vars = { EXISTING: '1' };
+  let rev = 'rev-1';
+  const expectedAfter = hashVars({ EXISTING: '1', FARE_MAP_LAYOVER_RULE: 'on' });
+  const mockAws = args => {
+    calls.push(args.join(' '));
+    if (args[1] === 'get-function-configuration') {
+      return JSON.stringify({ CodeSha256: 'code-v54', RevisionId: rev, State: 'Active', LastUpdateStatus: 'Successful', Environment: { Variables: vars } });
+    }
+    if (args[1] === 'update-function-configuration') {
+      vars = { EXISTING: '1', FARE_MAP_LAYOVER_RULE: 'on' };
+      rev = 'rev-2';
+      return JSON.stringify({ State: 'Active', LastUpdateStatus: 'InProgress', CodeSha256: 'code-v54', RevisionId: rev });
+    }
+    if (args[1] === 'wait' && args[2] === 'function-updated-v2') return '';
+    throw new Error('unexpected aws command: ' + args.join(' '));
+  };
+  const out = run(['--expected-code', 'code-v54', '--set', 'FARE_MAP_LAYOVER_RULE=on', '--apply', '--approved-by', 'owner'], { aws: mockAws, log: () => {} });
+  assert.equal(out.receipt.verified, true);
+  assert.equal(out.receipt.revisionId, 'rev-2');
+  assert.equal(out.receipt.configurationHash, expectedAfter);
+  assert.ok(calls.some(c => c.includes('wait function-updated-v2')), 'must wait for Lambda update completion');
+  assert.equal(calls.filter(c => c.includes('get-function-configuration')).length, 2, 'reads before AND verifies after update');
+
+  // Fails closed if post-wait status is not Successful.
+  const failingAws = args => {
+    if (args[1] === 'get-function-configuration' && calls.length > 0 && args._post) return '';
+    if (args[1] === 'update-function-configuration') { rev = 'rev-3'; return JSON.stringify({ State: 'Active', LastUpdateStatus: 'InProgress' }); }
+    if (args[1] === 'wait') return '';
+    const isSecond = rev === 'rev-3';
+    return JSON.stringify({
+      CodeSha256: 'code-v54', RevisionId: rev, State: 'Active',
+      LastUpdateStatus: isSecond ? 'Failed' : 'Successful',
+      Environment: { Variables: isSecond ? { EXISTING: '1', FARE_MAP_LAYOVER_RULE: 'on' } : { EXISTING: '1' } }
+    });
+  };
+  rev = 'rev-1';
+  assert.throws(() => run(['--expected-code', 'code-v54', '--set', 'FARE_MAP_LAYOVER_RULE=on', '--apply', '--approved-by', 'owner'], { aws: failingAws, log: () => {} }), /Active\/Successful/);
+});
+
 // ---- SerpApi pilot ------------------------------------------------------------------------------------------------
 const stubDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gv-pilot-test-'));
 const stub = path.join(stubDir, 'no-network.cjs');

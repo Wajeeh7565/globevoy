@@ -46,39 +46,84 @@ function refusal(n) {
   return null;
 }
 
-function main() {
-const sets = all('--set').map(s => { const i = s.indexOf('='); if (i < 1) throw Error('--set NAME=value'); return [s.slice(0, i), s.slice(i + 1)]; });
-const unsets = all('--unset');
-for (const n of [...sets.map(s => s[0]), ...unsets]) { const why = refusal(n); if (why) throw Error(why); }
-if (!has('--show') && !sets.length && !unsets.length) throw Error('Nothing to change: give --set NAME=value or --unset NAME.');
-if (!has('--show') && !opt('--expected-code')) throw Error('--expected-code <CodeSha256> is required.');
-if (has('--apply') && !opt('--approved-by')) throw Error('--apply needs --approved-by <name>.');
-
-const aws = a => execFileSync('aws', [...a, '--region', REGION], { encoding: 'utf8', env: { ...process.env, AWS_PAGER: '', AWS_MAX_ATTEMPTS: '1', AWS_RETRY_MODE: 'standard' } }).trim();
-const hash = v => crypto.createHash('sha256').update(JSON.stringify(Object.keys(v).sort().map(k => [k, v[k]]))).digest('hex').slice(0, 24);
-const cfg = JSON.parse(aws(['lambda', 'get-function-configuration', '--function-name', FN, '--output', 'json']));
-if (has('--show')) { const v = cfg.Environment?.Variables || {}; console.log(JSON.stringify({ function: FN, codeSha256: cfg.CodeSha256, settings: Object.keys(v).length, configurationHash: hash(v) })); process.exit(0); }
-if (cfg.CodeSha256 !== opt('--expected-code')) throw Error('Running code is ' + cfg.CodeSha256 + ', not the expected release; refusing.');
-const before = { ...(cfg.Environment?.Variables || {}) };
-const after = { ...before };
-for (const [k, v] of sets) after[k] = v;
-for (const k of unsets) delete after[k];
-const changes = [...sets.map(([k, v]) => ({ name: k, was: k in before ? 'set' : 'unset', now: v })), ...unsets.map(k => ({ name: k, was: k in before ? 'set' : 'unset', now: 'unset' }))];
-const summary = { function: FN, mode: has('--apply') ? 'apply' : 'plan', settings: Object.keys(before).length + ' -> ' + Object.keys(after).length,
-  configurationHash: hash(before) + ' -> ' + hash(after), changes };
-console.log(JSON.stringify(summary, null, 1));
-if (!has('--apply')) process.exit(0);
-
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gv-settings-')), file = path.join(dir, 'env.json');
-try {
-  fs.writeFileSync(file, JSON.stringify({ Variables: after }), { mode: 0o600 });
-  console.log(aws(['lambda', 'update-function-configuration', '--function-name', FN, '--revision-id', cfg.RevisionId, '--environment', 'file://' + file,
-    '--query', '{State:State,LastUpdateStatus:LastUpdateStatus,CodeSha256:CodeSha256}', '--output', 'json']).replace(/\s+/g, ''));
-  console.log(JSON.stringify({ approvedBy: opt('--approved-by'), appliedAt: new Date().toISOString() }));
-} finally { fs.rmSync(file, { force: true }); fs.rmdirSync(dir); }
+function hashVars(v) {
+  return crypto.createHash('sha256').update(JSON.stringify(Object.keys(v).sort().map(k => [k, v[k]]))).digest('hex').slice(0, 24);
 }
+
+function run(argvIn = process.argv.slice(2), deps = {}) {
+  const all = n => argvIn.flatMap((a, i) => a === n && argvIn[i + 1] ? [argvIn[i + 1]] : []);
+  const opt = (n, d = null) => all(n)[0] ?? d, has = n => argvIn.includes(n);
+  const fn = opt('--function', 'globevoy-recommendations'), region = opt('--region', 'us-east-2');
+  const log = deps.log || (x => console.log(x));
+  const aws = deps.aws || (a => execFileSync('aws', [...a, '--region', region], { encoding: 'utf8', env: { ...process.env, AWS_PAGER: '', AWS_MAX_ATTEMPTS: '1', AWS_RETRY_MODE: 'standard' } }).trim());
+
+  const sets = all('--set').map(s => { const i = s.indexOf('='); if (i < 1) throw Error('--set NAME=value'); return [s.slice(0, i), s.slice(i + 1)]; });
+  const unsets = all('--unset');
+  for (const n of [...sets.map(s => s[0]), ...unsets]) { const why = refusal(n); if (why) throw Error(why); }
+  if (!has('--show') && !sets.length && !unsets.length) throw Error('Nothing to change: give --set NAME=value or --unset NAME.');
+  if (!has('--show') && !opt('--expected-code')) throw Error('--expected-code <CodeSha256> is required.');
+  if (has('--apply') && !opt('--approved-by')) throw Error('--apply needs --approved-by <name>.');
+
+  const cfg = JSON.parse(aws(['lambda', 'get-function-configuration', '--function-name', fn, '--output', 'json']));
+  if (has('--show')) {
+    const v = cfg.Environment?.Variables || {};
+    const out = { function: fn, codeSha256: cfg.CodeSha256, revisionId: cfg.RevisionId || null, state: cfg.State || null, lastUpdateStatus: cfg.LastUpdateStatus || null, settings: Object.keys(v).length, configurationHash: hashVars(v) };
+    log(JSON.stringify(out));
+    return out;
+  }
+  if (cfg.CodeSha256 !== opt('--expected-code')) throw Error('Running code is ' + cfg.CodeSha256 + ', not the expected release; refusing.');
+  const before = { ...(cfg.Environment?.Variables || {}) };
+  const after = { ...before };
+  for (const [k, v] of sets) after[k] = v;
+  for (const k of unsets) delete after[k];
+  const beforeHash = hashVars(before), afterHash = hashVars(after);
+  const changes = [...sets.map(([k, v]) => ({ name: k, was: k in before ? 'set' : 'unset', now: v })), ...unsets.map(k => ({ name: k, was: k in before ? 'set' : 'unset', now: 'unset' }))];
+  const summary = { function: fn, mode: has('--apply') ? 'apply' : 'plan', settings: Object.keys(before).length + ' -> ' + Object.keys(after).length,
+    configurationHash: beforeHash + ' -> ' + afterHash, revisionBefore: cfg.RevisionId || null, changes };
+  log(JSON.stringify(summary, null, 1));
+  if (!has('--apply')) return summary;
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gv-settings-')), file = path.join(dir, 'env.json');
+  try {
+    fs.writeFileSync(file, JSON.stringify({ Variables: after }), { mode: 0o600 });
+    const immediate = aws(['lambda', 'update-function-configuration', '--function-name', fn, '--revision-id', cfg.RevisionId, '--environment', 'file://' + file,
+      '--query', '{State:State,LastUpdateStatus:LastUpdateStatus,CodeSha256:CodeSha256,RevisionId:RevisionId}', '--output', 'json']).replace(/\s+/g, '');
+    log(immediate);
+    // GV-V54-RC2: explicitly wait for Lambda configuration readiness and verify final active revision & hash.
+    aws(['lambda', 'wait', 'function-updated-v2', '--function-name', fn]);
+    const verified = JSON.parse(aws(['lambda', 'get-function-configuration', '--function-name', fn, '--output', 'json']));
+    const verifiedVars = verified.Environment?.Variables || {};
+    const verifiedHash = hashVars(verifiedVars);
+    if (verified.State !== 'Active' || verified.LastUpdateStatus !== 'Successful') {
+      throw Error(`Lambda configuration did not reach Active/Successful (State=${verified.State}, LastUpdateStatus=${verified.LastUpdateStatus}).`);
+    }
+    if (verified.CodeSha256 !== opt('--expected-code')) {
+      throw Error(`Post-update CodeSha256 mismatch: expected ${opt('--expected-code')}, got ${verified.CodeSha256}.`);
+    }
+    if (verifiedHash !== afterHash) {
+      throw Error(`Post-update configurationHash mismatch: expected ${afterHash}, got ${verifiedHash}.`);
+    }
+    if (cfg.RevisionId && verified.RevisionId === cfg.RevisionId) {
+      throw Error(`Post-update RevisionId did not advance from ${cfg.RevisionId}.`);
+    }
+    const receipt = {
+      approvedBy: opt('--approved-by'),
+      appliedAt: new Date().toISOString(),
+      verified: true,
+      state: verified.State,
+      lastUpdateStatus: verified.LastUpdateStatus,
+      codeSha256: verified.CodeSha256,
+      revisionId: verified.RevisionId || null,
+      configurationHash: verifiedHash
+    };
+    log(JSON.stringify(receipt));
+    return { summary, receipt };
+  } finally { fs.rmSync(file, { force: true }); fs.rmdirSync(dir); }
+}
+
+function main() { return run(); }
 
 if (require.main === module) {
   try { main(); } catch (e) { console.error(e.message); process.exit(1); }
 }
-module.exports = { refusal, QUOTA, SENSITIVE, BLOCKED };
+module.exports = { refusal, run, hashVars, QUOTA, SENSITIVE, BLOCKED };
