@@ -166,7 +166,8 @@ async function runV2(query, options = {}) {
   const cat = catalogue({ exclude: [...homeCodes], wanted: wantedThemes(query) });
   const cities = new Map(cat.map(c => [c.code, c]));
   const fareIds = fareCityCodes.resolver(cat.map(c => c.row), I.code, env, [...homeCodes], 'v2');
-  const scheduleMode = scheduleIntel.prescreenMode(env);
+  const schedEligible = !!options.plannerV2Team || options.scheduleAllowOfflineTest === true;
+  const scheduleMode = schedEligible ? scheduleIntel.prescreenMode(env) : 'off';
   const scheduleIndex = scheduleMode !== 'off'
     ? (options.scheduleIndex || scheduleIntel.loadScheduleIndex(env, { dataset: options.scheduleDataset, now: nowMs }))
     : null;
@@ -181,8 +182,7 @@ async function runV2(query, options = {}) {
   // GV-REC-V2-FIX-4: the final itinerary guard's rules, applied in the search (stay lengths) and to complete trips.
   // PLANNER_V2_GUARD_FEASIBILITY=off restores the V46 behaviour (benchmarks only).
   const feas = feasibility.createFeasibility({ originCode, originRow, cities, enabled: options.guardFeasibility ?? feasibility.enabledFor(env),
-    assumedLongHaulStops: feasibility.assumedStopsFor(env),
-    scheduleIndex: scheduleMode === 'on' ? scheduleIndex : null, now: nowMs, ...(options.feasibilityOptions || {}) });
+    assumedLongHaulStops: feasibility.assumedStopsFor(env), ...(options.feasibilityOptions || {}) });
   const make = (over = {}) => buildInstance({ origin: over.origin || originCode, dates: pq.dates, fareBook: book, catalogue: cat, hotelPrior, calibration,
     query, nowMs, minTier: over.minTier || minTier, allowDorm: !!over.allowDorm, stayRule: over.origin && over.origin !== originCode ? null : feas.stayRule });
   // Windows longer than two weeks: the first departure is limited to the 4 cheapest dates per city and month.
@@ -211,7 +211,7 @@ async function runV2(query, options = {}) {
   const ranker = createRanker();
   const ctx = { limitUsd: result.limitUsd, originCountry: String(originRow?.unifiedRegistry?.countryCode || '').toUpperCase() || null,
     originPos: originRow ? { latitude: originRow.unifiedRegistry.latitude, longitude: originRow.unifiedRegistry.longitude } : null, cities, party: make().party,
-    targetBand: env.FARE_MAP_TARGET_BAND || null, v54Quality, scheduleIndex, scheduleMode, now: nowMs };
+    targetBand: v54Quality ? (env.FARE_MAP_TARGET_BAND || null) : null, v54Quality, scheduleIndex, scheduleMode, now: nowMs };
   const hotelPrefetch = String(env.PLANNER_V2_HOTEL_PREFETCH || '').trim().toLowerCase() === 'on';
   const maxSends = num(env.PLANNER_V2_MAX_SENDS, 20, 4, 60);
   function planPool(fits) {

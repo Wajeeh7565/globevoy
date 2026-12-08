@@ -182,6 +182,36 @@ function captureExpired(meta, now) {
   if (!Number.isFinite(fetched) || !Number.isFinite(until)) return true;
   return Math.min(until, fetched + MAX_RETAIN_DAYS * DAY) <= now;
 }
+function packetExpired(packet, now) {
+  if (!packet || typeof packet !== 'object' || packet.schema !== 'gv-adb-offline-v1') return false;
+  const times = [];
+  if (Array.isArray(packet.captures) && packet.captures.length) {
+    for (const c of packet.captures) {
+      const t = Date.parse(c?.fetchedAt);
+      if (!Number.isFinite(t)) return true;
+      times.push(t);
+    }
+  } else {
+    const t = Date.parse(packet.asOf);
+    if (!Number.isFinite(t)) return true;
+    times.push(t);
+  }
+  return Math.min(...times) + MAX_RETAIN_DAYS * DAY <= now;
+}
+function purgeExpiredRawPackets(dir, now) {
+  if (!dir || !fs.existsSync(dir)) return 0;
+  let removed = 0;
+  for (const f of fs.readdirSync(dir).filter(n => n.endsWith('.json'))) {
+    const file = path.join(dir, f);
+    let parsed = null;
+    try { parsed = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { continue; }
+    if (parsed?.schema === 'gv-adb-offline-v1' && packetExpired(parsed, now)) {
+      fs.unlinkSync(file);
+      removed++;
+    }
+  }
+  return removed;
+}
 function purgeExpired(dir, now) {
   if (!fs.existsSync(dir)) return 0;
   let removed = 0;
@@ -240,31 +270,28 @@ async function main(argv = process.argv.slice(2), deps = {}) {
   const ledgerFile = insideCache(a.ledger || path.join(root, 'ledger.json'));
   const capturesDir = insideCache(a['captures-dir'] || path.join(root, 'captures'));
 
-  // Retention runs first on every path, so no later step can read an expired raw capture.
-  const purged = purgeExpired(capturesDir, now());
+  // Retention runs first on every path, so no later step can read an expired raw capture or stale raw packet copy.
+  const purgedCaptures = purgeExpired(capturesDir, now());
+  const packetDirs = [...new Set([path.dirname(capturesDir), root])];
+  const purgedPackets = packetDirs.reduce((n, d) => n + purgeExpiredRawPackets(d, now()), 0);
+  const purged = purgedCaptures + purgedPackets;
   if (a.purge) {
-    const out = { purged };
+    const out = { purged, purgedCaptures, purgedPackets };
     log(JSON.stringify(out));
     return out;
   }
-  if (purged) log(JSON.stringify({ purgedExpiredCaptures: purged }));
+  if (purged) log(JSON.stringify({ purgedExpiredCaptures: purgedCaptures, purgedExpiredPackets: purgedPackets }));
   const loadCaptures = () => a['owner-manifest'] ? readOwnerManifest(path.resolve(a['owner-manifest']), now()) : readCaptures(capturesDir, now());
 
-  if (a.quality || a.packet) {
+  if (a.packet) {
+    throw new CollectorError('Raw packet export (--packet) is disabled to enforce 7-day raw-data retention; use --derive for derived-only route statistics.');
+  }
+  if (a.quality) {
     const caps = loadCaptures();
     const moves = movementsOf(caps);
     const { stats } = norm.buildDataset(moves);
     const outsideWindow = caps.reduce((n, c) => n + col.outsideWindow(c.response, c.meta.window), 0);
     const out = { captures: caps.length, requests: caps.length, stats, rowsOutsideStatedWindow: outsideWindow };
-    if (a.packet) {
-      const fetched = caps.map(c => c.meta.fetchedAt).sort();
-      const days = caps.map(c => c.meta.window.localDate).sort();
-      const { packet, unresolvedAirports } = col.toOwnerPacket({ captures: caps.map(c => ({ window: c.meta.window, response: c.response, fetchedAt: c.meta.fetchedAt })),
-        asOf: fetched.at(-1), from: days[0], to: days.at(-1), marketFor: marketLookup() });
-      const file = insideCache(a.packet === true ? path.join(root, 'owner-packet.json') : a.packet);
-      writeAtomic(file, JSON.stringify(packet));
-      Object.assign(out, { packet: path.relative(repo, file), packetAirports: packet.airports.length, unresolvedAirports });
-    }
     log(JSON.stringify(out, null, 1));
     return out;
   }

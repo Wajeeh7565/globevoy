@@ -57,6 +57,7 @@ async function page(overrides = {}, hooks = {}) {
     const { getGeneratedTour } = require('../../backend/services/domain/tours/generated-tour');
     const result = await getGeneratedTour({ ...QUERY, ...overrides }, {
       env, fareMap: { ...torontoFixture(env), env },
+      plannerV2Team: hooks.plannerV2Team,
       verifiedAlternativeSession: hooks.session, verifiedAlternativeToken: hooks.token,
       applyIgnavLiveFares: hooks.flights || ((tour, query) => quoteFlights(tour, query)),
       applyNuiteeLiveStays: hooks.hotels || ((tour, query) => quoteHotels(tour, query)),

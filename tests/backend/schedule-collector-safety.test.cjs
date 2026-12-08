@@ -263,3 +263,34 @@ test('overlap: a flight re-timed between two overlapping captures is counted onc
   assert.equal(r.operationsInCoveredDays, 1);
   assert.deepEqual(r.departuresLocal, ['18:10']);
 });
+
+// ---- 6. GV-V54-RC2 raw packet retention (Codex 8-day probe) ---------------------------------------------------------
+test('retention: --packet raw export is disabled and --purge deletes pre-existing expired gv-adb-offline-v1 raw packet copies', async () => {
+  const main = mainOf();
+  const dir = tmp(), caps = path.join(dir, 'captures'), ledger = path.join(dir, 'ledger.json');
+  const t0 = Date.parse('2026-12-08T12:00:00Z');
+  writeCapture(caps, 'fresh.json', { window: AM, fetchedAt: iso(t0), retainUntil: iso(t0 + 7 * DAY), flights: [flight('AC 1', '2027-01-12 13:00Z')] });
+  // Exporting a raw packet is refused so new raw copies cannot escape retention.
+  await assert.rejects(
+    main(['--packet', path.join(dir, 'owner-packet.json'), '--captures-dir', caps, '--ledger', ledger], { ...quiet, now: () => t0 }),
+    /disabled|retention/i
+  );
+  // A pre-existing raw packet copy (e.g. from an earlier tool) is purged alongside captures once > 7 days old.
+  const stalePacket = path.join(dir, 'owner-packet.json');
+  fs.writeFileSync(stalePacket, JSON.stringify({
+    schema: 'gv-adb-offline-v1',
+    asOf: iso(t0),
+    captures: [{ airport: 'YYZ', fetchedAt: iso(t0), response: { departures: [], arrivals: [] } }]
+  }));
+  // Still within 7 days: neither capture nor packet is expired yet.
+  const mid = await main(['--purge', '--captures-dir', caps, '--ledger', ledger], { ...quiet, now: () => t0 + 3 * DAY });
+  assert.equal(mid.purged, 0);
+  assert.equal(fs.existsSync(stalePacket), true);
+  // Advance clock 8 days: both source capture AND raw packet copy are deleted.
+  const after8d = await main(['--purge', '--captures-dir', caps, '--ledger', ledger], { ...quiet, now: () => t0 + 8 * DAY });
+  assert.equal(after8d.purgedCaptures, 1);
+  assert.equal(after8d.purgedPackets, 1);
+  assert.equal(after8d.purged, 2);
+  assert.equal(fs.existsSync(path.join(caps, 'fresh.json')), false);
+  assert.equal(fs.existsSync(stalePacket), false, 'raw packet copy cannot outlive 7-day retention');
+});

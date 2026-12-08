@@ -149,8 +149,44 @@ function deriveRouteStats({ operations, windows, provenance = {}, derivedAt = ne
   return { schema: 'gv-schedule-route-stats-v1', derivedAt, expiresAt, coverage: [...covered].map(([airport, days]) => ({ airport, days: [...days].sort(), fullWeek: longestRun(days).length >= 7 })), routes: out };
 }
 
+function validExpiryMs(expiresAt, now) {
+  if (typeof expiresAt !== 'string' && typeof expiresAt !== 'number') return null;
+  const ms = typeof expiresAt === 'number' ? expiresAt : Date.parse(expiresAt);
+  if (!Number.isFinite(ms)) return null;
+  return ms > now ? ms : null;
+}
+
+function isValidRouteRow(r) {
+  if (!r || typeof r !== 'object') return false;
+  if (typeof r.from !== 'string' || !/^[A-Z]{3}$/.test(r.from)) return false;
+  if (typeof r.to !== 'string' || !/^[A-Z]{3}$/.test(r.to)) return false;
+  if (typeof r.fullWeekCovered !== 'boolean') return false;
+  if (!Array.isArray(r.departuresLocal) || !r.departuresLocal.every(x => typeof x === 'string')) return false;
+  if (!Array.isArray(r.arrivalsLocal) || !r.arrivalsLocal.every(x => typeof x === 'string')) return false;
+  if (r.minDurationMin != null && !Number.isFinite(r.minDurationMin)) return false;
+  if (r.months != null && (!Array.isArray(r.months) || !r.months.every(m => m && typeof m.month === 'string' && Number.isFinite(m.coveredDays) && Number.isFinite(m.daysWithService)))) return false;
+  return true;
+}
+
 function indexStats(dataset) {
-  return { routes: new Map((dataset?.routes || []).map(r => [r.from + '>' + r.to, r])), coverage: new Map((dataset?.coverage || []).map(c => [c.airport, c])), expiresAt: dataset?.expiresAt || null };
+  if (!dataset || typeof dataset !== 'object' || dataset.schema !== 'gv-schedule-route-stats-v1') {
+    return { valid: false, routes: new Map(), coverage: new Map(), expiresAt: null };
+  }
+  const expMs = typeof dataset.expiresAt === 'number' ? dataset.expiresAt : Date.parse(dataset.expiresAt);
+  if (!Number.isFinite(expMs) || !Array.isArray(dataset.routes) || !Array.isArray(dataset.coverage)) {
+    return { valid: false, routes: new Map(), coverage: new Map(), expiresAt: null };
+  }
+  const routes = new Map();
+  for (const r of dataset.routes) {
+    if (isValidRouteRow(r)) routes.set(r.from + '>' + r.to, r);
+  }
+  const coverage = new Map();
+  for (const c of dataset.coverage) {
+    if (c && typeof c.airport === 'string' && /^[A-Z]{3}$/.test(c.airport) && Array.isArray(c.days)) {
+      coverage.set(c.airport, c);
+    }
+  }
+  return { valid: true, routes, coverage, expiresAt: dataset.expiresAt };
 }
 
 const DEFAULT_RULES = { lateArrivalMin: 23 * 60, earlyDepartureMin: 6 * 60, maxDirectBlockMin: 16 * 60 };
@@ -158,9 +194,9 @@ const DEFAULT_RULES = { lateArrivalMin: 23 * 60, earlyDepartureMin: 6 * 60, maxD
 // Screen one planned leg. Returns { status: 'practical' | 'caution' | 'impractical' | 'unknown', reasons[], evidence }.
 // 'impractical' is reserved for a short trip with evidence from a fully covered week: the direct service is infrequent
 // (1-3 days a week) and every observed time is late-night arrival or pre-6am departure, or the shortest direct block
-// time exceeds 16 h. No direct service observed is 'unknown' (a connection may exist), never 'impractical'.
-function screenLeg({ from, to, shortTrip = false }, index, { now = Date.now(), rules = DEFAULT_RULES } = {}) {
-  if (!index || (index.expiresAt && Date.parse(index.expiresAt) <= now)) return { status: 'unknown', reasons: ['no-current-schedule-evidence'] };
+// time exceeds 16 h. No direct service observed or out-of-period travel month is 'unknown', never 'impractical'.
+function screenLeg({ from, to, date = null, shortTrip = false }, index, { now = Date.now(), rules = DEFAULT_RULES } = {}) {
+  if (!index || index.valid === false || !validExpiryMs(index.expiresAt, now)) return { status: 'unknown', reasons: ['no-current-schedule-evidence'] };
   const r = index.routes.get(from + '>' + to);
   const cov = index.coverage.get(from);
   if (!r) {
@@ -168,22 +204,28 @@ function screenLeg({ from, to, shortTrip = false }, index, { now = Date.now(), r
     return { status: 'unknown', reasons: ['departure-airport-not-covered'] };
   }
   if (!r.fullWeekCovered) return { status: 'unknown', reasons: ['insufficient-coverage-for-frequency'], evidence: r };
+  // Date-matched seasonality guard: never extrapolate January-only observations to a June trip.
+  const targetMonth = typeof date === 'string' && /^\d{4}-\d{2}/.test(date) ? date.slice(0, 7) : null;
+  if (targetMonth && Array.isArray(r.months) && r.months.length) {
+    const m = r.months.find(x => x.month === targetMonth);
+    if (!m || m.coveredDays < 7) return { status: 'unknown', reasons: ['no-schedule-evidence-for-travel-month'] };
+  }
   const reasons = [];
-  const deps = r.departuresLocal.map(minutesOf);
-  const arrs = r.arrivalsLocal.map(minutesOf);
+  const deps = r.departuresLocal.map(minutesOf).filter(Number.isFinite);
+  const arrs = r.arrivalsLocal.map(minutesOf).filter(Number.isFinite);
   const allLate = arrs.length && arrs.every(m => m >= rules.lateArrivalMin || m < 4 * 60);
   const allEarly = deps.length && deps.every(m => m < rules.earlyDepartureMin);
   if (allLate) reasons.push('every-observed-arrival-is-late-night');
   if (allEarly) reasons.push('every-observed-departure-is-before-6am');
-  if (r.minDurationMin > rules.maxDirectBlockMin) reasons.push('direct-block-time-over-16h');
+  if (Number.isFinite(r.minDurationMin) && r.minDurationMin > rules.maxDirectBlockMin) reasons.push('direct-block-time-over-16h');
   if (r.frequency === 'infrequent') reasons.push('infrequent-direct-service');
-  const impractical = shortTrip && ((r.frequency === 'infrequent' && (allLate || allEarly)) || r.minDurationMin > rules.maxDirectBlockMin);
+  const impractical = shortTrip && ((r.frequency === 'infrequent' && (allLate || allEarly)) || (Number.isFinite(r.minDurationMin) && r.minDurationMin > rules.maxDirectBlockMin));
   return { status: impractical ? 'impractical' : reasons.length ? 'caution' : 'practical', reasons, evidence: { frequency: r.frequency, daysWithService: r.daysWithService, departuresLocal: r.departuresLocal, arrivalsLocal: r.arrivalsLocal, minDurationMin: r.minDurationMin, minArrivalDayOffset: r.minArrivalDayOffset ?? null, maxArrivalDayOffset: r.maxArrivalDayOffset ?? null, operatorsCount: Array.isArray(r.operatorsResolved) ? r.operatorsResolved.length : 0, months: Array.isArray(r.months) ? r.months : [], expiresAt: r.expiresAt } };
 }
 
 // Advisory connectivity & practicality score for one planned leg.
 // Rules:
-//   - Missing/unobserved/expired evidence ('unknown') scores 0 (neutral: never penalized, never treated as unavailable).
+//   - Missing/unobserved/expired/out-of-period evidence ('unknown') scores 0 (neutral: never penalized, never treated as unavailable).
 //   - Frequent service is NEVER treated as cheap (this scores schedule practicality/reliability, never price).
 //   - Rewards high-frequency, multi-carrier competition, daytime timing, and confirmed seasonal month coverage;
 //     penalizes 'caution' and 'impractical' legs modestly so verification order favors practical routes first.
@@ -227,11 +269,17 @@ function screenItinerary(legs, index, options = {}) {
   return { status, score, knownLegs: known.length, multiCarrierLegs, overnightLegs, legs: screens };
 }
 
-// Minimum observed arrival-day offset from covered direct schedule stats (null if unknown/expired/0).
-function scheduleArrivalOffset(from, to, index, { now = Date.now() } = {}) {
-  if (!index || (index.expiresAt && Date.parse(index.expiresAt) <= now)) return null;
+// Minimum observed arrival-day offset from covered direct schedule stats (null if unknown/expired/out-of-period/0).
+// Advisory inspection helper only; never used to shrink allocatable stays without exact itinerary timing.
+function scheduleArrivalOffset(from, to, index, { now = Date.now(), date = null } = {}) {
+  if (!index || index.valid === false || !validExpiryMs(index.expiresAt, now)) return null;
   const r = index.routes.get(from + '>' + to);
   if (!r || !r.fullWeekCovered) return null;
+  const targetMonth = typeof date === 'string' && /^\d{4}-\d{2}/.test(date) ? date.slice(0, 7) : null;
+  if (targetMonth && Array.isArray(r.months) && r.months.length) {
+    const m = r.months.find(x => x.month === targetMonth);
+    if (!m || m.coveredDays < 7) return null;
+  }
   return Number.isInteger(r.minArrivalDayOffset) && r.minArrivalDayOffset > 0 ? r.minArrivalDayOffset : null;
 }
 
@@ -239,20 +287,22 @@ function scheduleArrivalOffset(from, to, index, { now = Date.now() } = {}) {
 const loadedStatsCache = new Map();
 function loadScheduleIndex(env = process.env, { dataset = null, now = Date.now(), fsModule = null } = {}) {
   if (dataset) {
-    if (dataset.schema !== 'gv-schedule-route-stats-v1') return null;
-    if (dataset.expiresAt && Date.parse(dataset.expiresAt) <= now) return null;
-    return indexStats(dataset);
+    if (!dataset || typeof dataset !== 'object' || dataset.schema !== 'gv-schedule-route-stats-v1') return null;
+    if (!validExpiryMs(dataset.expiresAt, now)) return null;
+    const idx = indexStats(dataset);
+    return idx.valid ? idx : null;
   }
   const filePath = String(env.SCHEDULE_STATS_PATH || '').trim();
   if (!filePath) return null;
   const cached = loadedStatsCache.get(filePath);
-  if (cached && cached.until > now) return cached.index && (!cached.index.expiresAt || Date.parse(cached.index.expiresAt) > now) ? cached.index : null;
+  if (cached && cached.until > now) return cached.index && validExpiryMs(cached.index.expiresAt, now) ? cached.index : null;
   try {
     const fs = fsModule || require('node:fs');
     const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    if (!parsed || parsed.schema !== 'gv-schedule-route-stats-v1') return null;
-    if (parsed.expiresAt && Date.parse(parsed.expiresAt) <= now) return null;
+    if (!parsed || typeof parsed !== 'object' || parsed.schema !== 'gv-schedule-route-stats-v1') return null;
+    if (!validExpiryMs(parsed.expiresAt, now)) return null;
     const idx = indexStats(parsed);
+    if (!idx.valid) return null;
     loadedStatsCache.set(filePath, { index: idx, until: now + 300_000 });
     return idx;
   } catch (_) {

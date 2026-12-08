@@ -4220,10 +4220,11 @@ async function getFareMapGeneratedTourCore(query,options) {
     const guestOrder=(pilot||want===1)&&String(env.FARE_MAP_GUEST_ORDER||'').trim().toLowerCase()==='on';
     if(guestOrder){const i=queue.findIndex(t=>t.lowestCostSlot);if(i>=0&&i<queue.length-1){queue.push(...queue.splice(i,1));diagnostics.guestLowestSlotLast=true;}}
     // GV-V54 Phase 3 (SCHEDULE_PRESCREEN=off|shadow|on, default off): advisory AeroDataBox schedule screen on the
-    // verification queue. Shadow records counts only; on demotes impractical candidates behind non-impractical ones
-    // without dropping any candidate and never penalizing unknown/unobserved routes.
+    // verification queue. Scoped strictly to the authenticated team lane (options.plannerV2Team) so public V1/guest
+    // searches are never affected even if the flag is set.
     const schedIntel=require('../schedules/schedule-intelligence');
-    const schedMode=schedIntel.prescreenMode(env);
+    const schedEligible=!!options.plannerV2Team||options.scheduleAllowOfflineTest===true;
+    const schedMode=schedEligible?schedIntel.prescreenMode(env):'off';
     if(schedMode!=='off'){
       const schedIdx=options.scheduleIndex||schedIntel.loadScheduleIndex(env,{dataset:options.scheduleDataset,now:options.now||Date.now()});
       const summary={mode:schedMode,loaded:!!schedIdx,screened:queue.length,practical:0,caution:0,impractical:0,unknown:0,demoted:0,multiCarrierLegs:0,overnightLegs:0};

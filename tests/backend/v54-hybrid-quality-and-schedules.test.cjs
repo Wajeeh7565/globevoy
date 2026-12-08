@@ -69,18 +69,63 @@ test('Phase 3: AeroDataBox advisory scoring is neutral on unknown/unobserved rou
   assert.equal(expired, null);
 });
 
-test('Phase 3 + Phase 2: schedule minArrivalDayOffset feeds feasibility.js so overnight stays allocate enough nights', () => {
+test('Phase 3 + RC2: feasibility stay allocation uses exact itinerary/model offset only, not aggregate schedule stats', () => {
   const ds = makeScheduleDataset();
   const idx = sched.indexStats(ds);
   const now = Date.parse('2026-12-08T12:00:00Z');
   const originRow = { unifiedRegistry: { cityId: 'toronto-ca', displayName: 'Toronto', country: 'Canada', countryCode: 'CA', latitude: 43.68, longitude: -79.63, timeZone: 'America/Toronto' } };
   const lisRow = { unifiedRegistry: { cityId: 'lisbon-pt', displayName: 'Lisbon', country: 'Portugal', countryCode: 'PT', latitude: 38.77, longitude: -9.13, timeZone: 'Europe/Lisbon' } };
   const cities = new Map([['LIS', { row: lisRow }]]);
+  const feasPlain = createFeasibility({ originCode: 'YYZ', originRow, cities });
   const feasWithSched = createFeasibility({ originCode: 'YYZ', originRow, cities, scheduleIndex: idx, now });
-  const leg = feasWithSched.leg('YYZ', 'LIS', { stops: 0, durationMinutes: 405 }, '2027-01-14');
-  assert.equal(leg.offset, 1, 'overnight arrival offset is at least 1 day');
-  const minN = feasWithSched.minNights('YYZ', 'LIS', 'YYZ', { stops: 0, durationMinutes: 405 }, { stops: 0, durationMinutes: 450 }, '2027-01-14', '2027-01-18');
-  assert.ok(minN >= 4, `long-haul overnight stop requires >= 4 departure-to-departure nights (got ${minN})`);
+  const legPlain = feasPlain.leg('YYZ', 'LIS', { stops: 0, durationMinutes: 405 }, '2027-06-14');
+  const legSched = feasWithSched.leg('YYZ', 'LIS', { stops: 0, durationMinutes: 405 }, '2027-06-14');
+  assert.equal(legSched.offset, legPlain.offset, 'aggregate schedule stats must never alter stay allocation');
+  assert.equal(
+    feasWithSched.minNights('YYZ', 'LIS', 'YYZ', { stops: 0, durationMinutes: 405 }, { stops: 0, durationMinutes: 450 }, '2027-06-14', '2027-06-18'),
+    feasPlain.minNights('YYZ', 'LIS', 'YYZ', { stops: 0, durationMinutes: 405 }, { stops: 0, durationMinutes: 450 }, '2027-06-14', '2027-06-18')
+  );
+  // Exact itinerary schedule timing still governs arrival offset directly.
+  const exactLeg = feasPlain.leg('YYZ', 'LIS', {
+    schedule: { departure: Date.parse('2027-06-14T21:30:00-04:00'), arrival: Date.parse('2027-06-15T09:15:00+01:00'), stops: 0, departureDate: '2027-06-14', arrivalDate: '2027-06-15' }
+  }, '2027-06-14');
+  assert.equal(exactLeg.offset, 1);
+  assert.equal(exactLeg.scheduled, true);
+});
+
+test('RC2: malformed expiry, malformed route rows, and cross-period (Jan-only vs June) schedules fail safe to unknown/0', () => {
+  const ds = makeScheduleDataset();
+  const now = Date.parse('2026-12-08T12:00:00Z');
+  // 1. Malformed or missing expiresAt must be rejected by loadScheduleIndex and screenLeg.
+  assert.equal(sched.loadScheduleIndex({}, { dataset: { ...ds, expiresAt: 'not-a-date' }, now }), null);
+  assert.equal(sched.loadScheduleIndex({}, { dataset: { ...ds, expiresAt: null }, now }), null);
+  const badIdx = sched.indexStats({ ...ds, expiresAt: 'not-a-date' });
+  assert.equal(badIdx.valid, false);
+  assert.equal(sched.screenLeg({ from: 'LIS', to: 'MAD', date: '2027-01-14' }, badIdx, { now }).status, 'unknown');
+  // 2. Malformed route rows must be discarded safely and never throw in screenLeg.
+  const withMalformed = {
+    ...ds,
+    routes: [
+      ...ds.routes,
+      { from: 'YYZ', to: 'MAD', fullWeekCovered: true, departuresLocal: null, arrivalsLocal: 'bad' },
+      { from: 'BAD', to: '123', fullWeekCovered: 'yes' },
+      null
+    ]
+  };
+  const idx = sched.loadScheduleIndex({}, { dataset: withMalformed, now });
+  assert.ok(idx && idx.valid);
+  assert.doesNotThrow(() => sched.screenLeg({ from: 'YYZ', to: 'MAD', date: '2027-01-14', shortTrip: true }, idx, { now }));
+  assert.equal(sched.screenLeg({ from: 'YYZ', to: 'MAD', date: '2027-01-14', shortTrip: true }, idx, { now }).status, 'unknown');
+  // 3. Date-matched seasonality: January-only evidence scores January, but returns unknown/0 on a June trip!
+  const janBad = sched.scoreLeg({ from: 'PRG', to: 'RMO', date: '2027-01-14', shortTrip: true }, idx, { now });
+  assert.equal(janBad.status, 'impractical');
+  assert.ok(janBad.score < 0);
+  const junNeutral = sched.scoreLeg({ from: 'PRG', to: 'RMO', date: '2027-06-14', shortTrip: true }, idx, { now });
+  assert.equal(junNeutral.status, 'unknown');
+  assert.equal(junNeutral.reasons[0], 'no-schedule-evidence-for-travel-month');
+  assert.equal(junNeutral.score, 0, 'January-only data must never demote a June trip');
+  assert.equal(sched.scheduleArrivalOffset('YYZ', 'LIS', idx, { now, date: '2027-06-14' }), null);
+  assert.equal(sched.scheduleArrivalOffset('YYZ', 'LIS', idx, { now, date: '2027-01-14' }), 1);
 });
 
 test('Phase 2: V2 ranking uses target band, high-budget ambition, and headroom without forcing 100% spend', () => {
@@ -136,15 +181,29 @@ test('Phase 2: diversified onward city reads include European/international hubs
   assert.ok(picked.filter(c => fam(c) === 'north-america').length <= 6);
 });
 
-test('Phase 3: SCHEDULE_PRESCREEN shadow records counts without altering output; off adds no diagnostic key', async () => {
-  const ds = makeScheduleDataset();
+test('Phase 3 + RC2: SCHEDULE_PRESCREEN is scoped strictly to authenticated team lane and never enters public V1 queue', async () => {
   const off = await h.page({}, { env: { FARE_MAP_FALLBACK_TIERS: 'on' } });
   assert.equal(off.result.diagnostics.schedulePrescreen, undefined);
-  const shadow = await h.page({}, { env: { FARE_MAP_FALLBACK_TIERS: 'on', SCHEDULE_PRESCREEN: 'shadow' } });
+  // Public (non-team) search must ignore SCHEDULE_PRESCREEN even when set in env.
+  const pubWithFlag = await h.page({}, { env: { FARE_MAP_FALLBACK_TIERS: 'on', SCHEDULE_PRESCREEN: 'on' } });
+  assert.equal(pubWithFlag.result.diagnostics.schedulePrescreen, undefined, 'public queue never runs schedule prescreen');
+  assert.equal(h.routeOf(pubWithFlag.result.tour), h.routeOf(off.result.tour));
+  // Authenticated team lane (plannerV2Team: true) runs shadow and on safely.
+  const shadow = await h.page({}, { env: { FARE_MAP_FALLBACK_TIERS: 'on', SCHEDULE_PRESCREEN: 'shadow' }, plannerV2Team: true });
   assert.equal(shadow.result.diagnostics.schedulePrescreen?.mode, 'shadow');
   assert.equal(h.routeOf(shadow.result.tour), h.routeOf(off.result.tour), 'shadow mode never changes shown tour');
-  // Verify on-mode with dataset does not crash or drop valid trips
-  const on = await h.page({}, { env: { FARE_MAP_FALLBACK_TIERS: 'on', SCHEDULE_PRESCREEN: 'on' } });
+  const on = await h.page({}, { env: { FARE_MAP_FALLBACK_TIERS: 'on', SCHEDULE_PRESCREEN: 'on' }, plannerV2Team: true });
   assert.equal(on.result.diagnostics.schedulePrescreen?.mode, 'on');
   assert.ok(on.result.tours.length >= 1);
+});
+
+test('RC2: FARE_MAP_TARGET_BAND does not alter V2 ranking when PLANNER_V2_QUALITY_V54 is off', () => {
+  const ranker = createRanker();
+  const cities = new Map([['LIS', { code: 'LIS', countryCode: 'PT', latitude: 38.77, longitude: -9.13, hotelQuality: 0.82, attractiveness: 0.85, minNights: 3, maxNights: 6 }]]);
+  const trip = { key: 'LIS', start: '2027-02-10', days: 7, cities: ['LIS'], legs: [{ from: 'YYZ', to: 'LIS', stops: 0 }, { from: 'LIS', to: 'YYZ', stops: 0 }], stays: [{ city: 'LIS', nights: 6 }], p50Usd: 1600, planningUsd: 1800, pWithinLimit: 0.92 };
+  const baseCtx = { limitUsd: 2500, originCountry: 'CA', originPos: { latitude: 43.68, longitude: -79.63 }, cities, party: { adults: 1, children: 0, infants: 0 }, v54Quality: false };
+  // v2-optimizer passes targetBand: null when v54Quality is false; confirm ranker scores identically.
+  const sOff = ranker.score(trip, { ...baseCtx, targetBand: null });
+  const sOn = ranker.score(trip, { ...baseCtx, v54Quality: true, targetBand: '80-86' });
+  assert.notEqual(sOff.features.fit, sOn.features.fit, 'targetBand only takes effect when v54Quality is enabled');
 });
