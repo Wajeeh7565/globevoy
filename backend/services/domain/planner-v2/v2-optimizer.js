@@ -15,7 +15,7 @@ const opt = require('../fare-map/fare-map-optimizer');
 const graph = require('../routing/global-route-graph');
 const legacy = require('../routing/multicity-routes');
 const store = require('../fare-map/fare-map-store');
-const { createHotelPrior, priorProvider } = require('../pricing/hotel-prior');
+const { createHotelPrior, priorProvider, flightSeasonality } = require('../pricing/hotel-prior');
 const { createFareBook } = require('./fare-book');
 const { catalogue, wantedThemes } = require('./city-catalogue');
 const { buildInstance } = require('./planner-instance');
@@ -171,12 +171,24 @@ async function runV2(query, options = {}) {
   const scheduleIndex = scheduleMode !== 'off'
     ? (options.scheduleIndex || scheduleIntel.loadScheduleIndex(env, { dataset: options.scheduleDataset, now: nowMs }))
     : null;
-  const v54Quality = flagOn(env, 'PLANNER_V2_QUALITY_V54') || !!options.v54Quality;
+  const v55Quality = flagOn(env, 'PLANNER_V2_QUALITY_V55') || !!options.v55Quality;
+  const v54Quality = v55Quality || flagOn(env, 'PLANNER_V2_QUALITY_V54') || !!options.v54Quality;
+  const v55HotelCal = v55Quality || flagOn(env, 'PLANNER_V2_HOTEL_CALIBRATION_V55') || !!options.v55HotelCalibration;
   const originFamily = originRow ? I.regionFamily?.(originRow) || null : null;
   const { book, reads } = await loadBook({ query, options, env, originCode, originFamily, budgetUsd: pq.budgetUsd, homeCodes, dates: pq.dates, maxDays: pq.opts.maxDays, nowMs, deadlineAt: t0 + (deadlineAt - t0) * 0.5,
     familyOf: c => cities.get(c)?.family || null, fareIds, scheduleIndex: scheduleMode === 'on' ? scheduleIndex : null });
   const tLoad = Date.now() - t0;
-  const hotelPrior = options.hotelPrior || createHotelPrior({ baseNightly: c => graph._internal.nightlyUsd(c.row) });
+  const seasonCache = new Map();
+  const calSeasonality = v55HotelCal && options.calendarMatrix
+    ? (code, mm) => {
+        if (!seasonCache.has(code)) seasonCache.set(code, flightSeasonality(options.calendarMatrix, code, [...homeCodes]));
+        return seasonCache.get(code)?.get(mm) ?? null;
+      }
+    : undefined;
+  const hotelPrior = options.hotelPrior || createHotelPrior({
+    baseNightly: c => graph._internal.nightlyUsd(c.row),
+    ...(v55HotelCal ? { v55Calibration: true, ...(calSeasonality ? { seasonality: calSeasonality } : {}), ...(options.hotelCalibrationRatios ? { calibrationRatios: options.hotelCalibrationRatios } : {}) } : {})
+  });
   const minTier = query.hotelMinStars >= 4 ? 'comfort' : query.hotelMinStars >= 3 ? 'standard' : (env.PLANNER_V2_MIN_TIER || 'standard');
   const calibration = options.calibration || flightCalibration.fromSetting(env.PLANNER_V2_FLIGHT_CALIBRATION);
   // GV-REC-V2-FIX-4: the final itinerary guard's rules, applied in the search (stay lengths) and to complete trips.
@@ -211,7 +223,7 @@ async function runV2(query, options = {}) {
   const ranker = createRanker();
   const ctx = { limitUsd: result.limitUsd, originCountry: String(originRow?.unifiedRegistry?.countryCode || '').toUpperCase() || null,
     originPos: originRow ? { latitude: originRow.unifiedRegistry.latitude, longitude: originRow.unifiedRegistry.longitude } : null, cities, party: make().party,
-    targetBand: v54Quality ? (env.FARE_MAP_TARGET_BAND || null) : null, v54Quality, scheduleIndex, scheduleMode, now: nowMs };
+    targetBand: v54Quality ? (env.FARE_MAP_TARGET_BAND || null) : null, v54Quality, v55Quality, scheduleIndex, scheduleMode, now: nowMs };
   const hotelPrefetch = String(env.PLANNER_V2_HOTEL_PREFETCH || '').trim().toLowerCase() === 'on';
   const maxSends = num(env.PLANNER_V2_MAX_SENDS, 20, 4, 60);
   function planPool(fits) {
@@ -225,7 +237,7 @@ async function runV2(query, options = {}) {
       return true;
     });
     const { order, model, sends, flightSends } = verificationPlanner.plan(distinct, { maxChecks: 8, maxSends,
-      similarity: ranker.similarity, ctx, hotelPrefetch, ignavEfficient: v54Quality });
+      similarity: ranker.similarity, ctx, hotelPrefetch, ignavEfficient: v54Quality, multiCityEvidence: v55Quality });
     return { ranked, order, verification: { model, sends, flightSends } };
   }
   const incumbent = planPool(baseline);
@@ -263,6 +275,7 @@ async function runV2(query, options = {}) {
   return { ok: true, ms: Date.now() - t0, timings: { loadMs: tLoad, searchMs: tSearch, fallbackMs: tFallback }, ranked, order, verification, feasibility: feas.enabled ? { ...feas.stats } : { enabled: false }, scope: archive?.candidate?.scope || result.scope, shapes, onwardCities: onward, limitUsd: result.limitUsd, fallback: fb, reads, coverage, fareBook: book.stats, cities, originCode,
     ...(archive ? { archive: archive.diagnostics } : {}),
     ...(schedulePrescreen ? { schedulePrescreen } : {}),
+    ...(typeof hotelPrior?.stats === 'function' ? { hotelEvidence: hotelPrior.stats() } : {}),
     calibration: calibration ? (calibration.kind === 'setting' ? { kind: 'setting', sources: calibration.sources } : { kind: 'fitted' }) : null };
 }
 
@@ -274,6 +287,7 @@ function summary(v2) {
     verification: v2.verification || null, feasibility: v2.feasibility || null,
     ...(v2.archive ? { archive: v2.archive } : {}),
     ...(v2.schedulePrescreen ? { schedulePrescreen: v2.schedulePrescreen } : {}),
+    ...(v2.hotelEvidence ? { hotelEvidence: v2.hotelEvidence } : {}),
     planned: v2.order.slice(0, 8).map(t => ({ route: t.cities.join('>'), start: t.start, days: t.days, nights: t.stays.map(x => x.nights), p50Usd: t.p50Usd, planningUsd: t.planningUsd, pWithinLimit: t.pWithinLimit, rankingScore: t.ranking?.score ?? null })),
     approvalSuggestions: v2.fallback.approval.map(a => ({ change: a.change, detail: a.detail, trips: a.trips.length })), coverage: v2.coverage, reads: v2.reads,
     top: v2.ranked.slice(0, 3).map(t => ({ route: t.cities.join('>'), start: t.start, days: t.days, p50Usd: t.p50Usd, pWithinLimit: t.pWithinLimit })) };

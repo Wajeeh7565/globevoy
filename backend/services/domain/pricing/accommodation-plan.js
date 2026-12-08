@@ -26,7 +26,7 @@ function planStay({ hotelPrior, city, month, nights, query = {}, party: given, m
   for (const tier of Object.keys(TIERS)) {
     const t = TIERS[tier];
     if (t.unit === 'per-bed' && (!allowDorm || party.children > 0 || party.infants > 0)) continue; // dorms: adults only
-    const p = hotelPrior.prior(city, month, tier);
+    const p = hotelPrior.prior(city, month, tier, nights);
     if (!p) continue;
     const perRoomGuests = Math.ceil(guests / party.rooms);
     const occupancy = t.unit === 'per-room' && perRoomGuests >= 3 ? TRIPLE_FACTOR : 1;

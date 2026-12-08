@@ -20,6 +20,57 @@ const TIERS = Object.freeze({ 'hostel-bed': { factor: 0.35, unit: 'per-bed', ran
   standard: { factor: 1, unit: 'per-room', rank: 2 }, comfort: { factor: 1.45, unit: 'per-room', rank: 3 } });
 const Z90 = 1.2815515655446004;
 const OWN_SD = 0.4, TABLE_SD = 0.25, SEASON_SD = 0.08;
+// GV-V55 (v55Calibration, opt-in): general calendar seasonality, high-variance global gateway volatility,
+// and Empirical Bayes shrinkage for aggregate city-level verification ratios (never stores raw provider prices).
+const HIGH_VARIANCE_GATEWAYS = new Set([
+  'NYC', 'JFK', 'EWR', 'LGA', 'LON', 'LHR', 'LGW', 'PAR', 'CDG', 'ORY', 'BCN', 'AMS', 'ZRH', 'GVA',
+  'TYO', 'HND', 'NRT', 'SIN', 'DXB', 'SYD', 'SFO', 'MIA', 'LAX', 'BOS', 'DUB', 'FCO', 'VCE', 'MIL',
+  'CUN', 'SJD', 'PUJ', 'NAS', 'HNL'
+]);
+const WINTER_SUN_COUNTRIES = new Set(['MX', 'DO', 'JM', 'BS', 'BB', 'AW', 'CW', 'TC', 'KY', 'CR', 'PA', 'BZ', 'LC', 'AG', 'PR']);
+const SHRINKAGE_PRIOR_WEIGHT = 5;
+
+function isWinterHolidayDate(monthOrDate) {
+  const s = String(monthOrDate || '');
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+  if (!m) return false;
+  const mm = m[2], dd = Number(m[3]);
+  return (mm === '12' && dd >= 18) || (mm === '01' && dd <= 4);
+}
+
+function calendarVolatilityAdjustment(city, monthOrDate, { alreadySeasonal = false } = {}) {
+  const mm = String(monthOrDate || '').slice(5, 7) || null;
+  let factor = 1, extraSd = 0;
+  const tags = [];
+  // Winter peak holiday week (Dec 18 – Jan 4) spikes well above monthly averages across global markets.
+  if (isWinterHolidayDate(monthOrDate)) {
+    factor *= 1.42;
+    extraSd = Math.hypot(extraSd, 0.16);
+    tags.push('winter-holiday-peak');
+  }
+  if (!alreadySeasonal && mm) {
+    const region = String(city?.region || city?.family || '').toLowerCase();
+    const cc = String(city?.countryCode || '').toUpperCase();
+    if ((mm === '07' || mm === '08') && (region.includes('europe') || region === 'eu')) {
+      factor *= 1.20;
+      extraSd = Math.hypot(extraSd, 0.08);
+      tags.push('europe-peak-summer');
+    } else if ((mm === '01' || mm === '02' || mm === '03') && WINTER_SUN_COUNTRIES.has(cc)) {
+      factor *= 1.18;
+      extraSd = Math.hypot(extraSd, 0.08);
+      tags.push('winter-sun-peak');
+    }
+  }
+  return { factor, extraSd, tags };
+}
+
+function shrinkObservedRatio(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  const raw = Number(entry.ratio), n = Number(entry.n);
+  if (!(raw > 0) || !(n > 0)) return null;
+  const clamped = Math.min(2.0, Math.max(0.65, raw));
+  return (n * clamped + SHRINKAGE_PRIOR_WEIGHT * 1.0) / (n + SHRINKAGE_PRIOR_WEIGHT);
+}
 
 function validateTable(rows = []) {
   const ok = [], refused = [];
@@ -47,13 +98,20 @@ function flightSeasonality(matrix, code, origins) {
   return new Map([...byMonth].map(([m, prices]) => [m, Math.min(1.25, Math.max(0.85, 1 + 0.5 * (median(prices) / all - 1)))]));
 }
 
-function createHotelPrior({ table = [], baseNightly, seasonality = () => null } = {}) {
+function createHotelPrior({ table = [], baseNightly, seasonality = () => null, v55Calibration = false, calibrationRatios = null } = {}) {
   const { rows, refused } = validateTable(table);
   const index = new Map();
   for (const r of rows) index.set([r.level, r.key, r.month || '*', r.tier].join('|'), r);
   const find = (level, key, month, tier) => key ? index.get([level, String(key).toUpperCase(), month, tier].join('|')) : null;
+  const ratioMap = new Map();
+  if (calibrationRatios && typeof calibrationRatios === 'object') {
+    for (const [k, v] of Object.entries(calibrationRatios)) {
+      const s = shrinkObservedRatio(v);
+      if (s != null) ratioMap.set(String(k).toUpperCase(), s);
+    }
+  }
 
-  // city: { code, countryCode, region, row } ; month 'YYYY-MM' ; tier
+  // city: { code, countryCode, region, row } ; month 'YYYY-MM' or 'YYYY-MM-DD' ; tier
   function prior(city, month, tier = 'standard') {
     const t = TIERS[tier];
     if (!t || !city) return null;
@@ -82,12 +140,34 @@ function createHotelPrior({ table = [], baseNightly, seasonality = () => null } 
       const s = seasonality(city.code, mm);
       if (Number.isFinite(s) && s > 0) { seasonIndex = s; median *= s; sd = Math.sqrt(sd * sd + SEASON_SD * SEASON_SD); }
     }
+    const calibrationTags = [];
+    if (v55Calibration) {
+      const code = String(city.code || '').toUpperCase();
+      if (level === 'own-constant' && HIGH_VARIANCE_GATEWAYS.has(code)) {
+        median *= 1.18;
+        sd = Math.hypot(sd, 0.30);
+        calibrationTags.push('high-variance-gateway');
+      }
+      const cal = calendarVolatilityAdjustment(city, month, { alreadySeasonal: seasonal || seasonIndex != null });
+      if (cal.factor !== 1) {
+        median *= cal.factor;
+        if (cal.extraSd > 0) sd = Math.hypot(sd, cal.extraSd);
+        calibrationTags.push(...cal.tags);
+      }
+      const shrunk = ratioMap.get(code) ?? null;
+      if (shrunk != null) {
+        median *= shrunk;
+        if (shrunk > 1.15) sd = Math.hypot(sd, 0.08);
+        calibrationTags.push('empirical-ratio-shrinkage');
+      }
+    }
     const round = v => Math.round(v * 100) / 100;
     return { tier, unit, level, source, medianUsd: round(median), logSd: Number(sd.toFixed(3)), mu: Math.log(median),
       p10Usd: round(median * Math.exp(-Z90 * sd)), p90Usd: round(median * Math.exp(Z90 * sd)), seasonIndex, taxesIncluded,
+      ...(calibrationTags.length ? { calibrationTags } : {}),
       estimateOnly: true };
   }
-  return { prior, refused, tiers: Object.keys(TIERS) };
+  return { prior, refused, tiers: Object.keys(TIERS), dateAware: !!v55Calibration };
 }
 
 // Adapter for accommodation-cost-map.quote(): a provider that answers with the prior's median (standard tier by
@@ -101,4 +181,4 @@ function priorProvider(hotelPrior, resolveCity, { tier = 'standard' } = {}) {
   } };
 }
 
-module.exports = { createHotelPrior, validateTable, flightSeasonality, priorProvider, TIERS, _internal: { RESTRICTED } };
+module.exports = { createHotelPrior, validateTable, flightSeasonality, priorProvider, TIERS, isWinterHolidayDate, shrinkObservedRatio, _internal: { RESTRICTED, HIGH_VARIANCE_GATEWAYS, calendarVolatilityAdjustment } };

@@ -39,9 +39,13 @@ function buildInstance({ origin, dates, matrix, fareBook, catalogue, hotelPrior,
   const stayCache = new Map();
   function stay(code, checkIn, nights) {
     const city = cities.get(code); if (!city) return null;
-    const k = code + checkIn.slice(0, 7) + '#' + nights;
+    const dateAware = hotelPrior?.dateAware === true;
+    const period = dateAware ? checkIn.slice(0, 10) : checkIn.slice(0, 7);
+    const k = dateAware
+      ? code + checkIn.slice(0, 7) + ((checkIn.slice(5, 7) === '12' && Number(checkIn.slice(8, 10)) >= 18) || (checkIn.slice(5, 7) === '01' && Number(checkIn.slice(8, 10)) <= 4) ? ':pk' : ':rg') + '#' + nights
+      : code + checkIn.slice(0, 7) + '#' + nights;
     if (!stayCache.has(k)) {
-      const plan = planStay({ hotelPrior, city, month: checkIn.slice(0, 7), nights, party, minTier, allowDorm });
+      const plan = planStay({ hotelPrior, city, month: period, nights, party, minTier, allowDorm });
       stayCache.set(k, plan.ok ? { mu: plan.best.mu, sd: plan.best.sd, medianUsd: plan.best.totalUsd, tier: plan.best.tier, rooms: plan.best.rooms, beds: plan.best.beds,
         nightlyUsd: plan.best.nightlyUsd, assumptions: plan.best.assumptions } : null);
     }
