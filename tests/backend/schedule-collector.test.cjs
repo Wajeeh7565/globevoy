@@ -199,16 +199,60 @@ test('rate-limit headers from the provider are kept as counts only', async () =>
 
 // GV-V54 Phase 2: --derive coverage. Collector windows carry an inclusive toLocal minute, so their UTC span is used;
 // a clock-change day is fully covered at 23 h (or 25 h), not 24.
-test('derive coverage: collector windows use the UTC span and clock-change days use the local day length', () => {
+test('derive coverage: collector windows use the UTC span and deterministic 23h/25h clock-change days', () => {
   const { windowHours, localDayHours } = require('../../ops/schedules/collect-schedules.cjs')._internal;
   const [am, pm] = col.planWindows({ airports: [{ code: 'YYZ', timeZone: 'America/Toronto' }], fromDate: '2027-01-11', toDate: '2027-01-11' });
   assert.equal(am.toLocal, '2027-01-11T11:59');
   assert.equal(windowHours(am) + windowHours(pm), 24);
   assert.equal(windowHours({ fromLocal: '2027-01-11T00:00', toLocal: '2027-01-11T12:00' }), 12, 'owner windows: exclusive toLocal');
-  const dst = col.planWindows({ airports: [{ code: 'YYZ', timeZone: 'America/Toronto' }], fromDate: '2027-03-14', toDate: '2027-03-14' });
-  assert.equal(dst.reduce((h, w) => h + windowHours(w), 0), 23);
+
+  // Statutory North American DST (America/Toronto): 23 h spring-forward and 25 h fall-back.
+  const yyzSpring = col.planWindows({ airports: [{ code: 'YYZ', timeZone: 'America/Toronto' }], fromDate: '2027-03-14', toDate: '2027-03-14' });
+  assert.equal(yyzSpring.reduce((h, w) => h + windowHours(w), 0), 23);
   assert.equal(localDayHours('2027-03-14', 'America/Toronto'), 23);
-  assert.equal(localDayHours('2027-03-14', 'Africa/Casablanca'), 23);
+  const yyzFall = col.planWindows({ airports: [{ code: 'YYZ', timeZone: 'America/Toronto' }], fromDate: '2027-11-07', toDate: '2027-11-07' });
+  assert.equal(yyzFall.reduce((h, w) => h + windowHours(w), 0), 25);
+  assert.equal(localDayHours('2027-11-07', 'America/Toronto'), 25);
+
+  // Statutory European DST (Europe/Madrid): 23 h spring-forward, 25 h fall-back, 24 h standard day.
+  const madSpring = col.planWindows({ airports: [{ code: 'MAD', timeZone: 'Europe/Madrid' }], fromDate: '2027-03-28', toDate: '2027-03-28' });
+  assert.equal(madSpring.reduce((h, w) => h + windowHours(w), 0), 23);
+  assert.equal(localDayHours('2027-03-28', 'Europe/Madrid'), 23);
+  const madFall = col.planWindows({ airports: [{ code: 'MAD', timeZone: 'Europe/Madrid' }], fromDate: '2027-10-31', toDate: '2027-10-31' });
+  assert.equal(madFall.reduce((h, w) => h + windowHours(w), 0), 25);
+  assert.equal(localDayHours('2027-10-31', 'Europe/Madrid'), 25);
   assert.equal(localDayHours('2027-01-11', 'Europe/Madrid'), 24);
   assert.equal(localDayHours('2027-01-11', undefined), 24);
+});
+
+// Morocco's Africa/Casablanca Ramadan transitions vary by IANA tzdata release (e.g. tzdata 2026a vs 2026b+).
+// Validate localDayHours and planWindows directly against the runtime's documented Intl offset transitions across Feb-Apr 2027.
+test('derive coverage: Africa/Casablanca Ramadan transitions match runtime IANA tzdata', () => {
+  const { windowHours, localDayHours } = require('../../ops/schedules/collect-schedules.cjs')._internal;
+  const tz = 'Africa/Casablanca';
+  // Compute UTC offset at local noon (12:00 UTC) for each date via Intl.DateTimeFormat timeZoneName=shortOffset.
+  const offsetHoursAt = isoDate => {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'shortOffset' }).formatToParts(new Date(isoDate + 'T12:00:00Z'));
+    const raw = parts.find(p => p.type === 'timeZoneName')?.value || 'GMT';
+    const m = /^GMT([+-])(\d{1,2})(?::(\d{2}))?$/.exec(raw);
+    if (!m) return 0;
+    return (m[1] === '+' ? 1 : -1) * (Number(m[2]) + Number(m[3] || 0) / 60);
+  };
+  const found23 = [], found25 = [];
+  for (let d = new Date(Date.UTC(2027, 1, 1)); d <= new Date(Date.UTC(2027, 3, 30)); d.setUTCDate(d.getUTCDate() + 1)) {
+    const iso = d.toISOString().slice(0, 10);
+    const prev = new Date(d.getTime() - 86400000).toISOString().slice(0, 10);
+    // Offset change from previous noon to current noon determines whether local clock moved forward (-1h day = 23h) or back (+1h day = 25h).
+    const expected = 24 - (offsetHoursAt(iso) - offsetHoursAt(prev));
+    const actual = localDayHours(iso, tz);
+    assert.equal(actual, expected, `${tz} ${iso} expected ${expected}h (node ${process.version}, icu ${process.versions.icu}, tz ${process.versions.tz})`);
+    if (actual === 23) found23.push(iso);
+    if (actual === 25) found25.push(iso);
+  }
+  assert.ok(found25.length === 1, `expected one 25h Ramadan-start day in ${tz} Feb-Apr 2027, saw ${JSON.stringify(found25)}`);
+  assert.ok(found23.length === 1, `expected one 23h Ramadan-end day in ${tz} Feb-Apr 2027, saw ${JSON.stringify(found23)}`);
+  const w25 = col.planWindows({ airports: [{ code: 'CMN', timeZone: tz }], fromDate: found25[0], toDate: found25[0] });
+  const w23 = col.planWindows({ airports: [{ code: 'CMN', timeZone: tz }], fromDate: found23[0], toDate: found23[0] });
+  assert.equal(w25.reduce((h, w) => h + windowHours(w), 0), 25);
+  assert.equal(w23.reduce((h, w) => h + windowHours(w), 0), 23);
 });
