@@ -21,7 +21,8 @@ const { GLOBAL_ROUTE_GRAPH_VERSION, globalRouteGraphEnabled, generateProviderDri
 const { PRICING_INTEGRITY_VERSION, normalizeParty, providerFarePartyTotalUsd, priceTransportLeg, applyTravellerPricingToTour } = require('../pricing/traveller-pricing');
 const { LIVE_PROVIDER_VERIFICATION_VERSION, enabled: liveProviderVerificationEnabled, verifyTourWithLiveProviders } = require('../live-fares/live-provider-verification');
 const { verificationStage1Enabled, verificationBudget, budgetHardeningOn, torontoPolicy, fallbackTiersOn, availabilityFirstOn, projectedUse, rescueConfidence, confirmedFlightFloorMinor, liveStayCosts, createVerificationSession,
-  DEFAULT_DEADLINE_MS } = require('../live-fares/verification-session');
+  DEFAULT_DEADLINE_MS,
+  DEFAULT_MAX_SENDS } = require('../live-fares/verification-session');
 const { VERSION_684A, applyPublicLiveFarePilot684A, status684A } = require('../live-fares/public-live-fare-pilot-684a');
 const { preferSelectedExactFlights } = require('../live-fares/selected-flight-policy-005');
 const { applyIgnavLiveFares, status: ignavLiveFareStatus } = require('../live-fares/ignav-live-fares');
@@ -4082,7 +4083,7 @@ async function getFareMapGeneratedTourCore(query,options) {
       const legacyBudget=!pilot&&!rolePolicy&&(useBudget||candidateTour?.poolUpgrade===true);
       const policy=rolePolicy&&!poolMode&&Number(tour.estimatedTotalUsd)/Math.max(1,Number(tour.usableTripBudgetUsd))<UPGRADE_USE_BELOW?upgradePolicyFor(role):null;
       const hotelBudgetUsd=(legacyBudget||policy)&&Number(tour.usableTripBudgetUsd)>0&&Number(tour.estimatedTotalUsd)>0?upgradeRoom(tour,hotelUsd,legacyBudget?.97:1):null;
-      const pricingOptions={...options,rateCache,verification,requirePrivateRoom:!!pilot,requireRepairEvidence:hardened};
+      const pricingOptions={...options,rateCache,verification,requirePrivateRoom:!!pilot,requireRepairEvidence:hardened||v56PortfolioMode!=='off'};
       let priced=await priceFinalTourWithNuitee({ok:true,tour,tours:[tour],diagnostics:{}},pricingQuery,hotelBudgetUsd>0?{...pricingOptions,hotelBudgetUsd,...(policy?{upgradePolicy:policy}:{})}:pricingOptions);
       const overWithRealHotels=p=>pilot?verifiedStays(p?.tour,candidateTour)&&!!p.tour.displayBudget?.lineItems&&!withinPilotBudget(p.tour):p?.diagnostics?.nuiteeLiveStays?.reason==='nuitee-final-tour-over-budget-kept-estimate'||
         ((p?.tour?.stops||[]).length>0&&p.tour.stops.every(st=>st?.hotel?.nuiteeLiveRate)&&
@@ -5055,7 +5056,7 @@ async function getFareMapGeneratedTourCore(query,options) {
             const priced=await priceFinalTourWithNuitee(
               {ok:true,tour:balancedRow.unpriced,tours:[balancedRow.unpriced],diagnostics:{}},
               pricingQuery,
-              {...options,fetch:cacheOnlyFetch,cacheOnly:true,shadowCacheRead:v56PortfolioMode==='shadow',rateCache,hotelBudgetUsd:ceilingsUsd[ci],upgradePolicy:{role:'best-balance',perStayPct:1.5,minGain:0.5},verification:cacheOnlyVerify,requirePrivateRoom:!!pilot,requireRepairEvidence:hardened}
+              {...options,fetch:cacheOnlyFetch,cacheOnly:true,shadowCacheRead:v56PortfolioMode==='shadow',rateCache,hotelBudgetUsd:ceilingsUsd[ci],upgradePolicy:{role:'best-balance',perStayPct:1.5,minGain:0.5},verification:cacheOnlyVerify,requirePrivateRoom:!!pilot,requireRepairEvidence:true}
             );
             const ct=priced?.tour;
             const liveDisp=Number(ct?.displayBudget?.lineItems?.exactTotal??ct?.displayBudget?.exactTotal);
@@ -5125,6 +5126,8 @@ async function getFareMapGeneratedTourCore(query,options) {
               protectedBudgetDisplay:opt.protectedBudgetDisplay,
               plannedSpendingReserveDisplay:opt.plannedSpendingReserveDisplay,
               remainingSpendingReserveDisplay:opt.remainingSpendingReserveDisplay,
+              additionalUnspentTripAllowanceDisplay:opt.additionalUnspentTripAllowanceDisplay,
+              totalMoneyRemainingDisplay:opt.totalMoneyRemainingDisplay,
               spendingReserveUsedDisplay:opt.spendingReserveUsedDisplay,
               aboveProtectedBudgetDisplay:opt.aboveProtectedBudgetDisplay,
               aboveEnteredBudgetDisplay:opt.aboveEnteredBudgetDisplay,

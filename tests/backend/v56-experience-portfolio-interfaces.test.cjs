@@ -47,6 +47,7 @@ function makeLiveTour({
   originalVerifiedBaseline = null,
   upgradeEvidence = null
 }) {
+  const observedAt = '2026-12-09T06:00:00.000Z';
   return {
     id,
     verified,
@@ -56,47 +57,63 @@ function makeLiveTour({
     experienceScore,
     displayBudget: { exactTotal, currency },
     estimatedTotalUsd: Math.round((exactTotal / 1.38) * 100) / 100,
-    stops: stops.map(s => ({
-      cityId: s.cityId,
-      city: s.city || s.cityId,
-      country: s.country || 'PT',
-      nights: s.nights ?? 4,
-      usefulNights: s.usefulNights ?? s.nights ?? 4,
-      themes: s.themes || ['culture'],
-      hotel: {
-        name: s.hotelName || `${s.cityId} Hotel`,
-        verified,
-        rating: s.rating ?? 7.8,
-        liveRate: {
-          verified,
-          checkin: s.checkin || '2027-05-11',
-          checkout: s.checkout || '2027-05-15',
+    stops: stops.map(s => {
+      const checkin = s.checkin || '2027-05-11';
+      const checkout = s.checkout || '2027-05-15';
+      const refundableTag = s.refundableTag !== undefined
+        ? s.refundableTag
+        : (s.refundable === true ? 'RFN' : s.refundable === false ? 'NRFN' : 'NRFN');
+      return {
+        cityId: s.cityId,
+        city: s.city || s.cityId,
+        country: s.country || 'PT',
+        arrivalDate: checkin,
+        departureDate: checkout,
+        nights: s.nights ?? 4,
+        usefulNights: s.usefulNights ?? s.nights ?? 4,
+        themes: s.themes || ['culture'],
+        hotel: {
+          name: s.hotelName || `${s.cityId} Hotel`,
+          livePriceVerified: verified,
           rating: s.rating ?? 7.8,
-          refundableTag: s.refundable === true ? 'RFN' : 'NRFN',
-          boardName: s.boardName || 'Room Only',
-          privateRoom: s.privateRoom ?? true,
-          feesVerified: s.feesVerified ?? true,
-          payAtHotelAmount: s.payAtHotelAmount ?? 0,
-          currency: s.currency || currency,
-          verifiedOccupancy: s.verifiedOccupancy || { adults: 1, children: 0, rooms: 1 },
-          totalUsd: s.hotelUsd ?? 400
+          nuiteeLiveRate: {
+            sourceType: verified ? (s.sourceType || 'LIVE') : 'CACHED',
+            checkin,
+            checkout,
+            rating: s.rating ?? 7.8,
+            refundableTag,
+            boardName: s.boardName || 'Room Only',
+            privateRoom: s.privateRoom !== undefined ? s.privateRoom : true,
+            feesVerified: s.feesVerified !== undefined ? s.feesVerified : true,
+            payAtHotelAmount: s.payAtHotelAmount !== undefined ? s.payAtHotelAmount : 0,
+            currency: s.currency || currency,
+            verifiedOccupancy: s.verifiedOccupancy !== undefined ? s.verifiedOccupancy : { adults: 1, children: 0, rooms: 1 },
+            totalUsd: s.hotelUsd ?? 400,
+            observedAt: s.observedAt !== undefined ? s.observedAt : observedAt
+          }
         }
-      }
-    })),
-    legs: legs.map(l => ({
-      from: { airportCode: l.from },
-      to: { airportCode: l.to },
-      departureDate: l.departureDate || '2027-05-10',
-      stops: l.stops ?? 0,
-      verified,
-      providerDateEvidence: {
-        sourceType: 'LIVE',
-        exactDateMatch: l.exactDateMatch ?? true,
-        passengers: l.passengers ?? 1,
-        providerCurrency: l.currency || currency
-      },
-      cheapestOneWay: { live: verified, durationMinutes: l.durationMin ?? 420, priceUsd: l.priceUsd ?? 350 }
-    })),
+      };
+    }),
+    legs: legs.map(l => {
+      const departureDate = l.departureDate || '2027-05-10';
+      return {
+        from: { airportCode: l.from },
+        to: { airportCode: l.to },
+        departureDate,
+        stops: l.stops ?? 0,
+        liveFareVerified: verified,
+        providerDateEvidence: {
+          sourceType: verified ? (l.sourceType || 'LIVE') : 'CACHED',
+          exactDateMatch: l.exactDateMatch !== undefined ? l.exactDateMatch : true,
+          departureDate: l.evidenceDepartureDate || departureDate,
+          passengers: l.passengers !== undefined ? l.passengers : 1,
+          providerCurrency: l.currency || currency,
+          providerPartyTotalAmount: l.partyAmount !== undefined ? l.partyAmount : (l.priceUsd ?? 350),
+          observedAt: l.observedAt !== undefined ? l.observedAt : observedAt
+        },
+        cheapestOneWay: { live: verified, durationMinutes: l.durationMin ?? 420, priceUsd: l.priceUsd ?? 350 }
+      };
+    }),
     ...(originalVerifiedBaseline ? { originalVerifiedBaseline } : {}),
     ...(upgradeEvidence ? { upgradeEvidence } : {})
   };
@@ -250,7 +267,160 @@ test('Blocker C: C$2,600 entered / C$2,340 protected / C$2,440 verified trip pre
   assert.equal(opt2690.aboveEnteredBudgetDisplay, 90);
   assert.equal(opt2690.aboveProtectedBudgetDisplay, 150);
   assert.equal(opt2690.remainingSpendingReserveDisplay, 0);
+  assert.equal(opt2690.additionalUnspentTripAllowanceDisplay, 0);
+  assert.equal(opt2690.totalMoneyRemainingDisplay, 0);
   assert.match(opt2690.flexDisclosure, /\+CAD 90 above your CAD 2600 entered budget/);
+
+  // 4. R2-C exact reserve accounting with flex disabled: C$2,600 entered / C$2,340 protected / C$260 reserve / C$1,450 verified trip
+  const cheap1450 = makeLiveTour({
+    id: 'cheap-1450',
+    exactTotal: 1450,
+    stops: [{ cityId: 'LIS', country: 'PT', nights: 4, rating: 7.9 }],
+    legs: [{ from: 'YYZ', to: 'LIS' }, { from: 'LIS', to: 'YYZ' }]
+  });
+  const reserveCheck = assembleExperiencePortfolio({
+    verifiedPool: [cheap1450],
+    query: { budget: 2600, currency: 'CAD' },
+    budget: { enteredBudgetDisplay: 2600, protectedBudgetDisplay: 2340, currency: 'CAD' },
+    env: { EXPERIENCE_PORTFOLIO_V56: 'on' }
+  });
+  const cheapOpt = reserveCheck.options[0];
+  assert.equal(cheapOpt.enteredBudgetDisplay, 2600);
+  assert.equal(cheapOpt.protectedBudgetDisplay, 2340);
+  assert.equal(cheapOpt.plannedSpendingReserveDisplay, 260);
+  assert.equal(cheapOpt.exactTotalDisplay, 1450);
+  assert.equal(cheapOpt.remainingSpendingReserveDisplay, 260, 'Remaining protected reserve must never exceed planned reserve');
+  assert.equal(cheapOpt.additionalUnspentTripAllowanceDisplay, 890);
+  assert.equal(cheapOpt.totalMoneyRemainingDisplay, 1150);
+  assert.equal(cheapOpt.spendingReserveUsedDisplay, 0);
+  assert.equal(cheapOpt.remainingSpendingReserveDisplay + cheapOpt.additionalUnspentTripAllowanceDisplay, cheapOpt.totalMoneyRemainingDisplay);
+
+  // 5. R2-C rounding boundary & multi-currency arithmetic consistency (EUR 1999.99 entered / 1799.99 protected / 1333.33 verified)
+  const eurTour = makeLiveTour({
+    id: 'eur-round',
+    exactTotal: 1333.33,
+    currency: 'EUR',
+    stops: [{ cityId: 'LIS', country: 'PT', nights: 4, rating: 8.0, currency: 'EUR' }],
+    legs: [{ from: 'YYZ', to: 'LIS', currency: 'EUR' }, { from: 'LIS', to: 'YYZ', currency: 'EUR' }]
+  });
+  const eurRes = assembleExperiencePortfolio({
+    verifiedPool: [eurTour],
+    query: { budget: 1999.99, currency: 'EUR' },
+    budget: { enteredBudgetDisplay: 1999.99, protectedBudgetDisplay: 1799.99, currency: 'EUR' },
+    env: { EXPERIENCE_PORTFOLIO_V56: 'on' }
+  });
+  const eurOpt = eurRes.options[0];
+  assert.equal(eurOpt.plannedSpendingReserveDisplay, 200);
+  assert.equal(eurOpt.remainingSpendingReserveDisplay, 200);
+  assert.equal(eurOpt.additionalUnspentTripAllowanceDisplay, 466.66);
+  assert.equal(eurOpt.totalMoneyRemainingDisplay, 666.66);
+  assert.equal(eurOpt.spendingReserveUsedDisplay, 0);
+});
+
+test('R2-B: positive canonical live verification at portfolio boundary rejects cached, numeric-only, malformed, missing-evidence, and unknown-cancellation fixtures', () => {
+  const { isLiveVerifiedTour } = require('../../backend/services/domain/portfolio/experience-portfolio-contract');
+
+  // 1. Cached flight + numeric-only hotel price MUST be rejected
+  const cachedFlightNumericHotel = {
+    displayBudget: { exactTotal: 1800, currency: 'CAD' },
+    estimatedTotalUsd: 1300,
+    stops: [{ cityId: 'LIS', nights: 4, hotel: { liveRate: { totalUsd: 400 } } }],
+    legs: [
+      { from: { airportCode: 'YYZ' }, to: { airportCode: 'LIS' }, departureDate: '2027-05-10', providerDateEvidence: { sourceType: 'CACHED' }, cheapestOneWay: { priceUsd: 350 } },
+      { from: { airportCode: 'LIS' }, to: { airportCode: 'YYZ' }, departureDate: '2027-05-15', providerDateEvidence: { sourceType: 'CACHED' }, cheapestOneWay: { priceUsd: 350 } }
+    ]
+  };
+  assert.equal(isLiveVerifiedTour(cachedFlightNumericHotel), false);
+
+  // 2. Boolean top-level flags without canonical leg/hotel LIVE records MUST be rejected
+  const booleanOnlyTour = {
+    verified: true, liveVerified: true, flightsVerified: true, hotelsVerified: true,
+    displayBudget: { exactTotal: 1900, currency: 'CAD' },
+    stops: [{ cityId: 'LIS', nights: 4, hotel: { verified: true, liveRate: { verified: true, totalUsd: 400 } } }],
+    legs: [{ from: { airportCode: 'YYZ' }, to: { airportCode: 'LIS' }, departureDate: '2027-05-10', verified: true }]
+  };
+  assert.equal(isLiveVerifiedTour(booleanOnlyTour), false);
+
+  // 3. Incomplete flight evidence (exactDateMatch=false or missing observedAt) MUST be rejected
+  const badFlightDate = makeLiveTour({
+    id: 'bad-flight-date',
+    exactTotal: 1900,
+    stops: [{ cityId: 'LIS', nights: 4 }],
+    legs: [{ from: 'YYZ', to: 'LIS', exactDateMatch: false }, { from: 'LIS', to: 'YYZ' }]
+  });
+  assert.equal(isLiveVerifiedTour(badFlightDate), false);
+
+  const missingFlightObservedAt = makeLiveTour({
+    id: 'no-obs',
+    exactTotal: 1900,
+    stops: [{ cityId: 'LIS', nights: 4 }],
+    legs: [{ from: 'YYZ', to: 'LIS', observedAt: null }, { from: 'LIS', to: 'YYZ' }]
+  });
+  assert.equal(isLiveVerifiedTour(missingFlightObservedAt), false);
+
+  // 4. Incomplete hotel evidence (cached nuiteeLiveRate or missing observedAt) MUST be rejected
+  const cachedHotel = makeLiveTour({
+    id: 'cached-hotel',
+    exactTotal: 1900,
+    stops: [{ cityId: 'LIS', nights: 4, sourceType: 'CACHED' }],
+    legs: [{ from: 'YYZ', to: 'LIS' }, { from: 'LIS', to: 'YYZ' }]
+  });
+  assert.equal(isLiveVerifiedTour(cachedHotel), false);
+
+  // 5. Assembler rejects ALL non-live fixtures and keeps ONLY canonical live-verified offers
+  const validLive = makeLiveTour({
+    id: 'valid-live',
+    exactTotal: 1950,
+    stops: [{ cityId: 'LIS', nights: 4, rating: 8.0 }],
+    legs: [{ from: 'YYZ', to: 'LIS' }, { from: 'LIS', to: 'YYZ' }]
+  });
+  const assembled = assembleExperiencePortfolio({
+    verifiedPool: [cachedFlightNumericHotel, booleanOnlyTour, badFlightDate, missingFlightObservedAt, cachedHotel, validLive],
+    query: { budget: 2500, currency: 'CAD' },
+    budget: { enteredBudgetDisplay: 2500, protectedBudgetDisplay: 2250, currency: 'CAD' },
+    env: { EXPERIENCE_PORTFOLIO_V56: 'on' }
+  });
+  assert.equal(assembled.liveVerifiedPoolSize, 1);
+  assert.equal(assembled.rejectedUnverifiedCount, 5);
+  assert.equal(assembled.options.length, 1);
+  assert.equal(assembled.options[0].tour.id, 'valid-live');
+
+  // 6. Comfort Upgrade rejects missing occupancy, missing feesVerified, and unknown cancellation terms
+  const validBase = makeLiveTour({
+    id: 'cu-base',
+    exactTotal: 2000,
+    stops: [{ cityId: 'LIS', nights: 4, rating: 7.8, refundableTag: 'NRFN', feesVerified: true, verifiedOccupancy: { adults: 1, children: 0, rooms: 1 } }],
+    legs: [{ from: 'YYZ', to: 'LIS' }, { from: 'LIS', to: 'YYZ' }]
+  });
+  const missingOcc = makeLiveTour({
+    id: 'cu-no-occ',
+    exactTotal: 2150,
+    stops: [{ cityId: 'LIS', nights: 4, rating: 9.0, refundableTag: 'RFN', feesVerified: true, verifiedOccupancy: null }],
+    legs: [{ from: 'YYZ', to: 'LIS' }, { from: 'LIS', to: 'YYZ' }]
+  });
+  const missingOccProof = verifyComfortUpgradeProof(validBase, missingOcc);
+  assert.equal(missingOccProof.ok, false);
+  assert.ok(missingOccProof.reasons.includes('missing-hotel-occupancy-evidence:0'));
+
+  const missingFees = makeLiveTour({
+    id: 'cu-no-fees',
+    exactTotal: 2150,
+    stops: [{ cityId: 'LIS', nights: 4, rating: 9.0, refundableTag: 'RFN', feesVerified: null, verifiedOccupancy: { adults: 1, children: 0, rooms: 1 } }],
+    legs: [{ from: 'YYZ', to: 'LIS' }, { from: 'LIS', to: 'YYZ' }]
+  });
+  const missingFeesProof = verifyComfortUpgradeProof(validBase, missingFees);
+  assert.equal(missingFeesProof.ok, false);
+  assert.ok(missingFeesProof.reasons.includes('mandatory-fees-not-verified:0'));
+
+  const unknownCancel = makeLiveTour({
+    id: 'cu-unknown-cancel',
+    exactTotal: 2150,
+    stops: [{ cityId: 'LIS', nights: 4, rating: 9.0, refundableTag: null, feesVerified: true, verifiedOccupancy: { adults: 1, children: 0, rooms: 1 } }],
+    legs: [{ from: 'YYZ', to: 'LIS' }, { from: 'LIS', to: 'YYZ' }]
+  });
+  const unknownCancelProof = verifyComfortUpgradeProof(validBase, unknownCancel);
+  assert.equal(unknownCancelProof.ok, false);
+  assert.ok(unknownCancelProof.reasons.includes('unknown-cancellation-conditions:0'));
 });
 
 test('Blocker B: Comfort Upgrade enforces strict cache-only termination before provider admission and requires exact matching-request relationship', async () => {
@@ -575,6 +745,46 @@ test('Blocker A + B + C serving-path integration: mandatory <=20 metering gate, 
     };
 
     installPool({ includeThird: true });
+
+    // A0 (R2-A). Toronto pilot with explicit FARE_MAP_VERIFICATION_BUDGET UNSET in both on and shadow modes:
+    // MUST NOT crash, MUST preserve legitimate pilot 20-send metering, and MUST preserve off/shadow parity!
+    const pPilotOff = makeProviders();
+    const resPilotOff = await h.page({ budget: 3000, poolShow: '3' }, {
+      plannerV2Team: 'offline-team-fixture',
+      env: { FARE_MAP_FALLBACK_TIERS: 'on', PLANNER_V2_LIVE_SLOTS: '2', PLANNER_V2_QUALITY_V55: 'on' },
+      flights: pPilotOff.flights,
+      hotels: pPilotOff.hotels
+    });
+    const pPilotShadow = makeProviders();
+    const resPilotShadow = await h.page({ budget: 3000, poolShow: '3' }, {
+      plannerV2Team: 'offline-team-fixture',
+      env: { FARE_MAP_FALLBACK_TIERS: 'on', PLANNER_V2_LIVE_SLOTS: '2', PLANNER_V2_QUALITY_V55: 'on', EXPERIENCE_PORTFOLIO_V56: 'shadow' },
+      flights: pPilotShadow.flights,
+      hotels: pPilotShadow.hotels
+    });
+    assert.deepEqual(resPilotShadow.result.tours.map(t => t.tourRole), resPilotOff.result.tours.map(t => t.tourRole));
+    assert.deepEqual(pPilotShadow.counts(), pPilotOff.counts());
+    assert.deepEqual(resPilotShadow.telemetry[0].usage, resPilotOff.telemetry[0].usage);
+    assert.equal(resPilotShadow.result.diagnostics.experiencePortfolio.mode, 'shadow');
+    assert.equal(resPilotShadow.result.diagnostics.experiencePortfolio.optionCount, 4);
+
+    const pPilotOn = makeProviders();
+    const resPilotOn = await h.page({ budget: 3000, poolShow: '3' }, {
+      plannerV2Team: 'offline-team-fixture',
+      env: { FARE_MAP_FALLBACK_TIERS: 'on', PLANNER_V2_LIVE_SLOTS: '2', PLANNER_V2_QUALITY_V55: 'on', EXPERIENCE_PORTFOLIO_V56: 'on' },
+      flights: pPilotOn.flights,
+      hotels: pPilotOn.hotels
+    });
+    assert.equal(resPilotOn.result.tours.length, 4);
+    assert.ok(pPilotOn.counts().total <= 20);
+    assert.equal(resPilotOn.result.diagnostics.experiencePortfolioFallback, undefined);
+    // Verify R2-C reserve fields on serving path with flex disabled (budget 3000 -> protected 2700 -> reserve 300)
+    const pilotBalOpt = resPilotOn.result.tours.find(t => t.portfolioRole === PORTFOLIO_ROLES.BALANCED_EXPERIENCE).portfolioOption;
+    assert.equal(pilotBalOpt.plannedSpendingReserveDisplay, 300);
+    assert.equal(pilotBalOpt.remainingSpendingReserveDisplay, 300);
+    assert.equal(pilotBalOpt.additionalUnspentTripAllowanceDisplay, Number((2700 - pilotBalOpt.exactTotalDisplay).toFixed(2)));
+    assert.equal(pilotBalOpt.totalMoneyRemainingDisplay, Number((3000 - pilotBalOpt.exactTotalDisplay).toFixed(2)));
+    assert.equal(pilotBalOpt.spendingReserveUsedDisplay, 0);
 
     // A1. Invalid / disabled / over-20 FARE_MAP_VERIFICATION_BUDGET MUST fail closed to unchanged V55 path (no unmetered V56!)
     for (const [badVal, expectedReason] of [
