@@ -887,6 +887,55 @@ function gatewayDiscoveryShadow({ env, originCode, travelMonth, interests, sched
   };
 }
 
+const runtimeCatalogues = new Map();
+function recommendationIntelligence({ env, originCode, interests, scheduleDataset, now }) {
+  const c2 = c2CatalogueOverlayMode(env) === 'on';
+  const gatewaysOn = gatewayDiscoveryMode(env) === 'on';
+  if (!c2 && !gatewaysOn) return null;
+  if (!runtimeCatalogues.has(c2)) {
+    runtimeCatalogues.set(c2, createDestinationCatalogueAdapter(
+      require('../../../data/unified-city-registry-1000-668b.json'),
+      { env, c2Overlay: c2 ? loadBundledC2Overlay() : null }
+    ));
+  }
+  const catalogueAdapter = runtimeCatalogues.get(c2);
+  const scheduleIndex = gatewaysOn ? loadScheduleIndex(env, { dataset: scheduleDataset, now }) : null;
+  const months = new Map();
+  const destinationScores = new Map();
+  function gatewaysFor(month) {
+    if (!months.has(month)) {
+      const direct = classifyGroup1Gateways({ originCode, travelMonth: month, scheduleIndex, catalogueAdapter, now, maxResults: 12 });
+      months.set(month, new Map(direct.gateways.map(gateway => [gateway.gatewayCode, gateway])));
+    }
+    return months.get(month);
+  }
+  function score(trip, cities) {
+    const legs = trip.legs || [];
+    const first = legs[0];
+    const gateway = first && scheduleIndex && gatewaysFor(String(first.date).slice(0, 7)).get(first.to);
+    const next = legs[1];
+    const onward = gateway && next?.from === gateway.gatewayCode && next.to !== originCode &&
+      monthEntryForRoute(scheduleIndex.routes.get(next.from + '>' + next.to), String(next.date).slice(0, 7));
+    const gatewayBonus = gateway ? 0.04 * gateway.gatewayScore : 0;
+    const onwardBonus = onward && onward.monthSummary.daysWithService > 0 ? 0.025 : 0;
+    const enriched = c2 && catalogueAdapter.c2OverlayStatus.applied;
+    const destinationBonus = enriched ? (trip.stays || []).reduce((sum, stay, index) => {
+      const record = catalogueAdapter.getByCityId(cities.get(stay.city)?.cityId);
+      if (!record?.experienceIntelligence) return sum;
+      const month = String(legs[index]?.date || trip.start).slice(0, 7);
+      const key = record.cityId + '|' + month;
+      if (!destinationScores.has(key)) {
+        const match = interests.length ? catalogueAdapter.matchInterests(record, interests) : null;
+        const season = catalogueAdapter.seasonSuitability(record, month);
+        destinationScores.set(key, (match ? 0.06 * (match.score - 0.5) : 0) + (season.known ? 0.03 * (season.score - 0.5) : 0));
+      }
+      return sum + destinationScores.get(key);
+    }, 0) / Math.max(1, trip.stays.length) : 0;
+    return gatewayBonus + onwardBonus + destinationBonus;
+  }
+  return { score, c2Applied: c2 && catalogueAdapter.c2OverlayStatus.applied, scheduleLoaded: !!scheduleIndex };
+}
+
 module.exports = {
   CATALOGUE_SCHEMA,
   gatewayDiscoveryMode,
@@ -894,5 +943,6 @@ module.exports = {
   classifyGroup1Gateways,
   discoverGroup2Destinations,
   gatewayDiscoveryShadow,
+  recommendationIntelligence,
   _internal: { haversineKm, parseSeasonRange, normalizeCatalogueEntry }
 };

@@ -3696,7 +3696,7 @@ async function getFareMapGeneratedTourCore(query,options) {
   const optimizer=require('../fare-map/fare-map-optimizer');
   if(!generatedTourEnabled())return {ok:true,supported:false,reason:'feature-disabled',tour:null,tours:[]};
   // GV-V54 verified spare reuse (FARE_MAP_VERIFIED_ALTERNATIVES=on, default off), after the kill switch above.
-  const altEnabled=flagOn((options.env||process.env).FARE_MAP_VERIFIED_ALTERNATIVES)&&!options.plannerV2Team;
+  const altEnabled=flagOn((options.env||process.env).FARE_MAP_VERIFIED_ALTERNATIVES)&&!options.plannerV2Team&&!options.publicV2;
   const alternativeStore=altEnabled?require('./verified-alternatives'):null;
   const sessionKey=options.verifiedAlternativeSession;
   // PR #300 review (B): one Shuffle exclusion rule for the pool, member fill and spare reuse; each excluded candidate
@@ -3728,7 +3728,7 @@ async function getFareMapGeneratedTourCore(query,options) {
     hotelMemory.load({...searchOptions,env:memEnv}).catch(()=>new Map()),
     priceIndexStore.loadAll({...searchOptions,env:memEnv||process.env}).catch(()=>new Map()),
     flightMemory.mode(memEnv||process.env)==='on'?flightMemory.load({...searchOptions,env:memEnv||process.env}).catch(()=>new Map()):new Map()]);
-  const stage1=verificationStage1Enabled(options.env);
+  const stage1=!!options.publicV2||verificationStage1Enabled(options.env);
   // Opportunity Engine (FARE_MAP_OPPORTUNITY_CATALOGUE=on, off by default): the precomputed
   // catalogue chooses which destination groups are planned; tours are still built by the
   // optimizer and verified below exactly as before (Stage 1 limits included). Off: the
@@ -3776,20 +3776,22 @@ async function getFareMapGeneratedTourCore(query,options) {
   // SerpApi discovery and calendar reading are switched on as if SERPAPI_DISCOVERY=on and IGNAV_CALENDAR_READ=on, so
   // the complete hybrid V2 can be tested while every other search is unchanged. The sources, key, bucket, quota and
   // per-search spending caps must still be configured; nothing is enabled without them.
-  const inputEnv=hybridInputEnv(opportunityEnv,options),hybridTeam=inputEnv!==opportunityEnv;
+  const hybridEnv=hybridInputEnv(opportunityEnv,options),hybridTeam=hybridEnv!==opportunityEnv;
+  const inputEnv=options.publicV2?{...hybridEnv,SERPAPI_DISCOVERY:'off',IGNAV_CALENDAR_READ:'on'}:hybridEnv;
   const serpDiscovery=require('../discovery/serpapi-discovery');let discoveryInfo=null;
   if(serpDiscovery.enabled(inputEnv))optimizerOptions.discoveryRows=serpDiscovery.forQuery(query,{env:inputEnv,searchSpend:options.searchSpend,spendLedger:options.spendLedger,client:options.serpapiClient}).then(r=>{discoveryInfo=r;return r.rows;});
   // GV-IGNAV-CALENDAR (IGNAV_CALENDAR_READ=on, off by default): calendar cells from a loaded matrix join the same
   // estimated reads. Without options.calendarMatrix the matrix is read from IGNAV_CALENDAR_BUCKET (cached per instance)
   // as a promise, so like discovery it never blocks the search. No bucket is configured in production yet: inert there.
   const fareCalendar=require('../calendar/calendar-collector');const calendarMatrix=options.calendarMatrix||searchOptions.calendarMatrix;
+  if(options.publicV2&&calendarMatrix)optimizerOptions.calendarMatrix=calendarMatrix;
   if(fareCalendar.enabledRead(inputEnv)){const loadMatrix=calendarMatrix?Promise.resolve(calendarMatrix):calendarLoaderFor(inputEnv)?.(calendarOriginCode(query));
     if(loadMatrix){const nowMs=Date.now();const months=fareCalendar._internal.monthsFrom(nowMs,7);optimizerOptions.discoveryRows=Promise.all([Promise.resolve(optimizerOptions.discoveryRows).catch(()=>null),loadMatrix.catch(()=>null)]).then(([r,m])=>m?fareCalendar.mergeRowMaps(r,fareCalendar.calendarRows(m,[],months,nowMs)):r);}}
   // The current engine (with the Opportunity Engine when that is on) is also V2's fallback.
   const currentEngine={search:(q,o)=>opportunitySource.enabled(opportunityEnv)
     ?opportunitySource.search(q,o,{optimizer,env:opportunityEnv,liveCheckMaxSends:options.liveCheckMaxSends,loadCatalogue:options.opportunityCatalogueLoader||searchOptions.opportunityCatalogueLoader||opportunitySource.defaultLoader(opportunityEnv)})
     :optimizer.search(q,o)};
-  let result=await currentOrPlannerV2(currentEngine,query,optimizerOptions,opportunityEnv,options.plannerV2Mode,options.plannerV2Team);
+  let result=await currentOrPlannerV2(currentEngine,query,{...optimizerOptions,publicV2:options.publicV2},opportunityEnv,options.plannerV2Mode,options.plannerV2Team);
   // GV-DISCOVERY-NONBLOCKING: the search above never waited for SerpApi. If discovery has already arrived (it was
   // resolved while the search ran) but too late for the first depth, one more optimizer pass with the arrived rows
   // runs (SERPAPI_DISCOVERY_SECOND_PASS=on, off by default); its result is used only if its pool is not smaller.
@@ -3863,7 +3865,7 @@ async function getFareMapGeneratedTourCore(query,options) {
   const diagnostics={...result.diagnostics};
   const {record:recordIgnav}=require('../../providers/flights/ignav/ignav-usage');
   const want=Math.min(3,Math.max(1,Math.trunc(Number(query.poolShow)||3)));
-  const audience=poolRequested?(want===1?'guest':'member'):'single';
+  const audience=options.publicV2?.audience||(poolRequested?(want===1?'guest':'member'):'single');
   const usageOptions={...options,ignavAudience:audience};
   // Shared verification budget (FARE_MAP_VERIFICATION_BUDGET, unset by default): the Stage 1
   // send meter and deadline for pool pages outside the Toronto pilot too, and the cap of the
@@ -3871,8 +3873,10 @@ async function getFareMapGeneratedTourCore(query,options) {
   const v56Env=options.env||process.env;
   const sharedBudget=verificationBudget(v56Env);
   const portfolioContract=require('../portfolio/experience-portfolio-contract');
-  const portfolioEligible=Boolean(options.plannerV2Team)||options.portfolioAllowOfflineTest===true;
-  const v56PortfolioRequested=portfolioEligible&&poolRequested&&want>1?portfolioContract.portfolioMode(v56Env):'off';
+  const portfolioEligible=options.publicV2
+    ? options.publicV2.portfolio&&!options.nuiteeV1Cohort
+    : Boolean(options.plannerV2Team)||options.portfolioAllowOfflineTest===true;
+  const v56PortfolioRequested=portfolioEligible&&poolRequested&&(options.publicV2||want>1)?portfolioContract.portfolioMode(v56Env):'off';
   // GV-V56.1-R1: Mandatory provider budget enforcement for every V56 execution path.
   // Fails closed to the unchanged V55 path whenever FARE_MAP_VERIFICATION_BUDGET is missing (non-pilot),
   // disabled, invalid, or exceeds the maximum 20 combined Ignav + Nuitee send cap.
@@ -4038,7 +4042,8 @@ async function getFareMapGeneratedTourCore(query,options) {
   // when every flight and every hotel came back live. Up to 3 trips are checked,
   // stopping after ~35 s so the page stays inside the site's 55 s wait.
   const env=options.env||process.env,liveSetting=String(env.FARE_MAP_REQUIRE_LIVE||'').trim().toLowerCase();
-  const requireLive=!!pilot||liveSetting!=='false';
+  const requireLive=!!(pilot||options.publicV2)||liveSetting!=='false';
+  const requirePrivateRoom=!!(pilot||options.publicV2);
   const party=normalizeParty(query),pricingQuery={...query,adults:party.adults,children:party.children,infants:party.infants,rooms:party.rooms,passengers:party.travellers};delete pricingQuery.travellers;
   const started=Date.now(),deadlineMs=Number(options.liveCheckDeadlineMs)||25000;
   const liveCount=t=>(t?.legs||[]).filter(l=>l?.providerDateEvidence?.sourceType==='LIVE').length+(t?.stops||[]).filter(st=>st?.hotel?.nuiteeLiveRate).length;
@@ -4053,7 +4058,7 @@ async function getFareMapGeneratedTourCore(query,options) {
       : Number.isFinite(rawQueryBudgetMinor)
         ? Math.floor((rawQueryBudgetMinor*9)/10)/100
         : NaN;
-  const v56BudgetFlex=v56PortfolioMode!=='off'?portfolioContract.parseBudgetFlexConsent(query,env,{
+  const v56BudgetFlex=v56PortfolioMode!=='off'&&!options.publicV2?portfolioContract.parseBudgetFlexConsent(query,env,{
     currency:pricingQuery.currency||query.currency||'CAD',
     enteredBudgetDisplay:enteredDisplayBudget,protectedBudgetDisplay:protectedDisplayBudget
   }):{allowed:false,optedIn:false,maxExtraDisplay:0,effectiveCeilingDisplay:protectedDisplayBudget,reason:'portfolio-disabled'};
@@ -4083,8 +4088,8 @@ async function getFareMapGeneratedTourCore(query,options) {
       const legacyBudget=!pilot&&!rolePolicy&&(useBudget||candidateTour?.poolUpgrade===true);
       const policy=rolePolicy&&!poolMode&&Number(tour.estimatedTotalUsd)/Math.max(1,Number(tour.usableTripBudgetUsd))<UPGRADE_USE_BELOW?upgradePolicyFor(role):null;
       const hotelBudgetUsd=(legacyBudget||policy)&&Number(tour.usableTripBudgetUsd)>0&&Number(tour.estimatedTotalUsd)>0?upgradeRoom(tour,hotelUsd,legacyBudget?.97:1):null;
-      const pricingOptions={...options,rateCache,verification,requirePrivateRoom:!!pilot,
-        requireRepairEvidence:hardened||v56PortfolioMode==='on',capturePortfolioEvidence:v56PortfolioMode!=='off'};
+      const pricingOptions={...options,rateCache,verification,requirePrivateRoom,
+        requireRepairEvidence:hardened||!!options.publicV2||v56PortfolioMode==='on',capturePortfolioEvidence:v56PortfolioMode!=='off'};
       let priced=await priceFinalTourWithNuitee({ok:true,tour,tours:[tour],diagnostics:{}},pricingQuery,hotelBudgetUsd>0?{...pricingOptions,hotelBudgetUsd,...(policy?{upgradePolicy:policy}:{})}:pricingOptions);
       const overWithRealHotels=p=>pilot?verifiedStays(p?.tour,candidateTour)&&!!p.tour.displayBudget?.lineItems&&!withinPilotBudget(p.tour):p?.diagnostics?.nuiteeLiveStays?.reason==='nuitee-final-tour-over-budget-kept-estimate'||
         ((p?.tour?.stops||[]).length>0&&p.tour.stops.every(st=>st?.hotel?.nuiteeLiveRate)&&
@@ -4210,6 +4215,10 @@ async function getFareMapGeneratedTourCore(query,options) {
         return {stage:'final-budget',reason:'fare-map-live-hotels-exceed-protected-budget'};
       }
       if(!verifiedStays(priced?.tour,candidateTour))return {reason:'fare-map-hotels-not-all-live',tour:priced?.tour||tour};
+      if(options.publicV2){
+        const total=priced?.tour?.displayBudget?.lineItems?.exactTotal;
+        if(!Number.isFinite(total)||total<=0||!(total<=protectedDisplayBudget))return {stage:'final-budget',reason:'fare-map-live-total-exceeds-protected-budget'};
+      }
       if(pilot&&!withinPilotBudget(priced.tour))return {stage:'final-evidence',reason:'fare-map-missing-verified-budget-evidence'};
       // Live hotel prices can push the total over; the spendable budget is a hard line.
       if(!pilot&&!(Number(priced.tour.estimatedTotalUsd)<=Number(priced.tour.usableTripBudgetUsd)))return {stage:'final-budget',reason:'fare-map-live-total-exceeds-protected-budget'};
@@ -4334,7 +4343,7 @@ async function getFareMapGeneratedTourCore(query,options) {
     const hotelBudgetUsd=upgradeRoom(r.tour,liveHotelUsd,1);
     if(!(hotelBudgetUsd>liveHotelUsd))return r;
     let priced;
-    try{priced=await priceFinalTourWithNuitee({ok:true,tour:r.unpriced,tours:[r.unpriced],diagnostics:{}},pricingQuery,{...options,rateCache,hotelBudgetUsd,upgradePolicy:policy,verification:r.verification,requirePrivateRoom:!!pilot,requireRepairEvidence:hardened,capturePortfolioEvidence:v56PortfolioMode==='shadow'});}catch(_){return r;}
+    try{priced=await priceFinalTourWithNuitee({ok:true,tour:r.unpriced,tours:[r.unpriced],diagnostics:{}},pricingQuery,{...options,rateCache,hotelBudgetUsd,upgradePolicy:policy,verification:r.verification,requirePrivateRoom,requireRepairEvidence:hardened,capturePortfolioEvidence:v56PortfolioMode==='shadow'});}catch(_){return r;}
     const t=priced?.tour,stops=t?.stops||[];
     if(!verifiedStays(t,r.source)||(pilot?!withinPilotBudget(t):overWithProtectedDisplayBudget(t)||!(Number(t.estimatedTotalUsd)<=Number(t.usableTripBudgetUsd))))return r;
     if(!stops.some(st=>st?.hotel?.budgetUpgrade))return r;
@@ -4355,7 +4364,7 @@ async function getFareMapGeneratedTourCore(query,options) {
     const lux=String(env.FARE_MAP_LUXURY_TIERS||'').trim().toLowerCase()==='on'&&Number(r.tour.totalBudgetUsd)>=9000;
     const policy={role:'best-balance',perStayPct:lux?2.5:Number(r.tour.totalBudgetUsd)>=5000?1.5:.5,minGain:.5};
     let priced;
-    try{priced=await priceFinalTourWithNuitee({ok:true,tour:r.unpriced,tours:[r.unpriced],diagnostics:{}},pricingQuery,{...options,rateCache,hotelBudgetUsd,upgradePolicy:policy,verification:r.verification,requirePrivateRoom:!!pilot,requireRepairEvidence:hardened,capturePortfolioEvidence:v56PortfolioMode==='shadow'});}catch(_){return r;}
+    try{priced=await priceFinalTourWithNuitee({ok:true,tour:r.unpriced,tours:[r.unpriced],diagnostics:{}},pricingQuery,{...options,rateCache,hotelBudgetUsd,upgradePolicy:policy,verification:r.verification,requirePrivateRoom,requireRepairEvidence:hardened,capturePortfolioEvidence:v56PortfolioMode==='shadow'});}catch(_){return r;}
     const t=priced?.tour,stops=t?.stops||[];
     if(!verifiedStays(t,r.source)||(pilot?!withinPilotBudget(t):overWithProtectedDisplayBudget(t)||!(Number(t.estimatedTotalUsd)<=spendable)))return r;
     if(!stops.some(st=>st?.hotel?.budgetUpgrade)||!(Number(t.estimatedTotalUsd)>Number(r.tour.estimatedTotalUsd)))return r;
@@ -4434,17 +4443,18 @@ async function getFareMapGeneratedTourCore(query,options) {
   // V53: with PLANNER_V2_HOTEL_PREFETCH=on, a V2 team search already prefetches every candidate's stays, so
   // NUITEE_EARLY_STAYS adds nothing there; recorded so a team experiment is not read as its effect.
   if(earlyStays>0&&v2HotelPrefetch)diagnostics.earlyStaysCoveredByV2Prefetch=true;
-  const arrivalAwarePrefetch=Boolean(options.plannerV2Team)&&(hardened||v55QualityOn||String(env.NUITEE_ARRIVAL_AWARE_PREFETCH||'').trim().toLowerCase()==='on');
+  const arrivalAwarePrefetch=!!options.publicV2||
+    (Boolean(options.plannerV2Team)&&(hardened||v55QualityOn||String(env.NUITEE_ARRIVAL_AWARE_PREFETCH||'').trim().toLowerCase()==='on'));
   const withPrefetch=fn=>hotelPrefetch?(t,verification)=>{
     const early=!v2HotelPrefetch;
     if(!early||earlyStaysUsed<earlyStays){
       if(early){earlyStaysUsed++;reliabilityArm.earlyStaysUsed=earlyStaysUsed;}
-      try{require('../live-fares/nuitee-live-stays').prefetchNuiteeStays(t,pricingQuery,{...options,rateCache,verification,requirePrivateRoom:!!pilot,requireRepairEvidence:hardened,arrivalAwarePrefetch,...(hardened?{prefetchLimit:2}:{})});
+      try{require('../live-fares/nuitee-live-stays').prefetchNuiteeStays(t,pricingQuery,{...options,rateCache,verification,requirePrivateRoom,requireRepairEvidence:hardened,arrivalAwarePrefetch,...(hardened?{prefetchLimit:2}:{})});
         if(early)diagnostics.earlyStays=(diagnostics.earlyStays||0)+1;else diagnostics.v2HotelPrefetch=(diagnostics.v2HotelPrefetch||0)+1;}catch(_){}
     }
     return fn(t,verification);}:fn;
   const shareVerification=async(t,reservedSends=0,maxCandidateSends=Infinity)=>{
-    if(hardened&&!matchesOriginalDates(t))return {reason:'fare-map-original-date-constraint',stage:'itinerary'};
+    if((hardened||options.publicV2)&&!matchesOriginalDates(t))return {reason:'fare-map-original-date-constraint',stage:'itinerary'};
     const wrapExp=v=>options.experimentBudget&&typeof options.experimentBudget.wrapVerification==='function'
       ?options.experimentBudget.wrapVerification(v,options.experimentSearchTag||tripKey(t)):v;
     if(session)return session.verify(t,{verifyFlights:(src,v)=>withPrefetch(attempt)(src,wrapExp(v)),verifyStays:(source,flights,verification)=>build(source,flights,true,wrapExp(verification)),reservedSends,maxCandidateSends});
@@ -4462,7 +4472,7 @@ async function getFareMapGeneratedTourCore(query,options) {
     const exact=Number(tour?.displayBudget?.lineItems?.exactTotal);row.verification.attempt.finalLive={...liveStayCosts(tour),totalMinor:Number.isFinite(exact)?Math.round(exact*100):null};
   };
   const optionalUpgrade=async(fn,row)=>{
-    if(row?.repairedFrom||options.experimentBudget)return row;
+    if(row?.repairedFrom||options.experimentBudget||options.publicV2)return row;
     if(!session)return fn(row);
     if(session.stopReason()==='verification-deadline')return row;
     const upgraded=await session.run(()=>fn(row));
@@ -4613,7 +4623,7 @@ async function getFareMapGeneratedTourCore(query,options) {
     // is held here; checking continues on higher tiers only (time and sends permitting), and it is
     // shown only if none of them passes. International multi-city stays the preferred result.
     let provisional=null,provisionalLowCost=false,adaptiveUpgradeTried=false;const triedTiers=new Set();
-    const portfolioTargetWant=v56PortfolioMode==='on'?Math.min(4,Math.max(want,4)):want;
+    const portfolioTargetWant=v56PortfolioMode==='on'?4:want;
     while(shown.length<portfolioTargetWant&&queue.length&&checks<8){
       if(provisional&&!shown.length){
         const better=provisionalLowCost
@@ -4753,7 +4763,7 @@ async function getFareMapGeneratedTourCore(query,options) {
         }
       }
       const parallelFallback=planned>1;
-      const need=lead?planned:want-shown.length,spare=lead?0:poolSpareCount(strategy,want,need,queue);
+      const need=lead?planned:portfolioTargetWant-shown.length,spare=lead?0:poolSpareCount(strategy,want,need,queue);
       // Shared budget only (FARE_MAP_VERIFICATION_BUDGET): admit a check only when the sends left
       // cover all its flight legs and stays, so no check buys flights and is then cut off before
       // its hotels; candidates that fit move forward, the rest wait for a later page. Off: as before.
@@ -5007,7 +5017,7 @@ async function getFareMapGeneratedTourCore(query,options) {
       }
     }
     const LABEL={'best-balance':'Best use of your budget','lowest-cost':'Lowest cost','most-memorable':'Something different'};
-    const onlyFallback=hardened&&labelled.length===1&&exactTotalOf(labelled[0])<Number(query.budget)*0.45;
+    const onlyFallback=(hardened||options.publicV2)&&labelled.length===1&&exactTotalOf(labelled[0])<Number(query.budget)*0.45;
     if(onlyFallback)diagnostics.onlyVerifiedBudgetFallback=true;
     const order=['best-balance','lowest-cost','most-memorable'];
     labelled.sort((a,b)=>order.indexOf(a.role)-order.indexOf(b.role));
@@ -5021,7 +5031,7 @@ async function getFareMapGeneratedTourCore(query,options) {
     // replies via a strict cache-only Nuitee guard, preserving the original Balanced offer untouched.
     if(v56PortfolioMode!=='off'&&labelled.length){
       const portfolioBudget={enteredBudgetDisplay:enteredDisplayBudget,protectedBudgetDisplay:protectedDisplayBudget,
-        currency:pricingQuery.currency||query.currency||'CAD',requirePrivateRoom:!!pilot};
+        currency:pricingQuery.currency||query.currency||'CAD',requirePrivateRoom};
       // Choose the Comfort Upgrade anchor from the contract's own Balanced Experience anchor so Comfort Upgrade
       // always upgrades the actual Balanced Experience itinerary (exact same route & matching originalVerifiedBaseline).
       const preAnchor=portfolioContract.assembleExperiencePortfolio({
@@ -5063,13 +5073,13 @@ async function getFareMapGeneratedTourCore(query,options) {
               pricingQuery,
               {...options,fetch:cacheOnlyFetch,cacheOnly:true,shadowCacheRead:true,rateCache,hotelBudgetUsd:ceilingsUsd[ci],
                 upgradePolicy:{role:'best-balance',perStayPct:1.5,minGain:0.5},verification:cacheOnlyVerify,
-                requirePrivateRoom:!!pilot,requireRepairEvidence:true,capturePortfolioEvidence:true}
+                requirePrivateRoom,requireRepairEvidence:true,capturePortfolioEvidence:true}
             );
             const ct=priced?.tour;
             const liveDisp=Number(ct?.displayBudget?.lineItems?.exactTotal??ct?.displayBudget?.exactTotal);
             const ceilingDisp=isFlexPass?v56BudgetFlex.effectiveCeilingDisplay:protectedDisplayBudget;
             if(ct&&verifiedStays(ct,balancedRow.source)&&(ct.stops||[]).some(st=>st?.hotel?.budgetUpgrade)&&Number.isFinite(liveDisp)&&liveDisp<=ceilingDisp+1e-6){
-              const proof=portfolioContract.verifyComfortUpgradeProof(balancedRow.tour,ct,{query:pricingQuery,requirePrivateRoom:!!pilot,rateCache});
+              const proof=portfolioContract.verifyComfortUpgradeProof(balancedRow.tour,ct,{query:pricingQuery,requirePrivateRoom,rateCache});
               if(proof.ok){
                 const withEvidence={...ct,originalVerifiedBaseline:proof.originalVerifiedBaseline,upgradeEvidence:proof.upgradeEvidence};
                 comfortCandidateRow={...balancedRow,tour:withEvidence,role:portfolioContract.PORTFOLIO_ROLES.COMFORT_UPGRADE};
@@ -5109,7 +5119,7 @@ async function getFareMapGeneratedTourCore(query,options) {
         rejectedOffersCount:portfolio.rejectedOffers.length
       };
       if(v56PortfolioMode==='on'&&portfolio.options.length){
-        const singleFallback=hardened&&portfolio.options.length===1&&portfolio.options[0].lowUtilizationFallback;
+        const singleFallback=(hardened||options.publicV2)&&portfolio.options.length===1&&portfolio.options[0].lowUtilizationFallback;
         const portfolioOrder=[
           portfolioContract.PORTFOLIO_ROLES.BALANCED_EXPERIENCE,
           portfolioContract.PORTFOLIO_ROLES.MAXIMUM_SAVINGS,
@@ -5353,6 +5363,15 @@ async function getGeneratedTour(query = {}, options = {}) {
   const preview=!fareMap.enabled(baseEnv)&&fareMapPreviewRequested(query,baseEnv);
   if(fareMapForEveryone(baseEnv))options={...options,fareMapPreview:preview,env:{...baseEnv,ENABLE_FARE_MAP_OPTIMIZER:'true'}};
   let mapEnabled=fareMap.enabled(options.env);
+  if(options.publicV2){
+    const max=options.liveCheckMaxSends, budget=verificationBudget(baseEnv);
+    if(!mapEnabled||!budget||budget.sends>20||!Number.isInteger(max)||max<1||max>budget.sends){
+      return {ok:true,poolMode:true,tour:null,tours:[],reason:'public-search-unavailable',
+        noTrip:{title:'Trip search is temporarily unavailable',message:'Please try again in a minute.',retry:true}};
+    }
+    const result=await getFareMapGeneratedTour({...query,pool:'1',poolShow:options.publicV2.audience==='member'?'3':'1'},options);
+    return result.tour||result.tours?.length?result:{...result,poolMode:true,noTrip:noTripMessage(result,query)};
+  }
   if(options.experimentBudget&&(!mapEnabled||!options.plannerV2Team||
       typeof options.experimentBudget.canStartSearch!=='function'||typeof options.experimentBudget.wrapVerification!=='function')){
     return {ok:false,tour:null,tours:[],reason:'experiment-requires-metered-team-search'};

@@ -541,6 +541,12 @@ exports.handler = async function handler(event, context = {}) {
 
   if (path === '/api/generated-tour') {
     try {
+      const publicServing = require('./services/domain/planner-v2/public-serving');
+      const publicEnabled = publicServing.enabled();
+      const rejection = (statusCode, error) => ({ statusCode,
+        headers: { ...corsHeaders(), 'Cache-Control': 'private, no-store', ...(statusCode === 429 ? { 'Retry-After': '60' } : {}) },
+        body: JSON.stringify({ ok: false, error, tour: null, tours: [] }) });
+      if (publicEnabled && method !== 'GET') return rejection(405, 'GET required');
       const canary683K = generatedTourQuery683K(query, event.headers || {});
       if (canary683K.denied) {
         return { statusCode: 403, headers: corsHeaders(), body: JSON.stringify({ ok: false, error: '683k-production-canary-admin-authorization-required' }) };
@@ -548,18 +554,45 @@ exports.handler = async function handler(event, context = {}) {
       const { CAPTURE_VERIFICATION } = require('./services/analytics/verification-analytics');
       // GV-REC-V2 team-only activation: a verified team account may get V2 (PLANNER_V2_TEAM_MODE); everyone else
       // keeps the global setting. Off unless both team settings are present.
-      const team = await require('./services/domain/planner-v2/team-access').teamModeFor(event);
-      const result = await getGeneratedTour(generatedTourQuery687BP1(canary683K.query, event.headers || {}), {
+      const contract = query.recommendationContract === 'v56';
+      const admission = publicEnabled ? await publicServing.admit(event) : null;
+      if (admission && admission.status !== 200) return rejection(admission.status, admission.status === 429
+        ? 'Too many trip searches. Try again in a minute.' : admission.status === 401
+          ? 'Sign in again to search with your account.' : 'Trip search is temporarily unavailable.');
+      const team = admission?.team || (contract && query.gvTeamOptIn !== '1' ? {}
+        : await require('./services/domain/planner-v2/team-access').teamModeFor(event));
+      const tripQuery = generatedTourQuery687BP1(canary683K.query, event.headers || {});
+      if (admission) {
+        tripQuery.pool = '1';
+        tripQuery.poolShow = admission.audience === 'member' ? '3' : '1';
+      }
+      const result = await getGeneratedTour(tripQuery, {
         ...require('./services/domain/tours/verified-alternative-headers').options(event.headers),
         onVerification: context[CAPTURE_VERIFICATION], getRemainingTimeInMillis: context.getRemainingTimeInMillis?.bind(context),
         ...(team.mode ? { plannerV2Mode: team.mode, plannerV2Team: team.subHash } : {}),
-        ...(team.nuiteeV1Cohort === true ? { nuiteeV1Cohort: true } : {})
+        ...(team.nuiteeV1Cohort === true ? { nuiteeV1Cohort: true } : {}),
+        ...(admission ? {
+          publicV2: { audience: admission.audience, portfolio: contract },
+          plannerV2Mode: team.nuiteeV1Cohort ? 'off' : 'on',
+          liveCheckMaxSends: admission.budget.sends
+        } : {})
       });
       if (result.poolMode) for (const tour of new Set([result.tour, ...(result.tours || [])])) {
         const token = bookingEvidence.issue(tour);
         if (token) tour.bookingEvidence = token;
       }
-      return { statusCode: 200, headers: (result.verifiedAlternativeToken||result.diagnostics?.verifiedAlternativeReused)?{...corsHeaders(),'Cache-Control':'private, no-store'}:corsHeaders(), body: JSON.stringify(result) };
+      if (admission) {
+        const verified = (result.tours || []).filter(tour => tour.bookingEvidence);
+        const hasBalanced = verified.some(tour => tour.portfolioRole === 'balanced-experience');
+        result.tours = verified.filter(tour => hasBalanced || !['comfort-upgrade', 'maximum-adventure'].includes(tour.portfolioRole));
+        result.tour = result.tours[0] || null;
+        if (!result.tour && !result.noTrip) result.noTrip = {
+          title: 'We could not confirm live prices just now',
+          message: 'Please try again in a few minutes or pick another month.', retry: true
+        };
+        result.publicV2 = { audience: admission.audience, portfolio: contract };
+      }
+      return { statusCode: 200, headers: (admission||result.verifiedAlternativeToken||result.diagnostics?.verifiedAlternativeReused)?{...corsHeaders(),'Cache-Control':'private, no-store'}:corsHeaders(), body: JSON.stringify(result) };
     } catch (error) {
       if (isMultiCityValidationError(error)) {
         return { statusCode: 400, headers: corsHeaders(), body: JSON.stringify(buildMultiCityValidationErrorResponse(error)) };
