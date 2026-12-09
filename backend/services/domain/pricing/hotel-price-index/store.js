@@ -48,34 +48,49 @@ async function read(cityId, options = {}) {
   if (!table) return null;
   try {
     const r = await (options.dynamo || fareStore._internal.client(options)).send(fareStore._internal.cmd('GetItemCommand', { TableName: table, Key: key(cityId) }));
-    if (!r?.Item?.summary?.S) return null;
-    if (Number(r.Item.ttl?.N || 0) * 1000 < now) return null; // expired but not yet deleted by TTL
-    return JSON.parse(r.Item.summary.S);
+    const summary = decodeItem(r?.Item);
+    return summary?.ttlMs > now && Date.parse(summary.collectedAt) <= now ? summary : null;
   } catch (_) { return null; }
 }
 
-/** All unexpired city summaries as Map(cityId -> summary). Cached 10 min; waits at most 1 s. */
+function decodeItem(item) {
+  const ttlMs = Number(item?.ttl?.N) * 1000;
+  const collectedAt = item?.collectedAt?.S;
+  if (!Number.isFinite(ttlMs) || !Number.isFinite(Date.parse(collectedAt))) return null;
+  const summary = JSON.parse(item.summary.S);
+  return summary?.cityId ? { ...summary, ttlMs, collectedAt } : null;
+}
+
+function filterFreshEntries(entries, now) {
+  return new Map([...entries || []].filter(([, summary]) =>
+    summary.ttlMs > now && Date.parse(summary.collectedAt) <= now));
+}
+
+/** All unexpired city summaries as Map(cityId -> summary). Cached 10 min; waits at most 1 s.
+ *  Always enforces per-item TTL at use time, including on warm-cache hits and failed-refresh fallback. */
 async function loadAll(options = {}) {
   const env = options.env || process.env, now = (options.clock || Date.now)();
   const table = fareStore.tableName(env);
   // Both flags: summaries are only read when they may be stored AND used for planning.
   if (!planningOn(env) || !storageOn(env) || !table) return new Map();
-  if (loaded && now - loaded.at < LOAD_CACHE_MS && !options.fresh) return loaded.map;
+  if (loaded && now - loaded.at < LOAD_CACHE_MS && !options.fresh) return filterFreshEntries(loaded.entries, now);
   const db = options.dynamo || fareStore._internal.client(options);
   if (!loading) loading = (async () => {
-    const map = new Map(); let startKey;
+    const entries = new Map(); let startKey;
     do {
       const r = await db.send(fareStore._internal.cmd('QueryCommand', { TableName: table, KeyConditionExpression: 'pk = :pk', ExpressionAttributeValues: { ':pk': { S: PK } }, ...(startKey ? { ExclusiveStartKey: startKey } : {}) }));
       for (const it of r?.Items || []) {
-        if (Number(it.ttl?.N || 0) * 1000 < now) continue;
-        try { const s = JSON.parse(it.summary.S); if (s?.cityId) map.set(s.cityId, s); } catch (_) {}
+        try {
+          const summary = decodeItem(it);
+          if (summary?.ttlMs > now) entries.set(summary.cityId, summary);
+        } catch (_) { /* malformed individual row */ }
       }
       startKey = r?.LastEvaluatedKey;
-    } while (startKey && map.size < 2000);
-    loaded = { at: now, map }; return map;
+    } while (startKey && entries.size < 2000);
+    loaded = { at: now, entries }; return entries;
   })().catch(() => null).finally(() => { loading = null; });
-  const map = await Promise.race([loading, new Promise(res => setTimeout(() => res(null), LOAD_TIMEOUT_MS))]);
-  return map || loaded?.map || new Map();
+  const entries = await Promise.race([loading, new Promise(res => setTimeout(() => res(null), LOAD_TIMEOUT_MS))]);
+  return filterFreshEntries(entries || loaded?.entries, now);
 }
 
 module.exports = { write, read, loadAll, storageOn, planningOn, retentionDays, DEFAULT_RETENTION_DAYS, _internal: { key, reset: () => { loaded = null; loading = null; } } };

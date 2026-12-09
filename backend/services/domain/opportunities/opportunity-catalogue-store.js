@@ -143,6 +143,27 @@ function s3Backend({ bucket, client, sdk }) {
   const S = sdk || require('@aws-sdk/client-s3');
   const c = client || new S.S3Client({});
   return {
+    async list(prefix) {
+      const keys = [];
+      const tokens = new Set();
+      let token;
+      do {
+        const page = await c.send(new S.ListObjectsV2Command({
+          Bucket: bucket, Prefix: prefix, ...(token ? { ContinuationToken: token } : {})
+        }));
+        if (typeof page.IsTruncated !== 'boolean' || (page.Contents != null && !Array.isArray(page.Contents))) {
+          throw new Error('Incomplete S3 inventory response');
+        }
+        for (const item of page.Contents || []) {
+          if (typeof item.Key !== 'string' || !item.Key.startsWith(prefix)) throw new Error('Invalid S3 inventory key');
+          keys.push(item.Key);
+        }
+        if (!page.IsTruncated) return keys;
+        token = page.NextContinuationToken;
+        if (!token || tokens.has(token)) throw new Error('Incomplete S3 inventory pagination');
+        tokens.add(token);
+      } while (token);
+    },
     async get(key) {
       try {
         const r = await c.send(new S.GetObjectCommand({ Bucket: bucket, Key: key }));

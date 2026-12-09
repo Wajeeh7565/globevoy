@@ -37,8 +37,8 @@ test('summaries are only loaded with BOTH PRICE_INDEX_STORAGE=on and PRICE_INDEX
   const now = Date.parse('2027-01-01T00:00:00Z');
   let queries = 0;
   const db = { send: async cmd => { queries++; return { Items: [
-    { pk: { S: 'PI#city' }, sk: { S: 'barcelona-es' }, summary: { S: JSON.stringify({ cityId: 'barcelona-es', median: 100 }) }, ttl: { N: String(now / 1000 + 86400) } },
-    { pk: { S: 'PI#city' }, sk: { S: 'rome-it' }, summary: { S: JSON.stringify({ cityId: 'rome-it', median: 90 }) }, ttl: { N: String(now / 1000 - 1) } }] }; } };
+    { pk: { S: 'PI#city' }, sk: { S: 'barcelona-es' }, collectedAt: { S: new Date(now - 1000).toISOString() }, summary: { S: JSON.stringify({ cityId: 'barcelona-es', median: 100 }) }, ttl: { N: String(now / 1000 + 86400) } },
+    { pk: { S: 'PI#city' }, sk: { S: 'rome-it' }, collectedAt: { S: new Date(now - 1000).toISOString() }, summary: { S: JSON.stringify({ cityId: 'rome-it', median: 90 }) }, ttl: { N: String(now / 1000 - 1) } }] }; } };
   assert.equal((await store.loadAll({ env: { FARE_MAP_TABLE: 'globevoy-test' }, dynamo: db, clock: () => now })).size, 0);
   assert.equal((await store.loadAll({ env: { FARE_MAP_TABLE: 'globevoy-test', PRICE_INDEX_PLANNING: 'on' }, dynamo: db, clock: () => now })).size, 0, 'planning without storage: no read');
   assert.equal((await store.loadAll({ env: { FARE_MAP_TABLE: 'globevoy-test', PRICE_INDEX_STORAGE: 'on' }, dynamo: db, clock: () => now })).size, 0, 'storage without planning: no read');

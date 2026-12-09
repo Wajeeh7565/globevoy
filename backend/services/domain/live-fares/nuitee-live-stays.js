@@ -176,7 +176,7 @@ function chooseOffer(payload = {}, currency, options = {}) {
   const content = new Map((Array.isArray(payload.hotels) ? payload.hotels : []).map(h => [clean(h.hotelId || h.id), h]));
   const offers = [];
   const market = options.market;
-  const requireFeeEvidence = feeEvidenceOn(options.env);
+  const requireFeeEvidence = options.requireRepairEvidence || feeEvidenceOn(options.env);
   for (const rh of rateHotels) {
     const id = clean(rh.hotelId || rh.id);
     const hotel = content.get(id);
@@ -185,6 +185,7 @@ function chooseOffer(payload = {}, currency, options = {}) {
       if (market && (!clean(rt?.offerId) || !matchesOccupancies(rt.rates, market.occupancies) ||
           rt.rates.some(rate => Array.isArray(rate.retailRate?.total) &&
             rate.retailRate.total.some(total => clean(total?.currency).toUpperCase() !== currency)))) continue;
+      if (options.requireRepairEvidence && !matchesOccupancies(rt.rates, options.occupancies)) continue;
       if (options.roomCount > 1 && rt?.rates?.length !== options.roomCount) continue;
       const offer = internal.offerFromRoomType(rh, rt, hotel || null, Boolean(market) || options.roomCount > 1);
       if (!offer.hotelId || !(offer.amount > 0) || offer.currency !== currency) continue;
@@ -194,6 +195,7 @@ function chooseOffer(payload = {}, currency, options = {}) {
         continue;
       }
       const withFees = priced(offer, currency, options.env);
+      if (withFees && options.requireRepairEvidence) withFees.starRating = hotel?.starRating ?? hotel?.stars ?? null;
       if (!withFees) continue;
       if (options.requirePrivateRoom) {
         const reason = privateRoomRejection(offer, rh, hotel, Array.isArray(rt?.rates) ? rt.rates : [], options.occupancies);
@@ -289,7 +291,7 @@ async function priceStop(stop, index, tour, query, env, options, apiKey, currenc
   const travellers = (body.occupancies || []).reduce((n, o) => n + (Number(o.adults) || 0) + ((o.children || []).length || 0), 0);
   const roomRejections = options.requirePrivateRoom ? {} : undefined;
   const feeRejections = feeEvidenceOn(env) ? {} : undefined;
-  const offerOptions = { env, roomCount: body.occupancies.length, solo: travellers <= 1, requirePrivateRoom: options.requirePrivateRoom,
+  const offerOptions = { env, requireRepairEvidence: options.requireRepairEvidence, roomCount: body.occupancies.length, solo: travellers <= 1, requirePrivateRoom: options.requirePrivateRoom,
     occupancies: body.occupancies, roomRejections, feeRejections,
     ...(verifyMarket ? { market: { stop, occupancies: body.occupancies } } : {}) };
   const pool = chooseOffer(result.payload || {}, currency, { ...offerOptions, all: true }) || [];
@@ -452,6 +454,16 @@ async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
         boardName: row.offer.boardName || null,
         refundableTag: row.offer.refundableTag,
         taxesAndFeesPresent: row.offer.taxesAndFeesPresent,
+        ...(options.requireRepairEvidence ? {
+          feesVerified: true,
+          rating: row.offer.rating ?? null,
+          starRating: row.offer.starRating,
+          verifiedOccupancy: {
+            adults: row.occupancies.reduce((total, room) => total + room.adults, 0),
+            children: row.occupancies.reduce((total, room) => total + (room.children?.length || 0), 0),
+            rooms: row.roomCount
+          }
+        } : {}),
         bookingAmount: row.offer.amount,
         payAtHotelAmount: row.offer.payAtHotel ? row.offer.payAtHotel.amount : 0,
         checkin: row.stayWindow.checkin,

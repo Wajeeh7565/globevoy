@@ -25,6 +25,10 @@ const DAY_MS = 86400000;
 const COVERED = new Set(['ok', 'empty']);
 const DEFAULT_EXPIRY_DAYS = 90;
 const MODES = new Set(['shadow', 'on']);
+const AIRLINE_CODE = /^[A-Z0-9]{2,3}$/;
+const resolvedOperators = operations => [...new Set(operations
+  .filter(o => o.operatorResolved && typeof o.operator === 'string' && AIRLINE_CODE.test(o.operator))
+  .map(o => o.operator))].sort();
 
 function prescreenMode(env = process.env) {
   const m = String(env.SCHEDULE_PRESCREEN || '').trim().toLowerCase();
@@ -111,14 +115,44 @@ function deriveRouteStats({ operations, windows, provenance = {}, derivedAt = ne
     const daysWithService = week ? [...week].filter(d => opsByDay.has(d)).length : null;
     const weeks = weekList.map(w => { const n = w.filter(d => opsByDay.has(d)).length; return { from: w[0], to: w[w.length - 1], daysWithService: n, frequency: frequencyClass(n, true) }; });
     const monthMap = new Map();
+    const opsByMonth = new Map();
+    for (const o of ops) {
+      const m = localDateOf(o.departureLocal).slice(0, 7);
+      if (!opsByMonth.has(m)) opsByMonth.set(m, []);
+      opsByMonth.get(m).push(o);
+    }
     for (const d of [...coveredFrom].sort()) {
       const m = d.slice(0, 7);
-      const row = monthMap.get(m) || { month: m, coveredDays: 0, daysWithService: 0, operations: 0, fullMonthCovered: false };
+      const row = monthMap.get(m) || { month: m, coveredDays: 0, daysWithService: 0, operations: 0, fullMonthCovered: false, _days: [] };
       row.coveredDays++;
+      row._days.push(d);
       if (opsByDay.has(d)) { row.daysWithService++; row.operations += opsByDay.get(d); }
       monthMap.set(m, row);
     }
-    const months = [...monthMap.values()].map(r => ({ ...r, fullMonthCovered: r.coveredDays === daysInMonth(r.month) }));
+    const monthStats = {};
+    const months = [...monthMap.values()].map(r => {
+      const mRun = frequencyRun(r._days);
+      const mWeeks = mRun ? weeksOf(mRun) : [];
+      const mWeek = mWeeks.length ? mWeeks[mWeeks.length - 1] : null;
+      const mWeekDays = mWeek ? mWeek.filter(d => opsByDay.has(d)).length : null;
+      const mOps = opsByMonth.get(r.month) || [];
+      const mDurations = mOps.map(o => o.durationMin).filter(Number.isFinite);
+      const mArrOffsets = mOps.map(o => localDateOf(o.arrivalLocal) && localDateOf(o.departureLocal)
+        ? Math.round((Date.parse(localDateOf(o.arrivalLocal)) - Date.parse(localDateOf(o.departureLocal))) / DAY_MS) : null).filter(Number.isFinite);
+      const { _days, ...base } = r;
+      monthStats[r.month] = {
+        fullWeekCovered: Boolean(mWeek),
+        frequency: mWeek ? frequencyClass(mWeekDays, true)
+          : (r.coveredDays >= 7 ? frequencyClass(Math.round((r.daysWithService / r.coveredDays) * 7), true) : 'insufficient-coverage'),
+        departuresLocal: [...new Set(mOps.map(o => String(o.departureLocal).slice(11, 16)))].sort(),
+        arrivalsLocal: [...new Set(mOps.map(o => String(o.arrivalLocal || '').slice(11, 16)).filter(Boolean))].sort(),
+        minDurationMin: mDurations.length ? Math.min(...mDurations) : null,
+        minArrivalDayOffset: mArrOffsets.length ? Math.min(...mArrOffsets) : null,
+        maxArrivalDayOffset: mArrOffsets.length ? Math.max(...mArrOffsets) : null,
+        operatorsCount: resolvedOperators(mOps).length
+      };
+      return { ...base, fullMonthCovered: r.coveredDays === daysInMonth(r.month) };
+    });
     const weekdays = [...new Set(ops.map(o => new Date(localDateOf(o.departureLocal) + 'T00:00:00Z').getUTCDay()))].sort();
     const dep = ops.map(o => minutesOf(o.departureLocal)).filter(Number.isFinite);
     const arrDayOffsets = ops.map(o => localDateOf(o.arrivalLocal) && localDateOf(o.departureLocal)
@@ -128,7 +162,7 @@ function deriveRouteStats({ operations, windows, provenance = {}, derivedAt = ne
       coveredDays: coveredFrom.size, fullWeekCovered: Boolean(week),
       daysWithService, operationsInCoveredDays: ops.length,
       frequency: frequencyClass(daysWithService ?? 0, Boolean(week)),
-      weeks, frequencyChangedAcrossWeeks: new Set(weeks.map(w => w.frequency)).size > 1, months,
+      weeks, frequencyChangedAcrossWeeks: new Set(weeks.map(w => w.frequency)).size > 1, months, monthStats,
       weekdaysObserved: weekdays,
       departuresLocal: [...new Set(ops.map(o => String(o.departureLocal).slice(11, 16)))].sort(),
       arrivalsLocal: [...new Set(ops.map(o => String(o.arrivalLocal || '').slice(11, 16)).filter(Boolean))].sort(),
@@ -137,7 +171,7 @@ function deriveRouteStats({ operations, windows, provenance = {}, derivedAt = ne
       medianDurationMin: median(ops.map(o => o.durationMin)),
       minArrivalDayOffset: arrDayOffsets.length ? Math.min(...arrDayOffsets) : null,
       maxArrivalDayOffset: arrDayOffsets.length ? Math.max(...arrDayOffsets) : null,
-      operatorsResolved: [...new Set(ops.filter(o => o.operatorResolved).map(o => o.operator))].sort(),
+      operatorsResolved: resolvedOperators(ops),
       evidence: 'published-schedule', isTicketOrSeat: false,
       provenance: { provider: provenance.provider || null, collectedFrom: provenance.collectedFrom || null,
         collectedTo: provenance.collectedTo || null, observedAt: provenance.observedAt || null, derivedAt },
@@ -156,16 +190,95 @@ function validExpiryMs(expiresAt, now) {
   return ms > now ? ms : null;
 }
 
-function isValidRouteRow(r) {
-  if (!r || typeof r !== 'object') return false;
-  if (typeof r.from !== 'string' || !/^[A-Z]{3}$/.test(r.from)) return false;
-  if (typeof r.to !== 'string' || !/^[A-Z]{3}$/.test(r.to)) return false;
-  if (typeof r.fullWeekCovered !== 'boolean') return false;
-  if (!Array.isArray(r.departuresLocal) || !r.departuresLocal.every(x => typeof x === 'string')) return false;
-  if (!Array.isArray(r.arrivalsLocal) || !r.arrivalsLocal.every(x => typeof x === 'string')) return false;
-  if (r.minDurationMin != null && !Number.isFinite(r.minDurationMin)) return false;
-  if (r.months != null && (!Array.isArray(r.months) || !r.months.every(m => m && typeof m.month === 'string' && Number.isFinite(m.coveredDays) && Number.isFinite(m.daysWithService)))) return false;
-  return true;
+const RAW_FORBIDDEN_FIELDS = new Set(['number', 'flightNumber', 'callSign', 'raw', 'response', 'departures', 'arrivals', 'movements']);
+function hasForbiddenRawFields(value, seen = new WeakSet()) {
+  if (!value || typeof value !== 'object' || seen.has(value)) return false;
+  seen.add(value);
+  return Object.entries(value).some(([key, child]) =>
+    RAW_FORBIDDEN_FIELDS.has(key) || hasForbiddenRawFields(child, seen));
+}
+
+const AIRPORT = /^[A-Z]{3}$/;
+const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+const HHMM = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+const FREQUENCIES = new Set(['daily', 'frequent', 'infrequent', 'no-direct-observed', 'insufficient-coverage']);
+const integerBetween = (value, min, max) => Number.isSafeInteger(value) && value >= min && value <= max;
+const isDay = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+  Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+const hasClocks = value => Array.isArray(value) && value.every(time => typeof time === 'string' && HHMM.test(time));
+
+function isValidCoverage(row) {
+  return row && AIRPORT.test(row.airport) && typeof row.fullWeek === 'boolean' &&
+    Array.isArray(row.days) && row.days.length > 0 && row.days.every(isDay) &&
+    new Set(row.days).size === row.days.length && row.fullWeek === Boolean(frequencyRun(row.days));
+}
+
+function isValidMetrics(row) {
+  return row && FREQUENCIES.has(row.frequency) &&
+    hasClocks(row.departuresLocal) && hasClocks(row.arrivalsLocal) &&
+    (row.minDurationMin == null || integerBetween(row.minDurationMin, 1, 2880)) &&
+    (row.minArrivalDayOffset == null || integerBetween(row.minArrivalDayOffset, -1, 2)) &&
+    (row.maxArrivalDayOffset == null || integerBetween(row.maxArrivalDayOffset, -1, 2)) &&
+    (row.minArrivalDayOffset == null || row.maxArrivalDayOffset == null ||
+      row.minArrivalDayOffset <= row.maxArrivalDayOffset);
+}
+
+function isValidRouteRow(row, coverage) {
+  if (!isValidMetrics(row) || !AIRPORT.test(row.from) || !AIRPORT.test(row.to) || row.from === row.to ||
+      !coverage || row.fullWeekCovered !== coverage.fullWeek ||
+      (row.coveredDays != null && row.coveredDays !== coverage.days.length) ||
+      (row.daysWithService != null && !integerBetween(row.daysWithService, 0, 7)) ||
+      (row.operatorsResolved != null && (!Array.isArray(row.operatorsResolved) ||
+        !row.operatorsResolved.every(code => typeof code === 'string' && AIRLINE_CODE.test(code)) ||
+        new Set(row.operatorsResolved).size !== row.operatorsResolved.length)) ||
+      (row.months != null && !Array.isArray(row.months)) ||
+      (row.monthStats != null && (typeof row.monthStats !== 'object' || Array.isArray(row.monthStats)))) return false;
+
+  const months = new Set();
+  for (const m of row.months || []) {
+    if (!m || !MONTH.test(m.month) || months.has(m.month)) return false;
+    const days = coverage.days.filter(day => day.startsWith(m.month));
+    if (!integerBetween(m.coveredDays, 1, daysInMonth(m.month)) || m.coveredDays !== days.length ||
+        !integerBetween(m.daysWithService, 0, m.coveredDays) ||
+        !integerBetween(m.operations, m.daysWithService, Number.MAX_SAFE_INTEGER) ||
+        m.fullMonthCovered !== (m.coveredDays === daysInMonth(m.month))) return false;
+    months.add(m.month);
+    const metrics = row.monthStats?.[m.month];
+    if (metrics && (!isValidMetrics(metrics) || metrics.fullWeekCovered !== Boolean(frequencyRun(days)) ||
+        !integerBetween(metrics.operatorsCount, 0, m.operations))) return false;
+  }
+  return Object.keys(row.monthStats || {}).every(month => months.has(month) && row.monthStats[month]);
+}
+
+function validateDerivedDataset(dataset, { now = Date.now(), requirePeriodStats = false } = {}) {
+  const errors = [];
+  if (dataset?.schema !== 'gv-schedule-route-stats-v1') return { ok: false, errors: ['invalid-schema'] };
+  if (!validExpiryMs(dataset.expiresAt, now)) errors.push('expired-or-invalid-expiresAt');
+  if (!Array.isArray(dataset.routes)) errors.push('missing-routes-array');
+  if (!Array.isArray(dataset.coverage)) errors.push('missing-coverage-array');
+  if (hasForbiddenRawFields(dataset)) errors.push('contains-raw-provider-fields');
+  const coverage = new Map();
+  for (const c of Array.isArray(dataset.coverage) ? dataset.coverage : []) {
+    if (!isValidCoverage(c) || coverage.has(c.airport)) errors.push('invalid-departure-coverage');
+    else coverage.set(c.airport, c);
+  }
+  const routes = new Set();
+  for (const [index, row] of (Array.isArray(dataset.routes) ? dataset.routes : []).entries()) {
+    const key = row?.from + '>' + row?.to;
+    if (routes.has(key) || !isValidRouteRow(row, coverage.get(row?.from)) ||
+        (row.expiresAt != null && !validExpiryMs(row.expiresAt, now))) {
+      errors.push('invalid-route-row:' + index);
+      continue;
+    }
+    routes.add(key);
+    if (requirePeriodStats) {
+      if (!row.months?.length) errors.push('missing-route-months:' + key);
+      for (const m of row.months || []) {
+        if (!row.monthStats?.[m.month]) errors.push('missing-month-stats:' + key + '|' + m.month);
+      }
+    }
+  }
+  return { ok: errors.length === 0, errors };
 }
 
 function indexStats(dataset) {
@@ -176,16 +289,11 @@ function indexStats(dataset) {
   if (!Number.isFinite(expMs) || !Array.isArray(dataset.routes) || !Array.isArray(dataset.coverage)) {
     return { valid: false, routes: new Map(), coverage: new Map(), expiresAt: null };
   }
-  const routes = new Map();
-  for (const r of dataset.routes) {
-    if (isValidRouteRow(r)) routes.set(r.from + '>' + r.to, r);
+  if (!validateDerivedDataset(dataset, { now: -Infinity }).ok) {
+    return { valid: false, routes: new Map(), coverage: new Map(), expiresAt: null };
   }
-  const coverage = new Map();
-  for (const c of dataset.coverage) {
-    if (c && typeof c.airport === 'string' && /^[A-Z]{3}$/.test(c.airport) && Array.isArray(c.days)) {
-      coverage.set(c.airport, c);
-    }
-  }
+  const routes = new Map(dataset.routes.map(r => [r.from + '>' + r.to, r]));
+  const coverage = new Map(dataset.coverage.map(c => [c.airport, c]));
   return { valid: true, routes, coverage, expiresAt: dataset.expiresAt };
 }
 
@@ -204,23 +312,57 @@ function screenLeg({ from, to, date = null, shortTrip = false }, index, { now = 
     return { status: 'unknown', reasons: ['departure-airport-not-covered'] };
   }
   if (!r.fullWeekCovered) return { status: 'unknown', reasons: ['insufficient-coverage-for-frequency'], evidence: r };
-  // Date-matched seasonality guard: never extrapolate January-only observations to a June trip.
+  // GV-V55 date-matched seasonality guard: when a travel date is provided, require a covered month entry (>= 7 days)
+  // for that exact travel month and evaluate frequency/timing strictly from that month's evidence (never from an
+  // empty/missing months array or another month's headline).
   const targetMonth = typeof date === 'string' && /^\d{4}-\d{2}/.test(date) ? date.slice(0, 7) : null;
-  if (targetMonth && Array.isArray(r.months) && r.months.length) {
-    const m = r.months.find(x => x.month === targetMonth);
-    if (!m || m.coveredDays < 7) return { status: 'unknown', reasons: ['no-schedule-evidence-for-travel-month'] };
+  let matchedMonth = null;
+  if (targetMonth) {
+    if (!Array.isArray(r.months) || !r.months.length) {
+      return { status: 'unknown', reasons: ['no-schedule-evidence-for-travel-month'] };
+    }
+    matchedMonth = r.months.find(x => x.month === targetMonth) || null;
+    if (!matchedMonth || matchedMonth.coveredDays < 7) {
+      return { status: 'unknown', reasons: ['no-schedule-evidence-for-travel-month'] };
+    }
+    if (matchedMonth.daysWithService <= 0) {
+      return { status: 'unknown', reasons: ['no-direct-service-observed-in-travel-month'] };
+    }
   }
+  // GV-QUALITY-V55-R2: when a travel date is provided, require period-specific monthStats[targetMonth]
+  // (never fall back to route-level pooled departuresLocal/arrivalsLocal/minDurationMin/minArrivalDayOffset
+  // from a legacy row, and leave missing individual metrics unknown rather than cross-month contaminated).
+  let mStats = null;
+  if (targetMonth) {
+    mStats = r.monthStats?.[targetMonth] || null;
+    if (!mStats || typeof mStats !== 'object') {
+      return { status: 'unknown', reasons: ['missing-period-specific-schedule-stats'] };
+    }
+    if (typeof mStats.frequency !== 'string' || mStats.frequency === 'insufficient-coverage' || mStats.frequency === 'no-direct-observed') {
+      return { status: 'unknown', reasons: ['insufficient-period-frequency-evidence'] };
+    }
+  }
+  const activeFrequency = matchedMonth ? mStats.frequency : r.frequency;
+  const activeDepartures = matchedMonth ? (Array.isArray(mStats.departuresLocal) ? mStats.departuresLocal : []) : r.departuresLocal;
+  const activeArrivals = matchedMonth ? (Array.isArray(mStats.arrivalsLocal) ? mStats.arrivalsLocal : []) : r.arrivalsLocal;
+  const activeMinDuration = matchedMonth ? (Number.isFinite(mStats.minDurationMin) ? mStats.minDurationMin : null) : r.minDurationMin;
+  const activeMinArrOffset = matchedMonth ? (Number.isInteger(mStats.minArrivalDayOffset) ? mStats.minArrivalDayOffset : null) : (r.minArrivalDayOffset ?? null);
+  const activeMaxArrOffset = matchedMonth ? (Number.isInteger(mStats.maxArrivalDayOffset) ? mStats.maxArrivalDayOffset : null) : (r.maxArrivalDayOffset ?? null);
+  const activeOperatorsCount = matchedMonth
+    ? (Number.isFinite(mStats.operatorsCount) ? mStats.operatorsCount : null)
+    : (Array.isArray(r.operatorsResolved) ? r.operatorsResolved.length : 0);
+  const activeDaysWithService = matchedMonth ? matchedMonth.daysWithService : r.daysWithService;
   const reasons = [];
-  const deps = r.departuresLocal.map(minutesOf).filter(Number.isFinite);
-  const arrs = r.arrivalsLocal.map(minutesOf).filter(Number.isFinite);
+  const deps = activeDepartures.map(minutesOf).filter(Number.isFinite);
+  const arrs = activeArrivals.map(minutesOf).filter(Number.isFinite);
   const allLate = arrs.length && arrs.every(m => m >= rules.lateArrivalMin || m < 4 * 60);
   const allEarly = deps.length && deps.every(m => m < rules.earlyDepartureMin);
   if (allLate) reasons.push('every-observed-arrival-is-late-night');
   if (allEarly) reasons.push('every-observed-departure-is-before-6am');
-  if (Number.isFinite(r.minDurationMin) && r.minDurationMin > rules.maxDirectBlockMin) reasons.push('direct-block-time-over-16h');
-  if (r.frequency === 'infrequent') reasons.push('infrequent-direct-service');
-  const impractical = shortTrip && ((r.frequency === 'infrequent' && (allLate || allEarly)) || (Number.isFinite(r.minDurationMin) && r.minDurationMin > rules.maxDirectBlockMin));
-  return { status: impractical ? 'impractical' : reasons.length ? 'caution' : 'practical', reasons, evidence: { frequency: r.frequency, daysWithService: r.daysWithService, departuresLocal: r.departuresLocal, arrivalsLocal: r.arrivalsLocal, minDurationMin: r.minDurationMin, minArrivalDayOffset: r.minArrivalDayOffset ?? null, maxArrivalDayOffset: r.maxArrivalDayOffset ?? null, operatorsCount: Array.isArray(r.operatorsResolved) ? r.operatorsResolved.length : 0, months: Array.isArray(r.months) ? r.months : [], expiresAt: r.expiresAt } };
+  if (Number.isFinite(activeMinDuration) && activeMinDuration > rules.maxDirectBlockMin) reasons.push('direct-block-time-over-16h');
+  if (activeFrequency === 'infrequent') reasons.push('infrequent-direct-service');
+  const impractical = shortTrip && ((activeFrequency === 'infrequent' && (allLate || allEarly)) || (Number.isFinite(activeMinDuration) && activeMinDuration > rules.maxDirectBlockMin));
+  return { status: impractical ? 'impractical' : reasons.length ? 'caution' : 'practical', reasons, evidence: { frequency: activeFrequency, daysWithService: activeDaysWithService, departuresLocal: activeDepartures, arrivalsLocal: activeArrivals, minDurationMin: activeMinDuration, minArrivalDayOffset: activeMinArrOffset, maxArrivalDayOffset: activeMaxArrOffset, operatorsCount: activeOperatorsCount, months: Array.isArray(r.months) ? r.months : [], matchedMonth: matchedMonth ? matchedMonth.month : null, expiresAt: r.expiresAt } };
 }
 
 // Advisory connectivity & practicality score for one planned leg.
@@ -276,9 +418,13 @@ function scheduleArrivalOffset(from, to, index, { now = Date.now(), date = null 
   const r = index.routes.get(from + '>' + to);
   if (!r || !r.fullWeekCovered) return null;
   const targetMonth = typeof date === 'string' && /^\d{4}-\d{2}/.test(date) ? date.slice(0, 7) : null;
-  if (targetMonth && Array.isArray(r.months) && r.months.length) {
+  if (targetMonth) {
+    if (!Array.isArray(r.months) || !r.months.length) return null;
     const m = r.months.find(x => x.month === targetMonth);
-    if (!m || m.coveredDays < 7) return null;
+    if (!m || m.coveredDays < 7 || m.daysWithService <= 0) return null;
+    const mStats = r.monthStats?.[targetMonth];
+    if (!mStats || !Number.isInteger(mStats.minArrivalDayOffset)) return null;
+    return mStats.minArrivalDayOffset > 0 ? mStats.minArrivalDayOffset : null;
   }
   return Number.isInteger(r.minArrivalDayOffset) && r.minArrivalDayOffset > 0 ? r.minArrivalDayOffset : null;
 }
@@ -287,8 +433,7 @@ function scheduleArrivalOffset(from, to, index, { now = Date.now(), date = null 
 const loadedStatsCache = new Map();
 function loadScheduleIndex(env = process.env, { dataset = null, now = Date.now(), fsModule = null } = {}) {
   if (dataset) {
-    if (!dataset || typeof dataset !== 'object' || dataset.schema !== 'gv-schedule-route-stats-v1') return null;
-    if (!validExpiryMs(dataset.expiresAt, now)) return null;
+    if (!validateDerivedDataset(dataset, { now, requirePeriodStats: true }).ok) return null;
     const idx = indexStats(dataset);
     return idx.valid ? idx : null;
   }
@@ -299,8 +444,7 @@ function loadScheduleIndex(env = process.env, { dataset = null, now = Date.now()
   try {
     const fs = fsModule || require('node:fs');
     const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    if (!parsed || typeof parsed !== 'object' || parsed.schema !== 'gv-schedule-route-stats-v1') return null;
-    if (!validExpiryMs(parsed.expiresAt, now)) return null;
+    if (!validateDerivedDataset(parsed, { now, requirePeriodStats: true }).ok) return null;
     const idx = indexStats(parsed);
     if (!idx.valid) return null;
     loadedStatsCache.set(filePath, { index: idx, until: now + 300_000 });
@@ -310,4 +454,4 @@ function loadScheduleIndex(env = process.env, { dataset = null, now = Date.now()
   }
 }
 
-module.exports = { prescreenMode, coveredDays, longestRun, frequencyRun, weeksOf, frequencyClass, deriveRouteStats, indexStats, screenLeg, scoreLeg, screenItinerary, scheduleArrivalOffset, loadScheduleIndex, DEFAULT_RULES };
+module.exports = { prescreenMode, coveredDays, longestRun, frequencyRun, weeksOf, frequencyClass, deriveRouteStats, validateDerivedDataset, indexStats, screenLeg, scoreLeg, screenItinerary, scheduleArrivalOffset, loadScheduleIndex, DEFAULT_RULES };

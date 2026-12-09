@@ -26,7 +26,7 @@ function planStay({ hotelPrior, city, month, nights, query = {}, party: given, m
   for (const tier of Object.keys(TIERS)) {
     const t = TIERS[tier];
     if (t.unit === 'per-bed' && (!allowDorm || party.children > 0 || party.infants > 0)) continue; // dorms: adults only
-    const p = hotelPrior.prior(city, month, tier);
+    const p = hotelPrior.prior(city, month, tier, nights);
     if (!p) continue;
     const perRoomGuests = Math.ceil(guests / party.rooms);
     const occupancy = t.unit === 'per-room' && perRoomGuests >= 3 ? TRIPLE_FACTOR : 1;
@@ -44,7 +44,12 @@ function planStay({ hotelPrior, city, month, nights, query = {}, party: given, m
       nightlyUsd: Math.round(nightly * 100) / 100, totalUsd: total.amountUsd, p10Usd: Math.round(total.amountUsd * Math.exp(-1.2816 * p.logSd)),
       p90Usd: Math.round(total.amountUsd * Math.exp(1.2816 * p.logSd)), mu: Math.log(total.amountUsd), sd: p.logSd,
       meetsTier: t.rank >= minRank, rank: t.rank, priorLevel: p.level, source: p.source,
-      assumptions: [...(occupancy > 1 ? ['triple-room-factor'] : []), ...(weekly < 1 ? ['weekly-rate'] : []), ...(unknownTax ? ['taxes-estimated'] : []), ...(p.seasonIndex ? ['flight-seasonality-proxy'] : [])],
+      currency: p.currency || 'USD',
+      occupancyBasis: p.occupancyBasis || (t.unit === 'per-bed' ? 'per-bed' : 'per-room-double'),
+      taxBasis: p.taxBasis || (p.taxesIncluded === true ? 'taxes-included' : knownRate != null ? 'known-tax-rate' : 'taxes-estimated'),
+      ...(p.holidayNights ? { holidayNights: p.holidayNights } : {}),
+      ...(p.evidenceAgeDays ? { evidenceAgeDays: p.evidenceAgeDays } : {}),
+      assumptions: [...(occupancy > 1 ? ['triple-room-factor'] : []), ...(weekly < 1 ? ['weekly-rate'] : []), ...(unknownTax ? ['taxes-estimated'] : []), ...(p.seasonIndex ? ['flight-seasonality-proxy'] : []), ...(p.evidenceTags || [])],
       estimateOnly: true, verificationRequired: true });
   }
   options.sort((a, b) => a.totalUsd - b.totalUsd || b.rank - a.rank);

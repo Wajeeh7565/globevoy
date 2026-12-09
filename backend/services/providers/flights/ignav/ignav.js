@@ -110,19 +110,38 @@ async function postJson(path, body, options = {}) {
     record(options, 'blocked', { endpoint, outcome: reason, ...(detail ? { detail } : {}) });
     throw new IgnavError(reason, 'Live prices are temporarily limited.');
   };
+  const quotaSponsor = options.currentSendSponsor ? options.currentSendSponsor() : options;
+  if (!quotaSponsor || options.verification?.signal.aborted) deny('verification-deadline');
   if (!requestGuard.reserve()) deny('ignav-local-quota-exhausted');
-  const reservation = await quota.reserve(endpoint, options);
+  const reservation = await quota.reserve(endpoint, { ...quotaSponsor, env, verification: options.verification, separateHttpSpend: true });
   if (!reservation.ok) deny(reservation.reason, reservation.detail);
   const requestBody = JSON.stringify(body);
-  const send = options.verification?.beginSend('ignav');
-  if (send?.blocked) deny(send.blocked);
+  const sendSponsor = options.currentSendSponsor ? options.currentSendSponsor() : options;
+  if (!sendSponsor || options.verification?.signal.aborted) deny('verification-deadline');
+  // The account reservation cannot be undone safely after an ambiguous commit. If the waiter
+  // changed during the transaction, the actual sponsor must also have room in its local cap.
+  const movedSearchCap = sendSponsor.searchSpend && sendSponsor.searchSpend !== quotaSponsor.searchSpend;
+  if (movedSearchCap && !sendSponsor.searchSpend.take('ignav', reservation.units)) deny('ignav-quota-search-cap');
+  let send;
+  try {
+    send = options.verification?.beginSend('ignav');
+  } catch (error) {
+    if (movedSearchCap) sendSponsor.searchSpend.release('ignav', reservation.units);
+    throw error;
+  }
+  if (send?.blocked) {
+    if (movedSearchCap) sendSponsor.searchSpend.release('ignav', reservation.units);
+    deny(send.blocked);
+  }
   const controller = new AbortController();
   const signal = options.verification ? AbortSignal.any([controller.signal, options.verification.signal]) : controller.signal;
   const timeout = boundedInt(timeoutMs ?? env.IGNAV_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, 1000, 30000);
   let timer;
   const started = Date.now();
-  if (endpoint === 'fare' && options.counter) options.counter.calls = (options.counter.calls || 0) + 1;
-  record(options, endpoint + '-sent', { endpoint });
+  if (endpoint === 'fare' && sendSponsor.counter) sendSponsor.counter.calls = (sendSponsor.counter.calls || 0) + 1;
+  sendSponsor.spendLedger?.add({ provider: 'ignav', phase: 'http-send', endpoint, purpose: reservation.purpose,
+    units: reservation.units, ok: true, costMicroUsd: reservation.costMicroUsd, audience: sendSponsor.audience || null });
+  record(sendSponsor, endpoint + '-sent', { endpoint });
   try {
     const { response, text } = await Promise.race([
       (async () => {
@@ -154,14 +173,14 @@ async function postJson(path, body, options = {}) {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       throw new IgnavError('ignav-invalid-json', 'Ignav returned an invalid response.');
     }
-    record(options, 'completed', { endpoint, status: response.status, latencyMs: Date.now() - started });
+    record(sendSponsor, 'completed', { endpoint, status: response.status, latencyMs: Date.now() - started });
     return payload;
   } catch (error) {
     const cancelled = options.verification?.signal.aborted && !controller.signal.aborted;
     send?.finish?.(cancelled ? 'deadline-cancelled' : controller.signal.aborted ? 'timeout' : 'transport-error');
     const outcome = cancelled ? 'verification-deadline' : error instanceof IgnavError ? error.code : controller.signal.aborted || error?.name === 'AbortError'
       ? 'ignav-timeout' : 'ignav-network-error';
-    record(options, 'failed', { endpoint, outcome, status: error.status, latencyMs: Date.now() - started });
+    record(sendSponsor, 'failed', { endpoint, outcome, status: error.status, latencyMs: Date.now() - started });
     if (outcome === 'ignav-timeout') record(options, 'timeout', { endpoint });
     if (error instanceof IgnavError) throw error;
     throw new IgnavError(outcome, 'Ignav request failed.');

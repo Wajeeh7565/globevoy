@@ -37,11 +37,23 @@ function buildInstance({ origin, dates, matrix, fareBook, catalogue, hotelPrior,
       observedPriceUsd: cell.observedPriceUsd, observedAt: cell.observedAt };
   }
   const stayCache = new Map();
+  let stayEvidenceEpoch;
   function stay(code, checkIn, nights) {
     const city = cities.get(code); if (!city) return null;
-    const k = code + checkIn.slice(0, 7) + '#' + nights;
+    const epoch = hotelPrior?.freshnessEpoch?.();
+    if (epoch !== stayEvidenceEpoch) {
+      stayCache.clear();
+      stayEvidenceEpoch = epoch;
+    }
+    const dateAware = hotelPrior?.dateAware === true;
+    const period = dateAware ? checkIn.slice(0, 10) : checkIn.slice(0, 7);
+    // GV-QUALITY-V55-R2: include exact check-in date AND stay length in date-aware cache keys so
+    // different check-in dates within one month and partial holiday stays never collide.
+    const k = dateAware
+      ? `${code}|${period}#${nights}`
+      : code + checkIn.slice(0, 7) + '#' + nights;
     if (!stayCache.has(k)) {
-      const plan = planStay({ hotelPrior, city, month: checkIn.slice(0, 7), nights, party, minTier, allowDorm });
+      const plan = planStay({ hotelPrior, city, month: period, nights, party, minTier, allowDorm });
       stayCache.set(k, plan.ok ? { mu: plan.best.mu, sd: plan.best.sd, medianUsd: plan.best.totalUsd, tier: plan.best.tier, rooms: plan.best.rooms, beds: plan.best.beds,
         nightlyUsd: plan.best.nightlyUsd, assumptions: plan.best.assumptions } : null);
     }

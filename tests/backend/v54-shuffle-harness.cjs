@@ -28,7 +28,7 @@ async function quoteFlights(tour, query, amount = 430) {
   const observedAt = new Date().toISOString();
   const legs = tour.legs.map(leg => {
     const evidence = { ...leg.providerDateEvidence, sourceType: 'LIVE', productionEligible: true, observedAt,
-      exactDateMatch: true, departureDate: leg.departureDate, providerCurrency: 'CAD', providerPartyTotalAmount: amount,
+      exactDateMatch: true, passengers: Number(query.passengers ?? query.adults ?? 1), departureDate: leg.departureDate, providerCurrency: 'CAD', providerPartyTotalAmount: amount,
       segments: [{ arriveLocal: `${leg.departureDate}T15:00:00` }] };
     return priceTransportLeg({ ...leg, liveFareVerified: true, providerDateEvidence: evidence, cheapestOneWay: evidence },
       query, { amountBasis: 'party-total', partyTotalAmountUsd: amount * 0.735 });

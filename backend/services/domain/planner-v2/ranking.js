@@ -68,8 +68,9 @@ function features(trip, ctx) {
   //             avoids C$5,000 searches collapsing to C$1,200 domestic fallbacks when ambitious trips exist.
   //   headroom: penalizes planning totals hugging >92% of spendable where live price drift causes verification failure.
   let ambition = 0, headroom = 0;
-  if (ctx.v54Quality) {
-    if (ctx.limitUsd >= 1800) {
+  if (ctx.v54Quality || ctx.v55Quality) {
+    const ambitionFloor = ctx.v55Quality ? 1450 : 1800;
+    if (ctx.limitUsd >= ambitionFloor) {
       const depthUse = use >= 0.65 && use <= 0.90 ? 1 : use < 0.65 ? Math.max(0, (use - 0.30) / 0.35) : Math.max(0, 1 - (use - 0.90) / 0.10);
       const scope = (abroad ? 0.55 : 0) + (cs.length >= 2 ? 0.45 : 0.15);
       ambition = Number((depthUse * scope).toFixed(4));
