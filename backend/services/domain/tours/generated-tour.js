@@ -1,7 +1,8 @@
 'use strict';
 // GV-REC-V2-V52: NUITEE_EARLY_STAYS and NUITEE_STAY_GRACE_MS apply to verified team searches only, unless
 // NUITEE_RELIABILITY_SCOPE=all (an owner decision after the team experiment). Guests and members are unchanged by default.
-function nuiteeReliabilityScoped(env,team){return String(env.NUITEE_RELIABILITY_SCOPE||'').trim().toLowerCase()==='all'||team===true;}
+// GV-V54: cohort===true is a verified account on NUITEE_V1_COHORT_SUBS (planner-v2/team-access.js), kept on V1.
+function nuiteeReliabilityScoped(env,team,cohort){return String(env.NUITEE_RELIABILITY_SCOPE||'').trim().toLowerCase()==='all'||team===true||cohort===true;}
 // GV-FLIGHT-650A / GV-FLOW-651A: backend source for the generated tour visualizer.
 // Uses the existing route planner, then optionally enriches flight legs with cheap
 // one-way date observations from Travelpayouts/Aviasales.
@@ -3642,9 +3643,62 @@ function currentOrPlannerV2(optimizer,query,optimizerOptions,env,teamMode,teamHa
   if(v2.mode(effective)==='off')return optimizer.search(query,optimizerOptions);
   return require('../planner-v2/v2-optimizer').search(query,{...optimizerOptions,env:effective,currentEngine:optimizer.search,plannerV2Team:teamHash||null});
 }
+// PR #300 review (B): the exclusions a Shuffle applies, read once per request and used by every path that can show a
+// trip (pool queue, member fill, verified spare reuse). Same semantics as the pool: an ordered route the page has shown
+// (seenRoutes, diversityExcludedRoutes; unordered too with FARE_MAP_DESTINATION_DISCOVERY), and a failed check: the
+// exact dated candidate key (FARE_MAP_EXACT_FAILURE_SCOPE) or the route group (failedRoutes). exclude(t, check) takes
+// the source candidate's stored key for a spare. Counts are per distinct dated candidate, so a candidate excluded on
+// two paths is counted once.
+function shuffleExclusionRule(query,{scopedFailures,failureScope,count,visitedUnordered}){
+  const tripKey=t=>(t?.stops||[]).map(st=>String(st.cityId||st.city||'').toLowerCase()).join('>');
+  const unordered=k=>String(k).split('>').sort().join('>');
+  const shown=new Set();
+  for(const raw of [query.diversityExcludedRoutes,query.seenRoutes]){try{for(const x of (Array.isArray(raw)?raw:JSON.parse(raw||'[]')))shown.add(String(x).toLowerCase());}catch{}}
+  const visited=visitedUnordered?new Set([...shown].map(unordered)):null;
+  const opportunities=require('../opportunities/opportunity-candidate-source');
+  const failedGroups=new Set(opportunities.history({failedRoutes:query.failedRoutes}).failed);
+  const failedChecks=failureScope?failureScope.readExact(query.failedChecks):new Set();
+  const counted={seen:new Set(),failed:new Set()};
+  const dated=t=>JSON.stringify([tripKey(t),(t?.legs||[]).map(l=>l?.departureDate??null)]);
+  const reasonOf=(t,check)=>{
+    const k=tripKey(t);
+    if(shown.has(k)||(visited&&visited.has(unordered(k))))return 'seen';
+    if(scopedFailures)return failedChecks.size&&failedChecks.has(check??failureScope.candidateKey(t,query))?'failed':null;
+    return failedGroups.size&&failedGroups.has(opportunities.groupIdOfRoute(k))?'failed':null;
+  };
+  const note=(reason,t)=>{if(count&&reason)counted[reason].add(dated(t));return reason;};
+  return {tripKey,reasonOf,note,exclude:(t,check)=>note(reasonOf(t,check),t),
+    summary:()=>count?{seen:counted.seen.size,failed:counted.failed.size,scope:scopedFailures?'exact':'route'}:undefined};
+}
 async function getFareMapGeneratedTourCore(query,options) {
+  const flagOn=value=>String(value||'').trim().toLowerCase()==='on';
+  const scopedFailures=flagOn((options.env||process.env).FARE_MAP_EXACT_FAILURE_SCOPE);
+  const failureScope=scopedFailures?require('../opportunities/verification-failure-scope'):null;
+  if(scopedFailures&&query.failedRoutes)query={...query,failedRoutes:undefined};
   const optimizer=require('../fare-map/fare-map-optimizer');
   if(!generatedTourEnabled())return {ok:true,supported:false,reason:'feature-disabled',tour:null,tours:[]};
+  // GV-V54 verified spare reuse (FARE_MAP_VERIFIED_ALTERNATIVES=on, default off), after the kill switch above.
+  const altEnabled=flagOn((options.env||process.env).FARE_MAP_VERIFIED_ALTERNATIVES)&&!options.plannerV2Team;
+  const alternativeStore=altEnabled?require('./verified-alternatives'):null;
+  const sessionKey=options.verifiedAlternativeSession;
+  // PR #300 review (B): one Shuffle exclusion rule for the pool, member fill and spare reuse; each excluded candidate
+  // is counted once (diagnostics.shuffleExclusions, only when one of these features is on).
+  const shuffle=shuffleExclusionRule(query,{scopedFailures,failureScope,count:scopedFailures||altEnabled,
+    visitedUnordered:(options.env||process.env).FARE_MAP_DESTINATION_DISCOVERY==='on'});
+  const reused=alternativeStore?.take(query,sessionKey,options.verifiedAlternativeToken,(t,meta)=>
+    !shuffle.exclude(t,meta?.check)&&evaluateTour(t,query).accepted&&!recommendationEligibility(t,query).hardBlocked);
+  if(reused){
+    // PR #300 review (C1): the stored spare is already the finished page trip; one minimal verification record.
+    const session=createVerificationSession();
+    const telemetry=session.snapshot(1+reused.remaining,1);
+    session.close();
+    telemetry.verifiedAlternativeReused=true;
+    options.onVerification?.(telemetry);
+    return {...(reused.extra||{}),ok:true,supported:true,poolMode:true,tour:reused.tour,tours:[reused.tour],poolSize:1+reused.remaining,
+      poolRemaining:reused.remaining,poolShownRoutes:[reused.route||shuffle.tripKey(reused.tour)],poolFailedRoutes:[],
+      ...(scopedFailures?{poolFailedChecks:[]}:{}),verifiedAlternativeToken:reused.token,
+      diagnostics:{verifiedAlternativeReused:true,ignavCalls:0,shuffleExclusions:shuffle.summary()}};
+  }
   // Learned real-vs-model hotel prices per city (GV-HOTEL-MEMORY-001); empty on any error.
   const hotelMemory=require('../live-fares/hotel-price-memory');
   const searchOptions=options.fareMap||options;
@@ -3763,8 +3817,9 @@ async function getFareMapGeneratedTourCore(query,options) {
     Number.isFinite(availableMs)?Math.max(0,availableMs-700):Infinity),maxSends:options.liveCheckMaxSends??sharedBudget?.sends,
     // GV-REC-V2-V52 (NUITEE_STAY_GRACE_MS, default 0): pending hotel quotes of a candidate whose flights passed may finish
     // after the deadline, within the search's remaining time; no new send starts during the grace.
-    graceMs:nuiteeReliabilityScoped(options.env||process.env,v2Team)?require('../live-fares/verification-session').staysGraceMs(options.env||process.env):0,hardLimitMs:Number.isFinite(availableMs)?Math.max(0,availableMs-700):Infinity}):null;
+    graceMs:nuiteeReliabilityScoped(options.env||process.env,v2Team,options.nuiteeV1Cohort===true)?require('../live-fares/verification-session').staysGraceMs(options.env||process.env):0,hardLimitMs:Number.isFinite(availableMs)?Math.max(0,availableMs-700):Infinity}):null;
   const verificationSummaries=[];
+  const reliabilityArm={earlyStays:0,earlyStaysUsed:0};// GV-V54: logged with the verification record
   let verificationChecks=0;
   let reportedVerification=false;
   let estimatedPoolSize=(result.pool||[]).length;
@@ -3772,6 +3827,8 @@ async function getFareMapGeneratedTourCore(query,options) {
     let meteredIgnav;
     if(session){
       const telemetry=session.snapshot(estimatedPoolSize,tours.length);
+      if(options.nuiteeV1Cohort===true&&!v2Team)telemetry.cohort='nuitee-v1';
+      if(reliabilityArm.earlyStays>0){telemetry.earlyStays=reliabilityArm.earlyStays;telemetry.earlyStaysUsed=reliabilityArm.earlyStaysUsed;}
       meteredIgnav=telemetry.usage.ignav;
       diagnostics.verification={estimatedPoolSize:telemetry.estimatedPoolSize,verifiedShownCount:tours.length,stopReason:telemetry.stopReason};
       options.onVerification?.(telemetry);
@@ -4013,7 +4070,9 @@ async function getFareMapGeneratedTourCore(query,options) {
   const byV2=(a,b)=>(Number(a.plannerV2?.v2Rank)||99)-(Number(b.plannerV2?.v2Rank)||99);
   const verifiedLog=[];
   const failedGroups=new Set(opportunitySource.history({failedRoutes:query.failedRoutes}).failed);
-  const notFailed=t=>!failedGroups.size||!failedGroups.has(opportunitySource.groupIdOfRoute(tripKey(t)));
+  const failedChecks=failureScope?.readExact(query.failedChecks);
+  const notFailed=t=>scopedFailures?(!failedChecks.size||!failedChecks.has(failureScope.candidateKey(t,query))):
+    !failedGroups.size||!failedGroups.has(opportunitySource.groupIdOfRoute(tripKey(t)));
   const single=t=>t.stops?.length===1;
   // GV-AVAILABILITY-001: home is the departure country (any origin), not a fixed country.
   const homeCC=String(query.originCountry||result?.requested?.origin?.countryCode||'').toUpperCase();
@@ -4042,9 +4101,10 @@ async function getFareMapGeneratedTourCore(query,options) {
   // NUITEE_EARLY_STAYS_MAX candidates checked (default 2, 1-4), so their hotel quotes run alongside their flights
   // instead of starting after them. Same send cap, deadline, budget rules and request bodies; a candidate whose live
   // flights move a check-in is quoted again for that stay, exactly as before (the extra send is bounded by the max).
-  const earlyStays=(()=>{const env=options.env||process.env;if(String(env.NUITEE_EARLY_STAYS||'').trim().toLowerCase()!=='on'||options.applyNuiteeLiveStays||!nuiteeReliabilityScoped(env,v2Team))return 0;
+  const earlyStays=(()=>{const env=options.env||process.env;if(String(env.NUITEE_EARLY_STAYS||'').trim().toLowerCase()!=='on'||options.applyNuiteeLiveStays||!nuiteeReliabilityScoped(env,v2Team,options.nuiteeV1Cohort===true))return 0;
     const n=Math.round(Number(env.NUITEE_EARLY_STAYS_MAX));return Number.isFinite(n)?Math.max(1,Math.min(4,n)):2;})();
   let earlyStaysUsed=0;
+  reliabilityArm.earlyStays=earlyStays;
   const hotelPrefetch=v2HotelPrefetch||earlyStays>0;
   // V53: with PLANNER_V2_HOTEL_PREFETCH=on, a V2 team search already prefetches every candidate's stays, so
   // NUITEE_EARLY_STAYS adds nothing there; recorded so a team experiment is not read as its effect.
@@ -4052,7 +4112,7 @@ async function getFareMapGeneratedTourCore(query,options) {
   const withPrefetch=fn=>hotelPrefetch?(t,verification)=>{
     const early=!v2HotelPrefetch;
     if(!early||earlyStaysUsed<earlyStays){
-      if(early)earlyStaysUsed++;
+      if(early){earlyStaysUsed++;reliabilityArm.earlyStaysUsed=earlyStaysUsed;}
       try{require('../live-fares/nuitee-live-stays').prefetchNuiteeStays(t,pricingQuery,{...options,rateCache,verification,requirePrivateRoom:!!pilot});
         if(early)diagnostics.earlyStays=(diagnostics.earlyStays||0)+1;else diagnostics.v2HotelPrefetch=(diagnostics.v2HotelPrefetch||0)+1;}catch(_){}
     }
@@ -4087,6 +4147,24 @@ async function getFareMapGeneratedTourCore(query,options) {
   // (Nuitee, no Ignav cost); each extra flight check is 2-3 Ignav calls.
   if(role==='best-balance'&&roleList&&!excluded.size){const extra=[...(result.roleCandidates['lowest-cost']||[]).slice(0,2),...(result.roleCandidates.fallback||[])].filter((t,i,a)=>!candidates.some(c=>tripKey(c)===tripKey(t))&&a.findIndex(x=>tripKey(x)===tripKey(t))===i);candidates=[...candidates,...extra].slice(0,7);}
   if(pilot)candidates=[...candidates,...singleCityBackups.filter(t=>!candidates.some(c=>tripKey(c)===tripKey(t)))].filter(t=>eligibleShape(t)&&!excluded.has(tripKey(t))).sort((a,b)=>Number(single(a))-Number(single(b)));
+  const earlyMode=String(env.FARE_MAP_EARLY_TRAVEL_BURDEN||'').trim().toLowerCase();
+  // PR #300 review (A): the screen applies only where a trip must pass the live check and the final guard (no
+  // estimate fallback), and each distinct dated candidate is screened and counted once, whichever path meets it.
+  const earlyVerdicts=new Map();
+  const estimatesAllowed=String(env.FARE_MAP_SHOW_ESTIMATES||'').trim().toLowerCase()==='true';
+  const earlyFilter=earlyMode==='on'||earlyMode==='shadow' ? t=>{
+    if(!requireLive||estimatesAllowed||t.selectionSource==='planner-v2')return true;
+    const key=JSON.stringify([tripKey(t),(t.legs||[]).map(l=>l?.departureDate??null)]);
+    if(earlyVerdicts.has(key))return earlyVerdicts.get(key);
+    const rules=require('../routing/early-travel-burden').earlyBurden(t,query,options.earlyScheduleEvidence);
+    earlyVerdicts.set(key,!rules.length||earlyMode!=='on');
+    if(!rules.length)return true;
+    const stats=diagnostics.earlyTravelBurden??={mode:earlyMode, flagged:0, reasons:{}};
+    stats.flagged++;
+    for(const rule of rules)stats.reasons[rule]=(stats.reasons[rule]||0)+1;
+    return earlyMode!=='on';
+  }:null;
+  if(!poolMode)for(const t of candidates)if(!notFailed(t))shuffle.note('failed',t);
   candidates=candidates.filter(notFailed);
   if(roleList)diagnostics.fareMapRole=role;
   // Best use of budget: hotels may be upgraded with the money the route leaves unspent.
@@ -4120,7 +4198,8 @@ async function getFareMapGeneratedTourCore(query,options) {
     const estimatedPool=[...(result.pool||[]),...singleCityBackups.filter(t=>!(result.pool||[]).some(c=>tripKey(c)===tripKey(t)))].filter(eligibleShape);
     estimatedPoolSize=estimatedPool.length;
     const queue=String(env.FARE_MAP_REFRESH_ROTATION||'').trim().toLowerCase()==='on'&&excluded.size?optimizer.rotateQueue(estimatedPool,excluded):estimatedPool.filter(t=>!excluded.has(tripKey(t)));
-    for(let i=queue.length-1;i>=0;i--)if(!notFailed(queue[i]))queue.splice(i,1);
+    for(const t of estimatedPool)if(excluded.has(tripKey(t)))shuffle.note('seen',t);
+    for(let i=queue.length-1;i>=0;i--){if(!notFailed(queue[i])){shuffle.note('failed',queue[i]);queue.splice(i,1);}else if(earlyFilter&&!earlyFilter(queue[i]))queue.splice(i,1);}
     // Member fill: the pool can hold the same route twice (same cities and dates, e.g. a single-city trip that is
     // also the Lowest Cost slot); a member page checks and shows each route once.
     // GV-REC-WEEK1 (FARE_MAP_DEDUPE_ROUTES=on, off by default): the same for every page, guests included.
@@ -4130,7 +4209,7 @@ async function getFareMapGeneratedTourCore(query,options) {
     if(intelligence&&excluded.size){
       const unordered=k=>k.split('>').sort().join('>');
       const visited=new Set([...excluded].map(unordered));
-      for(let i=queue.length-1;i>=0;i--)if(visited.has(unordered(tripKey(queue[i]))))queue.splice(i,1);
+      for(let i=queue.length-1;i>=0;i--)if(visited.has(unordered(tripKey(queue[i])))){shuffle.note('seen',queue[i]);queue.splice(i,1);}
     }
     if((pilot||want===1)&&env.FARE_MAP_GUEST_ARRIVAL_RISK==='on'&&preferSaferGuestStart(queue))diagnostics.guestArrivalRiskReordered=true;
     // GV-RECS-GUEST-002 (FARE_MAP_GUEST_ORDER=on, off by default): a guest sees one trip, labelled
@@ -4140,9 +4219,37 @@ async function getFareMapGeneratedTourCore(query,options) {
     // order changes: the guest page still stops at the first trip that passes (no extra checks).
     const guestOrder=(pilot||want===1)&&String(env.FARE_MAP_GUEST_ORDER||'').trim().toLowerCase()==='on';
     if(guestOrder){const i=queue.findIndex(t=>t.lowestCostSlot);if(i>=0&&i<queue.length-1){queue.push(...queue.splice(i,1));diagnostics.guestLowestSlotLast=true;}}
+    // GV-V54 Phase 3 (SCHEDULE_PRESCREEN=off|shadow|on, default off): advisory AeroDataBox schedule screen on the
+    // verification queue. Scoped strictly to the authenticated team lane (options.plannerV2Team) so public V1/guest
+    // searches are never affected even if the flag is set.
+    const schedIntel=require('../schedules/schedule-intelligence');
+    const schedEligible=!!options.plannerV2Team||options.scheduleAllowOfflineTest===true;
+    const schedMode=schedEligible?schedIntel.prescreenMode(env):'off';
+    if(schedMode!=='off'){
+      const schedIdx=options.scheduleIndex||schedIntel.loadScheduleIndex(env,{dataset:options.scheduleDataset,now:options.now||Date.now()});
+      const summary={mode:schedMode,loaded:!!schedIdx,screened:queue.length,practical:0,caution:0,impractical:0,unknown:0,demoted:0,multiCarrierLegs:0,overnightLegs:0};
+      if(schedIdx&&queue.length){
+        const impracticalSet=new Set();
+        for(const t of queue){
+          const shortTrip=(Number(t.totalNights||t.tripDurationNights)||0)<=5;
+          const legSpecs=(t.legs||[]).map(l=>({from:l.fromCode||l.from?.airportCode||l.from?.code,to:l.toCode||l.to?.airportCode||l.to?.code,date:l.departureDate,shortTrip}));
+          const s=schedIntel.screenItinerary(legSpecs,schedIdx,{now:options.now||Date.now()});
+          summary[s.status]=(summary[s.status]||0)+1;
+          summary.multiCarrierLegs+=s.multiCarrierLegs;
+          summary.overnightLegs+=s.overnightLegs;
+          if(s.status==='impractical')impracticalSet.add(t);
+        }
+        if(schedMode==='on'&&impracticalSet.size&&impracticalSet.size<queue.length){
+          const keep=queue.filter(t=>!impracticalSet.has(t)),demoted=queue.filter(t=>impracticalSet.has(t));
+          queue.splice(0,queue.length,...keep,...demoted);
+          summary.demoted=demoted.length;
+        }
+      }
+      diagnostics.schedulePrescreen=summary;
+    }
     const abroadBackups=String(env.FARE_MAP_ABROAD_BACKUPS||'').trim().toLowerCase()==='on'&&Number(result?.requested?.budgetUsd)>=1100;
-    const shown=[];let checks=0,rounds=0,spareOk=0,sparesStarted=0;
-    const checkedReason=new Map();
+    const shown=[], retainedSpares=[];let checks=0,rounds=0,spareOk=0,sparesStarted=0;
+    const checkedReason=new Map(), exactFailures=new Map();
     const sessionBudgetMs=session?.remainingMs?.()||deadlineMs;
     // GV-AVAILABILITY-001: a lower-tier trip that passes while higher-tier trips are still unchecked
     // is held here; checking continues on higher tiers only (time and sends permitting), and it is
@@ -4208,8 +4315,11 @@ async function getFareMapGeneratedTourCore(query,options) {
       // fallback from another tier; otherwise it is, of the next three realistic trips in the head's
       // tier, the one planned to use the most of the budget (as the guest order picks after a failure).
       if(tiersOn&&lead&&!provisional&&rounds===0&&queue.length>1){
-        const width=Math.max(2,Math.min(3,Math.round(Number(env.FARE_MAP_GUEST_FIRST_ROUND))||3));
+        const adaptiveGuestRound=want===1&&String(env.FARE_MAP_GUEST_ADAPTIVE_ROUND||'').trim().toLowerCase()==='on';
+        const configuredWidth=Math.max(2,Math.min(3,Math.round(Number(env.FARE_MAP_GUEST_FIRST_ROUND))||3));
         const head=queue[0],ht=tierOf(head),picks=[head];
+        const width=adaptiveGuestRound&&confidenceOf(head)>=0.12?2:configuredWidth;
+        if(adaptiveGuestRound&&width<configuredWidth)diagnostics.guestAdaptiveRoundWidth=width;
         const pickFirst=(pred,prefer=realisticFit)=>queue.find(t=>!picks.includes(t)&&pred(t)&&prefer(t))||queue.find(t=>!picks.includes(t)&&pred(t));
         // Availability first: the second slot is reserved for the most confident affordable trip
         // (any tier or shape); the third follows the rules below.
@@ -4316,6 +4426,7 @@ async function getFareMapGeneratedTourCore(query,options) {
       // A spare that passes but is not needed is not marked as shown, so the next
       // "Show other trips" can still show it.
       batch.forEach((t,i)=>{checkedReason.set(tripKey(t),require('../opportunities/verification-failure-scope').routeReason(results[i]));
+        const exact=failureScope?.exactFailure(t,query,results[i]);if(exact)exactFailures.set(exact.check,exact);
         {const a=results[i]?.verification?.attempt;verifiedLog.push({route:tripKey(t),engine:engineOf(t),...(isV2(t)?{v2Rank:t.plannerV2?.v2Rank??null}:{poolRank:t.poolRank??null}),
           outcome:results[i]?.reason||'ok',plannedUsd:Math.round(Number(t.estimatedTotalUsd)||0)||null,liveTotalMinor:a?.live?.totalMinor??null,liveCurrency:a?.live?.currency||null,
           ...(a?.guard?{guard:a.guard}:{}),...(a?.flightQuality?{flightQuality:a.flightQuality}:{}),...(isV2(t)&&t.plannerV2?.nights?{plannedNights:t.plannerV2.nights}:{})});}
@@ -4337,7 +4448,7 @@ async function getFareMapGeneratedTourCore(query,options) {
         if(r.guardReasons)options.onFareMapRejection?.(r);
         liveAttempts.push(r.reason||'ok');
         if(r.reason||!r.tour)continue;
-        if(shown.length>=want){spareOk++;continue;}
+        if(shown.length>=want){spareOk++;if(alternativeStore&&want===1)retainedSpares.push(r);continue;}
         if(tiersOn&&want===1&&!shown.length&&r.source&&queue.some(t=>tierOf(t)<tierOf(r.source))&&
           !results.some(x=>x!==r&&!x.reason&&x.tour&&x.source&&tierOf(x.source)<tierOf(r.source))){
           if(!provisional||tierOf(r.source)<tierOf(provisional.source)){if(provisional)spareOk++;provisional=r;diagnostics.fallbackProvisional=(diagnostics.fallbackProvisional||0)+1;}else spareOk++;
@@ -4375,7 +4486,7 @@ async function getFareMapGeneratedTourCore(query,options) {
       let pick=provisional;
       if(!shown.length){pick={...provisional,role:'best-balance'};if(topUpOn)pick=await optionalUpgrade(topUpBestUse,pick);if(rolePolicy)pick=await optionalUpgrade(upgradeForRole,pick);}
       shown.push(pick);diagnostics.fallbackProvisionalShown=true;
-    }else if(provisional)spareOk++;
+    }else if(provisional){spareOk++;if(alternativeStore&&want===1)retainedSpares.push(provisional);}
     if(tiersOn)shown.sort((a,b)=>tierOf(a.source||a.tour)-tierOf(b.source||b.tour));
     const useOf=r=>Number(r.tour.estimatedTotalUsd)/Math.max(1,Number(r.tour.usableTripBudgetUsd));
     const labelled=shown.map(r=>({...r,role:'most-memorable'}));
@@ -4426,9 +4537,10 @@ async function getFareMapGeneratedTourCore(query,options) {
     const LABEL={'best-balance':'Best use of your budget','lowest-cost':'Lowest cost','most-memorable':'Something different'};
     const order=['best-balance','lowest-cost','most-memorable'];
     labelled.sort((a,b)=>order.indexOf(a.role)-order.indexOf(b.role));
-    const tours=labelled.map(r=>({...r.tour,tourRole:r.role,tourRoleLabel:LABEL[r.role],fareMapRole:r.role,budgetUse:Number(useOf(r).toFixed(3)),poolRank:r.source.poolRank,poolScore:r.source.poolScore,
+    const pageTour=r=>({...r.tour,tourRole:r.role,tourRoleLabel:LABEL[r.role],fareMapRole:r.role,budgetUse:Number(useOf(r).toFixed(3)),poolRank:r.source.poolRank,poolScore:r.source.poolScore,
       selectionEngine:engineOf(r.source),...(r.source.plannerV2?{plannerV2:r.source.plannerV2}:{}),
-      plannedTotals:{totalUsd:Math.round(Number(r.source.estimatedTotalUsd)||0)||null,flightsUsd:Math.round(Number(r.source.totalFlightEstimateUsd)||0)||null,hotelsUsd:Math.round(Number(r.source.totalHotelEstimateUsd)||0)||null}}));
+      plannedTotals:{totalUsd:Math.round(Number(r.source.estimatedTotalUsd)||0)||null,flightsUsd:Math.round(Number(r.source.totalFlightEstimateUsd)||0)||null,hotelsUsd:Math.round(Number(r.source.totalHotelEstimateUsd)||0)||null}});
+    const tours=labelled.map(pageTour);
     labelled.forEach((row,index)=>finishShown(row,tours[index]));
     // GV-ANALYTICS-V1.1: the planner's whole pool, compact, with each live check's outcome.
     // Read-only summary of data already in memory: no extra provider requests.
@@ -4440,6 +4552,7 @@ async function getFareMapGeneratedTourCore(query,options) {
       ...(isV2(t)?{rankingScore:t.plannerV2?.rankingScore??null,pWithinLimit:t.plannerV2?.pWithinLimit??null}:{}),nights:t.totalNights??null,plannedUsd:Math.round(Number(t.fareMap?.scoreEvidence?.costUsd??t.estimatedTotalUsd)||0),poolScore:Number.isFinite(Number(t.poolScore))?Number(Number(t.poolScore).toFixed(4)):null,...(t.poolPropensity!=null?{propensity:t.poolPropensity}:{}),budgetUse:t.budgetUse??null,checked:checkedReason.get(tripKey(t))||null}));
     diagnostics.fareMapLiveAttempts=liveAttempts;diagnostics.fareMapRequireLive=requireLive;diagnostics.poolChecks=checks;diagnostics.poolRounds=rounds;diagnostics.poolSpareUnused=spareOk;diagnostics.poolSparesStarted=sparesStarted;
     const name=strategy==='adaptive'?'adaptive':poolSpareCount(strategy,3,3,[])===0?'zero':poolSpareCount(strategy,3,3,[])===1?'one':'two';
+    if(shuffle.summary())diagnostics.shuffleExclusions=shuffle.summary();
     finishVerification(tours,rounds,spareOk,name,sparesStarted);
     // V2 searches only (diagnostics.plannerV2 present): one log line in three stages, routes and engines only (no
     // identities): planned = V2's trips in its live-check order as they entered the pool; verified = every trip checked
@@ -4450,7 +4563,8 @@ async function getFareMapGeneratedTourCore(query,options) {
       verified:verifiedLog,displayed:diagnostics.displayedTrips,
       verification:diagnostics.verification||null,ignavCalls:diagnostics.ignavCalls??null,ignavUsage:diagnostics.ignavUsage||null,verificationLatencyMs:diagnostics.verificationLatencyMs??null}));}catch(_){}
     const poolInfo={poolMode:true,poolSize:estimatedPool.length,poolRemaining:queue.length,poolShownRoutes:labelled.map(r=>tripKey(r.source)),
-      poolFailedRoutes:require('../opportunities/verification-failure-scope').failedRoutes(checkedReason)};
+      poolFailedRoutes:scopedFailures?[]:require('../opportunities/verification-failure-scope').failedRoutes(checkedReason),
+      ...(scopedFailures?{poolFailedChecks:[...exactFailures.values()]}:{})};
     // Temporary failed routes apply to either candidate source.
     if(diagnostics.opportunityCatalogue?.used){
       diagnostics.opportunityCatalogue={...diagnostics.opportunityCatalogue,failedRoutes:poolInfo.poolFailedRoutes.map(x=>x.route),checkedRoutes:checkedReason.size};
@@ -4466,9 +4580,27 @@ async function getFareMapGeneratedTourCore(query,options) {
     // GV-RECS-FALLBACK-001: a single-city fallback still says what a two-city trip needs.
     const multiUsd=Number(result?.requested?.suggestedMultiCityBudgetUsd)||null;
     const multiCityHint=multiUsd&&result?.diagnostics?.singleCityFallback?(()=>{const rate=Number(result?.requested?.displayBudget?.exchangeRateFromUsd)||null,cur=String(query.currency||'USD').toUpperCase(),shown=rate&&cur!=='USD'?Math.ceil(multiUsd*rate/50)*50:Math.ceil(multiUsd/50)*50;return {suggestedBudget:shown,currency:cur,message:'A two-city trip from '+(result?.requested?.origin?.city||'here')+' starts at about '+cur+' '+shown.toLocaleString('en-US')+'.'};})():null;
-    return {...publicResult,...poolInfo,tour:tours[0],tours,...(multiCityHint?{multiCityHint}:{}),diagnostics};
+    // PR #300 review (C1): a spare is kept as the page would show it alone (the guest's lead trip): Best use role, the
+    // same lead upgrades (same rate replies, deadline-bound), planned totals and tier, with its source candidate's
+    // dated failure key and the page's public search fields.
+    let altToken=null;
+    if(pilot&&want===1&&alternativeStore&&retainedSpares.length){
+      const spares=[];
+      for(const r of retainedSpares.slice(0,4)){
+        let pick={...r,role:'best-balance'};
+        if(topUpOn)pick=await optionalUpgrade(topUpBestUse,pick);
+        if(rolePolicy)pick=await optionalUpgrade(upgradeForRole,pick);
+        const tour=pageTour(pick);
+        if(tiersOn)tour.fallbackTier=tierOf(r.source);
+        spares.push({tour,check:failureScope?failureScope.candidateKey(r.source,query):null,route:tripKey(r.source)});
+      }
+      const {tour:_tour,tours:_tours,pool:_pool,roleCandidates:_roles,diagnostics:_diagnostics,...publicFields}=publicResult;
+      altToken=alternativeStore.retain(query,sessionKey,spares,tours,Date.now(),publicFields);
+    }
+    return {...publicResult,...poolInfo,tour:tours[0],tours,...(altToken?{verifiedAlternativeToken:altToken}:{}),...(multiCityHint?{multiCityHint}:{}),diagnostics};
   }
   for(const candidateTour of candidates){
+    if(earlyFilter&&!earlyFilter(candidateTour))continue;
     const stopped=verificationStop();
     if(stopped){liveAttempts.push(stopped);break;}
     const flights=session?null:await attempt(candidateTour);
@@ -4508,6 +4640,7 @@ async function getFareMapGeneratedTourCore(query,options) {
   }
   diagnostics.fareMapLiveAttempts=liveAttempts;diagnostics.fareMapRequireLive=requireLive;
   if(outcome?.tour)finishShown(outcome,outcome.tour);
+  if(shuffle.summary())diagnostics.shuffleExclusions=shuffle.summary();
   finishVerification(outcome?.tour?[outcome.tour]:[],verificationChecks,0,'single');
   if(!outcome||outcome.reason)return {...empty(outcome?.reason||liveAttempts.at(-1)||'fare-map-no-route'),diagnostics:{...result.diagnostics,...diagnostics}};
   diagnostics.arrivalDatesVerified=outcome.arrivalVerified;

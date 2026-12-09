@@ -34,12 +34,16 @@ function completion(trip, { hotelPrefetch = false } = {}) {
 }
 
 function sendsOf(trip) { return [...trip.legs.map(l => `F:${l.from}>${l.to}@${l.date}`), ...trip.stays.map(s => `H:${s.city}@${s.checkIn}#${s.nights}`)]; }
+function flightSendsOf(trip) { return trip.legs.map(l => `F:${l.from}>${l.to}@${l.date}`); }
 
 // Live prices are correlated: a trip that fails usually fails on a city's hotel or a route's fares, so trips that share
 // a city with a failed trip are discounted (x0.5 per shared failed city), and a trip with the same cities as one already
 // chosen counts as hardly new (novelty floor 0.1). Shared sends lower a trip's cost only by sqrt(fresh sends), so
 // sharing legs never outweighs variety.
-function choose(left, chosen, { maxSends, sends, similarity, ctx, failedCities, best, hotelPrefetch }) {
+// GV-V54 Phase 2 (ignavEfficient): accounts for marginal new Ignav flight requests even under hotelPrefetch (rewarding
+// shared outbound/return flight legs without sacrificing diversity) and discounts very low pWithinLimit (< 0.50) so
+// doomed over-budget candidates do not burn Ignav quota ahead of feasible alternatives.
+function choose(left, chosen, { maxSends, sends, similarity, ctx, failedCities, best, hotelPrefetch, ignavEfficient = false }) {
   let bi = -1, bs = -Infinity;
   left.forEach((t, i) => {
     const fresh = sendsOf(t).filter(k => !sends.set.has(k)).length;
@@ -47,40 +51,50 @@ function choose(left, chosen, { maxSends, sends, similarity, ctx, failedCities, 
     const value = Math.max(0.05, (t.ranking?.score ?? 1) / best), novelty = 1 - Math.max(0, ...chosen.map(c => similarity(c, t, ctx)));
     const same = chosen.some(c => c.cities.length === t.cities.length && c.cities.every((x, j) => x === t.cities[j]));
     const risk = 0.5 ** t.cities.filter(c => failedCities.has(c)).length;
+    const pPass = t.pWithinLimit ?? 0.5;
+    const confidence = ignavEfficient && pPass < 0.5 ? pPass * pPass * 2 : pPass;
+    const flightKeys = flightSendsOf(t);
+    const sharedFlights = chosen.length ? flightKeys.filter(k => sends.set.has(k)).length : 0;
+    // Never penalize the lead candidate for multi-city leg count; on subsequent candidates reward shared Ignav legs.
+    const shareBonus = ignavEfficient && hotelPrefetch && sharedFlights > 0 ? 1 + 0.08 * sharedFlights : 1;
     const cost = hotelPrefetch ? 1 : Math.sqrt(Math.max(1, fresh));
-    const sc = (t.pWithinLimit ?? 0.5) * risk * value * Math.max(0.1, same ? 0.1 : novelty) * completion(t, { hotelPrefetch }) / cost;
+    const sc = confidence * risk * value * Math.max(0.1, same ? 0.1 : novelty) * completion(t, { hotelPrefetch }) * shareBonus / cost;
     if (sc > bs + 1e-12) { bs = sc; bi = i; }
   });
   return bi;
 }
 const take = (t, chosen, sends) => { for (const k of sendsOf(t)) if (!sends.set.has(k)) { sends.set.add(k); sends.n++; } chosen.push(t); };
 
-function plan(ranked, { want = 3, spare = 2, maxChecks = 8, maxSends = 20, similarity = () => 0, ctx = null, failedCities = new Set(), hotelPrefetch = false } = {}) {
+function plan(ranked, { want = 3, spare = 2, maxChecks = 8, maxSends = 20, similarity = () => 0, ctx = null, failedCities = new Set(), hotelPrefetch = false, ignavEfficient = false } = {}) {
   const best = Math.max(1e-9, ...ranked.map(t => t.ranking?.score ?? 1));
   const chosen = [], sends = { set: new Set(), n: 0 }, left = [...ranked];
   while (chosen.length < maxChecks && left.length) {
-    const bi = choose(left, chosen, { maxSends, sends, similarity, ctx, failedCities, best, hotelPrefetch });
+    const bi = choose(left, chosen, { maxSends, sends, similarity, ctx, failedCities, best, hotelPrefetch, ignavEfficient });
     if (bi < 0) break;
     take(left.splice(bi, 1)[0], chosen, sends);
   }
   const expectedPasses = chosen.reduce((s, t) => s + (t.pWithinLimit ?? 0.5), 0);
-  return { order: chosen, sends: sends.n, expectedPasses: Number(expectedPasses.toFixed(3)), want, spare, model: hotelPrefetch ? 'prefetch' : 'sequential' };
+  const flightSends = [...sends.set].filter(k => k.startsWith('F:')).length;
+  return { order: chosen, sends: sends.n, flightSends, expectedPasses: Number(expectedPasses.toFixed(3)), want, spare, model: hotelPrefetch ? 'prefetch' : 'sequential' };
 }
 
 // Runs the checks in rounds with the caller's live verifier, re-planning each round from what failed. Returns shown
 // trips and what was spent.
-async function execute(ranked, verify, { want = 3, spare = 2, maxChecks = 8, maxSends = 20, deadlineAt = null, similarity = () => 0, ctx = null, hotelPrefetch = false } = {}) {
+async function execute(ranked, verify, { want = 3, spare = 2, maxChecks = 8, maxSends = 20, deadlineAt = null, similarity = () => 0, ctx = null, hotelPrefetch = false, ignavEfficient = false } = {}) {
   const best = Math.max(1e-9, ...ranked.map(t => t.ranking?.score ?? 1));
   const shown = [], failures = [], chosen = [], sends = { set: new Set(), n: 0 }, left = [...ranked], failedCities = new Set();
   let checks = 0, rounds = 0, cut = null;
   while (shown.length < want && left.length && checks < maxChecks) {
     if (deadlineAt && Date.now() >= deadlineAt) { cut = 'deadline'; break; }
     // Batch size adapts to the calibrated pass probability: trips are added until the expected passes cover the
-    // trips still wanted plus a 0.3 margin, never more than (missing + spare).
-    const missing = want - shown.length, n = Math.min(missing + (want > 1 ? spare : 0), maxChecks - checks), batch = [];
+    // trips still wanted plus a margin (0.15 when ignavEfficient and lead is confident, else 0.3), never more than (missing + spare).
+    const missing = want - shown.length;
+    const effectiveSpare = ignavEfficient && want === 1 && (left[0]?.pWithinLimit ?? 0) >= 0.78 ? 0 : (want > 1 ? spare : 0);
+    const n = Math.min(missing + effectiveSpare, maxChecks - checks), batch = [];
     let expected = 0;
-    while (batch.length < n && left.length && (batch.length < missing || expected < missing + 0.3)) {
-      const bi = choose(left, chosen, { maxSends, sends, similarity, ctx, failedCities, best, hotelPrefetch }); if (bi < 0) break;
+    const margin = ignavEfficient ? 0.15 : 0.3;
+    while (batch.length < n && left.length && (batch.length < missing || expected < missing + margin)) {
+      const bi = choose(left, chosen, { maxSends, sends, similarity, ctx, failedCities, best, hotelPrefetch, ignavEfficient }); if (bi < 0) break;
       const t = left.splice(bi, 1)[0]; take(t, chosen, sends); batch.push(t); expected += (t.pWithinLimit ?? 0.5) * 0.5 ** t.cities.filter(c => failedCities.has(c)).length; }
     if (!batch.length) break;
     rounds++;
@@ -89,7 +103,8 @@ async function execute(ranked, verify, { want = 3, spare = 2, maxChecks = 8, max
       if (r.pass && shown.length < want) shown.push({ trip: t, liveUsd: r.liveUsd });
       else if (!r.pass) { failures.push({ key: t.key, reason: r.reason || 'over-budget' }); t.cities.forEach(c => failedCities.add(c)); } });
   }
-  return { shown, checks, rounds, sendsUsed: sends.n, failures, truncated: cut, order: chosen };
+  const flightSendsUsed = [...sends.set].filter(k => k.startsWith('F:')).length;
+  return { shown, checks, rounds, sendsUsed: sends.n, flightSendsUsed, failures, truncated: cut, order: chosen };
 }
 
-module.exports = { plan, execute, sendsOf, quickness, completion, STAY_TIME_FACTOR, STAY_COMPLETION_PREFETCH };
+module.exports = { plan, execute, sendsOf, flightSendsOf, quickness, completion, STAY_TIME_FACTOR, STAY_COMPLETION_PREFETCH };

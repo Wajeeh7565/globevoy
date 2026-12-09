@@ -54,7 +54,9 @@ test('a second invocation while a run holds the lease is refused before sending 
   assert.equal(r3.runId, r1.runId, 'the same jobs list resumes the same run');
 });
 
-test('a killed invocation: its lease expires, the retry resumes, and only the round in flight is bought again', async () => {
+// GV-V54 Phase 2: the round in flight was claimed before it was sent, so the retry reports it as ambiguous and buys
+// nothing twice (before V54 it bought that round again).
+test('a killed invocation: its lease expires, the retry resumes, and the round in flight is ambiguous, not bought again', async () => {
   const store = calendarStore(memoryBackend());
   let n = 0;
   // Run 1 completes two rounds (8 jobs at concurrency 4) and hangs in the third, like a Lambda killed at 90 s.
@@ -70,25 +72,44 @@ test('a killed invocation: its lease expires, the retry resumes, and only the ro
   const r = await job.handler(EVENT, { env: ENV, store, source: s2, clock: () => NOW + 96000, ...ctx() });
   assert.equal(r.ok, true);
   assert.equal(r.alreadyDone, 8);
-  assert.equal(s2.calls(), 4, 'at most one round is ever bought twice');
-  assert.equal((await store.load('YTO')).matrix.pairs().length, JOBS.length);
+  assert.equal(s2.calls(), 0, 'nothing is bought twice: the claimed round in flight is not re-sent');
+  assert.equal(r.ambiguous.length, 4);
+  assert.equal((await store.load('YTO')).matrix.pairs().length, JOBS.length - 4);
 });
 
-test('empty months are recorded as finished and never bought again; transient failures are retried on resume', async () => {
+test('empty months are recorded as finished and never bought again; server errors are retried on resume', async () => {
   const store = calendarStore(memoryBackend());
-  const s1 = paidSource({ behave: async j => j.to === 'LIS' ? { ok: true, cells: [] } : j.to === 'MAD' ? { ok: false, reason: 'ignav-timeout', cells: [] } : null });
+  const s1 = paidSource({ behave: async j => j.to === 'LIS' ? { ok: true, cells: [] } : j.to === 'MAD' ? { ok: false, reason: 'ignav-http-error', status: 503, cells: [] } : null });
   const r1 = await job.handler(EVENT, { env: ENV, store, source: s1, clock: () => NOW, ...ctx() });
   assert.equal(r1.succeeded, JOBS.length - 1);
   const s2 = paidSource();
   const r2 = await job.handler(EVENT, { env: ENV, store, source: s2, clock: () => NOW + 1000, ...ctx() });
-  assert.deepEqual([...s2.bought.keys()], ['YYZ>MAD|2027-03'], 'only the timed-out job is retried; the empty one is not re-bought');
+  assert.deepEqual([...s2.bought.keys()], ['YYZ>MAD|2027-03'], 'only the job that failed with a server error is retried; the empty one is not re-bought');
   assert.equal(r2.alreadyDone, JOBS.length - 1);
   const rec = await store.readJson('YTO', `runs/${r1.runId}.json`);
   assert.equal(rec.value.done['YYZ>LIS|2027-03'].outcome, 'empty');
   assert.equal(rec.value.done['YYZ>MAD|2027-03'].outcome, 'cells');
 });
 
-test('storage failing twice in a row stops the run: nothing more is bought while results cannot be kept', async () => {
+// GV-V54 Phase 2: a timed-out request may already have been charged by the provider, so it is never re-sent on resume;
+// a 4xx refusal (other than 429) will not change and is not re-sent either. Both are reported by reason and status.
+test('timeouts are recorded as ambiguous and 4xx refusals as definitive: neither is re-sent on resume', async () => {
+  const store = calendarStore(memoryBackend());
+  const s1 = paidSource({ behave: async j => j.to === 'MAD' ? { ok: false, reason: 'ignav-timeout', cells: [] }
+    : j.to === 'CUN' ? { ok: false, reason: 'ignav-http-error', status: 400, cells: [] }
+    : j.to === 'LHR' ? { ok: false, reason: 'ignav-rate-limited', status: 429, cells: [] } : null }); // ignav.js reason for HTTP 429
+  const r1 = await job.handler(EVENT, { env: ENV, store, source: s1, clock: () => NOW, ...ctx() });
+  assert.deepEqual(r1.totals.failedByReason, { 'ignav-timeout': 1, 'ignav-http-error:400': 1, 'ignav-rate-limited:429': 1 });
+  const out = await store.readJson('YTO', `runs/${r1.runId}.json`);
+  assert.equal(out.value.done['YYZ>MAD|2027-03'].outcome, 'ambiguous-ignav-timeout');
+  assert.equal(out.value.done['YYZ>CUN|2027-03'].outcome, 'ignav-http-error:400');
+  assert.equal(out.value.done['YYZ>LHR|2027-03'], undefined, '429 is transient and retried');
+  const s2 = paidSource();
+  await job.handler(EVENT, { env: ENV, store, source: s2, clock: () => NOW + 1000, ...ctx() });
+  assert.deepEqual([...s2.bought.keys()], ['YYZ>LHR|2027-03']);
+});
+
+test('storage failing twice in a row stops the run and preserves durable claims so resume never re-buys successful responses', async () => {
   const backend = memoryBackend(), store = calendarStore(backend);
   const put = backend.put.bind(backend);
   let failing = true;
@@ -100,11 +121,24 @@ test('storage failing twice in a row stops the run: nothing more is bought while
   assert.equal(s.calls(), 8, 'two rounds, then stop');
   assert.equal(r.deferredJobs.length, 4);
   assert.equal(r.saveError, 'SlowDown');
-  // Nothing was recorded as finished (its cells were never stored), so a resume buys those jobs again.
+  assert.equal(r.ambiguous.length, 8, 'all 8 succeeded-but-unpersisted jobs remain durably claimed');
+  // Resuming once storage recovers must NOT re-buy the 8 claimed jobs: only the 4 unsent deferred jobs are bought.
   failing = false;
   const s2 = paidSource();
   const r2 = await job.handler(EVENT, { env: ENV, store, source: s2, clock: () => NOW + 1000, ...ctx() });
-  assert.equal(r2.alreadyDone, 0); assert.equal(s2.calls(), JOBS.length);
+  assert.equal(r2.alreadyDone, 0);
+  assert.equal(s2.calls(), 4, 'only the 4 never-sent deferred jobs are bought; 0 duplicate purchases');
+  assert.equal(r2.ambiguous.length, 8, 'the 8 claimed jobs remain ambiguous until reconciled');
+  // Reconciling recovers the 8 jobs from their durable claim cells with 0 paid calls.
+  const noSend = paidSource();
+  const rec = await job.handler({ ...EVENT, runId: r.runId, reconcile: true, apply: true },
+    { env: ENV, store, source: noSend, clock: () => NOW + 2000, ...ctx() });
+  assert.equal(rec.ok, true);
+  assert.equal(rec.applied, true);
+  assert.equal(rec.resolved.length, 8);
+  assert.deepEqual(rec.unresolved, []);
+  assert.equal(noSend.calls(), 0, 'recovery sends zero paid requests');
+  assert.equal((await store.load('YTO')).matrix.pairs().length, JOBS.length, 'all 12 pairs recovered into stored matrix');
 });
 
 test('a single failed save does not stop the run; the next round saves everything', async () => {
@@ -129,8 +163,13 @@ test('quota: the shared ledger caps purchases across a killed run and its retry'
   job.handler(EVENT, { env: ENV, store, source: s1, clock: () => NOW, ...ctx() });
   await settle();
   assert.equal(ledger.used, 10, 'the killed run reserved two rounds plus two of the third before the cap');
+  // The retry of the same run sends nothing (its in-flight round is claimed); an operator who deliberately re-includes
+  // the unfinished jobs in a new run is still held by the cap.
+  const same = paidSource({ ledger });
+  const again = await job.handler(EVENT, { env: ENV, store, source: same, clock: () => NOW + 96000, ...ctx() });
+  assert.equal(same.calls(), 0); assert.equal(again.ambiguous.length, 4);
   const s2 = paidSource({ ledger });
-  const r = await job.handler(EVENT, { env: ENV, store, source: s2, clock: () => NOW + 96000, ...ctx() });
+  const r = await job.handler({ ...EVENT, runId: 'quota-new-run' }, { env: ENV, store, source: s2, clock: () => NOW + 200000, ...ctx() });
   assert.equal(r.stopped, 'calendar-spending-guard');
   assert.equal(ledger.used, 10, 'the retry cannot exceed the cap');
   assert.equal(s2.calls(), 0);

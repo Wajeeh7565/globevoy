@@ -229,16 +229,34 @@
     try { sessionStorage.setItem(failedKey(search), JSON.stringify(merged)); } catch (_) { /* storage full */ }
   }
 
+  // Track page teardown via pagehide (not beforeunload) and reset cleanly on pageshow (including bfcache restore),
+  // using an epoch so only fetches already in flight when pagehide fired are treated as teardown aborts.
+  let pageUnloading = false;
+  let pageHideEpoch = 0;
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('pagehide', () => { pageUnloading = true; pageHideEpoch += 1; });
+    window.addEventListener('pageshow', () => { pageUnloading = false; });
+  }
+  const inFlightSearches = new Map();
+
   // One request returns up to three live trips from the search's pool. options.refresh
   // skips the saved result and the trips already shown, retaining the prior card
   // if the pool is used up. An older API without pool mode falls back to one request
   // per option.
   async function findTrips(search, options) {
     const member = !!(options && options.member);
-    if (member) identify(search);
     const refresh = !!(options && options.refresh);
     const force = !!options?.force;
     const key = cacheKey(search, member);
+    const flightKey = key + ':' + (refresh ? 'r' : force ? 'f' : 'n');
+    if (inFlightSearches.has(flightKey)) return inFlightSearches.get(flightKey);
+    const promise = findTripsCore(search, options, { member, refresh, force, key });
+    inFlightSearches.set(flightKey, promise);
+    try { return await promise; } finally { inFlightSearches.delete(flightKey); }
+  }
+
+  async function findTripsCore(search, options, { member, refresh, force, key }) {
+    if (member) identify(search);
     const saved = savedResults(key);
     let parentSid;
     try { if (refresh) parentSid = sessionStorage.getItem(shuffleParentKey(search, member)); } catch (_) {}
@@ -274,15 +292,49 @@
 
     const seen = refresh ? readSeen(search, member) : [];
     const failed = readFailed(search).map(x => x.route);
+    const altKey=key+':verified-alternative';
+    // Verified spare reuse (backend FARE_MAP_VERIFIED_ALTERNATIVES): tokens require an anonymous browser session
+    // (sessionStorage, no registration/login), are single-use and expire after 90 s.
+    // Deploy the backend CORS allow-list first: config verifiedAlternatives stays false until it is live
+    // (docs/recs-v2/V54-SHUFFLE-FLAGS.md), so zero custom headers are sent while disabled.
+    let alternative;
+    const alternativesOn=!member&&window.GLOBEVOY_CONFIG?.verifiedAlternatives===true;
+    if(alternativesOn)try{
+      const sessionId='globevoy.verified-alternative.session';
+      let id=sessionStorage.getItem(sessionId);
+      if(!id){
+        id=Array.from(window.crypto.getRandomValues(new Uint8Array(18)),x=>x.toString(16).padStart(2,'0')).join('');
+        sessionStorage.setItem(sessionId,id);
+      }
+      if(refresh){
+        const token=sessionStorage.getItem(altKey);
+        if(token){
+          // Consume locally before dispatch so concurrent/double clicks cannot replay the same single-use token.
+          sessionStorage.removeItem(altKey);
+          alternative={session:id,token};
+        }else{
+          alternative={session:id};
+        }
+      }else{
+        alternative={session:id};
+      }
+    }catch(_){ /* Ordinary verification stays available. */ }
+    const exactKey = failedKey(search) + '.exact';
+    let failedChecks = [];
+    try { failedChecks = (JSON.parse(sessionStorage.getItem(exactKey) || '[]')).filter(x => x.until > Date.now()); } catch (_) {}
     const ask = list => api.getGeneratedTour({ ...apiParams(search, 'best-balance', 1), ...lineage, pool: '1', poolShow: member ? '3' : '1', seenRoutes: JSON.stringify(list),
-      ...(failed.length ? { failedRoutes: JSON.stringify(failed) } : {}) });
+      ...(failed.length ? { failedRoutes: JSON.stringify(failed) } : {}),
+      ...(failedChecks.length ? { failedChecks: JSON.stringify(failedChecks.map(x=>x.check)) } : {}) }, alternative);
+    const startHideEpoch = pageHideEpoch;
     let payload = null;
     let requestError;
     try { payload = await ask(seen); } catch (error) { requestError = error; }
-    const torontoCad = search.currency === 'CAD' && search.budget >= 1000 && search.budget <= 4000 &&
-      /^(?:YYZ|YTO|YTZ|Toronto(?:\s*\((?:YYZ|YTO|YTZ)\))?)$/i.test(String(search.origin || '').trim());
-    // A transport error may arrive after the first request already started paid work.
-    if (!payload && (torontoCad || refresh)) {
+    // Any transport/timeout/HTTP error may arrive after the first request already started paid work
+    // (or because the user navigated away). Never fan out into legacy findTripsByRole on an error.
+    if (!payload) {
+      if (pageUnloading || pageHideEpoch !== startHideEpoch) {
+        return { at: Date.now(), trips: [], noTrip: null, failed: false, aborted: true, poolSize: 0, poolRemaining: 0 };
+      }
       return complete({ at: Date.now(), trips: [], noTrip: null, failed: true, poolSize: 0, poolRemaining: 0 },
         requestError?.code === 'timeout' ? 'timeout' : 'api_error');
     }
@@ -301,8 +353,18 @@
         const role = ROLES.find(r => r.id === (tour.tourRole || tour.fareMapRole)) || ROLES[0];
         return { tour, role: role.id, meta: role };
       });
+      if(alternativesOn)try {
+        if(payload.verifiedAlternativeToken)sessionStorage.setItem(altKey,payload.verifiedAlternativeToken);
+        else sessionStorage.removeItem(altKey);
+      }catch(_){ /* Ordinary verification stays available. */ }
       writeSeen(search, member, seen.concat(payload?.poolShownRoutes || []));
       writeFailed(search, payload?.poolFailedRoutes);
+      if (Array.isArray(payload?.poolFailedChecks)) {
+        const fresh = payload.poolFailedChecks.filter(x=>/^[0-9a-f]{64}$/.test(x?.check)&&x.retryAfterMs>0)
+          .map(x=>({check:x.check,until:Date.now()+Math.min(x.retryAfterMs,6*3600000)}));
+        const next=failedChecks.filter(x=>!fresh.some(f=>f.check===x.check)).concat(fresh).slice(-40);
+        try { sessionStorage.setItem(exactKey, JSON.stringify(next)); } catch (_) {}
+      }
       const result = { at: Date.now(), trips: labelled, noTrip: labelled.length ? null : (payload.noTrip || null),
         poolSize: Number(payload.poolSize) || 0, poolRemaining: Number(payload.poolRemaining) || 0,
         multiCityHint: labelled.length && payload.multiCityHint ? payload.multiCityHint : null };

@@ -35,6 +35,8 @@ function nodeOf(row) {
 
 // assumedLongHaulStops: stops assumed for a leg of 3,000 km or more whose fare has none (default 1; 0 = nonstop).
 // arrivalOffsets: false ignores overnight arrivals (benchmark sensitivity only).
+// GV-V54-RC2: allocatable stay offsets depend strictly on exact itinerary timing (fare.schedule) or burden.arrivalDayOffset,
+// never on aggregate AeroDataBox schedule statistics (which stay purely advisory for ranking/queue order).
 function createFeasibility({ originCode, originRow, cities, enabled = true, assumedLongHaulStops = 1, arrivalOffsets = true } = {}) {
   const nodes = new Map();
   if (originRow) nodes.set(originCode, nodeOf(originRow));

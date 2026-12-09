@@ -172,3 +172,85 @@ test('storage template: private, TLS only, expiring raw captures, and a collecto
   assert.match(actions, /secretsmanager:GetSecretValue/);
   assert.doesNotMatch(yml, /AWS::Lambda::|AWS::Events::|AWS::Scheduler::/);
 });
+
+// GV-V54 Phase 2 (RapidAPI pilot): refused credentials stop the run at once, repeated failures stop it, every request has
+// a timeout, and the provider's rate-limit counters are kept (counts only) for reconciliation.
+test('401/403 stop the run after one request; three failed windows in a row stop it; requests carry a timeout signal', async () => {
+  const windows = col.planWindows({ airports: [YYZ], fromDate: '2027-01-12', toDate: '2027-01-14' });
+  const seen = [];
+  const r401 = await col.collect({ windows, adapter: adb, fetch: async (u, o) => { seen.push(o); return { status: 401, text: async () => '' }; },
+    env: { SCHEDULE_COLLECT: 'on' }, approved: true, ledger: col.createLedger(col.memoryStore()), use: use2, ...fast });
+  assert.deepEqual([r401.sent, r401.failed, r401.stoppedBy, r401.skipped], [1, 1, 'credentials-refused', windows.length - 1]);
+  assert.ok(seen[0].signal instanceof AbortSignal);
+  const r404 = await col.collect({ windows, adapter: adb, fetch: async () => ({ status: 404, text: async () => '' }),
+    env: { SCHEDULE_COLLECT: 'on' }, approved: true, ledger: col.createLedger(col.memoryStore()), use: use2, ...fast });
+  assert.deepEqual([r404.sent, r404.failed, r404.stoppedBy], [3, 3, 'consecutive-failures']);
+});
+
+test('rate-limit headers from the provider are kept as counts only', async () => {
+  const windows = col.planWindows({ airports: [YYZ], fromDate: '2027-01-12', toDate: '2027-01-12' }).slice(0, 1);
+  const headers = new Headers({ 'x-ratelimit-requests-remaining': '19990', 'x-ratelimit-units-remaining': '4980', 'x-api-key-echo': 'secret' });
+  const r = await col.collect({ windows, adapter: adb, fetch: async () => ({ status: 200, headers, text: async () => JSON.stringify(sample()) }),
+    env: { SCHEDULE_COLLECT: 'on' }, approved: true, ledger: col.createLedger(col.memoryStore()), use: use2, ...fast });
+  assert.equal(r.provider['x-ratelimit-requests-remaining'], 19990);
+  assert.equal(r.provider['x-ratelimit-units-remaining'], 4980);
+  assert.equal(JSON.stringify(r.provider).includes('secret'), false);
+});
+
+// GV-V54 Phase 2: --derive coverage. Collector windows carry an inclusive toLocal minute, so their UTC span is used;
+// a clock-change day is fully covered at 23 h (or 25 h), not 24.
+test('derive coverage: collector windows use the UTC span and deterministic 23h/25h clock-change days', () => {
+  const { windowHours, localDayHours } = require('../../ops/schedules/collect-schedules.cjs')._internal;
+  const [am, pm] = col.planWindows({ airports: [{ code: 'YYZ', timeZone: 'America/Toronto' }], fromDate: '2027-01-11', toDate: '2027-01-11' });
+  assert.equal(am.toLocal, '2027-01-11T11:59');
+  assert.equal(windowHours(am) + windowHours(pm), 24);
+  assert.equal(windowHours({ fromLocal: '2027-01-11T00:00', toLocal: '2027-01-11T12:00' }), 12, 'owner windows: exclusive toLocal');
+
+  // Statutory North American DST (America/Toronto): 23 h spring-forward and 25 h fall-back.
+  const yyzSpring = col.planWindows({ airports: [{ code: 'YYZ', timeZone: 'America/Toronto' }], fromDate: '2027-03-14', toDate: '2027-03-14' });
+  assert.equal(yyzSpring.reduce((h, w) => h + windowHours(w), 0), 23);
+  assert.equal(localDayHours('2027-03-14', 'America/Toronto'), 23);
+  const yyzFall = col.planWindows({ airports: [{ code: 'YYZ', timeZone: 'America/Toronto' }], fromDate: '2027-11-07', toDate: '2027-11-07' });
+  assert.equal(yyzFall.reduce((h, w) => h + windowHours(w), 0), 25);
+  assert.equal(localDayHours('2027-11-07', 'America/Toronto'), 25);
+
+  // Statutory European DST (Europe/Madrid): 23 h spring-forward, 25 h fall-back, 24 h standard day.
+  const madSpring = col.planWindows({ airports: [{ code: 'MAD', timeZone: 'Europe/Madrid' }], fromDate: '2027-03-28', toDate: '2027-03-28' });
+  assert.equal(madSpring.reduce((h, w) => h + windowHours(w), 0), 23);
+  assert.equal(localDayHours('2027-03-28', 'Europe/Madrid'), 23);
+  const madFall = col.planWindows({ airports: [{ code: 'MAD', timeZone: 'Europe/Madrid' }], fromDate: '2027-10-31', toDate: '2027-10-31' });
+  assert.equal(madFall.reduce((h, w) => h + windowHours(w), 0), 25);
+  assert.equal(localDayHours('2027-10-31', 'Europe/Madrid'), 25);
+  assert.equal(localDayHours('2027-01-11', 'Europe/Madrid'), 24);
+  assert.equal(localDayHours('2027-01-11', undefined), 24);
+});
+
+// Morocco's Africa/Casablanca Ramadan transitions vary across IANA tzdata releases (e.g. tzdata 2026a on Node 24.15
+// vs tzdata 2026e on Node 24.22, where transition dates or Ramadan-DST rules differ). Validate localDayHours and
+// planWindows across all 365 days of 2027 directly against the runtime's documented IANA Intl offset transitions.
+test('derive coverage: Africa/Casablanca matches runtime IANA tzdata across all of 2027', () => {
+  const { windowHours, localDayHours } = require('../../ops/schedules/collect-schedules.cjs')._internal;
+  const tz = 'Africa/Casablanca';
+  const offsetHoursAt = isoDate => {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'shortOffset' }).formatToParts(new Date(isoDate + 'T12:00:00Z'));
+    const raw = parts.find(p => p.type === 'timeZoneName')?.value || 'GMT';
+    const m = /^GMT([+-])(\d{1,2})(?::(\d{2}))?$/.exec(raw);
+    if (!m) return 0;
+    return (m[1] === '+' ? 1 : -1) * (Number(m[2]) + Number(m[3] || 0) / 60);
+  };
+  const transitions = [];
+  for (let d = new Date(Date.UTC(2027, 0, 1)); d <= new Date(Date.UTC(2027, 11, 31)); d.setUTCDate(d.getUTCDate() + 1)) {
+    const iso = d.toISOString().slice(0, 10);
+    const prev = new Date(d.getTime() - 86400000).toISOString().slice(0, 10);
+    const expected = 24 - (offsetHoursAt(iso) - offsetHoursAt(prev));
+    const actual = localDayHours(iso, tz);
+    assert.equal(actual, expected, `${tz} ${iso} expected ${expected}h (node ${process.version}, icu ${process.versions.icu}, tz ${process.versions.tz})`);
+    if (actual !== 24) transitions.push({ date: iso, hours: actual });
+  }
+  // Every transition day reported by the runtime's tzdata (if any) must be covered by planWindows with matching UTC span;
+  // also verify a standard day (2027-06-15) spans 24 h.
+  for (const t of [...transitions, { date: '2027-06-15', hours: 24 }]) {
+    const ws = col.planWindows({ airports: [{ code: 'CMN', timeZone: tz }], fromDate: t.date, toDate: t.date });
+    assert.equal(ws.reduce((h, w) => h + windowHours(w), 0), t.hours, `${tz} ${t.date} planned windows must sum to ${t.hours}h`);
+  }
+});

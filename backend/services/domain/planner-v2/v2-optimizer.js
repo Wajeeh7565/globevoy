@@ -30,9 +30,57 @@ const feasibility = require('./feasibility');
 const archiveRollout = require('./archive-rollout');
 const fareCityCodes = require('../fare-map/fare-city-codes');
 const { createRouteRetention, compactFeasible } = require('./route-retention');
+const scheduleIntel = require('../schedules/schedule-intelligence');
 const I = opt._internal, DAY = 86400000;
 const iso = ms => new Date(ms).toISOString().slice(0, 10);
 const num = (v, d, lo, hi) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+const flagOn = (env, name) => String(env?.[name] || '').trim().toLowerCase() === 'on';
+
+// GV-V54 Phase 2: region-diversified onward city selection for DynamoDB fare reads.
+// Prevents the 24 cheapest-reached reads from all going to domestic/origin-region cities on international budgets.
+function selectOnwardCities(coverageList, { limit, originFamily, internationalBudget, familyOf, scheduleIndex }) {
+  if (limit <= 0) return [];
+  const all = coverageList.map(x => x.to);
+  if (!internationalBudget || !originFamily) return all.slice(0, limit);
+  const domesticCap = Math.max(4, Math.floor(limit * 0.4));
+  const byFamily = new Map();
+  for (const code of all) {
+    const fam = familyOf(code) || 'other';
+    if (!byFamily.has(fam)) byFamily.set(fam, []);
+    byFamily.get(fam).push(code);
+  }
+  // Within each non-origin family, gently prefer cities with covered schedule connectivity while preserving price order.
+  if (scheduleIndex?.coverage?.size) {
+    for (const [fam, list] of byFamily) {
+      if (fam === originFamily) continue;
+      list.sort((a, b) => Number(scheduleIndex.coverage.has(b)) - Number(scheduleIndex.coverage.has(a)));
+    }
+  }
+  const picked = [], pickedSet = new Set();
+  let domesticCount = 0;
+  // Round-robin across non-origin families first so Europe, Asia, LatAm etc. all get onward reads.
+  const abroadFamilies = [...byFamily.keys()].filter(f => f !== originFamily);
+  let progressed = true;
+  while (picked.length < limit && progressed) {
+    progressed = false;
+    for (const fam of abroadFamilies) {
+      if (picked.length >= limit) break;
+      const next = byFamily.get(fam).shift();
+      if (next && !pickedSet.has(next)) { picked.push(next); pickedSet.add(next); progressed = true; }
+    }
+    const domList = byFamily.get(originFamily);
+    if (picked.length < limit && domList?.length && domesticCount < domesticCap) {
+      const next = domList.shift();
+      if (next && !pickedSet.has(next)) { picked.push(next); pickedSet.add(next); domesticCount++; progressed = true; }
+    }
+  }
+  // Fill any remaining slots with untouched cheapest cities.
+  for (const code of all) {
+    if (picked.length >= limit) break;
+    if (!pickedSet.has(code)) { picked.push(code); pickedSet.add(code); }
+  }
+  return picked;
+}
 
 // What the customer asked, in planner terms. Fixed dates are mandatory; nights and destination count are exact.
 function plannerQuery(query, { nowMs, env }) {
@@ -55,7 +103,7 @@ function plannerQuery(query, { nowMs, env }) {
   return { budgetUsd, dates, opts: { maxCities, minDays, maxDays }, exactCities: exact, fixedDates: !!query.departureDate };
 }
 
-async function loadBook({ query, options, env, originCode, homeCodes, dates, maxDays, nowMs, deadlineAt, familyOf = () => null, fareIds = null }) {
+async function loadBook({ query, options, env, originCode, originFamily = null, budgetUsd = 0, homeCodes, dates, maxDays, nowMs, deadlineAt, familyOf = () => null, fareIds = null, scheduleIndex = null }) {
   // GV-REC-V2-V50 (FARE_MAP_METRO_FARE_IDENTITY=on): city-code fares (YMQ) count for the market (YUL); fare-city-codes.js.
   const book = createFareBook({ nowMs, home: originCode, alias: c => (homeCodes.has(c) ? originCode : fareIds ? fareIds.market(c) : c) });
   const read = options.readRoutes || ((o, m) => store.readRoutesFrom(o, m, { env, dynamo: options.dynamo, maxPages: 2, limit: 1000, nowMs, includeDated: true }));
@@ -71,8 +119,14 @@ async function loadBook({ query, options, env, originCode, homeCodes, dates, max
   if (disc && typeof disc.forEach === 'function') disc.forEach(rows => book.addRows(rows));
   if (options.calendarMatrix) book.addCalendar(options.calendarMatrix);
   await readAll([originCode]);
-  // Onward and return legs: the cheapest-reached cities' own partitions (bounded: PLANNER_V2_CITY_READS, default 24).
-  const next = book.coverage(originCode).slice(0, num(env.PLANNER_V2_CITY_READS, 24, 0, 120)).map(x => x.to);
+  // Onward and return legs: bounded by PLANNER_V2_CITY_READS (default 24).
+  // With PLANNER_V2_DIVERSE_READS=on or PLANNER_V2_QUALITY_V54=on, stratify across region families on international budgets.
+  const cityReadLimit = num(env.PLANNER_V2_CITY_READS, 24, 0, 120);
+  const diverseReads = flagOn(env, 'PLANNER_V2_DIVERSE_READS') || flagOn(env, 'PLANNER_V2_QUALITY_V54') || !!options.diverseReads;
+  const next = diverseReads
+    ? selectOnwardCities(book.coverage(originCode), { limit: cityReadLimit, originFamily, internationalBudget: budgetUsd >= 1400, familyOf, scheduleIndex })
+    : book.coverage(originCode).slice(0, cityReadLimit).map(x => x.to);
+  if (diverseReads) reads.diverseOnwardCities = next.length;
   if (Date.now() < deadlineAt) await readAll(next);
   // GV-REC-V2-DATEPASS (PLANNER_V2_DATE_PASS=on; default off): the fare collector's free date pass (Travelpayouts
   // month-matrix rows, D# partitions) gives daily, directional prices with stops and duration for each city's cheapest
@@ -112,8 +166,15 @@ async function runV2(query, options = {}) {
   const cat = catalogue({ exclude: [...homeCodes], wanted: wantedThemes(query) });
   const cities = new Map(cat.map(c => [c.code, c]));
   const fareIds = fareCityCodes.resolver(cat.map(c => c.row), I.code, env, [...homeCodes], 'v2');
-  const { book, reads } = await loadBook({ query, options, env, originCode, homeCodes, dates: pq.dates, maxDays: pq.opts.maxDays, nowMs, deadlineAt: t0 + (deadlineAt - t0) * 0.5,
-    familyOf: c => cities.get(c)?.family || null, fareIds });
+  const schedEligible = !!options.plannerV2Team || options.scheduleAllowOfflineTest === true;
+  const scheduleMode = schedEligible ? scheduleIntel.prescreenMode(env) : 'off';
+  const scheduleIndex = scheduleMode !== 'off'
+    ? (options.scheduleIndex || scheduleIntel.loadScheduleIndex(env, { dataset: options.scheduleDataset, now: nowMs }))
+    : null;
+  const v54Quality = flagOn(env, 'PLANNER_V2_QUALITY_V54') || !!options.v54Quality;
+  const originFamily = originRow ? I.regionFamily?.(originRow) || null : null;
+  const { book, reads } = await loadBook({ query, options, env, originCode, originFamily, budgetUsd: pq.budgetUsd, homeCodes, dates: pq.dates, maxDays: pq.opts.maxDays, nowMs, deadlineAt: t0 + (deadlineAt - t0) * 0.5,
+    familyOf: c => cities.get(c)?.family || null, fareIds, scheduleIndex: scheduleMode === 'on' ? scheduleIndex : null });
   const tLoad = Date.now() - t0;
   const hotelPrior = options.hotelPrior || createHotelPrior({ baseNightly: c => graph._internal.nightlyUsd(c.row) });
   const minTier = query.hotelMinStars >= 4 ? 'comfort' : query.hotelMinStars >= 3 ? 'standard' : (env.PLANNER_V2_MIN_TIER || 'standard');
@@ -149,7 +210,8 @@ async function runV2(query, options = {}) {
   const baseline = within.filter(t => fitsGuard(t));
   const ranker = createRanker();
   const ctx = { limitUsd: result.limitUsd, originCountry: String(originRow?.unifiedRegistry?.countryCode || '').toUpperCase() || null,
-    originPos: originRow ? { latitude: originRow.unifiedRegistry.latitude, longitude: originRow.unifiedRegistry.longitude } : null, cities, party: make().party };
+    originPos: originRow ? { latitude: originRow.unifiedRegistry.latitude, longitude: originRow.unifiedRegistry.longitude } : null, cities, party: make().party,
+    targetBand: v54Quality ? (env.FARE_MAP_TARGET_BAND || null) : null, v54Quality, scheduleIndex, scheduleMode, now: nowMs };
   const hotelPrefetch = String(env.PLANNER_V2_HOTEL_PREFETCH || '').trim().toLowerCase() === 'on';
   const maxSends = num(env.PLANNER_V2_MAX_SENDS, 20, 4, 60);
   function planPool(fits) {
@@ -162,12 +224,12 @@ async function runV2(query, options = {}) {
       seen.add(key);
       return true;
     });
-    const { order, model, sends } = verificationPlanner.plan(distinct, { maxChecks: 8, maxSends,
-      similarity: ranker.similarity, ctx, hotelPrefetch });
-    return { ranked, order, verification: { model, sends } };
+    const { order, model, sends, flightSends } = verificationPlanner.plan(distinct, { maxChecks: 8, maxSends,
+      similarity: ranker.similarity, ctx, hotelPrefetch, ignavEfficient: v54Quality });
+    return { ranked, order, verification: { model, sends, flightSends } };
   }
   const incumbent = planPool(baseline);
-  const archive = rollout && archiveRollout.trial({ mode: rollout, baseline, baselineSends: incumbent.verification.sends,
+  const archive = rollout && archiveRollout.trial({ mode: rollout, baseline, baselinePlan: incumbent, limitUsd: result.limitUsd, baselineSends: incumbent.verification.sends,
     baselineTruncated: result.scope.truncated,
     remainingMs: deadlineAt - Date.now() - 200, run() {
       const found = retained.trips().filter(t => t.planningUsd <= result.limitUsd && fitsGuard(t, false));
@@ -175,6 +237,20 @@ async function runV2(query, options = {}) {
       return { scope: result.scope, all, plan: planPool(all) };
     } });
   const { ranked, order, verification } = archive?.candidate?.plan || incumbent;
+  // GV-V54 Phase 3: advisory schedule prescreen summary (shadow and on; absent when off).
+  let schedulePrescreen = null;
+  if (scheduleMode !== 'off') {
+    const counts = { mode: scheduleMode, loaded: !!scheduleIndex, screened: order.length, practical: 0, caution: 0, impractical: 0, unknown: 0, multiCarrierLegs: 0, overnightLegs: 0 };
+    if (scheduleIndex) {
+      for (const t of order) {
+        const s = scheduleIntel.screenItinerary((t.legs || []).map(l => ({ from: l.from, to: l.to, date: l.date, shortTrip: (t.days || 0) <= 5 })), scheduleIndex, { now: nowMs });
+        counts[s.status] = (counts[s.status] || 0) + 1;
+        counts.multiCarrierLegs += s.multiCarrierLegs;
+        counts.overnightLegs += s.overnightLegs;
+      }
+    }
+    schedulePrescreen = counts;
+  }
   // Offline comparison receives the guarded pool and loaded priors before presentation truncation.
   options.observePlan?.({ fits: baseline, selectedFits: archive?.candidate?.all ?? baseline,
     ctx, feasibility: feas, instance: make(), query: pq });
@@ -186,6 +262,7 @@ async function runV2(query, options = {}) {
   const onward = cat.filter(c => book.coverage(c.code).some(x => x.to !== originCode && cities.has(x.to))).length;
   return { ok: true, ms: Date.now() - t0, timings: { loadMs: tLoad, searchMs: tSearch, fallbackMs: tFallback }, ranked, order, verification, feasibility: feas.enabled ? { ...feas.stats } : { enabled: false }, scope: archive?.candidate?.scope || result.scope, shapes, onwardCities: onward, limitUsd: result.limitUsd, fallback: fb, reads, coverage, fareBook: book.stats, cities, originCode,
     ...(archive ? { archive: archive.diagnostics } : {}),
+    ...(schedulePrescreen ? { schedulePrescreen } : {}),
     calibration: calibration ? (calibration.kind === 'setting' ? { kind: 'setting', sources: calibration.sources } : { kind: 'fitted' }) : null };
 }
 
@@ -196,6 +273,7 @@ function summary(v2) {
     calibration: v2.calibration || null, fareBook: v2.fareBook || null, shapes: v2.shapes || null, onwardCities: v2.onwardCities ?? null,
     verification: v2.verification || null, feasibility: v2.feasibility || null,
     ...(v2.archive ? { archive: v2.archive } : {}),
+    ...(v2.schedulePrescreen ? { schedulePrescreen: v2.schedulePrescreen } : {}),
     planned: v2.order.slice(0, 8).map(t => ({ route: t.cities.join('>'), start: t.start, days: t.days, nights: t.stays.map(x => x.nights), p50Usd: t.p50Usd, planningUsd: t.planningUsd, pWithinLimit: t.pWithinLimit, rankingScore: t.ranking?.score ?? null })),
     approvalSuggestions: v2.fallback.approval.map(a => ({ change: a.change, detail: a.detail, trips: a.trips.length })), coverage: v2.coverage, reads: v2.reads,
     top: v2.ranked.slice(0, 3).map(t => ({ route: t.cities.join('>'), start: t.start, days: t.days, p50Usd: t.p50Usd, pWithinLimit: t.pWithinLimit })) };
@@ -261,4 +339,4 @@ function withGuidance(result, v2) {
   return { ...result, requested: { ...(result.requested || {}), suggestedMinimumBudgetUsd: g.minimumBudgetUsd, suggestedMinimumBudgetSource: 'planner-v2-estimate' } };
 }
 
-module.exports = { search, runV2, plannerQuery, summary, decide };
+module.exports = { search, runV2, plannerQuery, summary, decide, _internal: { selectOnwardCities } };

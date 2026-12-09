@@ -252,7 +252,11 @@ function stopRequest(stop, index, tour, query, env, currency) {
   return { stayWindow, countryCode, verifyMarket, body };
 }
 
+const RATE_CACHE_META = new WeakMap();
+
 async function priceStop(stop, index, tour, query, env, options, apiKey, currency) {
+  const trace = options.quoteTrace || null;
+  if (trace) { trace.quoteSource = 'local'; trace.stage = 'local'; }
   const req = stopRequest(stop, index, tour, query, env, currency);
   if (!req.body) return { index, applied: false, reason: req.reason };
   const { stayWindow, countryCode, verifyMarket, body } = req;
@@ -260,8 +264,18 @@ async function priceStop(stop, index, tour, query, env, options, apiKey, currenc
   // without upgrades, then with its role's upgrade limit); the second pass reuses the reply.
   const cacheKey = options.rateCache ? JSON.stringify(body) : null;
   const hit = Boolean(cacheKey && options.rateCache.has(cacheKey));
-  if (hit) options.verification?.cache('nuitee', 'request');
-  if (cacheKey && !hit) options.rateCache.set(cacheKey, nuitee.postJson(RATE_URL, body, apiKey, options).catch(e => { options.rateCache.delete(cacheKey); throw e; }));
+  if (hit) {
+    options.verification?.cache('nuitee', 'request');
+    const meta = RATE_CACHE_META.get(options.rateCache.get(cacheKey));
+    if (trace) { trace.quoteSource = meta?.quoteSource || 'coalesced'; trace.stage = meta?.stage || 'verify'; }
+  } else {
+    if (trace) { trace.quoteSource = 'live'; trace.stage = 'verify'; }
+  }
+  if (cacheKey && !hit) {
+    const p = nuitee.postJson(RATE_URL, body, apiKey, options).catch(e => { options.rateCache.delete(cacheKey); throw e; });
+    RATE_CACHE_META.set(p, { quoteSource: 'coalesced', stage: 'verify' });
+    options.rateCache.set(cacheKey, p);
+  }
   const result = cacheKey ? await options.rateCache.get(cacheKey) : await nuitee.postJson(RATE_URL, body, apiKey, options);
   if (cacheKey && result.status !== 200) options.rateCache.delete(cacheKey);
   // Reply size and the provider time limit used, for the per-stop timing rows (no provider content).
@@ -331,6 +345,35 @@ function upgradeHotels(rows, hotelBudgetUsd, usdRate, policy = null) {
   return { attempted: true, upgradedCount, budgetUsd: Math.round(cap), spentUsd: Math.round(startLeft - left), leftUsd: Math.round(left), ...(policy ? { policy } : {}) };
 }
 
+// GV-V54 P2 (review correction): the diagnostic error class is restricted to an approved, frozen enumeration of
+// Node/undici transport codes and standard JavaScript error names. A code or name that is not listed (for example
+// provider text attached to an error) is reported as 'other', so no provider- or message-derived text can reach the
+// summary, the logs or the evidence through this field.
+const ERROR_CLASSES = Object.freeze([
+  // Node.js system and DNS errors
+  'ECONNRESET', 'ECONNREFUSED', 'ECONNABORTED', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EPIPE', 'EHOSTUNREACH',
+  'ENETUNREACH', 'ENETDOWN', 'EADDRINUSE', 'EMFILE', 'ENFILE', 'ENOMEM', 'EPROTO', 'ECANCELED',
+  // undici (fetch) and Node.js internal codes
+  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET', 'UND_ERR_CLOSED',
+  'UND_ERR_DESTROYED', 'UND_ERR_ABORTED', 'UND_ERR_RESPONSE_STATUS_CODE', 'UND_ERR_REQ_CONTENT_LENGTH_MISMATCH',
+  'ABORT_ERR', 'ERR_INVALID_URL', 'ERR_INVALID_ARG_TYPE', 'ERR_INVALID_ARG_VALUE', 'ERR_OUT_OF_RANGE',
+  'ERR_TLS_CERT_ALTNAME_INVALID', 'CERT_HAS_EXPIRED', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'DEPTH_ZERO_SELF_SIGNED_CERT',
+  // standard JavaScript and DOM error names
+  'Error', 'TypeError', 'RangeError', 'ReferenceError', 'SyntaxError', 'EvalError', 'URIError', 'AggregateError',
+  'AbortError', 'TimeoutError',
+]);
+const APPROVED_ERROR_CLASSES = new Set(ERROR_CLASSES);
+// A safe label for an unclassified error: its code if it has one and it is approved; otherwise, for an error with
+// no code, its standard name if approved; anything else is 'other'.
+// Never the message, never an unlisted code or name.
+function errorClass(error) {
+  const code = error?.code;
+  // An error that carries a code is classified by that code alone: an unlisted code is 'other', not its generic name.
+  if (code !== undefined && code !== null && code !== '') return APPROVED_ERROR_CLASSES.has(code) ? code : 'other';
+  const name = typeof error?.name === 'string' ? error.name : '';
+  return APPROVED_ERROR_CLASSES.has(name) ? name : 'other';
+}
+
 async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
   const env = options.env || process.env;
   const base = { ...status(env), attempted: false, applied: false, appliedCount: 0 };
@@ -352,10 +395,17 @@ async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
     (async () => {
       const started = Date.now();
       const requestAccounting = { count: 0 };
-      const row = await priceStop(stop, index, tour, query, env, { ...options, requestAccounting, timeoutMs: options.timeoutMs || RATE_TIMEOUT_MS }, apiKey, currency)
-        .catch(error => ({ index, applied: false,
-          reason: ['verification-provider-budget','verification-deadline','rates-timeout','rates-insufficient-time'].includes(error?.code)
-            ? error.code : 'rates-error' }));
+      const quoteTrace = { quoteSource: 'local', stage: 'local' };
+      const row = await priceStop(stop, index, tour, query, env, { ...options, requestAccounting, quoteTrace, timeoutMs: options.timeoutMs || RATE_TIMEOUT_MS }, apiKey, currency)
+        .catch(error => {
+          const known = ['verification-provider-budget','verification-deadline','rates-timeout','rates-insufficient-time'].includes(error?.code);
+          // GV-V54 P2 + RC2: an unclassified failure reports its approved errorClass, errorStage, and explicit
+          // quoteSource ('live' | 'prefetched' | 'coalesced' | 'local') + stage ('prefetch' | 'verify' | 'local')
+          // so inherited prefetched/coalesced failures are cleanly distinguished from local failures.
+          return { index, applied: false, reason: known ? error.code : 'rates-error',
+            quoteSource: quoteTrace.quoteSource, stage: quoteTrace.stage,
+            ...(known ? {} : { errorClass: errorClass(error), errorStage: requestAccounting.count ? 'after-own-provider-request' : 'no-own-provider-request' }) };
+        });
       return { ...row, providerRequests: requestAccounting.count, ms: Date.now() - started };
     })()));
 
@@ -434,6 +484,8 @@ async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
       budgetUpgrade: upgrade,
       rows: rows.map(r => ({ index: r.index, applied: r.applied, reason: r.reason || null, hotelId: r.offer?.hotelId || null, ms: r.ms ?? null,
         ...(r.responseBytes != null ? { responseBytes: r.responseBytes } : {}),
+        ...(r.errorClass ? { errorClass: r.errorClass, errorStage: r.errorStage } : {}),
+        ...(r.quoteSource ? { quoteSource: r.quoteSource, stage: r.stage } : {}),
         ...(r.providerTimeoutS != null ? { providerTimeoutS: r.providerTimeoutS } : {}),
         ...(r.hotelsReturned != null ? { hotelsReturned: r.hotelsReturned, offersReturned: r.offersReturned, usableOffers: r.usableOffers ?? null } : {}),
         ...(r.rateFailure ? { rateFailure: r.rateFailure } : {}),
@@ -468,6 +520,7 @@ async function prefetchNuiteeStays(tour = {}, query = {}, options = {}) {
       const pending = nuitee.postJson(RATE_URL, req.body, apiKey, { ...options, requestAccounting: { count: 0 }, timeoutMs: options.timeoutMs || RATE_TIMEOUT_MS })
         .catch(error => { options.rateCache.delete(key); throw error; });
       pending.catch(() => {});
+      RATE_CACHE_META.set(pending, { quoteSource: 'prefetched', stage: 'prefetch' });
       options.rateCache.set(key, pending);
       started++;
     });
@@ -476,4 +529,4 @@ async function prefetchNuiteeStays(tour = {}, query = {}, options = {}) {
 }
 
 module.exports = {
-  _hotelClass: { hostelClass, HOSTEL }, VERSION, FLAG, enabled, status, applyNuiteeLiveStays, prefetchNuiteeStays, _internal: { stopRequest, chooseOffer, whitelabelUrl, checkoutUrl, upgradeHotels, meaningful, payAtHotel, priced } };
+  _hotelClass: { hostelClass, HOSTEL }, VERSION, FLAG, enabled, status, applyNuiteeLiveStays, prefetchNuiteeStays, _internal: { ERROR_CLASSES, errorClass, stopRequest, chooseOffer, whitelabelUrl, checkoutUrl, upgradeHotels, meaningful, payAtHotel, priced } };

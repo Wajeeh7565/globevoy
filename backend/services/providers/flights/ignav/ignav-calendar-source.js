@@ -23,7 +23,7 @@ function createIgnavCalendarSource(deps = {}) {
       const range = monthRange(job.month, new Date(clock()).toISOString().slice(0, 10));
       if (!range) return { ok: false, reason: 'ignav-calendar-month-past', cells: [] };
       const r = await search({ origin: job.from, destination: job.to, ...range, maxStops: deps.maxStops ?? 1 }, options);
-      return r.ok ? { ok: true, cells: r.cells, skipped: r.skipped } : { ok: false, reason: r.reason, cells: [] };
+      return r.ok ? { ok: true, cells: r.cells, skipped: r.skipped } : { ok: false, reason: r.reason, status: r.status ?? null, cells: [] };
     }
   };
 }
