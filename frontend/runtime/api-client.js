@@ -81,7 +81,8 @@
     if (!isConfigured()) throw new Error('Live API is not configured.');
     // Trip searches price flights and hotels live and can take 20-50 s; the general
     // API timeout (20 s) cut them off and the page showed no trips.
-    const headers=teamHeaders()||{};
+    const team = teamHeaders();
+    const headers = team || memberSearchHeaders() || {};
     // Verified spare reuse: requires an anonymous browser session (no login/registration).
     // Only sent when verifiedAlternatives is enabled in frontend config (after backend CORS rollout).
     // Never sends a token without a session.
@@ -90,7 +91,9 @@
       if(alternatives.token)headers['X-GV-Alternative-Token']=alternatives.token;
     }
     const timeoutMs = Number(config().generatedTourTimeoutMs || 55000);
-    return fetchJson(buildUrl('/api/generated-tour', withFarePreview(params)), timeoutMs, headers);
+    return fetchJson(buildUrl('/api/generated-tour', withFarePreview({
+      ...params, recommendationContract: 'v56', ...(team ? { gvTeamOptIn: '1' } : {})
+    })), timeoutMs, headers);
   }
 
   // GV-REC-V2 team testing: a team member who opted in on this browser (?gvteam=v2; ?gvteam=off undoes it) sends their
@@ -105,8 +108,14 @@
   function teamHeaders() {
     try {
       if (window.localStorage.getItem(TEAM_KEY) !== '1') return null;
+      return memberSearchHeaders();
+    } catch (_) { return null; }
+  }
+  function memberSearchHeaders() {
+    try {
       const s = JSON.parse(window.sessionStorage.getItem(AUTH_KEY) || 'null');
-      if (!s || !s.accessToken || !(Number(s.expiresAt) > Date.now() + 30000)) return null;
+      if (s?.version !== 'GV-ACCOUNT-705B-R3' || !s.user?.sub || !s.accessToken ||
+          !(Number(s.expiresAt) > Date.now() + 30000)) return null;
       return { Authorization: 'Bearer ' + s.accessToken };
     } catch (_) { return null; }
   }

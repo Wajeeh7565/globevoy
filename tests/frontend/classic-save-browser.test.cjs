@@ -158,11 +158,32 @@ test('V56.1 renders four roles and carries the same-route Comfort option to save
     await s.page.locator('#trip-summary').getByText('C$1,630.62', { exact: true }).waitFor();
     assert.match(await s.page.locator('#gv-booking-v2').innerText(), /Comfort Upgrade/);
     assert.doesNotMatch(await s.page.locator('#gv-booking-v2').innerText(), /Book this room/);
-    assert.equal(s.statuses.filter(x => x.path === '/api/generated-tour').length, 1);
+    assert.equal(s.statuses.filter(x => x.path === '/api/generated-tour' && x.method === 'GET').length, 1);
     assert.equal(s.postBodies.length + s.livePosts.length, 0);
   } finally {
     await s.context.close();
   }
+});
+
+test('public guests can open portfolio itinerary and booking without gaining account save', async () => {
+  const sample = JSON.parse(fs.readFileSync('tests/frontend/fixtures/generated-tour-sample.json', 'utf8'));
+  const payload = portfolioFixture([sample['best-balance'].tour, sample['lowest-cost'].tour, sample['most-memorable'].tour]);
+  payload.publicV2 = { audience: 'guest', portfolio: true };
+  const s = await site(tours[0], false, { portfolioResponse: payload });
+  try {
+    await s.page.setViewportSize({ width: 390, height: 844 });
+    await s.visualizer();
+    assert.equal(await s.page.getByRole('tab').count(), 4);
+    assert.equal(await s.page.locator('.option-tab.is-locked').count(), 0);
+    assert.equal(await s.page.getByRole('button', { name: 'Save in this browser' }).count(), 0);
+    await s.page.getByRole('tab', { name: /Comfort Upgrade/ }).click();
+    await s.page.locator('#book').click();
+    await s.page.locator('#gv-mtd-total').getByText('C$1,630.62', { exact: true }).waitFor();
+    await s.page.locator('#gv-mtd-booking').click();
+    await s.page.locator('#trip-summary').getByText('C$1,630.62', { exact: true }).waitFor();
+    assert.equal(s.statuses.filter(x => x.path === '/api/generated-tour' && x.method === 'GET').length, 1);
+    assert.equal(s.postBodies.length, 0);
+  } finally { await s.context.close(); }
 });
 
 // GV-WEB-4: saved trips were removed; sign-in and account lifecycle tests are in account-lifecycle-browser.test.cjs.
