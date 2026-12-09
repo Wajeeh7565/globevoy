@@ -23,13 +23,22 @@ const DEFAULTS = { minMinutes: 20, maxMinutes: 20 * 60 };
 const runtimeTz = require('../../shared/runtime-tzdata');
 const IATA = /^[A-Z]{3}$/;
 
+const zoneFormatters = new Map();
+function formatterFor(zone) {
+  if (!zoneFormatters.has(zone)) {
+    const formatter = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    if (zoneFormatters.size < 1000) zoneFormatters.set(zone, formatter);
+    return formatter;
+  }
+  return zoneFormatters.get(zone);
+}
 function validZone(zone) {
   if (!zone || typeof zone !== 'string') return false;
-  try { new Intl.DateTimeFormat('en-US', { timeZone: zone }); return true; } catch (_) { return false; }
+  try { formatterFor(zone); return true; } catch (_) { return false; }
 }
 
 function wall(ms, zone) {
-  const f = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const f = formatterFor(zone);
   const p = Object.fromEntries(f.formatToParts(ms).map(x => [x.type, x.value]));
   return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
 }

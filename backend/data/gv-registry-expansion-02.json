@@ -1,0 +1,3070 @@
+{
+  "schema": "gv-registry-expansion-review-v1",
+  "release": "gv-registry-expansion-1.0.0-review",
+  "registrySha256": "06921d29429e3fb7b4bbd04686ff3c2aef8353e1a871793ec56b08d3e7f4eb92",
+  "sourceMasterSha256": "fa63014e5c60ea9d5376c06cedf8f819e62811ab0557f51a029f2af74d5add94",
+  "activationAllowed": false,
+  "entries": [
+    {
+      "cityId": "gvdi-uz-khiva",
+      "displayName": "Khiva",
+      "countryCode": "UZ",
+      "country": "Uzbekistan",
+      "latitude": 41.38555,
+      "longitude": 60.36408,
+      "timeZone": "Asia/Samarkand",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "UGC"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "Rail or road, both directions"
+      }
+    },
+    {
+      "cityId": "gvdi-uz-samarkand",
+      "displayName": "Samarkand",
+      "countryCode": "UZ",
+      "country": "Uzbekistan",
+      "latitude": 39.65456,
+      "longitude": 66.96445,
+      "timeZone": "Asia/Samarkand",
+      "localAirports": [
+        "SKD"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "SKD"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-uz-tashkent",
+      "displayName": "Tashkent",
+      "countryCode": "UZ",
+      "country": "Uzbekistan",
+      "latitude": 41.26465,
+      "longitude": 69.21627,
+      "timeZone": "Asia/Tashkent",
+      "localAirports": [
+        "TAS"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "TAS"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-cn-xiamen",
+      "displayName": "Xiamen",
+      "countryCode": "CN",
+      "country": "China",
+      "latitude": 24.47979,
+      "longitude": 118.08187,
+      "timeZone": "Asia/Shanghai",
+      "localAirports": [
+        "XMN"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "XMN"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-jp-hakodate",
+      "displayName": "Hakodate",
+      "countryCode": "JP",
+      "country": "Japan",
+      "latitude": 41.77583,
+      "longitude": 140.73667,
+      "timeZone": "Asia/Tokyo",
+      "localAirports": [
+        "HKD"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "HKD"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-jp-naha",
+      "displayName": "Naha",
+      "countryCode": "JP",
+      "country": "Japan",
+      "latitude": 26.213,
+      "longitude": 127.67851,
+      "timeZone": "Asia/Tokyo",
+      "localAirports": [
+        "OKA"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-jp-takayama",
+      "displayName": "Takayama",
+      "countryCode": "JP",
+      "country": "Japan",
+      "latitude": 36.13333,
+      "longitude": 137.25,
+      "timeZone": "Asia/Tokyo",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "NGO"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "Rail or highway bus via Nagoya, plus airport connection"
+      }
+    },
+    {
+      "cityId": "gvdi-kr-jeonju",
+      "displayName": "Jeonju",
+      "countryCode": "KR",
+      "country": "Republic of Korea",
+      "latitude": 35.82483,
+      "longitude": 127.14796,
+      "timeZone": "Asia/Seoul",
+      "localAirports": [],
+      "alternativeAirports": [
+        "CHN"
+      ],
+      "surfaceGateways": [
+        "ICN"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 5,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "Coach or rail via an intermodal interchange from ICN"
+      }
+    },
+    {
+      "cityId": "gvdi-id-labuan-bajo",
+      "displayName": "Labuan Bajo",
+      "countryCode": "ID",
+      "country": "Indonesia",
+      "latitude": -8.4964,
+      "longitude": 119.8877,
+      "timeZone": "Asia/Makassar",
+      "localAirports": [
+        "LBJ"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "LBJ"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-id-ubud",
+      "displayName": "Ubud",
+      "countryCode": "ID",
+      "country": "Indonesia",
+      "latitude": -8.5098,
+      "longitude": 115.2654,
+      "timeZone": "Asia/Makassar",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "DPS"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "DPS road transfer with traffic and arrival-time allowance"
+      }
+    },
+    {
+      "cityId": "gvdi-ph-panglao",
+      "displayName": "Panglao",
+      "countryCode": "PH",
+      "country": "Philippines",
+      "latitude": 9.57806,
+      "longitude": 123.74583,
+      "timeZone": "Asia/Manila",
+      "localAirports": [
+        "TAG"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 3,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-bt-thimphu",
+      "displayName": "Thimphu",
+      "countryCode": "BT",
+      "country": "Bhutan",
+      "latitude": 27.46609,
+      "longitude": 89.64191,
+      "timeZone": "Asia/Thimphu",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "PBH"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "PBH mountain road transfer"
+      }
+    },
+    {
+      "cityId": "gvdi-in-agra",
+      "displayName": "Agra",
+      "countryCode": "IN",
+      "country": "India",
+      "latitude": 27.18333,
+      "longitude": 78.01667,
+      "timeZone": "Asia/Kolkata",
+      "localAirports": [
+        "AGR"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "AGR"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-in-hampi",
+      "displayName": "Hampi",
+      "countryCode": "IN",
+      "country": "India",
+      "latitude": 15.3352,
+      "longitude": 76.4603,
+      "timeZone": "Asia/Kolkata",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "HBX"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "HBX road transfer to Hampi visitor base"
+      }
+    },
+    {
+      "cityId": "gvdi-in-jodhpur",
+      "displayName": "Jodhpur",
+      "countryCode": "IN",
+      "country": "India",
+      "latitude": 26.26841,
+      "longitude": 73.00594,
+      "timeZone": "Asia/Kolkata",
+      "localAirports": [
+        "JDH"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 1,
+      "maximumRecommendedNights": 3,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "JDH"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-in-leh",
+      "displayName": "Leh",
+      "countryCode": "IN",
+      "country": "India",
+      "latitude": 34.16504,
+      "longitude": 77.58402,
+      "timeZone": "Asia/Kolkata",
+      "localAirports": [
+        "IXL"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 3,
+      "maximumRecommendedNights": 7,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "IXL"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-in-panaji",
+      "displayName": "Panaji",
+      "countryCode": "IN",
+      "country": "India",
+      "latitude": 15.49574,
+      "longitude": 73.82624,
+      "timeZone": "Asia/Kolkata",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "GOI",
+        "GOX"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "Separate GOI and GOX ground routes and costs"
+      }
+    },
+    {
+      "cityId": "gvdi-in-rishikesh",
+      "displayName": "Rishikesh",
+      "countryCode": "IN",
+      "country": "India",
+      "latitude": 30.10778,
+      "longitude": 78.29255,
+      "timeZone": "Asia/Kolkata",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "DED"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "DED road transfer to correct bank/locality"
+      }
+    },
+    {
+      "cityId": "gvdi-in-udaipur",
+      "displayName": "Udaipur",
+      "countryCode": "IN",
+      "country": "India",
+      "latitude": 24.58584,
+      "longitude": 73.71346,
+      "timeZone": "Asia/Kolkata",
+      "localAirports": [
+        "UDR"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": true,
+      "staticFlightReference": [
+        "UDR"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-in-varanasi",
+      "displayName": "Varanasi",
+      "countryCode": "IN",
+      "country": "India",
+      "latitude": 25.31668,
+      "longitude": 83.01041,
+      "timeZone": "Asia/Kolkata",
+      "localAirports": [
+        "VNS"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": true,
+      "staticFlightReference": [
+        "VNS"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-lk-ella",
+      "displayName": "Ella",
+      "countryCode": "LK",
+      "country": "Sri Lanka",
+      "latitude": 6.8756,
+      "longitude": 81.0463,
+      "timeZone": "Asia/Colombo",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "CMB"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "CMB long-distance road or rail with transfer and change allowances"
+      }
+    },
+    {
+      "cityId": "gvdi-lk-galle",
+      "displayName": "Galle",
+      "countryCode": "LK",
+      "country": "Sri Lanka",
+      "latitude": 6.0461,
+      "longitude": 80.2103,
+      "timeZone": "Asia/Colombo",
+      "localAirports": [
+        "KCT"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-np-pokhara",
+      "displayName": "Pokhara",
+      "countryCode": "NP",
+      "country": "Nepal",
+      "latitude": 28.26689,
+      "longitude": 83.96851,
+      "timeZone": "Asia/Kathmandu",
+      "localAirports": [
+        "PKR"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "PKR"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-az-sheki",
+      "displayName": "Şəki",
+      "countryCode": "AZ",
+      "country": "Azerbaijan",
+      "latitude": 41.19194,
+      "longitude": 47.17056,
+      "timeZone": "Asia/Baku",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 5,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "Baku to Şəki rail published. Verify GYD-to-station leg and full dated transfer; C2 holds GYD at 255 km"
+      }
+    },
+    {
+      "cityId": "gvdi-bh-manama",
+      "displayName": "Manama",
+      "countryCode": "BH",
+      "country": "Bahrain",
+      "latitude": 26.22787,
+      "longitude": 50.58565,
+      "timeZone": "Asia/Bahrain",
+      "localAirports": [
+        "BAH"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "BAH"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-il-jerusalem",
+      "displayName": "Jerusalem",
+      "countryCode": "IL",
+      "country": "Israel",
+      "latitude": 31.76904,
+      "longitude": 35.21633,
+      "timeZone": "Asia/Jerusalem",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "TLV"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 3,
+      "maximumRecommendedNights": 5,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "TLV rail or road, include station-to-lodging and day-of-week limits"
+      }
+    },
+    {
+      "cityId": "gvdi-kw-kuwait-city",
+      "displayName": "Kuwait City",
+      "countryCode": "KW",
+      "country": "Kuwait",
+      "latitude": 29.367,
+      "longitude": 47.97429,
+      "timeZone": "Asia/Kuwait",
+      "localAirports": [
+        "KWI"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 1,
+      "maximumRecommendedNights": 2,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "KWI"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-om-nizwa",
+      "displayName": "Nizwa",
+      "countryCode": "OM",
+      "country": "Oman",
+      "latitude": 22.93333,
+      "longitude": 57.53333,
+      "timeZone": "Asia/Muscat",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "MCT"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "MCT road transfer and return"
+      }
+    },
+    {
+      "cityId": "gvdi-tr-gaziantep",
+      "displayName": "Gaziantep",
+      "countryCode": "TR",
+      "country": "Türkiye",
+      "latitude": 37.05944,
+      "longitude": 37.3825,
+      "timeZone": "Europe/Istanbul",
+      "localAirports": [
+        "GZT"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 5,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "GZT"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-bg-plovdiv",
+      "displayName": "Plovdiv",
+      "countryCode": "BG",
+      "country": "Bulgaria",
+      "latitude": 42.15387,
+      "longitude": 24.75001,
+      "timeZone": "Europe/Sofia",
+      "localAirports": [
+        "PDV"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 5,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "PDV"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-bg-sofia",
+      "displayName": "Sofia",
+      "countryCode": "BG",
+      "country": "Bulgaria",
+      "latitude": 42.69751,
+      "longitude": 23.32415,
+      "timeZone": "Europe/Sofia",
+      "localAirports": [
+        "SOF"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "SOF"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-bg-varna",
+      "displayName": "Varna",
+      "countryCode": "BG",
+      "country": "Bulgaria",
+      "latitude": 43.21912,
+      "longitude": 27.91024,
+      "timeZone": "Europe/Sofia",
+      "localAirports": [
+        "VAR"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 5,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "VAR"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-hu-eger",
+      "displayName": "Eger",
+      "countryCode": "HU",
+      "country": "Hungary",
+      "latitude": 47.90265,
+      "longitude": 20.37329,
+      "timeZone": "Europe/Budapest",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "BUD"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 1,
+      "maximumRecommendedNights": 2,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "BUD airport link plus intercity rail or road"
+      }
+    },
+    {
+      "cityId": "gvdi-pl-zakopane",
+      "displayName": "Zakopane",
+      "countryCode": "PL",
+      "country": "Poland",
+      "latitude": 49.29899,
+      "longitude": 19.94885,
+      "timeZone": "Europe/Warsaw",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "KRK"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 5,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "KRK road or rail with winter and traffic allowance"
+      }
+    },
+    {
+      "cityId": "gvdi-ro-cluj-napoca",
+      "displayName": "Cluj-Napoca",
+      "countryCode": "RO",
+      "country": "Romania",
+      "latitude": 46.76667,
+      "longitude": 23.6,
+      "timeZone": "Europe/Bucharest",
+      "localAirports": [
+        "CLJ"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 5,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "CLJ"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-ro-sibiu",
+      "displayName": "Sibiu",
+      "countryCode": "RO",
+      "country": "Romania",
+      "latitude": 45.8,
+      "longitude": 24.15,
+      "timeZone": "Europe/Bucharest",
+      "localAirports": [
+        "SBZ"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 5,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "SBZ"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-fi-rovaniemi",
+      "displayName": "Rovaniemi",
+      "countryCode": "FI",
+      "country": "Finland",
+      "latitude": 66.49897,
+      "longitude": 25.68867,
+      "timeZone": "Europe/Helsinki",
+      "localAirports": [
+        "RVN"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "RVN"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-no-alesund",
+      "displayName": "Ålesund",
+      "countryCode": "NO",
+      "country": "Norway",
+      "latitude": 62.47225,
+      "longitude": 6.15492,
+      "timeZone": "Europe/Oslo",
+      "localAirports": [
+        "AES"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-al-berat",
+      "displayName": "Berat",
+      "countryCode": "AL",
+      "country": "Albania",
+      "latitude": 40.70583,
+      "longitude": 19.95222,
+      "timeZone": "Europe/Tirane",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "TIA"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 5,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "TIA road/coach with terminal interchange where applicable"
+      }
+    },
+    {
+      "cityId": "gvdi-gr-heraklion",
+      "displayName": "Heraklion",
+      "countryCode": "GR",
+      "country": "Greece",
+      "latitude": 35.32787,
+      "longitude": 25.14341,
+      "timeZone": "Europe/Athens",
+      "localAirports": [
+        "HER"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "HER"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-gr-nafplio",
+      "displayName": "Nafplio",
+      "countryCode": "GR",
+      "country": "Greece",
+      "latitude": 37.56863,
+      "longitude": 22.80691,
+      "timeZone": "Europe/Athens",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "ATH"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 5,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "ATH road or coach with terminal interchange where applicable"
+      }
+    },
+    {
+      "cityId": "gvdi-mt-valletta",
+      "displayName": "Valletta",
+      "countryCode": "MT",
+      "country": "Malta",
+      "latitude": 35.89968,
+      "longitude": 14.5148,
+      "timeZone": "Europe/Malta",
+      "localAirports": [
+        "MLA"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": "MLA routine terminal-to-city link; airport municipality Luqa"
+      }
+    },
+    {
+      "cityId": "gvdi-pt-evora",
+      "displayName": "Évora",
+      "countryCode": "PT",
+      "country": "Portugal",
+      "latitude": 38.56587,
+      "longitude": -7.90405,
+      "timeZone": "Europe/Lisbon",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "LIS"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "LIS airport-to-intercity rail/coach connection or road"
+      }
+    },
+    {
+      "cityId": "gvdi-si-bled",
+      "displayName": "Bled",
+      "countryCode": "SI",
+      "country": "Slovenia",
+      "latitude": 46.36859,
+      "longitude": 14.11652,
+      "timeZone": "Europe/Ljubljana",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "LJU"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "LJU coach/shuttle/road and return"
+      }
+    },
+    {
+      "cityId": "gvdi-ch-interlaken",
+      "displayName": "Interlaken",
+      "countryCode": "CH",
+      "country": "Switzerland",
+      "latitude": 46.68387,
+      "longitude": 7.86638,
+      "timeZone": "Europe/Zurich",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "ZRH"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "ZRH rail or road with dated connections"
+      }
+    },
+    {
+      "cityId": "gvdi-ch-lucerne",
+      "displayName": "Lucerne",
+      "countryCode": "CH",
+      "country": "Switzerland",
+      "latitude": 47.05048,
+      "longitude": 8.30635,
+      "timeZone": "Europe/Zurich",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "ZRH"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "ZRH rail or road with dated connections"
+      }
+    },
+    {
+      "cityId": "gvdi-nl-utrecht",
+      "displayName": "Utrecht",
+      "countryCode": "NL",
+      "country": "Netherlands (Kingdom of the)",
+      "latitude": 52.09083,
+      "longitude": 5.12222,
+      "timeZone": "Europe/Amsterdam",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "AMS"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 5,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "AMS rail or road with dated connections"
+      }
+    },
+    {
+      "cityId": "gvdi-mg-nosy-be",
+      "displayName": "Nosy Be",
+      "countryCode": "MG",
+      "country": "Madagascar",
+      "latitude": -13.4,
+      "longitude": 48.2667,
+      "timeZone": "Indian/Antananarivo",
+      "localAirports": [
+        "NOS"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-mu-port-louis",
+      "displayName": "Port Louis",
+      "countryCode": "MU",
+      "country": "Mauritius",
+      "latitude": -20.16194,
+      "longitude": 57.49889,
+      "timeZone": "Indian/Mauritius",
+      "localAirports": [
+        "MRU"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": "MRU mainland road link to Port Louis"
+      }
+    },
+    {
+      "cityId": "gvdi-rw-musanze",
+      "displayName": "Musanze",
+      "countryCode": "RW",
+      "country": "Rwanda",
+      "latitude": -1.49984,
+      "longitude": 29.63497,
+      "timeZone": "Africa/Kigali",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "KGL"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "KGL road transfer, including onward lodging location"
+      }
+    },
+    {
+      "cityId": "gvdi-sc-victoria",
+      "displayName": "Victoria",
+      "countryCode": "SC",
+      "country": "Seychelles",
+      "latitude": -4.62001,
+      "longitude": 55.45501,
+      "timeZone": "Indian/Mahe",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "SEZ"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "SEZ ground transfer to Victoria on Mahé"
+      }
+    },
+    {
+      "cityId": "gvdi-zm-livingstone",
+      "displayName": "Livingstone",
+      "countryCode": "ZM",
+      "country": "Zambia",
+      "latitude": -17.84194,
+      "longitude": 25.85425,
+      "timeZone": "Africa/Lusaka",
+      "localAirports": [
+        "LVI"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "LVI"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-st-sao-tome",
+      "displayName": "São Tomé",
+      "countryCode": "ST",
+      "country": "Sao Tome and Principe",
+      "latitude": 0.33756,
+      "longitude": 6.7299,
+      "timeZone": "Africa/Sao_Tome",
+      "localAirports": [
+        "TMS"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-ci-grand-bassam",
+      "displayName": "Grand-Bassam",
+      "countryCode": "CI",
+      "country": "Côte d’Ivoire",
+      "latitude": 5.2118,
+      "longitude": -3.73884,
+      "timeZone": "Africa/Abidjan",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "ABJ"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "ABJ road transfer to Grand-Bassam"
+      }
+    },
+    {
+      "cityId": "gvdi-cv-santa-maria",
+      "displayName": "Santa Maria",
+      "countryCode": "CV",
+      "country": "Cabo Verde",
+      "latitude": 16.59796,
+      "longitude": -22.90509,
+      "timeZone": "Atlantic/Cape_Verde",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "SID"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 5,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "SID road transfer on Sal"
+      }
+    },
+    {
+      "cityId": "gvdi-au-airlie-beach",
+      "displayName": "Airlie Beach",
+      "countryCode": "AU",
+      "country": "Australia",
+      "latitude": -20.26751,
+      "longitude": 148.71471,
+      "timeZone": "Australia/Brisbane",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "PPP"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 3,
+      "maximumRecommendedNights": 7,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": true,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "PPP road transfer to Airlie Beach. WSY is separate and non-flightable in provider file"
+      }
+    },
+    {
+      "cityId": "gvdi-au-yulara",
+      "displayName": "Yulara",
+      "countryCode": "AU",
+      "country": "Australia",
+      "latitude": -25.2406,
+      "longitude": 130.9889,
+      "timeZone": "Australia/Darwin",
+      "localAirports": [
+        "AYQ"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-nz-nelson",
+      "displayName": "Nelson",
+      "countryCode": "NZ",
+      "country": "New Zealand",
+      "latitude": -41.27078,
+      "longitude": 173.28404,
+      "timeZone": "Pacific/Auckland",
+      "localAirports": [
+        "NSN"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "NSN"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-vu-port-vila",
+      "displayName": "Port Vila",
+      "countryCode": "VU",
+      "country": "Vanuatu",
+      "latitude": -17.73648,
+      "longitude": 168.31366,
+      "timeZone": "Pacific/Efate",
+      "localAirports": [
+        "VLI"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "VLI"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-ck-avarua",
+      "displayName": "Avarua",
+      "countryCode": "CK",
+      "country": "Cook Islands",
+      "latitude": -21.2075,
+      "longitude": -159.77546,
+      "timeZone": "Pacific/Rarotonga",
+      "localAirports": [
+        "RAR"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-pf-papeete",
+      "displayName": "Papeete",
+      "countryCode": "PF",
+      "country": "French Polynesia",
+      "latitude": -17.5347,
+      "longitude": -149.56843,
+      "timeZone": "Pacific/Tahiti",
+      "localAirports": [
+        "PPT"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "PPT"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-aw-oranjestad",
+      "displayName": "Oranjestad",
+      "countryCode": "AW",
+      "country": "Aruba",
+      "latitude": 12.52398,
+      "longitude": -70.02703,
+      "timeZone": "America/Aruba",
+      "localAirports": [
+        "AUA"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 4,
+      "maximumRecommendedNights": 8,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "AUA"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-cu-trinidad-cuba",
+      "displayName": "Trinidad, Cuba",
+      "countryCode": "CU",
+      "country": "Cuba",
+      "latitude": 21.79956,
+      "longitude": -79.98349,
+      "timeZone": "America/Havana",
+      "localAirports": [],
+      "alternativeAirports": [
+        "TND"
+      ],
+      "surfaceGateways": [
+        "SNU"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "SNU road transfer to Trinidad; TND dated scheduled passenger service unconfirmed"
+      }
+    },
+    {
+      "cityId": "gvdi-cu-varadero",
+      "displayName": "Varadero",
+      "countryCode": "CU",
+      "country": "Cuba",
+      "latitude": 23.15678,
+      "longitude": -81.24441,
+      "timeZone": "America/Havana",
+      "localAirports": [
+        "VRA"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 4,
+      "maximumRecommendedNights": 9,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": true,
+      "staticFlightReference": [
+        "VRA"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-cw-willemstad",
+      "displayName": "Willemstad",
+      "countryCode": "CW",
+      "country": "Curaçao",
+      "latitude": 12.12246,
+      "longitude": -68.88641,
+      "timeZone": "America/Curacao",
+      "localAirports": [
+        "CUR"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-lc-soufriere",
+      "displayName": "Soufrière",
+      "countryCode": "LC",
+      "country": "Saint Lucia",
+      "latitude": 13.85616,
+      "longitude": -61.0566,
+      "timeZone": "America/St_Lucia",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "UVF"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "UVF road transfer to Soufrière with terrain/time allowances"
+      }
+    },
+    {
+      "cityId": "gvdi-bz-san-ignacio",
+      "displayName": "San Ignacio",
+      "countryCode": "BZ",
+      "country": "Belize",
+      "latitude": 17.1588,
+      "longitude": -89.0696,
+      "timeZone": "America/Belize",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "BZE"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "BZE road/shuttle, no air equivalence"
+      }
+    },
+    {
+      "cityId": "gvdi-cr-la-fortuna",
+      "displayName": "La Fortuna",
+      "countryCode": "CR",
+      "country": "Costa Rica",
+      "latitude": 10.47089,
+      "longitude": -84.64535,
+      "timeZone": "America/Costa_Rica",
+      "localAirports": [
+        "FON"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-cr-monteverde",
+      "displayName": "Monteverde",
+      "countryCode": "CR",
+      "country": "Costa Rica",
+      "latitude": 10.3171,
+      "longitude": -84.8243,
+      "timeZone": "America/Costa_Rica",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "SJO"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 5,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "SJO road to Santa Elena and Monteverde with terrain and travel time"
+      }
+    },
+    {
+      "cityId": "gvdi-gt-flores",
+      "displayName": "Flores",
+      "countryCode": "GT",
+      "country": "Guatemala",
+      "latitude": 16.92258,
+      "longitude": -89.89941,
+      "timeZone": "America/Guatemala",
+      "localAirports": [
+        "FRS"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "FRS"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-gt-panajachel",
+      "displayName": "Panajachel",
+      "countryCode": "GT",
+      "country": "Guatemala",
+      "latitude": 14.74185,
+      "longitude": -91.15676,
+      "timeZone": "America/Guatemala",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "GUA"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 5,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "GUA road/shuttle to Lake Atitlán stay base"
+      }
+    },
+    {
+      "cityId": "gvdi-hn-roatan",
+      "displayName": "Roatán",
+      "countryCode": "HN",
+      "country": "Honduras",
+      "latitude": 16.3177,
+      "longitude": -86.5373,
+      "timeZone": "America/Tegucigalpa",
+      "localAirports": [
+        "RTB"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "RTB"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-ni-granada-nicaragua",
+      "displayName": "Granada, Nicaragua",
+      "countryCode": "NI",
+      "country": "Nicaragua",
+      "latitude": 11.93062,
+      "longitude": -85.95368,
+      "timeZone": "America/Managua",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "MGA"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "MGA road transfer to Granada, Nicaragua"
+      }
+    },
+    {
+      "cityId": "gvdi-pa-boquete",
+      "displayName": "Boquete",
+      "countryCode": "PA",
+      "country": "Panama",
+      "latitude": 8.78024,
+      "longitude": -82.44136,
+      "timeZone": "America/Panama",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "DAV"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "DAV road transfer to Boquete"
+      }
+    },
+    {
+      "cityId": "gvdi-mx-san-cristobal-de-las-casas",
+      "displayName": "San Cristóbal de las Casas",
+      "countryCode": "MX",
+      "country": "Mexico",
+      "latitude": 16.73006,
+      "longitude": -92.63825,
+      "timeZone": "America/Merida",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "TGZ"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "TGZ road transfer to San Cristóbal de las Casas, Chiapas"
+      }
+    },
+    {
+      "cityId": "gvdi-bm-hamilton",
+      "displayName": "Hamilton",
+      "countryCode": "BM",
+      "country": "Bermuda",
+      "latitude": 32.2949,
+      "longitude": -64.78303,
+      "timeZone": "Atlantic/Bermuda",
+      "localAirports": [
+        "BDA"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 3,
+      "maximumRecommendedNights": 5,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": "BDA routine road transfer across the island; no Hamilton airport identity"
+      }
+    },
+    {
+      "cityId": "gvdi-gl-nuuk",
+      "displayName": "Nuuk",
+      "countryCode": "GL",
+      "country": "Greenland",
+      "latitude": 64.18347,
+      "longitude": -51.72157,
+      "timeZone": "America/Nuuk",
+      "localAirports": [
+        "GOH"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 1,
+      "maximumRecommendedNights": 3,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "GOH"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": "Routine airport-to-city access"
+      }
+    },
+    {
+      "cityId": "gvdi-ar-el-chalten",
+      "displayName": "El Chaltén",
+      "countryCode": "AR",
+      "country": "Argentina",
+      "latitude": -49.3299,
+      "longitude": -72.88605,
+      "timeZone": "America/Argentina/Rio_Gallegos",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "FTE"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 5,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "FTE long-distance coach or road with departures tied to flights"
+      }
+    },
+    {
+      "cityId": "gvdi-bo-uyuni",
+      "displayName": "Uyuni",
+      "countryCode": "BO",
+      "country": "Bolivia (Plurinational State of)",
+      "latitude": -20.45967,
+      "longitude": -66.82503,
+      "timeZone": "America/La_Paz",
+      "localAirports": [
+        "UYU"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 5,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "UYU"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-br-bonito",
+      "displayName": "Bonito",
+      "countryCode": "BR",
+      "country": "Brazil",
+      "latitude": -21.12111,
+      "longitude": -56.48194,
+      "timeZone": "America/Campo_Grande",
+      "localAirports": [
+        "BYO"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "BYO"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-cl-puerto-natales",
+      "displayName": "Puerto Natales",
+      "countryCode": "CL",
+      "country": "Chile",
+      "latitude": -51.72987,
+      "longitude": -72.50603,
+      "timeZone": "America/Punta_Arenas",
+      "localAirports": [
+        "PNT"
+      ],
+      "alternativeAirports": [],
+      "surfaceGateways": [],
+      "requiresGatewayTransfer": false,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [
+        "PNT"
+      ],
+      "transportRequirement": {
+        "kind": "direct-air",
+        "modes": [],
+        "detail": ""
+      }
+    },
+    {
+      "cityId": "gvdi-co-salento",
+      "displayName": "Salento",
+      "countryCode": "CO",
+      "country": "Colombia",
+      "latitude": 4.6375,
+      "longitude": -75.57028,
+      "timeZone": "America/Bogota",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "PEI"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "Pereira airport to Salento by road, both directions"
+      }
+    },
+    {
+      "cityId": "gvdi-ec-banos-de-agua-santa",
+      "displayName": "Baños de Agua Santa",
+      "countryCode": "EC",
+      "country": "Ecuador",
+      "latitude": -1.39699,
+      "longitude": -78.42289,
+      "timeZone": "America/Guayaquil",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "UIO"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 5,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "UIO long-distance road/coach with connections and arrival times"
+      }
+    },
+    {
+      "cityId": "gvdi-ec-puerto-ayora",
+      "displayName": "Puerto Ayora",
+      "countryCode": "EC",
+      "country": "Ecuador",
+      "latitude": -0.74018,
+      "longitude": -90.3138,
+      "timeZone": "Pacific/Galapagos",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "GPS"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "Baltra shuttle + Itabaca ferry + Santa Cruz road, reverse and last service"
+      }
+    },
+    {
+      "cityId": "gvdi-uy-colonia-del-sacramento",
+      "displayName": "Colonia del Sacramento",
+      "countryCode": "UY",
+      "country": "Uruguay",
+      "latitude": -34.46262,
+      "longitude": -57.83976,
+      "timeZone": "America/Montevideo",
+      "localAirports": [],
+      "alternativeAirports": [],
+      "surfaceGateways": [
+        "MVD"
+      ],
+      "requiresGatewayTransfer": true,
+      "minimumRecommendedNights": 2,
+      "maximumRecommendedNights": 6,
+      "originEligible": false,
+      "destinationEligible": false,
+      "bookable": false,
+      "prototypeEnabled": false,
+      "status": "research-only",
+      "providerKeys": {},
+      "c2Quarantine": false,
+      "staticFlightReference": [],
+      "transportRequirement": {
+        "kind": "surface-required",
+        "modes": [
+          "road",
+          "rail",
+          "ferry",
+          "shuttle"
+        ],
+        "detail": "MVD ground leg. Any Buenos Aires option would also require cross-border ferry support"
+      }
+    }
+  ],
+  "adjudications": [
+    {
+      "category": "historical-code",
+      "cityId": "bishkek-kg",
+      "decision": "correct",
+      "reviewValue": "BSZ",
+      "activationAllowed": false
+    },
+    {
+      "category": "historical-code",
+      "cityId": "karakol-kg",
+      "decision": "correct",
+      "reviewValue": "BSZ",
+      "activationAllowed": false
+    },
+    {
+      "category": "flight-market",
+      "cityId": "chengdu-cn",
+      "decision": "correct",
+      "reviewValue": "CTU (Travelpayouts city scope)",
+      "activationAllowed": false
+    },
+    {
+      "category": "identity-hold",
+      "cityId": "chengdu-cn",
+      "decision": "correct",
+      "reviewValue": "chengdu-cn",
+      "activationAllowed": false
+    },
+    {
+      "category": "flight-market",
+      "cityId": "gyeongju-kr",
+      "decision": "unresolved",
+      "reviewValue": "PUS",
+      "activationAllowed": false
+    },
+    {
+      "category": "historical-code",
+      "cityId": "phnom-penh-kh",
+      "decision": "correct",
+      "reviewValue": "KTI",
+      "activationAllowed": false
+    },
+    {
+      "category": "flight-market",
+      "cityId": "ayutthaya-th",
+      "decision": "keep",
+      "reviewValue": "DMK",
+      "activationAllowed": false
+    },
+    {
+      "category": "flight-market",
+      "cityId": "sapa-vn",
+      "decision": "unresolved",
+      "reviewValue": "HAN",
+      "activationAllowed": false
+    },
+    {
+      "category": "identity-hold",
+      "cityId": "gvdi-in-udaipur",
+      "decision": "correct",
+      "reviewValue": "gvdi-in-udaipur",
+      "activationAllowed": false
+    },
+    {
+      "category": "identity-hold",
+      "cityId": "gvdi-in-varanasi",
+      "decision": "correct",
+      "reviewValue": "gvdi-in-varanasi",
+      "activationAllowed": false
+    },
+    {
+      "category": "flight-market",
+      "cityId": "kandy-lk",
+      "decision": "unresolved",
+      "reviewValue": "CMB",
+      "activationAllowed": false
+    },
+    {
+      "category": "flight-market",
+      "cityId": "wadi-musa-jo",
+      "decision": "unresolved",
+      "reviewValue": "AMM",
+      "activationAllowed": false
+    },
+    {
+      "category": "flight-market",
+      "cityId": "york-gb",
+      "decision": "unresolved",
+      "reviewValue": "MAN",
+      "activationAllowed": false
+    },
+    {
+      "category": "flight-market",
+      "cityId": "coimbra-pt",
+      "decision": "unresolved",
+      "reviewValue": "OPO",
+      "activationAllowed": false
+    },
+    {
+      "category": "flight-market",
+      "cityId": "heidelberg-de",
+      "decision": "unresolved",
+      "reviewValue": "FRA",
+      "activationAllowed": false
+    },
+    {
+      "category": "flight-market",
+      "cityId": "annecy-fr",
+      "decision": "unresolved",
+      "reviewValue": "GVA",
+      "activationAllowed": false
+    },
+    {
+      "category": "flight-market",
+      "cityId": "chefchaouen-ma",
+      "decision": "unresolved",
+      "reviewValue": "TNG",
+      "activationAllowed": false
+    },
+    {
+      "category": "flight-market",
+      "cityId": "cape-coast-gh",
+      "decision": "unresolved",
+      "reviewValue": "ACC",
+      "activationAllowed": false
+    },
+    {
+      "category": "flight-market",
+      "cityId": "saint-louis-sn",
+      "decision": "reject",
+      "reviewValue": "DSS",
+      "activationAllowed": false
+    },
+    {
+      "category": "identity-hold",
+      "cityId": "gvdi-au-airlie-beach",
+      "decision": "correct",
+      "reviewValue": "gvdi-au-airlie-beach",
+      "activationAllowed": false
+    },
+    {
+      "category": "identity-hold",
+      "cityId": "gvdi-cu-varadero",
+      "decision": "correct",
+      "reviewValue": "gvdi-cu-varadero",
+      "activationAllowed": false
+    },
+    {
+      "category": "flight-market",
+      "cityId": "san-miguel-de-allende-mx",
+      "decision": "unresolved",
+      "reviewValue": "BJX",
+      "activationAllowed": false
+    },
+    {
+      "category": "flight-market",
+      "cityId": "jasper-ca",
+      "decision": "unresolved",
+      "reviewValue": "YEG",
+      "activationAllowed": false
+    },
+    {
+      "category": "flight-market",
+      "cityId": "washington-d-c-us",
+      "decision": "keep",
+      "reviewValue": null,
+      "activationAllowed": false
+    },
+    {
+      "category": "flight-market",
+      "cityId": "paraty-br",
+      "decision": "unresolved",
+      "reviewValue": "GIG",
+      "activationAllowed": false
+    },
+    {
+      "category": "flight-market",
+      "cityId": "valparaiso-cl",
+      "decision": "unresolved",
+      "reviewValue": "SCL",
+      "activationAllowed": false
+    },
+    {
+      "category": "historical-code-extended",
+      "cityId": "luanda-ao",
+      "decision": "correct",
+      "reviewValue": "NBJ",
+      "activationAllowed": false
+    },
+    {
+      "category": "historical-code-extended",
+      "cityId": "saint-louis-sn",
+      "decision": "correct",
+      "reviewValue": "DSS",
+      "activationAllowed": false
+    },
+    {
+      "category": "historical-code-extended",
+      "cityId": "siem-reap-kh",
+      "decision": "correct",
+      "reviewValue": "SAI",
+      "activationAllowed": false
+    }
+  ],
+  "withheldLodgingCityIds": [
+    "kuching-my",
+    "mumbai-in",
+    "ras-al-khaimah-ae",
+    "jeddah-sa",
+    "lecce-it",
+    "frankfurt-de",
+    "swakopmund-na",
+    "adelaide-au",
+    "calgary-ca",
+    "halifax-ca",
+    "ottawa-ca",
+    "quebec-city-ca",
+    "st-john-s-ca",
+    "toronto-ca",
+    "vancouver-ca",
+    "victoria-ca",
+    "whitehorse-ca",
+    "anchorage-us",
+    "asheville-us",
+    "austin-us",
+    "boston-us",
+    "charleston-us",
+    "chicago-us",
+    "denver-us",
+    "honolulu-us",
+    "las-vegas-us",
+    "los-angeles-us",
+    "miami-us",
+    "nashville-us",
+    "new-orleans-us",
+    "new-york-us",
+    "orlando-us",
+    "san-diego-us",
+    "san-francisco-us",
+    "santa-fe-us",
+    "savannah-us",
+    "seattle-us",
+    "sedona-us",
+    "rio-de-janeiro-br",
+    "georgetown-gy"
+  ]
+}

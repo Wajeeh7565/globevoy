@@ -1,0 +1,6450 @@
+[
+  {
+    "iata": "HIR",
+    "icao": "AGGH",
+    "timeZone": "Pacific/Guadalcanal",
+    "region": "Oceania",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "POM",
+    "icao": "AYPY",
+    "timeZone": "Pacific/Port_Moresby",
+    "region": "Oceania",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "GOH",
+    "icao": "BGGH",
+    "timeZone": "America/Godthab",
+    "region": "North America",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "AEY",
+    "icao": "BIAR",
+    "timeZone": "Atlantic/Reykjavik",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "KEF",
+    "icao": "BIKF",
+    "timeZone": "Atlantic/Reykjavik",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "RKV",
+    "icao": "BIRK",
+    "timeZone": "Atlantic/Reykjavik",
+    "region": "Europe",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "YEG",
+    "icao": "CYEG",
+    "timeZone": "America/Edmonton",
+    "region": "North America",
+    "roles": [
+      "departure-market",
+      "ground"
+    ]
+  },
+  {
+    "iata": "CXH",
+    "icao": "CYHC",
+    "timeZone": "America/Vancouver",
+    "region": "North America",
+    "roles": [
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "YHM",
+    "icao": "CYHM",
+    "timeZone": "America/Toronto",
+    "region": "North America",
+    "roles": [
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "YHZ",
+    "icao": "CYHZ",
+    "timeZone": "America/Halifax",
+    "region": "North America",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "YKF",
+    "icao": "CYKF",
+    "timeZone": "America/Toronto",
+    "region": "North America",
+    "roles": [
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "YMX",
+    "icao": "CYMX",
+    "timeZone": "America/Toronto",
+    "region": "North America",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "YOW",
+    "icao": "CYOW",
+    "timeZone": "America/Toronto",
+    "region": "North America",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "YQB",
+    "icao": "CYQB",
+    "timeZone": "America/Toronto",
+    "region": "North America",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "YTZ",
+    "icao": "CYTZ",
+    "timeZone": "America/Toronto",
+    "region": "North America",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "YUL",
+    "icao": "CYUL",
+    "timeZone": "America/Toronto",
+    "region": "North America",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "YVR",
+    "icao": "CYVR",
+    "timeZone": "America/Vancouver",
+    "region": "North America",
+    "roles": [
+      "connecting",
+      "connection-hub",
+      "departure-market",
+      "ground",
+      "local"
+    ]
+  },
+  {
+    "iata": "YWG",
+    "icao": "CYWG",
+    "timeZone": "America/Winnipeg",
+    "region": "North America",
+    "roles": [
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "YXX",
+    "icao": "CYXX",
+    "timeZone": "America/Vancouver",
+    "region": "North America",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "YXY",
+    "icao": "CYXY",
+    "timeZone": "America/Whitehorse",
+    "region": "North America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "YYC",
+    "icao": "CYYC",
+    "timeZone": "America/Edmonton",
+    "region": "North America",
+    "roles": [
+      "departure-market",
+      "ground",
+      "local"
+    ]
+  },
+  {
+    "iata": "YYJ",
+    "icao": "CYYJ",
+    "timeZone": "America/Vancouver",
+    "region": "North America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "YYT",
+    "icao": "CYYT",
+    "timeZone": "America/St_Johns",
+    "region": "North America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "YYZ",
+    "icao": "CYYZ",
+    "timeZone": "America/Toronto",
+    "region": "North America",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "local",
+      "stage1-overlap"
+    ]
+  },
+  {
+    "iata": "ALG",
+    "icao": "DAAG",
+    "timeZone": "Africa/Algiers",
+    "region": "Africa",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "COO",
+    "icao": "DBBB",
+    "timeZone": "Africa/Porto-Novo",
+    "region": "Africa",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "OUA",
+    "icao": "DFFD",
+    "timeZone": "Africa/Ouagadougou",
+    "region": "Africa",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "ACC",
+    "icao": "DGAA",
+    "timeZone": "Africa/Accra",
+    "region": "Africa",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "ground",
+      "local"
+    ]
+  },
+  {
+    "iata": "TKD",
+    "icao": "DGTK",
+    "timeZone": "Africa/Accra",
+    "region": "Africa",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "ABJ",
+    "icao": "DIAP",
+    "timeZone": "Africa/Abidjan",
+    "region": "Africa",
+    "roles": [
+      "ground",
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "ABV",
+    "icao": "DNAA",
+    "timeZone": "Africa/Lagos",
+    "region": "Africa",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "LOS",
+    "icao": "DNMM",
+    "timeZone": "Africa/Lagos",
+    "region": "Africa",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "PHC",
+    "icao": "DNPO",
+    "timeZone": "Africa/Lagos",
+    "region": "Africa",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "MIR",
+    "icao": "DTMB",
+    "timeZone": "Africa/Tunis",
+    "region": "Africa",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "TUN",
+    "icao": "DTTA",
+    "timeZone": "Africa/Tunis",
+    "region": "Africa",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "DJE",
+    "icao": "DTTJ",
+    "timeZone": "Africa/Tunis",
+    "region": "Africa",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "ANR",
+    "icao": "EBAW",
+    "timeZone": "Europe/Brussels",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "BRU",
+    "icao": "EBBR",
+    "timeZone": "Europe/Brussels",
+    "region": "Europe",
+    "roles": [
+      "connecting",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "CRL",
+    "icao": "EBCI",
+    "timeZone": "Europe/Brussels",
+    "region": "Europe",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "OST",
+    "icao": "EBOS",
+    "timeZone": "Europe/Brussels",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "BER",
+    "icao": "EDDB",
+    "timeZone": "Europe/Berlin",
+    "region": "Europe",
+    "roles": [
+      "connecting",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "DRS",
+    "icao": "EDDC",
+    "timeZone": "Europe/Berlin",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "FRA",
+    "icao": "EDDF",
+    "timeZone": "Europe/Berlin",
+    "region": "Europe",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "ground",
+      "local"
+    ]
+  },
+  {
+    "iata": "HAM",
+    "icao": "EDDH",
+    "timeZone": "Europe/Berlin",
+    "region": "Europe",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "CGN",
+    "icao": "EDDK",
+    "timeZone": "Europe/Berlin",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "DUS",
+    "icao": "EDDL",
+    "timeZone": "Europe/Berlin",
+    "region": "Europe",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "MUC",
+    "icao": "EDDM",
+    "timeZone": "Europe/Berlin",
+    "region": "Europe",
+    "roles": [
+      "alternative",
+      "connecting",
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "NUE",
+    "icao": "EDDN",
+    "timeZone": "Europe/Berlin",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "LEJ",
+    "icao": "EDDP",
+    "timeZone": "Europe/Berlin",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "STR",
+    "icao": "EDDS",
+    "timeZone": "Europe/Berlin",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "MHG",
+    "icao": "EDFM",
+    "timeZone": "Europe/Berlin",
+    "region": "Europe",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "TLL",
+    "icao": "EETN",
+    "timeZone": "Europe/Tallinn",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "HEL",
+    "icao": "EFHK",
+    "timeZone": "Europe/Helsinki",
+    "region": "Europe",
+    "roles": [
+      "connecting",
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "IVL",
+    "icao": "EFIV",
+    "timeZone": "Europe/Helsinki",
+    "region": "Europe",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "RVN",
+    "icao": "EFRO",
+    "timeZone": "Europe/Helsinki",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "BFS",
+    "icao": "EGAA",
+    "timeZone": "Europe/London",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "BHD",
+    "icao": "EGAC",
+    "timeZone": "Europe/London",
+    "region": "Europe",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "BHX",
+    "icao": "EGBB",
+    "timeZone": "Europe/London",
+    "region": "Europe",
+    "roles": [
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "MAN",
+    "icao": "EGCC",
+    "timeZone": "Europe/London",
+    "region": "Europe",
+    "roles": [
+      "connecting",
+      "departure-market",
+      "ground",
+      "local"
+    ]
+  },
+  {
+    "iata": "BRS",
+    "icao": "EGGD",
+    "timeZone": "Europe/London",
+    "region": "Europe",
+    "roles": [
+      "ground",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "LPL",
+    "icao": "EGGP",
+    "timeZone": "Europe/London",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "LTN",
+    "icao": "EGGW",
+    "timeZone": "Europe/London",
+    "region": "Europe",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "LGW",
+    "icao": "EGKK",
+    "timeZone": "Europe/London",
+    "region": "Europe",
+    "roles": [
+      "alternative",
+      "departure-market",
+      "ground"
+    ]
+  },
+  {
+    "iata": "LCY",
+    "icao": "EGLC",
+    "timeZone": "Europe/London",
+    "region": "Europe",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "LHR",
+    "icao": "EGLL",
+    "timeZone": "Europe/London",
+    "region": "Europe",
+    "roles": [
+      "connecting",
+      "connection-hub",
+      "departure-market",
+      "ground",
+      "local"
+    ]
+  },
+  {
+    "iata": "SEN",
+    "icao": "EGMC",
+    "timeZone": "Europe/London",
+    "region": "Europe",
+    "roles": [
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "LBA",
+    "icao": "EGNM",
+    "timeZone": "Europe/London",
+    "region": "Europe",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "NCL",
+    "icao": "EGNT",
+    "timeZone": "Europe/London",
+    "region": "Europe",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "INV",
+    "icao": "EGPE",
+    "timeZone": "Europe/London",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "GLA",
+    "icao": "EGPF",
+    "timeZone": "Europe/London",
+    "region": "Europe",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "EDI",
+    "icao": "EGPH",
+    "timeZone": "Europe/London",
+    "region": "Europe",
+    "roles": [
+      "connecting",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "STN",
+    "icao": "EGSS",
+    "timeZone": "Europe/London",
+    "region": "Europe",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "AMS",
+    "icao": "EHAM",
+    "timeZone": "Europe/Amsterdam",
+    "region": "Europe",
+    "roles": [
+      "alternative",
+      "connection-hub",
+      "departure-market",
+      "ground",
+      "local"
+    ]
+  },
+  {
+    "iata": "RTM",
+    "icao": "EHRD",
+    "timeZone": "Europe/Amsterdam",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "ORK",
+    "icao": "EICK",
+    "timeZone": "Europe/Dublin",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "DUB",
+    "icao": "EIDW",
+    "timeZone": "Europe/Dublin",
+    "region": "Europe",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "KIR",
+    "icao": "EIKY",
+    "timeZone": "Europe/Dublin",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "SNN",
+    "icao": "EINN",
+    "timeZone": "Europe/Dublin",
+    "region": "Europe",
+    "roles": [
+      "connecting",
+      "ground"
+    ]
+  },
+  {
+    "iata": "AAR",
+    "icao": "EKAH",
+    "timeZone": "Europe/Copenhagen",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "BLL",
+    "icao": "EKBI",
+    "timeZone": "Europe/Copenhagen",
+    "region": "Europe",
+    "roles": [
+      "connecting"
+    ]
+  },
+  {
+    "iata": "CPH",
+    "icao": "EKCH",
+    "timeZone": "Europe/Copenhagen",
+    "region": "Europe",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "FAE",
+    "icao": "EKVG",
+    "timeZone": "Atlantic/Faroe",
+    "region": "Europe",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "LUX",
+    "icao": "ELLX",
+    "timeZone": "Europe/Luxembourg",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "AES",
+    "icao": "ENAL",
+    "timeZone": "Europe/Oslo",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "BGO",
+    "icao": "ENBR",
+    "timeZone": "Europe/Oslo",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "OSL",
+    "icao": "ENGM",
+    "timeZone": "Europe/Oslo",
+    "region": "Europe",
+    "roles": [
+      "connecting",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "TOS",
+    "icao": "ENTC",
+    "timeZone": "Europe/Oslo",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "TRF",
+    "icao": "ENTO",
+    "timeZone": "Europe/Oslo",
+    "region": "Europe",
+    "roles": [
+      "alternative",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "TRD",
+    "icao": "ENVA",
+    "timeZone": "Europe/Oslo",
+    "region": "Europe",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "GDN",
+    "icao": "EPGD",
+    "timeZone": "Europe/Warsaw",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "KRK",
+    "icao": "EPKK",
+    "timeZone": "Europe/Warsaw",
+    "region": "Europe",
+    "roles": [
+      "ground",
+      "local"
+    ]
+  },
+  {
+    "iata": "WMI",
+    "icao": "EPMO",
+    "timeZone": "Europe/Warsaw",
+    "region": "Europe",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "WAW",
+    "icao": "EPWA",
+    "timeZone": "Europe/Warsaw",
+    "region": "Europe",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "local",
+      "stage1-overlap"
+    ]
+  },
+  {
+    "iata": "WRO",
+    "icao": "EPWR",
+    "timeZone": "Europe/Warsaw",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "GOT",
+    "icao": "ESGG",
+    "timeZone": "Europe/Stockholm",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "ARN",
+    "icao": "ESSA",
+    "timeZone": "Europe/Stockholm",
+    "region": "Europe",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "BMA",
+    "icao": "ESSB",
+    "timeZone": "Europe/Stockholm",
+    "region": "Europe",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "RIX",
+    "icao": "EVRA",
+    "timeZone": "Europe/Riga",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "VNO",
+    "icao": "EYVI",
+    "timeZone": "Europe/Vilnius",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "regional-onward",
+      "stage1-overlap"
+    ]
+  },
+  {
+    "iata": "CPT",
+    "icao": "FACT",
+    "timeZone": "Africa/Johannesburg",
+    "region": "Africa",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "MQP",
+    "icao": "FAKN",
+    "timeZone": "Africa/Johannesburg",
+    "region": "Africa",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "HLA",
+    "icao": "FALA",
+    "timeZone": "Africa/Johannesburg",
+    "region": "Africa",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "DUR",
+    "icao": "FALE",
+    "timeZone": "Africa/Johannesburg",
+    "region": "Africa",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "JNB",
+    "icao": "FAOR",
+    "timeZone": "Africa/Johannesburg",
+    "region": "Africa",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "BBK",
+    "icao": "FBKE",
+    "timeZone": "Africa/Gaborone",
+    "region": "Africa",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "MUB",
+    "icao": "FBMN",
+    "timeZone": "Africa/Gaborone",
+    "region": "Africa",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "GBE",
+    "icao": "FBSK",
+    "timeZone": "Africa/Gaborone",
+    "region": "Africa",
+    "roles": [
+      "connecting"
+    ]
+  },
+  {
+    "iata": "BZV",
+    "icao": "FCBB",
+    "timeZone": "Africa/Brazzaville",
+    "region": "Africa",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "SSG",
+    "icao": "FGSL",
+    "timeZone": "Africa/Malabo",
+    "region": "Africa",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "MRU",
+    "icao": "FIMP",
+    "timeZone": "Indian/Mauritius",
+    "region": "Africa",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "DLA",
+    "icao": "FKKD",
+    "timeZone": "Africa/Douala",
+    "region": "Africa",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "NSI",
+    "icao": "FKYS",
+    "timeZone": "Africa/Douala",
+    "region": "Africa",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "LVI",
+    "icao": "FLLI",
+    "timeZone": "Africa/Lusaka",
+    "region": "Africa",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "LUN",
+    "icao": "FLLS",
+    "timeZone": "Africa/Lusaka",
+    "region": "Africa",
+    "roles": [
+      "connecting",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "AJN",
+    "icao": "FMCV",
+    "timeZone": "Indian/Comoro",
+    "region": "Africa",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "DZA",
+    "icao": "FMCZ",
+    "timeZone": "Indian/Mayotte",
+    "region": "Africa",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "RUN",
+    "icao": "FMEE",
+    "timeZone": "Indian/Reunion",
+    "region": "Africa",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "TNR",
+    "icao": "FMMI",
+    "timeZone": "Indian/Antananarivo",
+    "region": "Africa",
+    "roles": [
+      "connecting",
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "NOS",
+    "icao": "FMNN",
+    "timeZone": "Indian/Antananarivo",
+    "region": "Africa",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "NBJ",
+    "icao": "FNBJ",
+    "timeZone": "Africa/Luanda",
+    "region": "Africa",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "LBV",
+    "icao": "FOOL",
+    "timeZone": "Africa/Libreville",
+    "region": "Africa",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "TMS",
+    "icao": "FPST",
+    "timeZone": "Africa/Sao_Tome",
+    "region": "Africa",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "MPM",
+    "icao": "FQMA",
+    "timeZone": "Africa/Maputo",
+    "region": "Africa",
+    "roles": [
+      "connecting",
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "VNX",
+    "icao": "FQVL",
+    "timeZone": "Africa/Maputo",
+    "region": "Africa",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "SEZ",
+    "icao": "FSIA",
+    "timeZone": "Indian/Mahe",
+    "region": "Africa",
+    "roles": [
+      "ground",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "VFA",
+    "icao": "FVFA",
+    "timeZone": "Africa/Harare",
+    "region": "Africa",
+    "roles": [
+      "connecting",
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "HRE",
+    "icao": "FVHA",
+    "timeZone": "Africa/Harare",
+    "region": "Africa",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "LLW",
+    "icao": "FWKI",
+    "timeZone": "Africa/Blantyre",
+    "region": "Africa",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "WVB",
+    "icao": "FYWB",
+    "timeZone": "Africa/Windhoek",
+    "region": "Africa",
+    "roles": [
+      "ground"
+    ]
+  },
+  {
+    "iata": "ERS",
+    "icao": "FYWE",
+    "timeZone": "Africa/Windhoek",
+    "region": "Africa",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "WDH",
+    "icao": "FYWH",
+    "timeZone": "Africa/Windhoek",
+    "region": "Africa",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "FIH",
+    "icao": "FZAA",
+    "timeZone": "Africa/Kinshasa",
+    "region": "Africa",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "GOM",
+    "icao": "FZNA",
+    "timeZone": "Africa/Lubumbashi",
+    "region": "Africa",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "FBM",
+    "icao": "FZQA",
+    "timeZone": "Africa/Lubumbashi",
+    "region": "Africa",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "BKO",
+    "icao": "GABS",
+    "timeZone": "Africa/Bamako",
+    "region": "Africa",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "BJL",
+    "icao": "GBYD",
+    "timeZone": "Africa/Banjul",
+    "region": "Africa",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "LPA",
+    "icao": "GCLP",
+    "timeZone": "Atlantic/Canary",
+    "region": "Europe",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "ACE",
+    "icao": "GCRR",
+    "timeZone": "Atlantic/Canary",
+    "region": "Europe",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "TFS",
+    "icao": "GCTS",
+    "timeZone": "Atlantic/Canary",
+    "region": "Europe",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "TFN",
+    "icao": "GCXO",
+    "timeZone": "Atlantic/Canary",
+    "region": "Europe",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "FNA",
+    "icao": "GFLL",
+    "timeZone": "Africa/Freetown",
+    "region": "Africa",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "ROB",
+    "icao": "GLRB",
+    "timeZone": "Africa/Monrovia",
+    "region": "Africa",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "AGA",
+    "icao": "GMAD",
+    "timeZone": "Africa/Casablanca",
+    "region": "Africa",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "FEZ",
+    "icao": "GMFF",
+    "timeZone": "Africa/Casablanca",
+    "region": "Africa",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "RBA",
+    "icao": "GMME",
+    "timeZone": "Africa/Casablanca",
+    "region": "Africa",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "ESU",
+    "icao": "GMMI",
+    "timeZone": "Africa/Casablanca",
+    "region": "Africa",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "CMN",
+    "icao": "GMMN",
+    "timeZone": "Africa/Casablanca",
+    "region": "Africa",
+    "roles": [
+      "connecting",
+      "connection-hub",
+      "departure-market",
+      "local",
+      "stage1-overlap"
+    ]
+  },
+  {
+    "iata": "RAK",
+    "icao": "GMMX",
+    "timeZone": "Africa/Casablanca",
+    "region": "Africa",
+    "roles": [
+      "connecting",
+      "local",
+      "regional-onward",
+      "stage1-overlap"
+    ]
+  },
+  {
+    "iata": "OZZ",
+    "icao": "GMMZ",
+    "timeZone": "Africa/Casablanca",
+    "region": "Africa",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "TTU",
+    "icao": "GMTN",
+    "timeZone": "Africa/Casablanca",
+    "region": "Africa",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "TNG",
+    "icao": "GMTT",
+    "timeZone": "Africa/Casablanca",
+    "region": "Africa",
+    "roles": [
+      "ground",
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "DSS",
+    "icao": "GOBD",
+    "timeZone": "Africa/Dakar",
+    "region": "Africa",
+    "roles": [
+      "departure-market",
+      "ground",
+      "local"
+    ]
+  },
+  {
+    "iata": "SID",
+    "icao": "GVAC",
+    "timeZone": "Atlantic/Cape_Verde",
+    "region": "Africa",
+    "roles": [
+      "ground"
+    ]
+  },
+  {
+    "iata": "RAI",
+    "icao": "GVNP",
+    "timeZone": "Atlantic/Cape_Verde",
+    "region": "Africa",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "ADD",
+    "icao": "HAAB",
+    "timeZone": "Africa/Addis_Ababa",
+    "region": "Africa",
+    "roles": [
+      "connecting",
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "LLI",
+    "icao": "HALL",
+    "timeZone": "Africa/Addis_Ababa",
+    "region": "Africa",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "HBE",
+    "icao": "HEBA",
+    "timeZone": "Africa/Cairo",
+    "region": "Africa",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "CAI",
+    "icao": "HECA",
+    "timeZone": "Africa/Cairo",
+    "region": "Africa",
+    "roles": [
+      "connecting",
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "CCE",
+    "icao": "HECP",
+    "timeZone": "Africa/Cairo",
+    "region": "Africa",
+    "roles": [
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "HRG",
+    "icao": "HEGN",
+    "timeZone": "Africa/Cairo",
+    "region": "Africa",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "LXR",
+    "icao": "HELX",
+    "timeZone": "Africa/Cairo",
+    "region": "Africa",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "SSH",
+    "icao": "HESH",
+    "timeZone": "Africa/Cairo",
+    "region": "Africa",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "ASW",
+    "icao": "HESN",
+    "timeZone": "Africa/Cairo",
+    "region": "Africa",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "SPX",
+    "icao": "HESX",
+    "timeZone": "Africa/Cairo",
+    "region": "Africa",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "NBO",
+    "icao": "HKJK",
+    "timeZone": "Africa/Nairobi",
+    "region": "Africa",
+    "roles": [
+      "connecting",
+      "connection-hub",
+      "departure-market",
+      "ground",
+      "local"
+    ]
+  },
+  {
+    "iata": "LAU",
+    "icao": "HKLU",
+    "timeZone": "Africa/Nairobi",
+    "region": "Africa",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "MBA",
+    "icao": "HKMO",
+    "timeZone": "Africa/Nairobi",
+    "region": "Africa",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "WIL",
+    "icao": "HKNW",
+    "timeZone": "Africa/Nairobi",
+    "region": "Africa",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "KGL",
+    "icao": "HRYR",
+    "timeZone": "Africa/Kigali",
+    "region": "Africa",
+    "roles": [
+      "departure-market",
+      "ground",
+      "local"
+    ]
+  },
+  {
+    "iata": "ARK",
+    "icao": "HTAR",
+    "timeZone": "Africa/Dar_es_Salaam",
+    "region": "Africa",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "DAR",
+    "icao": "HTDA",
+    "timeZone": "Africa/Dar_es_Salaam",
+    "region": "Africa",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "JRO",
+    "icao": "HTKJ",
+    "timeZone": "Africa/Dar_es_Salaam",
+    "region": "Africa",
+    "roles": [
+      "connecting",
+      "ground",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "ZNZ",
+    "icao": "HTZA",
+    "timeZone": "Africa/Dar_es_Salaam",
+    "region": "Africa",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "EBB",
+    "icao": "HUEN",
+    "timeZone": "Africa/Kampala",
+    "region": "Africa",
+    "roles": [
+      "ground",
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "ABQ",
+    "icao": "KABQ",
+    "timeZone": "America/Denver",
+    "region": "North America",
+    "roles": [
+      "connecting"
+    ]
+  },
+  {
+    "iata": "ATL",
+    "icao": "KATL",
+    "timeZone": "America/New_York",
+    "region": "North America",
+    "roles": [
+      "connection-hub",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "AUS",
+    "icao": "KAUS",
+    "timeZone": "America/Chicago",
+    "region": "North America",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "AVL",
+    "icao": "KAVL",
+    "timeZone": "America/New_York",
+    "region": "North America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "BNA",
+    "icao": "KBNA",
+    "timeZone": "America/Chicago",
+    "region": "North America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "BOS",
+    "icao": "KBOS",
+    "timeZone": "America/New_York",
+    "region": "North America",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "BUR",
+    "icao": "KBUR",
+    "timeZone": "America/Los_Angeles",
+    "region": "North America",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "BWI",
+    "icao": "KBWI",
+    "timeZone": "America/New_York",
+    "region": "North America",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "CHS",
+    "icao": "KCHS",
+    "timeZone": "America/New_York",
+    "region": "North America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "CLT",
+    "icao": "KCLT",
+    "timeZone": "America/New_York",
+    "region": "North America",
+    "roles": [
+      "connecting",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "DAL",
+    "icao": "KDAL",
+    "timeZone": "America/Chicago",
+    "region": "North America",
+    "roles": [
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "DCA",
+    "icao": "KDCA",
+    "timeZone": "America/New_York",
+    "region": "North America",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "DEN",
+    "icao": "KDEN",
+    "timeZone": "America/Denver",
+    "region": "North America",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "DFW",
+    "icao": "KDFW",
+    "timeZone": "America/Chicago",
+    "region": "North America",
+    "roles": [
+      "connection-hub",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "DTW",
+    "icao": "KDTW",
+    "timeZone": "America/Detroit",
+    "region": "North America",
+    "roles": [
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "EWR",
+    "icao": "KEWR",
+    "timeZone": "America/New_York",
+    "region": "North America",
+    "roles": [
+      "alternative",
+      "connection-hub",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "FLG",
+    "icao": "KFLG",
+    "timeZone": "America/Phoenix",
+    "region": "North America",
+    "roles": [
+      "ground"
+    ]
+  },
+  {
+    "iata": "FLL",
+    "icao": "KFLL",
+    "timeZone": "America/New_York",
+    "region": "North America",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "HOU",
+    "icao": "KHOU",
+    "timeZone": "America/Chicago",
+    "region": "North America",
+    "roles": [
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "IAD",
+    "icao": "KIAD",
+    "timeZone": "America/New_York",
+    "region": "North America",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "IAH",
+    "icao": "KIAH",
+    "timeZone": "America/Chicago",
+    "region": "North America",
+    "roles": [
+      "connection-hub",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "AZA",
+    "icao": "KIWA",
+    "timeZone": "America/Phoenix",
+    "region": "North America",
+    "roles": [
+      "ground"
+    ]
+  },
+  {
+    "iata": "JFK",
+    "icao": "KJFK",
+    "timeZone": "America/New_York",
+    "region": "North America",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "LAS",
+    "icao": "KLAS",
+    "timeZone": "America/Los_Angeles",
+    "region": "North America",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "LAX",
+    "icao": "KLAX",
+    "timeZone": "America/Los_Angeles",
+    "region": "North America",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "LGA",
+    "icao": "KLGA",
+    "timeZone": "America/New_York",
+    "region": "North America",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "LGB",
+    "icao": "KLGB",
+    "timeZone": "America/Los_Angeles",
+    "region": "North America",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "MCO",
+    "icao": "KMCO",
+    "timeZone": "America/New_York",
+    "region": "North America",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "MDW",
+    "icao": "KMDW",
+    "timeZone": "America/Chicago",
+    "region": "North America",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "MIA",
+    "icao": "KMIA",
+    "timeZone": "America/New_York",
+    "region": "North America",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "MSP",
+    "icao": "KMSP",
+    "timeZone": "America/Chicago",
+    "region": "North America",
+    "roles": [
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "MSY",
+    "icao": "KMSY",
+    "timeZone": "America/Chicago",
+    "region": "North America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "OAK",
+    "icao": "KOAK",
+    "timeZone": "America/Los_Angeles",
+    "region": "North America",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "ONT",
+    "icao": "KONT",
+    "timeZone": "America/Los_Angeles",
+    "region": "North America",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "OPF",
+    "icao": "KOPF",
+    "timeZone": "America/New_York",
+    "region": "North America",
+    "roles": [
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "ORD",
+    "icao": "KORD",
+    "timeZone": "America/Chicago",
+    "region": "North America",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "PAE",
+    "icao": "KPAE",
+    "timeZone": "America/Los_Angeles",
+    "region": "North America",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "PDX",
+    "icao": "KPDX",
+    "timeZone": "America/Los_Angeles",
+    "region": "North America",
+    "roles": [
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "PHL",
+    "icao": "KPHL",
+    "timeZone": "America/New_York",
+    "region": "North America",
+    "roles": [
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "PHX",
+    "icao": "KPHX",
+    "timeZone": "America/Phoenix",
+    "region": "North America",
+    "roles": [
+      "connecting",
+      "departure-market",
+      "ground"
+    ]
+  },
+  {
+    "iata": "RDU",
+    "icao": "KRDU",
+    "timeZone": "America/New_York",
+    "region": "North America",
+    "roles": [
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "SAF",
+    "icao": "KSAF",
+    "timeZone": "America/Denver",
+    "region": "North America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "SAN",
+    "icao": "KSAN",
+    "timeZone": "America/Los_Angeles",
+    "region": "North America",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "SAV",
+    "icao": "KSAV",
+    "timeZone": "America/New_York",
+    "region": "North America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "SEA",
+    "icao": "KSEA",
+    "timeZone": "America/Los_Angeles",
+    "region": "North America",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "SFB",
+    "icao": "KSFB",
+    "timeZone": "America/New_York",
+    "region": "North America",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "SFO",
+    "icao": "KSFO",
+    "timeZone": "America/Los_Angeles",
+    "region": "North America",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "SJC",
+    "icao": "KSJC",
+    "timeZone": "America/Los_Angeles",
+    "region": "North America",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "SLC",
+    "icao": "KSLC",
+    "timeZone": "America/Denver",
+    "region": "North America",
+    "roles": [
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "SNA",
+    "icao": "KSNA",
+    "timeZone": "America/Los_Angeles",
+    "region": "North America",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "TPA",
+    "icao": "KTPA",
+    "timeZone": "America/New_York",
+    "region": "North America",
+    "roles": [
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "TIA",
+    "icao": "LATI",
+    "timeZone": "Europe/Tirane",
+    "region": "Europe",
+    "roles": [
+      "ground",
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "BOJ",
+    "icao": "LBBG",
+    "timeZone": "Europe/Sofia",
+    "region": "Europe",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "PDV",
+    "icao": "LBPD",
+    "timeZone": "Europe/Sofia",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "SOF",
+    "icao": "LBSF",
+    "timeZone": "Europe/Sofia",
+    "region": "Europe",
+    "roles": [
+      "connecting",
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "VAR",
+    "icao": "LBWN",
+    "timeZone": "Europe/Sofia",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "LCA",
+    "icao": "LCLK",
+    "timeZone": "Asia/Nicosia",
+    "region": "Asia",
+    "roles": [
+      "alternative",
+      "local"
+    ]
+  },
+  {
+    "iata": "PFO",
+    "icao": "LCPH",
+    "timeZone": "Asia/Nicosia",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "DBV",
+    "icao": "LDDU",
+    "timeZone": "Europe/Zagreb",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "SPU",
+    "icao": "LDSP",
+    "timeZone": "Europe/Zagreb",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "ZAG",
+    "icao": "LDZA",
+    "timeZone": "Europe/Zagreb",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "ODB",
+    "icao": "LEBA",
+    "timeZone": "Europe/Madrid",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "BIO",
+    "icao": "LEBB",
+    "timeZone": "Europe/Madrid",
+    "region": "Europe",
+    "roles": [
+      "connecting",
+      "local"
+    ]
+  },
+  {
+    "iata": "BCN",
+    "icao": "LEBL",
+    "timeZone": "Europe/Madrid",
+    "region": "Europe",
+    "roles": [
+      "departure-market",
+      "local",
+      "stage1-overlap"
+    ]
+  },
+  {
+    "iata": "GRX",
+    "icao": "LEGR",
+    "timeZone": "Europe/Madrid",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "IBZ",
+    "icao": "LEIB",
+    "timeZone": "Europe/Madrid",
+    "region": "Europe",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "MAD",
+    "icao": "LEMD",
+    "timeZone": "Europe/Madrid",
+    "region": "Europe",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "ground",
+      "local",
+      "stage1-overlap"
+    ]
+  },
+  {
+    "iata": "AGP",
+    "icao": "LEMG",
+    "timeZone": "Europe/Madrid",
+    "region": "Europe",
+    "roles": [
+      "connecting",
+      "local",
+      "regional-onward",
+      "stage1-overlap"
+    ]
+  },
+  {
+    "iata": "PMI",
+    "icao": "LEPA",
+    "timeZone": "Europe/Madrid",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "EAS",
+    "icao": "LESO",
+    "timeZone": "Europe/Madrid",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "SCQ",
+    "icao": "LEST",
+    "timeZone": "Europe/Madrid",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "VLC",
+    "icao": "LEVC",
+    "timeZone": "Europe/Madrid",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "SVQ",
+    "icao": "LEZL",
+    "timeZone": "Europe/Madrid",
+    "region": "Europe",
+    "roles": [
+      "connecting",
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "BOD",
+    "icao": "LFBD",
+    "timeZone": "Europe/Paris",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "TLS",
+    "icao": "LFBO",
+    "timeZone": "Europe/Paris",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "CMF",
+    "icao": "LFLB",
+    "timeZone": "Europe/Paris",
+    "region": "Europe",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "LYS",
+    "icao": "LFLL",
+    "timeZone": "Europe/Paris",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "MRS",
+    "icao": "LFML",
+    "timeZone": "Europe/Paris",
+    "region": "Europe",
+    "roles": [
+      "connecting",
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "NCE",
+    "icao": "LFMN",
+    "timeZone": "Europe/Paris",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "MPL",
+    "icao": "LFMT",
+    "timeZone": "Europe/Paris",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "AVN",
+    "icao": "LFMV",
+    "timeZone": "Europe/Paris",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "BVA",
+    "icao": "LFOB",
+    "timeZone": "Europe/Paris",
+    "region": "Europe",
+    "roles": [
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "CDG",
+    "icao": "LFPG",
+    "timeZone": "Europe/Paris",
+    "region": "Europe",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "ORY",
+    "icao": "LFPO",
+    "timeZone": "Europe/Paris",
+    "region": "Europe",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "NTE",
+    "icao": "LFRS",
+    "timeZone": "Europe/Paris",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "BSL",
+    "icao": "LFSB",
+    "timeZone": "Europe/Zurich",
+    "region": "Europe",
+    "roles": [
+      "connecting"
+    ]
+  },
+  {
+    "iata": "SXB",
+    "icao": "LFST",
+    "timeZone": "Europe/Paris",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "ATH",
+    "icao": "LGAV",
+    "timeZone": "Europe/Athens",
+    "region": "Europe",
+    "roles": [
+      "connecting",
+      "departure-market",
+      "ground",
+      "local"
+    ]
+  },
+  {
+    "iata": "HER",
+    "icao": "LGIR",
+    "timeZone": "Europe/Athens",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "KGS",
+    "icao": "LGKO",
+    "timeZone": "Europe/Athens",
+    "region": "Europe",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "CFU",
+    "icao": "LGKR",
+    "timeZone": "Europe/Athens",
+    "region": "Europe",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "RHO",
+    "icao": "LGRP",
+    "timeZone": "Europe/Athens",
+    "region": "Europe",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "CHQ",
+    "icao": "LGSA",
+    "timeZone": "Europe/Athens",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "JTR",
+    "icao": "LGSR",
+    "timeZone": "Europe/Athens",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "SKG",
+    "icao": "LGTS",
+    "timeZone": "Europe/Athens",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "BUD",
+    "icao": "LHBP",
+    "timeZone": "Europe/Budapest",
+    "region": "Europe",
+    "roles": [
+      "departure-market",
+      "ground",
+      "local"
+    ]
+  },
+  {
+    "iata": "BRI",
+    "icao": "LIBD",
+    "timeZone": "Europe/Rome",
+    "region": "Europe",
+    "roles": [
+      "ground",
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "BDS",
+    "icao": "LIBR",
+    "timeZone": "Europe/Rome",
+    "region": "Europe",
+    "roles": [
+      "ground",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "CTA",
+    "icao": "LICC",
+    "timeZone": "Europe/Rome",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "PMO",
+    "icao": "LICJ",
+    "timeZone": "Europe/Rome",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "CAG",
+    "icao": "LIEE",
+    "timeZone": "Europe/Rome",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "OLB",
+    "icao": "LIEO",
+    "timeZone": "Europe/Rome",
+    "region": "Europe",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "MXP",
+    "icao": "LIMC",
+    "timeZone": "Europe/Rome",
+    "region": "Europe",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "BGY",
+    "icao": "LIME",
+    "timeZone": "Europe/Rome",
+    "region": "Europe",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "TRN",
+    "icao": "LIMF",
+    "timeZone": "Europe/Rome",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "LIN",
+    "icao": "LIML",
+    "timeZone": "Europe/Rome",
+    "region": "Europe",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "BLQ",
+    "icao": "LIPE",
+    "timeZone": "Europe/Rome",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "TSF",
+    "icao": "LIPH",
+    "timeZone": "Europe/Rome",
+    "region": "Europe",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "VBS",
+    "icao": "LIPO",
+    "timeZone": "Europe/Rome",
+    "region": "Europe",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "VRN",
+    "icao": "LIPX",
+    "timeZone": "Europe/Rome",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "VCE",
+    "icao": "LIPZ",
+    "timeZone": "Europe/Rome",
+    "region": "Europe",
+    "roles": [
+      "alternative",
+      "local"
+    ]
+  },
+  {
+    "iata": "CIA",
+    "icao": "LIRA",
+    "timeZone": "Europe/Rome",
+    "region": "Europe",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "FCO",
+    "icao": "LIRF",
+    "timeZone": "Europe/Rome",
+    "region": "Europe",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "NAP",
+    "icao": "LIRN",
+    "timeZone": "Europe/Rome",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "PSA",
+    "icao": "LIRP",
+    "timeZone": "Europe/Rome",
+    "region": "Europe",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "FLR",
+    "icao": "LIRQ",
+    "timeZone": "Europe/Rome",
+    "region": "Europe",
+    "roles": [
+      "ground",
+      "local"
+    ]
+  },
+  {
+    "iata": "LJU",
+    "icao": "LJLJ",
+    "timeZone": "Europe/Ljubljana",
+    "region": "Europe",
+    "roles": [
+      "ground",
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "PRG",
+    "icao": "LKPR",
+    "timeZone": "Europe/Prague",
+    "region": "Europe",
+    "roles": [
+      "departure-market",
+      "ground",
+      "local",
+      "stage1-overlap"
+    ]
+  },
+  {
+    "iata": "TLV",
+    "icao": "LLBG",
+    "timeZone": "Asia/Jerusalem",
+    "region": "Asia",
+    "roles": [
+      "departure-market",
+      "ground"
+    ]
+  },
+  {
+    "iata": "MLA",
+    "icao": "LMML",
+    "timeZone": "Europe/Malta",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "GRZ",
+    "icao": "LOWG",
+    "timeZone": "Europe/Vienna",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "INN",
+    "icao": "LOWI",
+    "timeZone": "Europe/Vienna",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "SZG",
+    "icao": "LOWS",
+    "timeZone": "Europe/Vienna",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "VIE",
+    "icao": "LOWW",
+    "timeZone": "Europe/Vienna",
+    "region": "Europe",
+    "roles": [
+      "connecting",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "FAO",
+    "icao": "LPFR",
+    "timeZone": "Europe/Lisbon",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "FNC",
+    "icao": "LPMA",
+    "timeZone": "Atlantic/Madeira",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "PDL",
+    "icao": "LPPD",
+    "timeZone": "Atlantic/Azores",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "OPO",
+    "icao": "LPPR",
+    "timeZone": "Europe/Lisbon",
+    "region": "Europe",
+    "roles": [
+      "departure-market",
+      "ground",
+      "local",
+      "stage1-overlap"
+    ]
+  },
+  {
+    "iata": "LIS",
+    "icao": "LPPT",
+    "timeZone": "Europe/Lisbon",
+    "region": "Europe",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "ground",
+      "local",
+      "stage1-overlap"
+    ]
+  },
+  {
+    "iata": "VSE",
+    "icao": "LPVZ",
+    "timeZone": "Europe/Lisbon",
+    "region": "Europe",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "OMO",
+    "icao": "LQMO",
+    "timeZone": "Europe/Sarajevo",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "SJJ",
+    "icao": "LQSA",
+    "timeZone": "Europe/Sarajevo",
+    "region": "Europe",
+    "roles": [
+      "connecting",
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "BBU",
+    "icao": "LRBS",
+    "timeZone": "Europe/Bucharest",
+    "region": "Europe",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "GHV",
+    "icao": "LRBV",
+    "timeZone": "Europe/Bucharest",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "CLJ",
+    "icao": "LRCL",
+    "timeZone": "Europe/Bucharest",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "OTP",
+    "icao": "LROP",
+    "timeZone": "Europe/Bucharest",
+    "region": "Europe",
+    "roles": [
+      "connecting",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "SBZ",
+    "icao": "LRSB",
+    "timeZone": "Europe/Bucharest",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "GVA",
+    "icao": "LSGG",
+    "timeZone": "Europe/Zurich",
+    "region": "Europe",
+    "roles": [
+      "departure-market",
+      "ground",
+      "local"
+    ]
+  },
+  {
+    "iata": "ZRH",
+    "icao": "LSZH",
+    "timeZone": "Europe/Zurich",
+    "region": "Europe",
+    "roles": [
+      "departure-market",
+      "ground",
+      "local"
+    ]
+  },
+  {
+    "iata": "AYT",
+    "icao": "LTAI",
+    "timeZone": "Europe/Istanbul",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "GZT",
+    "icao": "LTAJ",
+    "timeZone": "Europe/Istanbul",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "NAV",
+    "icao": "LTAZ",
+    "timeZone": "Europe/Istanbul",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "ADB",
+    "icao": "LTBJ",
+    "timeZone": "Europe/Istanbul",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "YEI",
+    "icao": "LTBR",
+    "timeZone": "Europe/Istanbul",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "SAW",
+    "icao": "LTFJ",
+    "timeZone": "Europe/Istanbul",
+    "region": "Asia",
+    "roles": [
+      "alternative",
+      "connecting",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "IST",
+    "icao": "LTFM",
+    "timeZone": "Europe/Istanbul",
+    "region": "Asia",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "RMO",
+    "icao": "LUKK",
+    "timeZone": "Europe/Chisinau",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "stage1-overlap"
+    ]
+  },
+  {
+    "iata": "OHD",
+    "icao": "LWOH",
+    "timeZone": "Europe/Skopje",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "SKP",
+    "icao": "LWSK",
+    "timeZone": "Europe/Skopje",
+    "region": "Europe",
+    "roles": [
+      "connecting"
+    ]
+  },
+  {
+    "iata": "BEG",
+    "icao": "LYBE",
+    "timeZone": "Europe/Belgrade",
+    "region": "Europe",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "TGD",
+    "icao": "LYPG",
+    "timeZone": "Europe/Podgorica",
+    "region": "Europe",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "TIV",
+    "icao": "LYTV",
+    "timeZone": "Europe/Podgorica",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "BTS",
+    "icao": "LZIB",
+    "timeZone": "Europe/Bratislava",
+    "region": "Europe",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "PLS",
+    "icao": "MBPV",
+    "timeZone": "America/Grand_Turk",
+    "region": "North America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "JBQ",
+    "icao": "MDJB",
+    "timeZone": "America/Santo_Domingo",
+    "region": "North America",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "PUJ",
+    "icao": "MDPC",
+    "timeZone": "America/Santo_Domingo",
+    "region": "North America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "SDQ",
+    "icao": "MDSD",
+    "timeZone": "America/Santo_Domingo",
+    "region": "North America",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "GUA",
+    "icao": "MGGT",
+    "timeZone": "America/Guatemala",
+    "region": "North America",
+    "roles": [
+      "connecting",
+      "ground",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "FRS",
+    "icao": "MGTK",
+    "timeZone": "America/Guatemala",
+    "region": "North America",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "SAP",
+    "icao": "MHLM",
+    "timeZone": "America/Tegucigalpa",
+    "region": "North America",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "RTB",
+    "icao": "MHRO",
+    "timeZone": "America/Tegucigalpa",
+    "region": "North America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "KIN",
+    "icao": "MKJP",
+    "timeZone": "America/Jamaica",
+    "region": "North America",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "MBJ",
+    "icao": "MKJS",
+    "timeZone": "America/Jamaica",
+    "region": "North America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "GDL",
+    "icao": "MMGL",
+    "timeZone": "America/Mexico_City",
+    "region": "North America",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "BJX",
+    "icao": "MMLO",
+    "timeZone": "America/Mexico_City",
+    "region": "North America",
+    "roles": [
+      "ground"
+    ]
+  },
+  {
+    "iata": "LAP",
+    "icao": "MMLP",
+    "timeZone": "America/Mazatlan",
+    "region": "North America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "MID",
+    "icao": "MMMD",
+    "timeZone": "America/Merida",
+    "region": "North America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "MEX",
+    "icao": "MMMX",
+    "timeZone": "America/Mexico_City",
+    "region": "North America",
+    "roles": [
+      "connecting",
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "MTY",
+    "icao": "MMMY",
+    "timeZone": "America/Monterrey",
+    "region": "North America",
+    "roles": [
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "OAX",
+    "icao": "MMOX",
+    "timeZone": "America/Mexico_City",
+    "region": "North America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "PBC",
+    "icao": "MMPB",
+    "timeZone": "America/Mexico_City",
+    "region": "North America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "PVR",
+    "icao": "MMPR",
+    "timeZone": "America/Mexico_City",
+    "region": "North America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "QRO",
+    "icao": "MMQT",
+    "timeZone": "America/Mexico_City",
+    "region": "North America",
+    "roles": [
+      "alternative",
+      "local"
+    ]
+  },
+  {
+    "iata": "NLU",
+    "icao": "MMSM",
+    "timeZone": "America/Mexico_City",
+    "region": "North America",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "TGZ",
+    "icao": "MMTG",
+    "timeZone": "America/Mexico_City",
+    "region": "North America",
+    "roles": [
+      "ground"
+    ]
+  },
+  {
+    "iata": "TQO",
+    "icao": "MMTL",
+    "timeZone": "America/Cancun",
+    "region": "North America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "TLC",
+    "icao": "MMTO",
+    "timeZone": "America/Mexico_City",
+    "region": "North America",
+    "roles": [
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "CUN",
+    "icao": "MMUN",
+    "timeZone": "America/Cancun",
+    "region": "North America",
+    "roles": [
+      "alternative",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "MGA",
+    "icao": "MNMG",
+    "timeZone": "America/Managua",
+    "region": "North America",
+    "roles": [
+      "ground",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "BOC",
+    "icao": "MPBO",
+    "timeZone": "America/Panama",
+    "region": "North America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "DAV",
+    "icao": "MPDA",
+    "timeZone": "America/Panama",
+    "region": "North America",
+    "roles": [
+      "ground",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "BLB",
+    "icao": "MPHO",
+    "timeZone": "America/Panama",
+    "region": "North America",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "PAC",
+    "icao": "MPMG",
+    "timeZone": "America/Panama",
+    "region": "North America",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "PTY",
+    "icao": "MPTO",
+    "timeZone": "America/Panama",
+    "region": "North America",
+    "roles": [
+      "connecting",
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "FON",
+    "icao": "MRAN",
+    "timeZone": "America/Costa_Rica",
+    "region": "North America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "SJO",
+    "icao": "MROC",
+    "timeZone": "America/Costa_Rica",
+    "region": "North America",
+    "roles": [
+      "connecting",
+      "departure-market",
+      "ground",
+      "local"
+    ]
+  },
+  {
+    "iata": "SYQ",
+    "icao": "MRPV",
+    "timeZone": "America/Costa_Rica",
+    "region": "North America",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "SAL",
+    "icao": "MSLP",
+    "timeZone": "America/El_Salvador",
+    "region": "North America",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "ILS",
+    "icao": "MSSS",
+    "timeZone": "America/El_Salvador",
+    "region": "North America",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "HAV",
+    "icao": "MUHA",
+    "timeZone": "America/Havana",
+    "region": "North America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "SNU",
+    "icao": "MUSC",
+    "timeZone": "America/Havana",
+    "region": "North America",
+    "roles": [
+      "ground"
+    ]
+  },
+  {
+    "iata": "TND",
+    "icao": "MUTD",
+    "timeZone": "America/Havana",
+    "region": "North America",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "VRA",
+    "icao": "MUVR",
+    "timeZone": "America/Havana",
+    "region": "North America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "NAS",
+    "icao": "MYNN",
+    "timeZone": "America/Nassau",
+    "region": "North America",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "BZE",
+    "icao": "MZBZ",
+    "timeZone": "America/Belize",
+    "region": "North America",
+    "roles": [
+      "ground",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "RAR",
+    "icao": "NCRG",
+    "timeZone": "Pacific/Rarotonga",
+    "region": "Oceania",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "NAN",
+    "icao": "NFFN",
+    "timeZone": "Pacific/Fiji",
+    "region": "Oceania",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "TBU",
+    "icao": "NFTF",
+    "timeZone": "Pacific/Tongatapu",
+    "region": "Oceania",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "APW",
+    "icao": "NSFA",
+    "timeZone": "Pacific/Apia",
+    "region": "Oceania",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "PPT",
+    "icao": "NTAA",
+    "timeZone": "Pacific/Tahiti",
+    "region": "Oceania",
+    "roles": [
+      "connecting",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "BOB",
+    "icao": "NTTB",
+    "timeZone": "Pacific/Tahiti",
+    "region": "Oceania",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "VLI",
+    "icao": "NVVV",
+    "timeZone": "Pacific/Efate",
+    "region": "Oceania",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "GEA",
+    "icao": "NWWM",
+    "timeZone": "Pacific/Noumea",
+    "region": "Oceania",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "NOU",
+    "icao": "NWWW",
+    "timeZone": "Pacific/Noumea",
+    "region": "Oceania",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "AKL",
+    "icao": "NZAA",
+    "timeZone": "Pacific/Auckland",
+    "region": "Oceania",
+    "roles": [
+      "connecting",
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "CHC",
+    "icao": "NZCH",
+    "timeZone": "Pacific/Auckland",
+    "region": "Oceania",
+    "roles": [
+      "connecting",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "DUD",
+    "icao": "NZDN",
+    "timeZone": "Pacific/Auckland",
+    "region": "Oceania",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "NSN",
+    "icao": "NZNS",
+    "timeZone": "Pacific/Auckland",
+    "region": "Oceania",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "ZQN",
+    "icao": "NZQN",
+    "timeZone": "Pacific/Auckland",
+    "region": "Oceania",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "ROT",
+    "icao": "NZRO",
+    "timeZone": "Pacific/Auckland",
+    "region": "Oceania",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "WLG",
+    "icao": "NZWN",
+    "timeZone": "Pacific/Auckland",
+    "region": "Oceania",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "BAH",
+    "icao": "OBBI",
+    "timeZone": "Asia/Bahrain",
+    "region": "Asia",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "ULH",
+    "icao": "OEAO",
+    "timeZone": "Asia/Riyadh",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "JED",
+    "icao": "OEJN",
+    "timeZone": "Asia/Riyadh",
+    "region": "Asia",
+    "roles": [
+      "connecting",
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "RUH",
+    "icao": "OERK",
+    "timeZone": "Asia/Riyadh",
+    "region": "Asia",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "SYZ",
+    "icao": "OISS",
+    "timeZone": "Asia/Tehran",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "AMM",
+    "icao": "OJAI",
+    "timeZone": "Asia/Amman",
+    "region": "Asia",
+    "roles": [
+      "departure-market",
+      "ground",
+      "local"
+    ]
+  },
+  {
+    "iata": "AQJ",
+    "icao": "OJAQ",
+    "timeZone": "Asia/Amman",
+    "region": "Asia",
+    "roles": [
+      "alternative",
+      "local"
+    ]
+  },
+  {
+    "iata": "KWI",
+    "icao": "OKKK",
+    "timeZone": "Asia/Kuwait",
+    "region": "Asia",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "BEY",
+    "icao": "OLBA",
+    "timeZone": "Asia/Beirut",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "AUH",
+    "icao": "OMAA",
+    "timeZone": "Asia/Dubai",
+    "region": "Asia",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "DXB",
+    "icao": "OMDB",
+    "timeZone": "Asia/Dubai",
+    "region": "Asia",
+    "roles": [
+      "alternative",
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "DWC",
+    "icao": "OMDW",
+    "timeZone": "Asia/Dubai",
+    "region": "Asia",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "RKT",
+    "icao": "OMRK",
+    "timeZone": "Asia/Dubai",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "SHJ",
+    "icao": "OMSJ",
+    "timeZone": "Asia/Dubai",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "MCT",
+    "icao": "OOMS",
+    "timeZone": "Asia/Muscat",
+    "region": "Asia",
+    "roles": [
+      "departure-market",
+      "ground",
+      "local"
+    ]
+  },
+  {
+    "iata": "SLL",
+    "icao": "OOSA",
+    "timeZone": "Asia/Muscat",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "ISB",
+    "icao": "OPIS",
+    "timeZone": "Asia/Karachi",
+    "region": "Asia",
+    "roles": [
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "KHI",
+    "icao": "OPKC",
+    "timeZone": "Asia/Karachi",
+    "region": "Asia",
+    "roles": [
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "LHE",
+    "icao": "OPLA",
+    "timeZone": "Asia/Karachi",
+    "region": "Asia",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "DOH",
+    "icao": "OTHH",
+    "timeZone": "Asia/Qatar",
+    "region": "Asia",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "ANC",
+    "icao": "PANC",
+    "timeZone": "America/Anchorage",
+    "region": "North America",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "SPN",
+    "icao": "PGSN",
+    "timeZone": "Pacific/Saipan",
+    "region": "Oceania",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "GUM",
+    "icao": "PGUM",
+    "timeZone": "Pacific/Guam",
+    "region": "Oceania",
+    "roles": [
+      "departure-market",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "HNL",
+    "icao": "PHNL",
+    "timeZone": "Pacific/Honolulu",
+    "region": "North America",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "ROR",
+    "icao": "PTRO",
+    "timeZone": "Pacific/Palau",
+    "region": "Oceania",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "KHH",
+    "icao": "RCKH",
+    "timeZone": "Asia/Taipei",
+    "region": "Asia",
+    "roles": [
+      "connecting",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "TNN",
+    "icao": "RCNN",
+    "timeZone": "Asia/Taipei",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "TSA",
+    "icao": "RCSS",
+    "timeZone": "Asia/Taipei",
+    "region": "Asia",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "TPE",
+    "icao": "RCTP",
+    "timeZone": "Asia/Taipei",
+    "region": "Asia",
+    "roles": [
+      "connecting",
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "HUN",
+    "icao": "RCYU",
+    "timeZone": "Asia/Taipei",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "NRT",
+    "icao": "RJAA",
+    "timeZone": "Asia/Tokyo",
+    "region": "Asia",
+    "roles": [
+      "alternative",
+      "connection-hub",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "KIX",
+    "icao": "RJBB",
+    "timeZone": "Asia/Tokyo",
+    "region": "Asia",
+    "roles": [
+      "connecting",
+      "connection-hub",
+      "departure-market",
+      "ground",
+      "local"
+    ]
+  },
+  {
+    "iata": "UKB",
+    "icao": "RJBE",
+    "timeZone": "Asia/Tokyo",
+    "region": "Asia",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "OBO",
+    "icao": "RJCB",
+    "timeZone": "Asia/Tokyo",
+    "region": "Asia",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "CTS",
+    "icao": "RJCC",
+    "timeZone": "Asia/Tokyo",
+    "region": "Asia",
+    "roles": [
+      "connecting",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "HKD",
+    "icao": "RJCH",
+    "timeZone": "Asia/Tokyo",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "OKD",
+    "icao": "RJCO",
+    "timeZone": "Asia/Tokyo",
+    "region": "Asia",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "FUK",
+    "icao": "RJFF",
+    "timeZone": "Asia/Tokyo",
+    "region": "Asia",
+    "roles": [
+      "connecting",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "KOJ",
+    "icao": "RJFK",
+    "timeZone": "Asia/Tokyo",
+    "region": "Asia",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "KMI",
+    "icao": "RJFM",
+    "timeZone": "Asia/Tokyo",
+    "region": "Asia",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "OIT",
+    "icao": "RJFO",
+    "timeZone": "Asia/Tokyo",
+    "region": "Asia",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "KMJ",
+    "icao": "RJFT",
+    "timeZone": "Asia/Tokyo",
+    "region": "Asia",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "NGS",
+    "icao": "RJFU",
+    "timeZone": "Asia/Tokyo",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "NGO",
+    "icao": "RJGG",
+    "timeZone": "Asia/Tokyo",
+    "region": "Asia",
+    "roles": [
+      "departure-market",
+      "ground"
+    ]
+  },
+  {
+    "iata": "KMQ",
+    "icao": "RJNK",
+    "timeZone": "Asia/Tokyo",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "HIJ",
+    "icao": "RJOA",
+    "timeZone": "Asia/Tokyo",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "ITM",
+    "icao": "RJOO",
+    "timeZone": "Asia/Tokyo",
+    "region": "Asia",
+    "roles": [
+      "alternative",
+      "departure-market",
+      "ground"
+    ]
+  },
+  {
+    "iata": "TAK",
+    "icao": "RJOT",
+    "timeZone": "Asia/Tokyo",
+    "region": "Asia",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "SDJ",
+    "icao": "RJSS",
+    "timeZone": "Asia/Tokyo",
+    "region": "Asia",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "HND",
+    "icao": "RJTT",
+    "timeZone": "Asia/Tokyo",
+    "region": "Asia",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "CJU",
+    "icao": "RKPC",
+    "timeZone": "Asia/Seoul",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "PUS",
+    "icao": "RKPK",
+    "timeZone": "Asia/Seoul",
+    "region": "Asia",
+    "roles": [
+      "ground",
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "ICN",
+    "icao": "RKSI",
+    "timeZone": "Asia/Seoul",
+    "region": "Asia",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "ground",
+      "local"
+    ]
+  },
+  {
+    "iata": "GMP",
+    "icao": "RKSS",
+    "timeZone": "Asia/Seoul",
+    "region": "Asia",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "KPO",
+    "icao": "RKTH",
+    "timeZone": "Asia/Seoul",
+    "region": "Asia",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "TAE",
+    "icao": "RKTN",
+    "timeZone": "Asia/Seoul",
+    "region": "Asia",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "OKA",
+    "icao": "ROAH",
+    "timeZone": "Asia/Tokyo",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "MNL",
+    "icao": "RPLL",
+    "timeZone": "Asia/Manila",
+    "region": "Asia",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "TAG",
+    "icao": "RPSP",
+    "timeZone": "Asia/Manila",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "MPH",
+    "icao": "RPVE",
+    "timeZone": "Asia/Manila",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "KLO",
+    "icao": "RPVK",
+    "timeZone": "Asia/Manila",
+    "region": "Asia",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "CEB",
+    "icao": "RPVM",
+    "timeZone": "Asia/Manila",
+    "region": "Asia",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "PPS",
+    "icao": "RPVP",
+    "timeZone": "Asia/Manila",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "ROS",
+    "icao": "SAAR",
+    "timeZone": "America/Argentina/Buenos_Aires",
+    "region": "South America",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "AEP",
+    "icao": "SABE",
+    "timeZone": "America/Argentina/Buenos_Aires",
+    "region": "South America",
+    "roles": [
+      "alternative",
+      "connecting",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "COR",
+    "icao": "SACO",
+    "timeZone": "America/Argentina/Buenos_Aires",
+    "region": "South America",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "EZE",
+    "icao": "SAEZ",
+    "timeZone": "America/Argentina/Buenos_Aires",
+    "region": "South America",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "MDZ",
+    "icao": "SAME",
+    "timeZone": "America/Argentina/Buenos_Aires",
+    "region": "South America",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "IGR",
+    "icao": "SARI",
+    "timeZone": "America/Argentina/Buenos_Aires",
+    "region": "South America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "SLA",
+    "icao": "SASA",
+    "timeZone": "America/Argentina/Buenos_Aires",
+    "region": "South America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "FTE",
+    "icao": "SAWC",
+    "timeZone": "America/Argentina/Buenos_Aires",
+    "region": "South America",
+    "roles": [
+      "ground",
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "USH",
+    "icao": "SAWH",
+    "timeZone": "America/Argentina/Ushuaia",
+    "region": "South America",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "BRC",
+    "icao": "SAZS",
+    "timeZone": "America/Argentina/Buenos_Aires",
+    "region": "South America",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "BEL",
+    "icao": "SBBE",
+    "timeZone": "America/Belem",
+    "region": "South America",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "BSB",
+    "icao": "SBBR",
+    "timeZone": "America/Sao_Paulo",
+    "region": "South America",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "CNF",
+    "icao": "SBCF",
+    "timeZone": "America/Sao_Paulo",
+    "region": "South America",
+    "roles": [
+      "ground",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "CGR",
+    "icao": "SBCG",
+    "timeZone": "America/Campo_Grande",
+    "region": "South America",
+    "roles": [
+      "connecting"
+    ]
+  },
+  {
+    "iata": "BYO",
+    "icao": "SBDB",
+    "timeZone": "America/Campo_Grande",
+    "region": "South America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "MAO",
+    "icao": "SBEG",
+    "timeZone": "America/Manaus",
+    "region": "South America",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "IGU",
+    "icao": "SBFI",
+    "timeZone": "America/Sao_Paulo",
+    "region": "South America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "FLN",
+    "icao": "SBFL",
+    "timeZone": "America/Sao_Paulo",
+    "region": "South America",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "FOR",
+    "icao": "SBFZ",
+    "timeZone": "America/Belem",
+    "region": "South America",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "GIG",
+    "icao": "SBGL",
+    "timeZone": "America/Sao_Paulo",
+    "region": "South America",
+    "roles": [
+      "departure-market",
+      "ground",
+      "local"
+    ]
+  },
+  {
+    "iata": "GYN",
+    "icao": "SBGO",
+    "timeZone": "America/Sao_Paulo",
+    "region": "South America",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "GRU",
+    "icao": "SBGR",
+    "timeZone": "America/Sao_Paulo",
+    "region": "South America",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "VCP",
+    "icao": "SBKP",
+    "timeZone": "America/Sao_Paulo",
+    "region": "South America",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "POA",
+    "icao": "SBPA",
+    "timeZone": "America/Sao_Paulo",
+    "region": "South America",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "REC",
+    "icao": "SBRF",
+    "timeZone": "America/Belem",
+    "region": "South America",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "SDU",
+    "icao": "SBRJ",
+    "timeZone": "America/Sao_Paulo",
+    "region": "South America",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "SJK",
+    "icao": "SBSJ",
+    "timeZone": "America/Sao_Paulo",
+    "region": "South America",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "CGH",
+    "icao": "SBSP",
+    "timeZone": "America/Sao_Paulo",
+    "region": "South America",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "SSA",
+    "icao": "SBSV",
+    "timeZone": "America/Belem",
+    "region": "South America",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "CJC",
+    "icao": "SCCF",
+    "timeZone": "America/Santiago",
+    "region": "South America",
+    "roles": [
+      "ground"
+    ]
+  },
+  {
+    "iata": "PUQ",
+    "icao": "SCCI",
+    "timeZone": "America/Santiago",
+    "region": "South America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "SCL",
+    "icao": "SCEL",
+    "timeZone": "America/Santiago",
+    "region": "South America",
+    "roles": [
+      "connecting",
+      "connection-hub",
+      "departure-market",
+      "ground",
+      "local"
+    ]
+  },
+  {
+    "iata": "IPC",
+    "icao": "SCIP",
+    "timeZone": "Pacific/Easter",
+    "region": "South America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "PNT",
+    "icao": "SCNT",
+    "timeZone": "America/Santiago",
+    "region": "South America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "CUE",
+    "icao": "SECU",
+    "timeZone": "America/Guayaquil",
+    "region": "South America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "GPS",
+    "icao": "SEGS",
+    "timeZone": "Pacific/Galapagos",
+    "region": "South America",
+    "roles": [
+      "ground",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "GYE",
+    "icao": "SEGU",
+    "timeZone": "America/Guayaquil",
+    "region": "South America",
+    "roles": [
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "UIO",
+    "icao": "SEQM",
+    "timeZone": "America/Guayaquil",
+    "region": "South America",
+    "roles": [
+      "connecting",
+      "departure-market",
+      "ground",
+      "local"
+    ]
+  },
+  {
+    "iata": "SCY",
+    "icao": "SEST",
+    "timeZone": "Pacific/Galapagos",
+    "region": "South America",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "ASU",
+    "icao": "SGAS",
+    "timeZone": "America/Asuncion",
+    "region": "South America",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "AXM",
+    "icao": "SKAR",
+    "timeZone": "America/Bogota",
+    "region": "South America",
+    "roles": [
+      "connecting"
+    ]
+  },
+  {
+    "iata": "BOG",
+    "icao": "SKBO",
+    "timeZone": "America/Bogota",
+    "region": "South America",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "CTG",
+    "icao": "SKCG",
+    "timeZone": "America/Bogota",
+    "region": "South America",
+    "roles": [
+      "connecting",
+      "local"
+    ]
+  },
+  {
+    "iata": "CLO",
+    "icao": "SKCL",
+    "timeZone": "America/Bogota",
+    "region": "South America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "EOH",
+    "icao": "SKMD",
+    "timeZone": "America/Bogota",
+    "region": "South America",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "PEI",
+    "icao": "SKPE",
+    "timeZone": "America/Bogota",
+    "region": "South America",
+    "roles": [
+      "ground"
+    ]
+  },
+  {
+    "iata": "MDE",
+    "icao": "SKRG",
+    "timeZone": "America/Bogota",
+    "region": "South America",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "SMR",
+    "icao": "SKSM",
+    "timeZone": "America/Bogota",
+    "region": "South America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "SRE",
+    "icao": "SLAL",
+    "timeZone": "America/La_Paz",
+    "region": "South America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "LPB",
+    "icao": "SLLP",
+    "timeZone": "America/La_Paz",
+    "region": "South America",
+    "roles": [
+      "connecting",
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "UYU",
+    "icao": "SLUY",
+    "timeZone": "America/La_Paz",
+    "region": "South America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "VVI",
+    "icao": "SLVR",
+    "timeZone": "America/La_Paz",
+    "region": "South America",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "PBM",
+    "icao": "SMJP",
+    "timeZone": "America/Paramaribo",
+    "region": "South America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "CAY",
+    "icao": "SOCA",
+    "timeZone": "America/Cayenne",
+    "region": "South America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "LIM",
+    "icao": "SPIM",
+    "timeZone": "America/Lima",
+    "region": "South America",
+    "roles": [
+      "connecting",
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "IQT",
+    "icao": "SPQT",
+    "timeZone": "America/Lima",
+    "region": "South America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "AQP",
+    "icao": "SPQU",
+    "timeZone": "America/Lima",
+    "region": "South America",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "TRU",
+    "icao": "SPRU",
+    "timeZone": "America/Lima",
+    "region": "South America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "CUZ",
+    "icao": "SPZO",
+    "timeZone": "America/Lima",
+    "region": "South America",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "PDP",
+    "icao": "SULS",
+    "timeZone": "America/Montevideo",
+    "region": "South America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "MVD",
+    "icao": "SUMU",
+    "timeZone": "America/Montevideo",
+    "region": "South America",
+    "roles": [
+      "departure-market",
+      "ground",
+      "local"
+    ]
+  },
+  {
+    "iata": "GEO",
+    "icao": "SYCJ",
+    "timeZone": "America/Guyana",
+    "region": "South America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "OGL",
+    "icao": "SYGO",
+    "timeZone": "America/Guyana",
+    "region": "South America",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "ANU",
+    "icao": "TAPA",
+    "timeZone": "America/Antigua",
+    "region": "North America",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "BGI",
+    "icao": "TBPB",
+    "timeZone": "America/Barbados",
+    "region": "North America",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "FDF",
+    "icao": "TFFF",
+    "timeZone": "America/Martinique",
+    "region": "North America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "SIG",
+    "icao": "TJIG",
+    "timeZone": "America/Puerto_Rico",
+    "region": "North America",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "SJU",
+    "icao": "TJSJ",
+    "timeZone": "America/Puerto_Rico",
+    "region": "North America",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "UVF",
+    "icao": "TLPL",
+    "timeZone": "America/St_Lucia",
+    "region": "North America",
+    "roles": [
+      "ground"
+    ]
+  },
+  {
+    "iata": "AUA",
+    "icao": "TNCA",
+    "timeZone": "America/Aruba",
+    "region": "North America",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "CUR",
+    "icao": "TNCC",
+    "timeZone": "America/Curacao",
+    "region": "North America",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "POS",
+    "icao": "TTPP",
+    "timeZone": "America/Port_of_Spain",
+    "region": "North America",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "BDA",
+    "icao": "TXKF",
+    "timeZone": "Atlantic/Bermuda",
+    "region": "North America",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "ALA",
+    "icao": "UAAA",
+    "timeZone": "Asia/Almaty",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "NQZ",
+    "icao": "UACC",
+    "timeZone": "Asia/Almaty",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "BSZ",
+    "icao": "UAFM",
+    "timeZone": "Asia/Bishkek",
+    "region": "Asia",
+    "roles": [
+      "connecting",
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "IKG",
+    "icao": "UAFP",
+    "timeZone": "Asia/Bishkek",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "GYD",
+    "icao": "UBBB",
+    "timeZone": "Asia/Baku",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "EVN",
+    "icao": "UDYZ",
+    "timeZone": "Asia/Yerevan",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "KUT",
+    "icao": "UGKO",
+    "timeZone": "Asia/Tbilisi",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "BUS",
+    "icao": "UGSB",
+    "timeZone": "Asia/Tbilisi",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "TBS",
+    "icao": "UGTB",
+    "timeZone": "Asia/Tbilisi",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "OVB",
+    "icao": "UNNT",
+    "timeZone": "Asia/Novosibirsk",
+    "region": "Europe",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "ASB",
+    "icao": "UTAA",
+    "timeZone": "Asia/Ashgabat",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "DYU",
+    "icao": "UTDD",
+    "timeZone": "Asia/Dushanbe",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "UGC",
+    "icao": "UTNU",
+    "timeZone": "Asia/Tashkent",
+    "region": "Asia",
+    "roles": [
+      "ground",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "BHK",
+    "icao": "UTSB",
+    "timeZone": "Asia/Tashkent",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "SKD",
+    "icao": "UTSS",
+    "timeZone": "Asia/Tashkent",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "TAS",
+    "icao": "UTTT",
+    "timeZone": "Asia/Tashkent",
+    "region": "Asia",
+    "roles": [
+      "connecting",
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "KZN",
+    "icao": "UWKD",
+    "timeZone": "Europe/Moscow",
+    "region": "Europe",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "AMD",
+    "icao": "VAAH",
+    "timeZone": "Asia/Kolkata",
+    "region": "Asia",
+    "roles": [
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "BOM",
+    "icao": "VABB",
+    "timeZone": "Asia/Kolkata",
+    "region": "Asia",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "HBX",
+    "icao": "VAHB",
+    "timeZone": "Asia/Kolkata",
+    "region": "Asia",
+    "roles": [
+      "ground"
+    ]
+  },
+  {
+    "iata": "NMI",
+    "icao": "VANM",
+    "timeZone": "Asia/Kolkata",
+    "region": "Asia",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "NAG",
+    "icao": "VANP",
+    "timeZone": "Asia/Kolkata",
+    "region": "Asia",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "PNQ",
+    "icao": "VAPO",
+    "timeZone": "Asia/Kolkata",
+    "region": "Asia",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "UDR",
+    "icao": "VAUD",
+    "timeZone": "Asia/Kolkata",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "CMB",
+    "icao": "VCBI",
+    "timeZone": "Asia/Colombo",
+    "region": "Asia",
+    "roles": [
+      "connecting",
+      "connection-hub",
+      "departure-market",
+      "ground",
+      "local"
+    ]
+  },
+  {
+    "iata": "RML",
+    "icao": "VCCC",
+    "timeZone": "Asia/Colombo",
+    "region": "Asia",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "KCT",
+    "icao": "VCCK",
+    "timeZone": "Asia/Colombo",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "SAI",
+    "icao": "VDSA",
+    "timeZone": "Asia/Phnom_Penh",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "KTI",
+    "icao": "VDTI",
+    "timeZone": "Asia/Phnom_Penh",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "IXB",
+    "icao": "VEBD",
+    "timeZone": "Asia/Kolkata",
+    "region": "Asia",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "VNS",
+    "icao": "VEBN",
+    "timeZone": "Asia/Kolkata",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "CCU",
+    "icao": "VECC",
+    "timeZone": "Asia/Kolkata",
+    "region": "Asia",
+    "roles": [
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "GAU",
+    "icao": "VEGT",
+    "timeZone": "Asia/Kolkata",
+    "region": "Asia",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "DAC",
+    "icao": "VGHS",
+    "timeZone": "Asia/Dhaka",
+    "region": "Asia",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "HKG",
+    "icao": "VHHH",
+    "timeZone": "Asia/Hong_Kong",
+    "region": "Asia",
+    "roles": [
+      "alternative",
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "AGR",
+    "icao": "VIAG",
+    "timeZone": "Asia/Kolkata",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "ATQ",
+    "icao": "VIAR",
+    "timeZone": "Asia/Kolkata",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "IXC",
+    "icao": "VICG",
+    "timeZone": "Asia/Kolkata",
+    "region": "Asia",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "DED",
+    "icao": "VIDN",
+    "timeZone": "Asia/Kolkata",
+    "region": "Asia",
+    "roles": [
+      "ground",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "DEL",
+    "icao": "VIDP",
+    "timeZone": "Asia/Kolkata",
+    "region": "Asia",
+    "roles": [
+      "connecting",
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "JDH",
+    "icao": "VIJO",
+    "timeZone": "Asia/Kolkata",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "JAI",
+    "icao": "VIJP",
+    "timeZone": "Asia/Kolkata",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "IXL",
+    "icao": "VILH",
+    "timeZone": "Asia/Kolkata",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "LPQ",
+    "icao": "VLLB",
+    "timeZone": "Asia/Vientiane",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "VTE",
+    "icao": "VLVT",
+    "timeZone": "Asia/Vientiane",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "MFM",
+    "icao": "VMMC",
+    "timeZone": "Asia/Macau",
+    "region": "Asia",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "KTM",
+    "icao": "VNKT",
+    "timeZone": "Asia/Kathmandu",
+    "region": "Asia",
+    "roles": [
+      "connecting",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "PKR",
+    "icao": "VNPK",
+    "timeZone": "Asia/Kathmandu",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "BLR",
+    "icao": "VOBL",
+    "timeZone": "Asia/Kolkata",
+    "region": "Asia",
+    "roles": [
+      "connection-hub",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "CJB",
+    "icao": "VOCB",
+    "timeZone": "Asia/Kolkata",
+    "region": "Asia",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "COK",
+    "icao": "VOCI",
+    "timeZone": "Asia/Kolkata",
+    "region": "Asia",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "GOX",
+    "icao": "VOGA",
+    "timeZone": "Asia/Kolkata",
+    "region": "Asia",
+    "roles": [
+      "ground",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "GOI",
+    "icao": "VOGO",
+    "timeZone": "Asia/Kolkata",
+    "region": "Asia",
+    "roles": [
+      "ground",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "HYD",
+    "icao": "VOHS",
+    "timeZone": "Asia/Kolkata",
+    "region": "Asia",
+    "roles": [
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "MAA",
+    "icao": "VOMM",
+    "timeZone": "Asia/Kolkata",
+    "region": "Asia",
+    "roles": [
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "TRZ",
+    "icao": "VOTR",
+    "timeZone": "Asia/Kolkata",
+    "region": "Asia",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "TRV",
+    "icao": "VOTV",
+    "timeZone": "Asia/Kolkata",
+    "region": "Asia",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "PBH",
+    "icao": "VQPR",
+    "timeZone": "Asia/Thimphu",
+    "region": "Asia",
+    "roles": [
+      "ground",
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "MLE",
+    "icao": "VRMM",
+    "timeZone": "Indian/Maldives",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "DMK",
+    "icao": "VTBD",
+    "timeZone": "Asia/Bangkok",
+    "region": "Asia",
+    "roles": [
+      "alternative",
+      "departure-market",
+      "ground"
+    ]
+  },
+  {
+    "iata": "BKK",
+    "icao": "VTBS",
+    "timeZone": "Asia/Bangkok",
+    "region": "Asia",
+    "roles": [
+      "alternative",
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "UTP",
+    "icao": "VTBU",
+    "timeZone": "Asia/Bangkok",
+    "region": "Asia",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "CNX",
+    "icao": "VTCC",
+    "timeZone": "Asia/Bangkok",
+    "region": "Asia",
+    "roles": [
+      "connecting",
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "CEI",
+    "icao": "VTCT",
+    "timeZone": "Asia/Bangkok",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "KBV",
+    "icao": "VTSG",
+    "timeZone": "Asia/Bangkok",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "USM",
+    "icao": "VTSM",
+    "timeZone": "Asia/Bangkok",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "HKT",
+    "icao": "VTSP",
+    "timeZone": "Asia/Bangkok",
+    "region": "Asia",
+    "roles": [
+      "alternative",
+      "local",
+      "regional-onward",
+      "stage1-overlap"
+    ]
+  },
+  {
+    "iata": "CXR",
+    "icao": "VVCR",
+    "timeZone": "Asia/Ho_Chi_Minh",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "DLI",
+    "icao": "VVDL",
+    "timeZone": "Asia/Ho_Chi_Minh",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "DAD",
+    "icao": "VVDN",
+    "timeZone": "Asia/Ho_Chi_Minh",
+    "region": "Asia",
+    "roles": [
+      "connecting",
+      "ground",
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "HAN",
+    "icao": "VVNB",
+    "timeZone": "Asia/Ho_Chi_Minh",
+    "region": "Asia",
+    "roles": [
+      "departure-market",
+      "ground",
+      "local"
+    ]
+  },
+  {
+    "iata": "HUI",
+    "icao": "VVPB",
+    "timeZone": "Asia/Ho_Chi_Minh",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "PQC",
+    "icao": "VVPQ",
+    "timeZone": "Asia/Ho_Chi_Minh",
+    "region": "Asia",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "SGN",
+    "icao": "VVTS",
+    "timeZone": "Asia/Ho_Chi_Minh",
+    "region": "Asia",
+    "roles": [
+      "connecting",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "MDL",
+    "icao": "VYMD",
+    "timeZone": "Asia/Yangon",
+    "region": "Asia",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "RGN",
+    "icao": "VYYY",
+    "timeZone": "Asia/Yangon",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "UPG",
+    "icao": "WAAA",
+    "timeZone": "Asia/Makassar",
+    "region": "Asia",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "DPS",
+    "icao": "WADD",
+    "timeZone": "Asia/Makassar",
+    "region": "Asia",
+    "roles": [
+      "alternative",
+      "connecting",
+      "departure-market",
+      "ground",
+      "stage1-overlap"
+    ]
+  },
+  {
+    "iata": "LOP",
+    "icao": "WADL",
+    "timeZone": "Asia/Makassar",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "YIA",
+    "icao": "WAHI",
+    "timeZone": "Asia/Jakarta",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "MDC",
+    "icao": "WAMM",
+    "timeZone": "Asia/Makassar",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "AMQ",
+    "icao": "WAPP",
+    "timeZone": "Asia/Jayapura",
+    "region": "Asia",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "JOG",
+    "icao": "WARJ",
+    "timeZone": "Asia/Jakarta",
+    "region": "Asia",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "SOC",
+    "icao": "WARQ",
+    "timeZone": "Asia/Jakarta",
+    "region": "Asia",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "SUB",
+    "icao": "WARR",
+    "timeZone": "Asia/Jakarta",
+    "region": "Asia",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "LBJ",
+    "icao": "WATO",
+    "timeZone": "Asia/Makassar",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "KCH",
+    "icao": "WBGG",
+    "timeZone": "Asia/Kuala_Lumpur",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "BKI",
+    "icao": "WBKK",
+    "timeZone": "Asia/Kuala_Lumpur",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "BWN",
+    "icao": "WBSB",
+    "timeZone": "Asia/Brunei",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "KJT",
+    "icao": "WICA",
+    "timeZone": "Asia/Jakarta",
+    "region": "Asia",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "BDO",
+    "icao": "WICC",
+    "timeZone": "Asia/Jakarta",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "HLP",
+    "icao": "WIHH",
+    "timeZone": "Asia/Jakarta",
+    "region": "Asia",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "CGK",
+    "icao": "WIII",
+    "timeZone": "Asia/Jakarta",
+    "region": "Asia",
+    "roles": [
+      "connecting",
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "JHB",
+    "icao": "WMKJ",
+    "timeZone": "Asia/Kuala_Lumpur",
+    "region": "Asia",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "KUL",
+    "icao": "WMKK",
+    "timeZone": "Asia/Kuala_Lumpur",
+    "region": "Asia",
+    "roles": [
+      "connecting",
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "LGK",
+    "icao": "WMKL",
+    "timeZone": "Asia/Kuala_Lumpur",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "MKZ",
+    "icao": "WMKM",
+    "timeZone": "Asia/Kuala_Lumpur",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "PEN",
+    "icao": "WMKP",
+    "timeZone": "Asia/Kuala_Lumpur",
+    "region": "Asia",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "SZB",
+    "icao": "WMSA",
+    "timeZone": "Asia/Kuala_Lumpur",
+    "region": "Asia",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "XSP",
+    "icao": "WSSL",
+    "timeZone": "Asia/Singapore",
+    "region": "Asia",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "SIN",
+    "icao": "WSSS",
+    "timeZone": "Asia/Singapore",
+    "region": "Asia",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "AYQ",
+    "icao": "YAYE",
+    "timeZone": "Australia/Darwin",
+    "region": "Oceania",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "ASP",
+    "icao": "YBAS",
+    "timeZone": "Australia/Darwin",
+    "region": "Oceania",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "BNE",
+    "icao": "YBBN",
+    "timeZone": "Australia/Brisbane",
+    "region": "Oceania",
+    "roles": [
+      "connecting",
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "OOL",
+    "icao": "YBCG",
+    "timeZone": "Australia/Brisbane",
+    "region": "Oceania",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "CNS",
+    "icao": "YBCS",
+    "timeZone": "Australia/Brisbane",
+    "region": "Oceania",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "PPP",
+    "icao": "YBPN",
+    "timeZone": "Australia/Brisbane",
+    "region": "Oceania",
+    "roles": [
+      "ground",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "BME",
+    "icao": "YBRM",
+    "timeZone": "Australia/Perth",
+    "region": "Oceania",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "MCY",
+    "icao": "YBSU",
+    "timeZone": "Australia/Brisbane",
+    "region": "Oceania",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "TSV",
+    "icao": "YBTL",
+    "timeZone": "Australia/Brisbane",
+    "region": "Oceania",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "AVV",
+    "icao": "YMAV",
+    "timeZone": "Australia/Sydney",
+    "region": "Oceania",
+    "roles": [
+      "alternative"
+    ]
+  },
+  {
+    "iata": "HBA",
+    "icao": "YMHB",
+    "timeZone": "Australia/Hobart",
+    "region": "Oceania",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "LST",
+    "icao": "YMLT",
+    "timeZone": "Australia/Hobart",
+    "region": "Oceania",
+    "roles": [
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "MEL",
+    "icao": "YMML",
+    "timeZone": "Australia/Melbourne",
+    "region": "Oceania",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "ADL",
+    "icao": "YPAD",
+    "timeZone": "Australia/Adelaide",
+    "region": "Oceania",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "DRW",
+    "icao": "YPDN",
+    "timeZone": "Australia/Darwin",
+    "region": "Oceania",
+    "roles": [
+      "local",
+      "regional-onward"
+    ]
+  },
+  {
+    "iata": "PER",
+    "icao": "YPPH",
+    "timeZone": "Australia/Perth",
+    "region": "Oceania",
+    "roles": [
+      "connecting",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "SYD",
+    "icao": "YSSY",
+    "timeZone": "Australia/Sydney",
+    "region": "Oceania",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "WSI",
+    "icao": "YSWS",
+    "timeZone": "Australia/Sydney",
+    "region": "Oceania",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "PEK",
+    "icao": "ZBAA",
+    "timeZone": "Asia/Shanghai",
+    "region": "Asia",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "PKX",
+    "icao": "ZBAD",
+    "timeZone": "Asia/Shanghai",
+    "region": "Asia",
+    "roles": [
+      "alternative",
+      "connection-hub",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "DYG",
+    "icao": "ZGDY",
+    "timeZone": "Asia/Shanghai",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "CAN",
+    "icao": "ZGGG",
+    "timeZone": "Asia/Shanghai",
+    "region": "Asia",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "KWL",
+    "icao": "ZGKL",
+    "timeZone": "Asia/Shanghai",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "SZX",
+    "icao": "ZGSZ",
+    "timeZone": "Asia/Shanghai",
+    "region": "Asia",
+    "roles": [
+      "connection-hub",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "XIY",
+    "icao": "ZLXY",
+    "timeZone": "Asia/Shanghai",
+    "region": "Asia",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "UBN",
+    "icao": "ZMCK",
+    "timeZone": "Asia/Ulaanbaatar",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "LJG",
+    "icao": "ZPLJ",
+    "timeZone": "Asia/Shanghai",
+    "region": "Asia",
+    "roles": [
+      "local"
+    ]
+  },
+  {
+    "iata": "KMG",
+    "icao": "ZPPP",
+    "timeZone": "Asia/Shanghai",
+    "region": "Asia",
+    "roles": [
+      "connecting",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "XMN",
+    "icao": "ZSAM",
+    "timeZone": "Asia/Shanghai",
+    "region": "Asia",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "HGH",
+    "icao": "ZSHC",
+    "timeZone": "Asia/Shanghai",
+    "region": "Asia",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "PVG",
+    "icao": "ZSPD",
+    "timeZone": "Asia/Shanghai",
+    "region": "Asia",
+    "roles": [
+      "connection-hub",
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "SHA",
+    "icao": "ZSSS",
+    "timeZone": "Asia/Shanghai",
+    "region": "Asia",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "TFU",
+    "icao": "ZUTF",
+    "timeZone": "Asia/Shanghai",
+    "region": "Asia",
+    "roles": [
+      "departure-market",
+      "local"
+    ]
+  },
+  {
+    "iata": "CTU",
+    "icao": "ZUUU",
+    "timeZone": "Asia/Shanghai",
+    "region": "Asia",
+    "roles": [
+      "alternative",
+      "departure-market"
+    ]
+  },
+  {
+    "iata": "URC",
+    "icao": "ZWWW",
+    "timeZone": "Asia/Shanghai",
+    "region": "Asia",
+    "roles": [
+      "departure-market"
+    ]
+  }
+]

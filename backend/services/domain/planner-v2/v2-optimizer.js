@@ -8,9 +8,8 @@
 //   PLANNER_V2=on             (owner approval required) V2's tours lead the verification pool, ordered by the
 //                             verification planner, and the current engine's pool follows them as the fallback;
 //                             any V2 error, timeout or empty result serves the current engine's result.
-// V2 makes no paid provider request: it reads the fare map's cached rows (DynamoDB, same reader and limits as the
-// current engine), the Ignav calendar matrix and SerpApi discovery rows when those are already supplied to the
-// search, the hotel prior and calibration. Its deadline is PLANNER_V2_DEADLINE_MS (default 2,500 ms).
+// V2 reads the fare map, calendar, hotel prior and calibration. Optional SerpApi discovery starts in parallel
+// with return and onward reads; the decision uses the independent quota-admission controls. Its deadline is PLANNER_V2_DEADLINE_MS (default 2,500 ms).
 const opt = require('../fare-map/fare-map-optimizer');
 const graph = require('../routing/global-route-graph');
 const legacy = require('../routing/multicity-routes');
@@ -31,6 +30,7 @@ const archiveRollout = require('./archive-rollout');
 const fareCityCodes = require('../fare-map/fare-city-codes');
 const { createRouteRetention, compactFeasible } = require('./route-retention');
 const scheduleIntel = require('../schedules/schedule-intelligence');
+const gatewayConnectivity = require('../schedules/gateway-connectivity-interface');
 const I = opt._internal, DAY = 86400000;
 const iso = ms => new Date(ms).toISOString().slice(0, 10);
 const num = (v, d, lo, hi) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
@@ -38,7 +38,7 @@ const flagOn = (env, name) => String(env?.[name] || '').trim().toLowerCase() ===
 
 // GV-V54 Phase 2: region-diversified onward city selection for DynamoDB fare reads.
 // Prevents the 24 cheapest-reached reads from all going to domestic/origin-region cities on international budgets.
-function selectOnwardCities(coverageList, { limit, originFamily, internationalBudget, familyOf, scheduleIndex }) {
+function selectOnwardCities(coverageList, { limit, originFamily, internationalBudget, familyOf, scheduleIndex, originCode, travelMonths = [], catalogueAdapter, now }) {
   if (limit <= 0) return [];
   const all = coverageList.map(x => x.to);
   if (!internationalBudget || !originFamily) return all.slice(0, limit);
@@ -51,9 +51,16 @@ function selectOnwardCities(coverageList, { limit, originFamily, internationalBu
   }
   // Within each non-origin family, gently prefer cities with covered schedule connectivity while preserving price order.
   if (scheduleIndex?.coverage?.size) {
+    const strength = new Map();
+    for (const month of travelMonths) {
+      const coverage = gatewayConnectivity.classifyGroup1Gateways({ originCode, travelMonth: month,
+        scheduleIndex, catalogueAdapter, now, maxResults: 100 });
+      for (const row of coverage.gateways) strength.set(row.gatewayCode, Math.max(strength.get(row.gatewayCode) || 0, row.gatewayScore));
+    }
     for (const [fam, list] of byFamily) {
       if (fam === originFamily) continue;
-      list.sort((a, b) => Number(scheduleIndex.coverage.has(b)) - Number(scheduleIndex.coverage.has(a)));
+      list.sort((a, b) => travelMonths.length ? (strength.get(b) || 0) - (strength.get(a) || 0)
+        : Number(scheduleIndex.coverage.has(b)) - Number(scheduleIndex.coverage.has(a)));
     }
   }
   const picked = [], pickedSet = new Set();
@@ -103,7 +110,37 @@ function plannerQuery(query, { nowMs, env }) {
   return { budgetUsd, dates, opts: { maxCities, minDays, maxDays }, exactCities: exact, fixedDates: !!query.departureDate };
 }
 
-async function loadBook({ query, options, env, originCode, originFamily = null, budgetUsd = 0, homeCodes, dates, maxDays, nowMs, deadlineAt, familyOf = () => null, fareIds = null, scheduleIndex = null }) {
+function settledRows(source) {
+  let ready = source instanceof Map ? source : null;
+  if (source && !ready) Promise.resolve(source).then(result => { ready = result; }, () => {});
+  return () => {
+    const rows = ready;
+    ready = null;
+    return rows instanceof Map ? rows : null;
+  };
+}
+
+function exactAirOwners(cities) {
+  const owners = new Map();
+  for (const city of cities.values()) {
+    const registry = city.row.unifiedRegistry;
+    if (registry?.destination?.requiresGatewayTransfer ||
+        registry?.destination?.eligible !== true) continue;
+    for (const code of new Set(registry.origin?.airportCodes || [])) {
+      owners.set(code, owners.has(code) ? null : city.code);
+    }
+  }
+  return owners;
+}
+
+function discoveryRegion(family) {
+  if (family === 'canada' || family === 'united-states' || family === 'mexico' || family === 'central-america') return 'north-america';
+  if (family === 'middle-east' || family?.endsWith('-asia')) return 'asia';
+  if (family === 'south-pacific') return 'oceania';
+  return family;
+}
+
+async function loadBook({ query, options, env, originCode, originFamily = null, budgetUsd = 0, homeCodes, dates, minDays, maxDays, nowMs, deadlineAt, plannerDeadlineAt = deadlineAt, familyOf = () => null, fareIds = null, scheduleIndex = null, physicalOrigin = null, cities = new Map(), catalogueAdapter }) {
   // GV-REC-V2-V50 (FARE_MAP_METRO_FARE_IDENTITY=on): city-code fares (YMQ) count for the market (YUL); fare-city-codes.js.
   const book = createFareBook({ nowMs, home: originCode, alias: c => (homeCodes.has(c) ? originCode : fareIds ? fareIds.market(c) : c) });
   const read = options.readRoutes || ((o, m) => store.readRoutesFrom(o, m, { env, dynamo: options.dynamo, maxPages: 2, limit: 1000, nowMs, includeDated: true }));
@@ -114,17 +151,45 @@ async function loadBook({ query, options, env, originCode, originFamily = null, 
   const expand = codes => fareIds ? [...new Set(codes.flatMap(c => [c, ...fareIds.aliases(c)]))] : codes;
   const readAll = async codes => { const jobs = expand(codes).flatMap(c => months.map(m => timed(Promise.resolve(read(c, m)).catch(() => { reads.failed++; return []; })).then(rows => { reads.partitions++; book.addRows(fareIds ? fareCityCodes.normalizeRows(rows || [], fareIds, fareIdentity) : rows || []); })));
     await Promise.all(jobs); };
-  // Discovery rows / calendar already given to this search (never fetched here).
-  const disc = options.discoveryRows ? await timed(Promise.resolve(options.discoveryRows).catch(() => null)) : null;
-  if (disc && typeof disc.forEach === 'function') disc.forEach(rows => book.addRows(rows));
+  const takeIncumbentRows = settledRows(options.calendarDiscoveryRows || options.discoveryRows);
+  const addIncumbentRows = () => takeIncumbentRows()?.forEach(rows => book.addRows(rows));
+  addIncumbentRows();
   if (options.calendarMatrix) book.addCalendar(options.calendarMatrix);
   await readAll([originCode]);
+  addIncumbentRows();
+  const controller = new AbortController();
+  const owners = options.startSerpDiscovery ? exactAirOwners(cities) : new Map();
+  const stillUseful = Math.max(0, plannerDeadlineAt - Date.now() - 200);
+  const coverage = {};
+  for (const row of book.coverage(originCode)) {
+    const region = discoveryRegion(familyOf(row.to));
+    if (region && dates.some(date => book.lookup(originCode, row.to, date)?.kind === 'cached-exact')) {
+      coverage[region] = (coverage[region] || 0) + 1;
+    }
+  }
+  let partialSerpRows;
+  const takeSerpRows = settledRows(options.startSerpDiscovery && physicalOrigin && stillUseful > 0 &&
+    options.startSerpDiscovery({
+      originCode, physicalOrigin, budgetUsd, remainingMs: stillUseful, signal: controller.signal,
+      departureDates: dates, minDays, maxDays, onRows: rows => { partialSerpRows = rows; },
+      eligibleAirport: code => Boolean(owners.get(code)),
+      state: { minRemainingMs: 600, ...options.serpapiState, coverage },
+      verification: { remainingMs: () => Math.max(0, plannerDeadlineAt - Date.now() - 200), deadlineAt: plannerDeadlineAt - 200 }
+    }));
+  const addSerpRows = () => {
+    const rows = takeSerpRows() || partialSerpRows;
+    if (!rows) return;
+    for (const partition of rows.values()) book.addRows(partition.map(row => ({
+      ...row, origin: row.origin === originCode ? originCode : owners.get(row.origin),
+      destination: row.destination === originCode ? originCode : owners.get(row.destination)
+    })).filter(row => months.includes(row.month)));
+  };
   // Onward and return legs: bounded by PLANNER_V2_CITY_READS (default 24).
   // With PLANNER_V2_DIVERSE_READS=on or PLANNER_V2_QUALITY_V54=on, stratify across region families on international budgets.
   const cityReadLimit = num(env.PLANNER_V2_CITY_READS, 24, 0, 120);
   const diverseReads = flagOn(env, 'PLANNER_V2_DIVERSE_READS') || flagOn(env, 'PLANNER_V2_QUALITY_V54') || !!options.diverseReads;
   const next = diverseReads
-    ? selectOnwardCities(book.coverage(originCode), { limit: cityReadLimit, originFamily, internationalBudget: budgetUsd >= 1400, familyOf, scheduleIndex })
+    ? selectOnwardCities(book.coverage(originCode), { limit: cityReadLimit, originFamily, internationalBudget: budgetUsd >= 1400, familyOf, scheduleIndex, originCode: physicalOrigin || originCode, travelMonths: months, catalogueAdapter, now: nowMs })
     : book.coverage(originCode).slice(0, cityReadLimit).map(x => x.to);
   if (diverseReads) reads.diverseOnwardCities = next.length;
   if (Date.now() < deadlineAt) await readAll(next);
@@ -150,6 +215,10 @@ async function loadBook({ query, options, env, originCode, originFamily = null, 
     await Promise.all(jobs.map(([c, m]) => timed(Promise.resolve(readDp(c, m)).catch(() => { datePass.failed++; return []; }))
       .then(rows => { datePass.partitions++; datePass.rows += (rows || []).length; book.addRows(rows || []); })));
   }
+  addIncumbentRows();
+  // Only settled rows enter this search. Pending discovery never holds the incumbent plan open.
+  addSerpRows();
+  controller.abort();
   reads.datePass = datePass;
   return { book, reads, months };
 }
@@ -169,17 +238,24 @@ async function runV2(query, options = {}) {
   const cat = catalogue({ exclude: [...homeCodes], wanted: wantedThemes(query) });
   const cities = new Map(cat.map(c => [c.code, c]));
   const fareIds = fareCityCodes.resolver(cat.map(c => c.row), I.code, env, [...homeCodes], 'v2');
-  const schedEligible = !!options.plannerV2Team || options.scheduleAllowOfflineTest === true;
+  const schedEligible = !!options.plannerV2Team || options.scheduleAllowOfflineTest === true ||
+    flagOn(env, 'SCHEDULE_WORLDWIDE_ADVISORY_V56');
   const scheduleMode = schedEligible ? scheduleIntel.prescreenMode(env) : 'off';
   const scheduleIndex = scheduleMode !== 'off'
     ? (options.scheduleIndex || scheduleIntel.loadScheduleIndex(env, { dataset: options.scheduleDataset, now: nowMs }))
     : null;
+  const catalogueAdapter = options.destinationCatalogueAdapter || (scheduleMode === 'on'
+    ? gatewayConnectivity.createDestinationCatalogueAdapter(require('../../../data/unified-city-registry-1000-668b.json'), {
+      env, c2Overlay: options.c2Overlay, allowExpansionPreview: Boolean(options.plannerV2Team)
+    }) : undefined);
   const v55Quality = flagOn(env, 'PLANNER_V2_QUALITY_V55') || !!options.v55Quality;
   const v54Quality = v55Quality || flagOn(env, 'PLANNER_V2_QUALITY_V54') || !!options.v54Quality;
   const v55HotelCal = v55Quality || flagOn(env, 'PLANNER_V2_HOTEL_CALIBRATION_V55') || !!options.v55HotelCalibration;
   const originFamily = originRow ? I.regionFamily?.(originRow) || null : null;
-  const { book, reads } = await loadBook({ query, options, env, originCode, originFamily, budgetUsd: pq.budgetUsd, homeCodes, dates: pq.dates, maxDays: pq.opts.maxDays, nowMs, deadlineAt: t0 + (deadlineAt - t0) * 0.5,
-    familyOf: c => cities.get(c)?.family || null, fareIds, scheduleIndex: scheduleMode === 'on' ? scheduleIndex : null });
+  const { book, reads } = await loadBook({ query, options, env, originCode, originFamily, budgetUsd: pq.budgetUsd, homeCodes, dates: pq.dates, minDays: pq.opts.minDays, maxDays: pq.opts.maxDays, nowMs, plannerDeadlineAt: deadlineAt, deadlineAt: t0 + (deadlineAt - t0) * 0.5,
+    familyOf: c => cities.get(c)?.family || null, fareIds, cities,
+    physicalOrigin: homeCodes.has(origin.airportCode) && (originRow?.unifiedRegistry?.origin?.airportCodes || []).includes(origin.airportCode) ? origin.airportCode : null,
+    scheduleIndex: scheduleMode === 'on' ? scheduleIndex : null, catalogueAdapter });
   const tLoad = Date.now() - t0;
   const seasonCache = new Map();
   const calSeasonality = v55HotelCal && options.calendarMatrix

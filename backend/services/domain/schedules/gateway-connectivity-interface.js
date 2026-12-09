@@ -271,7 +271,8 @@ function createDestinationCatalogueAdapter(source = null, {
   c2Master = null,
   env = process.env,
   expectedMasterSha256 = C2_MASTER_SHA256,
-  forceC2Overlay = false
+  forceC2Overlay = false,
+  allowExpansionPreview = false
 } = {}) {
   const records = [];
   const byCityId = new Map();
@@ -402,10 +403,19 @@ function createDestinationCatalogueAdapter(source = null, {
     }
   }
 
+  const expansionEnabled = allowExpansionPreview === true && env.REGISTRY_EXPANSION_PREVIEW_V56 === 'on';
+  const expansion = expansionEnabled ? require('./registry-expansion') : null;
+  const expansionData = expansion && records.length === 1000 ? expansion.loadExpansion() : null;
+  const cityInExpansion = cityId => expansionData?.byCityId.get(String(cityId || '').trim().toLowerCase()) || null;
+
   return {
     schema: source?.schema || CATALOGUE_SCHEMA,
     version: source?.version || null,
     size: records.length,
+    listExpansionCandidates: () => structuredClone(expansionData?.additions || []),
+    getExpansionByCityId: cityId => structuredClone(cityInExpansion(cityId)),
+    visitorBaseAccess: (cityId, itinerary, transferOffers, timing) =>
+      expansion ? expansion.connectVisitorBase(cityInExpansion(cityId), itinerary, transferOffers, timing) : null,
     c2OverlayStatus,
     list: () => records,
     getByCityId: cityId => byCityId.get(String(cityId || '').trim().toLowerCase()) || null,
@@ -563,6 +573,7 @@ function frequencyWeight(freq) {
 function classifyGroup1Gateways({
   originCode,
   travelMonth,
+  returnMonth = travelMonth,
   scheduleIndex,
   catalogueAdapter = createDestinationCatalogueAdapter(),
   now = Date.now(),
@@ -620,6 +631,9 @@ function classifyGroup1Gateways({
     const onwardDirectSet = onwardByAirport.get(route.to);
     const onwardDirectCount = onwardDirectSet ? [...onwardDirectSet].filter(c => c !== origin).length : 0;
     const onwardGroundCount = catalogueAdapter.groundConnectionsFrom(route.to).length;
+    const onwardSampleDays = idx.coverage.get(route.to)?.days.filter(date => date.startsWith(travelMonth)).length || 0;
+    const returnPeriod = monthEntryForRoute(idx.routes.get(route.to + '>' + origin), returnMonth);
+    const returnObserved = (returnPeriod?.monthSummary.daysWithService || 0) > 0;
 
     const freqScore = frequencyWeight(monthStats.frequency);
     const operatorsCount = Number.isFinite(monthStats.operatorsCount) ? monthStats.operatorsCount : 0;
@@ -627,7 +641,7 @@ function classifyGroup1Gateways({
     const connectivityScore = Math.min(0.25, onwardDirectCount * 0.015 + onwardGroundCount * 0.04);
     const rangeScore = isLongHaulCandidate ? 0.15 : 0.04;
     const blockPenalty = Number.isFinite(monthStats.minDurationMin) && monthStats.minDurationMin > 16 * 60 ? -0.15 : 0;
-    const gatewayScore = Number(Math.max(0, Math.min(1, freqScore + competitionScore + connectivityScore + rangeScore + blockPenalty)).toFixed(4));
+    const gatewayScore = Number(Math.max(0, Math.min(1, freqScore + competitionScore + connectivityScore + rangeScore + blockPenalty + (returnObserved ? 0.08 : 0))).toFixed(4));
 
     gateways.push({
       gatewayCode: route.to,
@@ -649,6 +663,10 @@ function classifyGroup1Gateways({
       minArrivalDayOffset: monthStats.minArrivalDayOffset ?? null,
       maxArrivalDayOffset: monthStats.maxArrivalDayOffset ?? null,
       onwardDirectCount,
+      onwardSampleDays,
+      onwardEvidence: onwardSampleDays >= 7 ? 'sampled' : 'unknown',
+      returnEvidence: returnObserved ? 'date-matched' : 'unknown',
+      returnMonth,
       onwardGroundCount,
       gatewayScore
     });

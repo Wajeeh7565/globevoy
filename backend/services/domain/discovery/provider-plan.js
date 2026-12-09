@@ -9,29 +9,53 @@
 const { REGIONS, MEASURED_REGIONS, travelDurationFor } = require('../../providers/flights/serpapi/serpapi-explore');
 
 const on = (env, k) => String(env[k] || '').trim().toLowerCase() === 'on';
-const list = (raw, fallback) => raw ? String(raw).split(',').map(s => s.trim()).filter(Boolean) : fallback;
+const list = (raw, fallback) => raw ? [...new Set(String(raw).split(',').map(s => s.trim()).filter(Boolean))] : fallback;
+const originList = (raw, fallback) => list(raw, fallback).map(value => value.toUpperCase());
 const num = (raw, def) => Number.isFinite(Number(raw)) && raw !== '' && raw != null ? Number(raw) : def;
 
 function providerPlan(search = {}, state = {}) {
   const env = state.env || {};
   const reasons = [], plan = { always: ['travelpayouts', 'ignav', 'nuitee'], explore: null, deals: null, reasons };
-  const exploreOn = on(env, 'SERPAPI_EXPLORE'), dealsOn = on(env, 'SERPAPI_DEALS');
+  const pilot = on(env, 'SERPAPI_EXPLORE_PILOT');
+  const exploreOn = on(env, 'SERPAPI_EXPLORE'), dealsOn = !pilot && on(env, 'SERPAPI_DEALS');
   if (!exploreOn && !dealsOn) { reasons.push('serpapi-off'); return plan; }
   const q = state.quota?.serpapi || {}, h = state.health?.serpapi || {};
   if (q.killed) { reasons.push('serpapi-killed'); return plan; }
   if (q.nearCap) { reasons.push('serpapi-quota-near-cap'); return plan; }
   if (h.open) { reasons.push('serpapi-circuit-open'); return plan; }
-  const minMs = num(env.SERPAPI_DISCOVERY_MIN_REMAINING_MS, 4000);
+  const minMs = Math.max(0, num(env.SERPAPI_DISCOVERY_MIN_REMAINING_MS, state.minRemainingMs ?? 4000));
   if (Number.isFinite(state.remainingMs) && state.remainingMs < minMs) { reasons.push('serpapi-too-little-time'); return plan; }
   const origin = String(search.origin || '').toUpperCase();
+  if (!/^[A-Z]{3}$/.test(origin)) { reasons.push('origin-not-an-airport'); return plan; }
   const party = search.party || {};
   const fareUnits = (party.adults || 1) + (party.children || 0) + 0.1 * (party.infants || 0);
   // Spendable for flights: ~60% of the budget after the 10% reserve (hybrid design, section 5).
   const flightShareUsd = Number(search.budgetUsd) > 0 ? Number(search.budgetUsd) * 0.9 * num(env.SERPAPI_DISCOVERY_FLIGHT_SHARE, 0.6) : null;
-  const flexible = !search.departureDate && !search.returnDate;
+  const flexible = search.flexible ?? (!search.departureDate && !search.returnDate);
+  const unitMicroUsd = num(env.SERPAPI_QUOTA_UNIT_MICRO_USD, 15000);
+  const maxMicroUsd = Math.max(0, Math.floor(num(env.SERPAPI_MAX_USD_PER_SEARCH, 0.05) * 1e6));
+  const exploreUnits = num(env.SERPAPI_QUOTA_EXPLORE_UNITS, 1);
+  const dealsUnits = num(env.SERPAPI_QUOTA_DEALS_UNITS, 1);
+  if (![unitMicroUsd, exploreUnits, dealsUnits].every(n => Number.isSafeInteger(n) && n > 0)) {
+    reasons.push('serpapi-invalid-spend-config'); return plan;
+  }
+  let unitsLeft = Math.floor(maxMicroUsd / unitMicroUsd);
+  let sendsLeft = Math.max(0, Math.min(pilot ? 3 : 7, Math.floor(num(env.SERPAPI_MAX_SENDS_PER_SEARCH, 3))));
+  if (dealsOn) {
+    const origins = originList(env.SERPAPI_DEALS_ORIGINS, ['YYZ']);
+    if (!origins.includes(origin)) reasons.push('deals-origin-unsupported');
+    else if (!flexible && !search.surprise) reasons.push('deals-exact-dates');
+    else if (flightShareUsd != null && flightShareUsd / fareUnits < num(env.SERPAPI_DEALS_MIN_USD, 400)) reasons.push('deals-budget-too-low');
+    else if (!sendsLeft || unitsLeft < dealsUnits) reasons.push('serpapi-search-spend-cap');
+    else {
+      plan.deals = { origin, nights: search.nights || null, purpose: search.surprise ? 'surprise' : 'discovery' };
+      unitsLeft -= dealsUnits;
+      sendsLeft--;
+    }
+  }
 
   if (exploreOn) {
-    const origins = list(env.SERPAPI_EXPLORE_ORIGINS, ['YYZ']);
+    const origins = pilot ? ['YYZ'] : originList(env.SERPAPI_EXPLORE_ORIGINS, ['YYZ']);
     if (!origins.includes(origin)) reasons.push('explore-origin-unsupported');
     else if (!flexible) reasons.push('explore-exact-dates');
     else {
@@ -50,25 +74,13 @@ function providerPlan(search = {}, state = {}) {
         candidates.push({ region, value: expectedNew, floor: Number.isFinite(floor) ? floor : null });
       }
       candidates.sort((a, b) => b.value - a.value || a.region.localeCompare(b.region));
-      // Cost: at most SERPAPI_MAX_USD_PER_SEARCH (default 0.05) of SerpApi per search, at SERPAPI_QUOTA_UNIT_MICRO_USD.
-      const unitUsd = num(env.SERPAPI_QUOTA_UNIT_MICRO_USD, 15000) / 1e6;
-      const affordable = unitUsd > 0 ? Math.floor(num(env.SERPAPI_MAX_USD_PER_SEARCH, 0.05) / unitUsd) : 7;
-      const max = Math.max(0, Math.min(7, num(env.SERPAPI_EXPLORE_MAX_REGIONS, 3), affordable - (dealsOn ? 1 : 0)));
+      const max = Math.max(0, Math.min(sendsLeft, Math.floor(num(env.SERPAPI_EXPLORE_MAX_REGIONS, 3)), Math.floor(unitsLeft / exploreUnits)));
       const regions = candidates.slice(0, max);
       if (candidates.length > max) reasons.push('explore-regions-capped');
       if (regions.length) plan.explore = { origin, regions: regions.map(r => r.region), travelDuration: travelDurationFor(search.nights),
         maxPriceUsd: flightShareUsd ? Math.ceil(flightShareUsd / fareUnits) : null, purpose: 'discovery' };
       else reasons.push('explore-no-reachable-region');
     }
-  }
-  if (dealsOn) {
-    const origins = list(env.SERPAPI_DEALS_ORIGINS, ['YYZ']);
-    if (!origins.includes(origin)) reasons.push('deals-origin-unsupported');
-    else if (!flexible && !search.surprise) reasons.push('deals-exact-dates');
-    // A deal is a long-haul round trip in practice (measured median C$850, minimum C$585, one adult): below that
-    // per-traveller flight share no deal can fit, so the request is not worth its cost.
-    else if (flightShareUsd != null && flightShareUsd / fareUnits < num(env.SERPAPI_DEALS_MIN_USD, 400)) reasons.push('deals-budget-too-low');
-    else plan.deals = { origin, nights: search.nights || null, purpose: search.surprise ? 'surprise' : 'discovery' };
   }
   return plan;
 }

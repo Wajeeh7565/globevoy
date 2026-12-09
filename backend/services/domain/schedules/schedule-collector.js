@@ -67,6 +67,10 @@ function createLedger(store) {
   return {
     state,
     totals: ms => state.months[month(ms)] || { requests: 0, units: 0, usd: 0, unitsUnknown: 0 },
+    campaignTotals: () => Object.values(state.months).reduce((sum, row) => ({
+      requests: sum.requests + row.requests, units: sum.units + row.units,
+      unitsUnknown: sum.unitsUnknown + row.unitsUnknown, usd: sum.usd + row.usd
+    }), { requests: 0, units: 0, unitsUnknown: 0, usd: 0 }),
     count(ms, use) {
       const m = state.months[month(ms)] ||= { requests: 0, units: 0, usd: 0, unitsUnknown: 0 };
       m.requests += 1;
@@ -88,7 +92,16 @@ function capCheck(totals, use, caps) {
 
 function createRateLimiter({ minIntervalMs = 1000, now = Date.now, sleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
   let last = -Infinity;
-  return async () => { const wait = last + minIntervalMs - now(); if (wait > 0) await sleep(wait); last = now(); };
+  let next = Promise.resolve();
+  return () => {
+    const slot = next.then(async () => {
+      const wait = last + minIntervalMs - now();
+      if (wait > 0) await sleep(wait);
+      last = now();
+    });
+    next = slot.catch(() => {});
+    return slot;
+  };
 }
 
 const DONE = ['ok', 'empty'];
@@ -114,7 +127,9 @@ function estimate(windows, ledger, use, { minIntervalMs = 1000, releaseReserved 
 async function collect(options) {
   const { windows, adapter, fetch: fetchImpl, keyHeaders = {}, env = process.env, ledger, caps = {}, use, approved = false,
     maxRetries = 2, backoffMs = 2000, timeoutMs = 30000, maxConsecutiveFailures = 3, now = Date.now, sleep = ms => new Promise(r => setTimeout(r, ms)), limiter = createRateLimiter({ now, sleep }),
-    saveCapture = async () => {}, baseUrl, allowedHosts = null, releaseReserved = false } = options;
+    saveCapture = async () => {}, baseUrl, allowedHosts = null, releaseReserved = false, concurrency = 1,
+    campaignCaps = null, cumulativeRetries = false, checkSend = () => null } = options;
+  if (!Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > 8) throw new Error('Invalid collector concurrency');
   const plan = estimate(windows, ledger, use, options);
   const send = on(env, 'SCHEDULE_COLLECT') && approved === true && options.dryRun !== true;
   if (!send) return { dryRun: true, reason: options.dryRun === true ? 'dry-run' : !on(env, 'SCHEDULE_COLLECT') ? 'collection-off' : 'not-approved', plan };
@@ -125,35 +140,45 @@ async function collect(options) {
   // GV-V54 Phase 2: stop on refused credentials (401/403) and after maxConsecutiveFailures failed windows in a row, so a
   // bad key or an outage never spends the whole plan; every request has a timeout; the provider's rate-limit headers
   // (counts only) are kept from the last response for reconciliation with the provider dashboard.
-  let consecutiveFailures = 0;
-  for (const w of windows) {
-    if (DONE.includes(ledger.window(w.key)?.status)) continue;
-    if (isReserved(ledger, w) && !releaseReserved) { result.unresolvedReservations.push(w.key); continue; }
-    if (result.stoppedBy) { ledger.mark(w.key, { status: 'skipped', reason: result.stoppedBy }); result.skipped++; continue; }
-    let attempt = 0, done = false;
-    while (!done) {
+  let consecutiveFailures = 0, blockedUntil = -Infinity;
+  const collectWindow = async w => {
+    if (DONE.includes(ledger.window(w.key)?.status)) return;
+    if (isReserved(ledger, w) && !releaseReserved) { result.unresolvedReservations.push(w.key); return; }
+    let attempt = cumulativeRetries ? (ledger.window(w.key)?.attempts || 0) : 0;
+    if (attempt >= maxRetries + 1 || (cumulativeRetries && ledger.window(w.key)?.terminal)) return;
+    let done = false;
+    while (!done && !result.stoppedBy) {
       if (on(env, 'SCHEDULE_COLLECT_KILL')) { result.stoppedBy = 'kill-switch'; break; }
-      const capped = capCheck(ledger.totals(now()), use, caps);
-      if (capped) { result.stoppedBy = capped; break; }
       const url = adapter.fidsUrl({ airport: w.airport, fromLocal: w.fromLocal, toLocal: w.toLocal, baseUrl });
       if (hasKey && !keyDestinationAllowed(url, allowedHosts)) throw new Error('Request host is not the allowed provider host; the key is not sent.');
-      await limiter();
+      do {
+        const delay = blockedUntil - now();
+        if (delay > 0) await sleep(delay);
+        await limiter();
+      } while (blockedUntil > now() && !result.stoppedBy);
+      if (result.stoppedBy) break;
+      const capped = (on(env, 'SCHEDULE_COLLECT_KILL') ? 'kill-switch' : null) || checkSend(w) ||
+        (campaignCaps && capCheck(ledger.campaignTotals(), use, campaignCaps)) || capCheck(ledger.totals(now()), use, caps);
+      if (capped) { result.stoppedBy = capped; break; }
       // Durable reservation: counted, marked and saved before the send. If saving fails, nothing is sent.
       ledger.count(now(), use);
       ledger.mark(w.key, { status: 'reserved', reservedAt: new Date(now()).toISOString(), attempts: attempt + 1, airport: w.airport, localDate: w.localDate });
       ledger.save();
       result.sent++; if (attempt > 0) result.retries++;
       const fetchedAt = new Date(now()).toISOString();
-      let status = null, body = null, error = null;
+      let status = null, body = null, error = null, retryAfterMs = 0;
       try {
         const res = await fetchImpl(url, { method: 'GET', redirect: 'error', headers: { accept: 'application/json', ...keyHeaders }, signal: AbortSignal.timeout(timeoutMs) });
         status = res.status;
+        const retryAfter = res.headers?.get?.('retry-after');
+        if (retryAfter) retryAfterMs = /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Math.max(0, Date.parse(retryAfter) - now());
+        if (status === 429 && retryAfterMs) blockedUntil = Math.max(blockedUntil, now() + retryAfterMs);
         const limits = {};
         for (const [k, v] of (typeof res.headers?.[Symbol.iterator] === 'function' ? res.headers : [])) if (/^x-ratelimit-/i.test(k) && /^\d+$/.test(String(v))) limits[k.toLowerCase()] = Number(v);
         if (Object.keys(limits).length) result.provider = { ...limits, at: new Date(now()).toISOString() };
         if (status === 200) body = JSON.parse(await res.text());
       } catch (e) { error = e?.code || e?.name || 'transport-error'; }
-      if (status === 200 && body) {
+      if (status === 200 && body && (Array.isArray(body.departures) || Array.isArray(body.arrivals))) {
         const records = ['departures', 'arrivals'].reduce((n, k) => n + (Array.isArray(body[k]) ? body[k].length : 0), 0);
         await saveCapture({ window: w, response: body, fetchedAt });
         ledger.mark(w.key, { status: records ? 'ok' : 'empty', records, fetchedAt, attempts: attempt + 1, airport: w.airport, localDate: w.localDate });
@@ -164,18 +189,42 @@ async function collect(options) {
       } else if (status === 401 || status === 403) {
         ledger.mark(w.key, { status: 'failed', reason: `http-${status}`, fetchedAt, attempts: attempt + 1, airport: w.airport, localDate: w.localDate });
         result.failed++; result.stoppedBy = 'credentials-refused'; done = true;
+      } else if (status === 429 && retryAfterMs > timeoutMs) {
+        ledger.mark(w.key, { status: 'failed', reason: 'retry-after-exceeds-bound', fetchedAt, attempts: attempt + 1 });
+        result.failed++; result.stoppedBy = 'rate-limited'; done = true;
       } else if ((status === 429 || status >= 500 || error) && attempt < maxRetries) {
         ledger.mark(w.key, { status: 'failed', reason: error || `http-${status}`, fetchedAt, attempts: attempt + 1 });
-        attempt++; ledger.save(); await sleep(backoffMs * attempt);
+        attempt++; ledger.save(); await sleep(Math.max(backoffMs * attempt, retryAfterMs || 0));
         continue;
       } else {
-        ledger.mark(w.key, { status: 'failed', reason: error || `http-${status}`, fetchedAt, attempts: attempt + 1, airport: w.airport, localDate: w.localDate });
+        ledger.mark(w.key, { status: 'failed', reason: error || `http-${status}`, terminal: !error && status !== 429 && !(status >= 500), fetchedAt, attempts: attempt + 1, airport: w.airport, localDate: w.localDate });
         result.failed++; done = true;
         if (++consecutiveFailures >= maxConsecutiveFailures) result.stoppedBy = 'consecutive-failures';
       }
       ledger.save();
     }
     if (!done) { ledger.mark(w.key, { status: 'skipped', reason: result.stoppedBy }); result.skipped++; ledger.save(); }
+  };
+  let cursor = 0;
+  let failure;
+  async function worker() {
+    try {
+      while (cursor < windows.length && !result.stoppedBy) await collectWindow(windows[cursor++]);
+    } catch (error) {
+      failure ||= error;
+      result.stoppedBy ||= 'checkpoint-error';
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, windows.length) }, worker));
+  if (failure) throw failure;
+  if (result.stoppedBy) {
+    for (const w of windows.slice(cursor)) {
+      const existing = ledger.window(w.key);
+      if (existing?.status === 'reserved' || DONE.includes(existing?.status) || existing?.status === 'failed') continue;
+      ledger.mark(w.key, { status: 'skipped', reason: result.stoppedBy });
+      result.skipped++;
+    }
+    ledger.save();
   }
   result.coverage = coverage(windows, ledger);
   return result;

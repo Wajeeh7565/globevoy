@@ -16,20 +16,29 @@ const PROVIDER = 'aerodatabox';
 const MAX_WINDOW_HOURS = 12;
 const DEFAULT_BASE_URL = 'https://aerodatabox.p.rapidapi.com';
 const TIER = 'TIER_2';
+const API_MARKET_ORIGIN = 'https://prod.api.market';
+const API_MARKET_BASE_URL = API_MARKET_ORIGIN + '/api/v1/aedbx/aerodatabox';
+const API_MARKET_USAGE_URL = API_MARKET_ORIGIN + '/api/v1/user/usage/aedbx/aerodatabox/';
+const SCHEDULE_FEED = 'FlightSchedules';
+const API_MARKET_FIDS_UNITS = 2;
 
 const IATA = /^[A-Z]{3}$/;
 const LOCAL = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 
-function fidsUrl({ airport, fromLocal, toLocal, baseUrl = DEFAULT_BASE_URL, direction = 'Both' }) {
-  if (!IATA.test(airport || '')) throw Object.assign(new Error('airport-iata-required'), { code: 'airport-iata-required' });
+function fidsUrl({ airport, fromLocal, toLocal, baseUrl = DEFAULT_BASE_URL, direction = 'Both', codeType = 'iata' }) {
+  const apiMarket = baseUrl === API_MARKET_BASE_URL;
+  if (codeType === 'icao' && apiMarket ? !/^[A-Z]{4}$/.test(airport || '') : codeType !== 'iata' || !IATA.test(airport || '')) {
+    throw Object.assign(new Error('airport-code-invalid'), { code: 'airport-code-invalid' });
+  }
   if (!LOCAL.test(fromLocal || '') || !LOCAL.test(toLocal || '') || !(fromLocal < toLocal)) throw Object.assign(new Error('local-window-invalid'), { code: 'local-window-invalid' });
   const hours = (Date.parse(toLocal + 'Z') - Date.parse(fromLocal + 'Z')) / 3600000;
-  if (!(hours > 0 && hours <= MAX_WINDOW_HOURS)) throw Object.assign(new Error('window-over-12-hours'), { code: 'window-over-12-hours' });
+  const maxWindowHours = apiMarket ? 24 : MAX_WINDOW_HOURS;
+  if (!(hours > 0 && hours <= maxWindowHours)) throw Object.assign(new Error('window-over-' + maxWindowHours + '-hours'), { code: 'window-too-long' });
   if (!['Both', 'Departure', 'Arrival'].includes(direction)) throw Object.assign(new Error('direction-invalid'), { code: 'direction-invalid' });
   const base = String(baseUrl).replace(/\/+$/, '');
   if (!/^https:\/\//.test(base)) throw Object.assign(new Error('https-required'), { code: 'https-required' });
   const q = new URLSearchParams({ withLeg: 'true', direction, withCancelled: 'true', withCodeshared: 'true', withCargo: 'false', withPrivate: 'false', withLocation: 'false' });
-  return `${base}/flights/airports/iata/${airport}/${fromLocal}/${toLocal}?${q}`;
+  return `${base}/flights/airports/${codeType}/${airport}/${fromLocal}/${toLocal}?${q}`;
 }
 
 // Provider airport block -> { iata, icao, name, timeZone, countryCode }.
@@ -83,4 +92,19 @@ function usage({ unitsPerTier = null, usdPerUnit = null } = {}) {
   return { requests: 1, units: u, usd, tier: TIER };
 }
 
-module.exports = { PROVIDER, TIER, MAX_WINDOW_HOURS, DEFAULT_BASE_URL, fidsUrl, movementsFromResponse, usage, _internal: { movement, place } };
+function apiMarketAdapter(icaoByIata) {
+  return {
+    fidsUrl({ airport, fromLocal, toLocal }) {
+      return fidsUrl({ airport: icaoByIata.get(airport), fromLocal, toLocal, baseUrl: API_MARKET_BASE_URL, codeType: 'icao' });
+    },
+    headers(apiKey) {
+      if (typeof apiKey !== 'string' || !apiKey.trim()) throw new Error('API.Market key is unavailable');
+      return { 'x-api-market-key': apiKey.trim() };
+    },
+    usageUrl: API_MARKET_USAGE_URL,
+    feedAirportsUrl: API_MARKET_BASE_URL + '/health/services/feeds/' + SCHEDULE_FEED + '/airports',
+    feedStatusUrl: API_MARKET_BASE_URL + '/health/services/feeds/' + SCHEDULE_FEED
+  };
+}
+
+module.exports = { apiMarketAdapter, API_MARKET_ORIGIN, API_MARKET_BASE_URL, API_MARKET_FIDS_UNITS, PROVIDER, TIER, MAX_WINDOW_HOURS, DEFAULT_BASE_URL, fidsUrl, movementsFromResponse, usage, _internal: { movement, place } };

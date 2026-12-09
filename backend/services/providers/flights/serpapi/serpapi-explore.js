@@ -20,7 +20,8 @@ function exploreParams({ origin, region, nights, month, maxPriceUsd }) {
 }
 
 const iata = v => /^[A-Z]{3}$/.test(String(v || '')) ? String(v) : null;
-const day = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null;
+const day = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) && Number.isFinite(Date.parse(v)) &&
+  new Date(v).toISOString().slice(0, 10) === v ? v : null;
 const nightsBetween = (a, b) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000);
 const minutes = v => Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v)) : null;
 
@@ -49,9 +50,10 @@ function normalizeExplore(body, { origin, env } = {}) {
       durationMinutes: minutes(d.flight_duration), airline: d.airline ? String(d.airline) : null,
       source: 'serpapi-explore', people: 'per-passenger', trip: 'round-trip', confidence: 'estimated' };
     // Same airport under two names (measured: Fort Lauderdale shown as "Miami" and "Fort Lauderdale"): keep the cheapest.
-    const prior = byAirport.get(airport);
+    const key = [airport, start, end].join('|');
+    const prior = byAirport.get(key);
     if (prior) { stats.duplicateAirport++; if (prior.priceUsd <= row.priceUsd) continue; }
-    byAirport.set(airport, row);
+    byAirport.set(key, row);
   }
   return { rows: [...byAirport.values()], stats };
 }

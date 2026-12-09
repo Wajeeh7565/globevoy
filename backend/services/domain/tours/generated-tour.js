@@ -3778,27 +3778,23 @@ async function getFareMapGeneratedTourCore(query,options) {
   // per-search spending caps must still be configured; nothing is enabled without them.
   const inputEnv=hybridInputEnv(opportunityEnv,options),hybridTeam=inputEnv!==opportunityEnv;
   const serpDiscovery=require('../discovery/serpapi-discovery');let discoveryInfo=null;
-  if(serpDiscovery.enabled(inputEnv))optimizerOptions.discoveryRows=serpDiscovery.forQuery(query,{env:inputEnv,searchSpend:options.searchSpend,spendLedger:options.spendLedger,client:options.serpapiClient}).then(r=>{discoveryInfo=r;return r.rows;});
+  const serpTeamPilot=flagOn(inputEnv.SERPAPI_EXPLORE_PILOT);
+  if(serpDiscovery.enabled(inputEnv)&&(!serpTeamPilot||Boolean(options.plannerV2Team)))optimizerOptions.startSerpDiscovery=state=>serpDiscovery.forQuery(query,{
+    ...state,state:{...state.state,...options.serpapiState},env:inputEnv,spendLedger:options.spendLedger,client:options.serpapiClient
+  }).then(r=>{discoveryInfo=r;return r.rows;});
   // GV-IGNAV-CALENDAR (IGNAV_CALENDAR_READ=on, off by default): calendar cells from a loaded matrix join the same
   // estimated reads. Without options.calendarMatrix the matrix is read from IGNAV_CALENDAR_BUCKET (cached per instance)
   // as a promise, so like discovery it never blocks the search. No bucket is configured in production yet: inert there.
   const fareCalendar=require('../calendar/calendar-collector');const calendarMatrix=options.calendarMatrix||searchOptions.calendarMatrix;
   if(fareCalendar.enabledRead(inputEnv)){const loadMatrix=calendarMatrix?Promise.resolve(calendarMatrix):calendarLoaderFor(inputEnv)?.(calendarOriginCode(query));
-    if(loadMatrix){const nowMs=Date.now();const months=fareCalendar._internal.monthsFrom(nowMs,7);optimizerOptions.discoveryRows=Promise.all([Promise.resolve(optimizerOptions.discoveryRows).catch(()=>null),loadMatrix.catch(()=>null)]).then(([r,m])=>m?fareCalendar.mergeRowMaps(r,fareCalendar.calendarRows(m,[],months,nowMs)):r);}}
+    if(loadMatrix){const nowMs=Date.now();const months=fareCalendar._internal.monthsFrom(nowMs,7);
+      optimizerOptions.calendarDiscoveryRows=loadMatrix.catch(()=>null).then(m=>m?fareCalendar.calendarRows(m,[],months,nowMs):null);
+      optimizerOptions.discoveryRows=optimizerOptions.calendarDiscoveryRows;}}
   // The current engine (with the Opportunity Engine when that is on) is also V2's fallback.
   const currentEngine={search:(q,o)=>opportunitySource.enabled(opportunityEnv)
     ?opportunitySource.search(q,o,{optimizer,env:opportunityEnv,liveCheckMaxSends:options.liveCheckMaxSends,loadCatalogue:options.opportunityCatalogueLoader||searchOptions.opportunityCatalogueLoader||opportunitySource.defaultLoader(opportunityEnv)})
     :optimizer.search(q,o)};
   let result=await currentOrPlannerV2(currentEngine,query,optimizerOptions,opportunityEnv,options.plannerV2Mode,options.plannerV2Team);
-  // GV-DISCOVERY-NONBLOCKING: the search above never waited for SerpApi. If discovery has already arrived (it was
-  // resolved while the search ran) but too late for the first depth, one more optimizer pass with the arrived rows
-  // runs (SERPAPI_DISCOVERY_SECOND_PASS=on, off by default); its result is used only if its pool is not smaller.
-  if(discoveryInfo&&result?.diagnostics?.discoveryMissedFirstDepth&&serpDiscovery.secondPassOn(opportunityEnv)&&!opportunitySource.enabled(opportunityEnv)){
-    const second=await optimizer.search(query,{...optimizerOptions,discoveryRows:await optimizerOptions.discoveryRows});
-    const size=r=>(r?.pool||r?.tours||[]).length;
-    if(second?.ok&&size(second)>=size(result)){second.diagnostics={...(second.diagnostics||{}),discoverySecondPass:'used'};result=second;}
-    else result.diagnostics={...(result.diagnostics||{}),discoverySecondPass:'kept-first'};
-  }
   if(hybridTeam&&result&&typeof result==='object')result.diagnostics={...(result.diagnostics||{}),plannerV2Hybrid:{serpapi:serpDiscovery.enabled(inputEnv),calendar:!!(calendarMatrix||calendarLoaderFor(inputEnv))}};
   if(discoveryInfo&&result&&typeof result==='object'){result.diagnostics={...(result.diagnostics||{}),serpapiDiscovery:{plan:discoveryInfo.plan,stats:discoveryInfo.stats}};}
   const searchEnv=options.env||process.env;

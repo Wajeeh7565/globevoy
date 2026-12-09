@@ -87,6 +87,12 @@ async function boundedSend(client, command, label) {
 }
 
 function counter(table, ident, limit, units, end) {
+  if (end == null) return { Update: {
+    TableName: table, Key: ident, UpdateExpression: 'ADD #used :units',
+    ConditionExpression: 'attribute_not_exists(#used) OR #used <= :room',
+    ExpressionAttributeNames: { '#used': 'used' },
+    ExpressionAttributeValues: { ':units': { N: String(units) }, ':room': { N: String(limit - units) } }
+  } };
   return { Update: {
     TableName: table, Key: ident,
     UpdateExpression: 'SET #ttl = :ttl ADD #used :units',
@@ -199,6 +205,8 @@ function createProviderQuota(spec) {
     if (!period || units > cfg.daily || units > cfg.billing || (cfg.hourly && units > cfg.hourly)) return { ok: false, reason: R('exhausted') };
     const day = Math.floor(now / DAY) * DAY, hour = Math.floor(now / HOUR) * HOUR;
     const purposeCap = cfg.purposeCaps[purpose];
+    const campaign = spec.campaign?.(env);
+    if (campaign && (campaign.refused || units > campaign.limit)) return { ok: false, reason: R('campaign-unconfigured') };
     if (purposeCap != null && units > purposeCap) return { ok: false, reason: R('purpose-exhausted') };
     // Items after the stop-row check, with the window each one guards (index + 1 in CancellationReasons).
     const windows = [
@@ -207,6 +215,7 @@ function createProviderQuota(spec) {
       ...(cfg.hourly ? [['hourly', key(cfg.account, 'hourly#' + iso(hour)), cfg.hourly, hour + HOUR]] : []),
       ...(purposeCap != null ? [[purpose, key(cfg.account, `purpose#${purpose}#` + iso(period.start)), purposeCap, period.end]] : [])
     ];
+    if (campaign) windows.push(['campaign', key(cfg.account, campaign.key), campaign.limit, null]);
     try {
       const db = getStore(options);
       const build = () => cmd('TransactWriteItemsCommand', {
@@ -240,7 +249,9 @@ function createProviderQuota(spec) {
         }
       };
       await serialized(cfg.table + '|' + spec.counterPrefix + cfg.account, commit, options.verification);
-      await reportWarnings(db, cfg, windows.map(([w, ident, limit]) => [w, ident, limit]), options, endpoint);
+      const warnings = () => reportWarnings(db, cfg, windows, options, endpoint);
+      if (spec.backgroundWarnings) void warnings().catch(() => {});
+      else await warnings();
       // A late acknowledgement at a window boundary must not authorize a send in the next window.
       const finished = (options.quotaClock || Date.now)();
       if (finished >= Math.min(day + DAY, period.end, cfg.hourly ? hour + HOUR : Infinity)) return { ok: false, reason: R('window-changed') };
@@ -279,6 +290,7 @@ function createProviderQuota(spec) {
     const units = enabled ? Number(env[spec.envPrefix + e.unitsEnv]) || 0 : Number(env[spec.envPrefix + e.unitsEnv]) || e.defaultUnits || 1;
     const accepted = { ok: true, ...(separated ? { units, purpose, costMicroUsd: units * unitCost } : {}) };
     const search = options.searchSpend;
+    if (!enabled && spec.requirePersistent) { attribute(false, units, R('not-enabled')); return { ok: false, reason: R('not-enabled') }; }
     if (search && !search.take(spec.provider, units)) { attribute(false, units, R('search-cap')); return { ok: false, reason: R('search-cap') }; }
     if (!enabled) { attribute(true, units); return accepted; }
     const result = await ledgerReserve(endpoint, purpose, units, options, env);

@@ -38,17 +38,29 @@ function fakeFetch(bodies, { status = 200, delayMs = 0 } = {}) {
   return fn;
 }
 const bodies = { google_travel_explore: EXPLORE, google_flights_deals: DEALS };
+const { createProviderQuota } = require('../../backend/services/providers/shared/provider-quota');
+const { SERPAPI_SPEC } = require('../../backend/services/providers/flights/serpapi/serpapi-quota');
+const mockReservation = createProviderQuota({ ...SERPAPI_SPEC, requirePersistent: false }).reserve;
+const fixtureClient = deps => createSerpApiClient({ ...deps, reserve: mockReservation });
+
 
 test('client: off by default, never fetches; each engine has its own flag', async () => {
-  const f = fakeFetch(bodies), c = createSerpApiClient({ fetch: f });
+  const f = fakeFetch(bodies), c = fixtureClient({ fetch: f });
   assert.equal((await c.search('google_travel_explore', {}, { env: { SERPAPI_API_KEY: 'k' } })).reason, 'serpapi-feature-off');
   assert.equal((await c.search('google_flights_deals', {}, { env: { SERPAPI_EXPLORE: 'on', SERPAPI_API_KEY: 'k' } })).reason, 'serpapi-feature-off');
   assert.equal((await c.search('google_flights', {}, { env: ON })).reason, 'serpapi-engine-unsupported');
   assert.equal(f.calls.length, 0);
 });
 
+test('client: a missing persistent SerpApi guard prevents every send', async () => {
+  const fetch = fakeFetch(bodies);
+  const client = createSerpApiClient({ fetch });
+  assert.equal((await client.search('google_travel_explore', {}, { env: ON })).reason, 'serpapi-quota-not-enabled');
+  assert.equal(fetch.calls.length, 0);
+});
+
 test('client: spending guard first; canonical sorted parameters; key never in the result; coalescing', async () => {
-  const f = fakeFetch(bodies), c = createSerpApiClient({ fetch: f });
+  const f = fakeFetch(bodies), c = fixtureClient({ fetch: f });
   assert.equal((await c.search('google_travel_explore', exploreParams({ origin: 'YYZ', region: 'europe', nights: 7 }), { env: { ...ON, SERPAPI_QUOTA_KILL: 'on' } })).reason, 'serpapi-quota-killed');
   assert.equal(f.calls.length, 0);
   const params = exploreParams({ origin: 'YYZ', region: 'europe', nights: 7 });
@@ -66,16 +78,16 @@ test('client: spending guard first; canonical sorted parameters; key never in th
 
 test('client: errors and timeouts return empty, never throw; breaker opens after 3 failures', async () => {
   let t = 0;
-  const bad = createSerpApiClient({ fetch: fakeFetch(bodies, { status: 500 }), clock: () => t });
+  const bad = fixtureClient({ fetch: fakeFetch(bodies, { status: 500 }), clock: () => t });
   for (let i = 0; i < 3; i++) assert.equal((await bad.search('google_flights_deals', { departure_id: 'YYZ', n: i }, { env: ON })).reason, 'serpapi-http-500');
   assert.equal((await bad.search('google_flights_deals', { departure_id: 'YYZ' }, { env: ON })).reason, 'serpapi-circuit-open');
   t += 60001;
   assert.equal((await bad.search('google_flights_deals', { departure_id: 'YYZ' }, { env: ON })).reason, 'serpapi-http-500', 'half-open after the pause');
-  const slow = createSerpApiClient({ fetch: fakeFetch(bodies, { delayMs: 200 }) });
+  const slow = fixtureClient({ fetch: fakeFetch(bodies, { delayMs: 200 }) });
   assert.equal((await slow.search('google_flights_deals', { departure_id: 'YYZ' }, { env: { ...ON, SERPAPI_TIMEOUT_MS: '20' } })).reason, 'serpapi-timeout');
-  const nokey = createSerpApiClient({ fetch: fakeFetch(bodies) });
+  const nokey = fixtureClient({ fetch: fakeFetch(bodies) });
   assert.equal((await nokey.search('google_flights_deals', {}, { env: { ...ON, SERPAPI_API_KEY: '' } })).reason, 'serpapi-no-key');
-  const thrower = createSerpApiClient({ fetch: async () => { throw new Error('dns'); } });
+  const thrower = fixtureClient({ fetch: async () => { throw new Error('dns'); } });
   assert.equal((await thrower.search('google_flights_deals', {}, { env: ON })).reason, 'serpapi-network');
 });
 
@@ -136,7 +148,7 @@ test('providerPlan: C$700 from Toronto requests only reachable regions; bigger b
 });
 
 test('collect: estimated rows for the optimizer, out and home, half the round trip each; never verified', async () => {
-  const client = createSerpApiClient({ fetch: fakeFetch(bodies) });
+  const client = fixtureClient({ fetch: fakeFetch(bodies) });
   const ledger = createSpendLedger();
   const r = await discovery.collect({ ...TORONTO, budgetUsd: 4000, party: { adults: 2, children: 2, infants: 1 } },
     { env: ON, client, originCode: 'YYZ', spendLedger: ledger, eligibleAirport: c => c !== 'FLL', state: {} });
@@ -150,7 +162,7 @@ test('collect: estimated rows for the optimizer, out and home, half the round tr
   const kef = r.candidates.find(c => c.destination === 'KEF');
   assert.deepEqual([kef.partyFlightUsd, kef.verified], [2501, false], 'per-passenger estimate x 4.1 fare units');
   assert.equal(ledger.summary().serpapi.reserved, 3);
-  const failing = await discovery.collect(TORONTO, { env: ON, client: createSerpApiClient({ fetch: fakeFetch(bodies, { status: 503 }) }), state: {} });
+  const failing = await discovery.collect(TORONTO, { env: ON, client: fixtureClient({ fetch: fakeFetch(bodies, { status: 503 }) }), state: {} });
   assert.equal(failing.rows.size, 0, 'provider errors add nothing; the search continues as today');
 });
 
@@ -158,7 +170,7 @@ test('forQuery: off unless SERPAPI_DISCOVERY is on; origin airport from the quer
   assert.equal(discovery.enabled({ SERPAPI_EXPLORE: 'on' }), false);
   assert.equal(discovery.enabled(ON), true);
   assert.equal(discovery._internal.airportOf('Toronto (YYZ)'), 'YYZ');
-  const r = await discovery.forQuery({ origin: 'Toronto (YYZ)', budget: 2500, currency: 'CAD', adults: 2 }, { env: ON, client: createSerpApiClient({ fetch: fakeFetch(bodies) }) });
+  const r = await discovery.forQuery({ origin: 'Toronto (YYZ)', budget: 2500, currency: 'CAD', adults: 2 }, { env: ON, client: fixtureClient({ fetch: fakeFetch(bodies) }) });
   assert.ok(r.rows.size > 0);
   const broken = await discovery.forQuery({ origin: 'Toronto (YYZ)', budget: 2500 }, { env: ON, client: { search: () => { throw new Error('x'); }, health: () => ({}) } });
   assert.equal(broken.rows.size, 0);

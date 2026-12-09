@@ -6,7 +6,7 @@
 // Every price is one adult, one way, USD (the sources' own basis after price-basis normalisation upstream).
 //
 // Precedence for a (from, to, date), best first, so a fresher, date-exact observation always wins:
-//   1 fresh calendar cell   2 SerpApi row on that date   3 cached row observed on that date
+//   1 fresh calendar cell   2 cached row observed on that date   3 SerpApi row on that date
 //   4 stale calendar cell (+10% planning margin)   5 cached month-cheapest moved to another date (x1.3, as the
 //   current engine plans an estimated date; flagged dateEstimated)
 //   6 return-flight coverage (`home` set): a flight home from a city with no observed return is planned from the
@@ -16,7 +16,7 @@
 // Codes: the planner's codes (fare-map metro codes such as YTO). `alias` maps provider airport codes (YYZ) to them.
 const { maxAgeMs } = require('../calendar/calendar-matrix');
 const DATE_BUFFER = 1.3, STALE_MARGIN = 0.1, MIRROR = 1.15;
-const RANK = { 'calendar-fresh': 1, serpapi: 2, 'cached-exact': 3, 'calendar-stale': 4, 'cached-month': 5 };
+const RANK = { 'calendar-fresh': 1, serpapi: 3, 'cached-exact': 2, 'calendar-stale': 4, 'cached-month': 5 };
 
 function createFareBook({ nowMs = Date.now(), alias = c => c, maxStaleFactor = 2, home = null } = {}) {
   const exact = new Map();   // from>to@date -> best candidate
@@ -72,10 +72,12 @@ function createFareBook({ nowMs = Date.now(), alias = c => c, maxStaleFactor = 2
       // exact date and in that direction, with the provider's stops and duration. Same rank as a cached row observed
       // on that date; their own source name, so their use and accuracy can be measured apart.
       const serp = String(r.source || '').startsWith('serpapi-');
+      if (serp && (!(r.estimateOnly === true) || RANK[exact.get(`${from}>${to}@${date}`)?.kind] < RANK.serpapi)) continue;
       const datePass = r.source === 'travelpayouts-month-matrix' || r.source === 'travelpayouts-date-pass';
       if (datePass) stats.datePass = (stats.datePass || 0) + 1;
       const base = { source: serp ? r.source : datePass ? 'travelpayouts-date-pass' : 'travelpayouts-cached', priceUsd: price, observedPriceUsd: price, stops: Number.isFinite(r.stops) ? r.stops : null,
         durationMinutes: Number.isFinite(r.durationMinutes) ? r.durationMinutes : null, observedAt: r.observedAt || null, freshness: 'fresh', dateEstimated: false,
+        ...(serp ? { estimateOnly: true } : {}),
         ...(r.fareCodeKind === 'city-code' ? { fareCodeKind: 'city-code', fareCode: r.fareDestinationCode || r.fareOriginCode } : {}) };
       offer(`${from}>${to}@${date}`, { ...base, kind: serp ? 'serpapi' : 'cached-exact' });
       if (!serp) { const mk = `${from}>${to}@${date.slice(0, 7)}`; const cur = monthly.get(mk);

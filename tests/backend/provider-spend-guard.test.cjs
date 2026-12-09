@@ -74,7 +74,7 @@ test('malformed settings fail closed for both providers', async () => {
 
 test('disabled guard allows without touching the store (unchanged Ignav behaviour)', async () => {
   assert.deepEqual(await ignav.reserve('fare', { env: {}, quotaDynamo: neverCalled }), { ok: true });
-  assert.deepEqual(await serpapi.reserve('deals', { env: {}, quotaDynamo: neverCalled }), { ok: true });
+  assert.deepEqual(await serpapi.reserve('deals', { env: {}, quotaDynamo: neverCalled }), { ok: false, reason: 'serpapi-quota-not-enabled' });
 });
 
 test('kill switch refuses at once, enabled or not, without the store', async () => {
@@ -140,8 +140,8 @@ test('per-search caps: refused locally, released when the ledger refuses', async
   assert.equal((await serpapi.reserve('explore', o)).ok, true);
   assert.equal((await serpapi.reserve('explore', o)).reason, 'serpapi-quota-exhausted');
   assert.equal(spend.used.serpapi, 1, 'a refused reservation gives its search allowance back');
-  assert.equal((await serpapi.reserve('deals', { ...o, env: {} })).ok, true, 'disabled ledger still honours the search cap');
-  assert.equal((await serpapi.reserve('deals', { ...o, env: {} })).reason, 'serpapi-quota-search-cap');
+  assert.equal((await serpapi.reserve('deals', { ...o, env: {} })).reason, 'serpapi-quota-not-enabled');
+  assert.equal(spend.used.serpapi, 1, 'a disabled persistent ledger consumes no additional per-search allowance');
   assert.equal(db.transactions, 2, 'the search cap is checked before the store');
   assert.equal((await ignav.reserve('fare', { env: {}, searchSpend: spend })).ok, true);
   assert.equal((await ignav.reserve('fare', { env: {}, searchSpend: spend })).reason, 'ignav-quota-search-cap');
@@ -175,4 +175,18 @@ test('SerpApi: cross-instance conflicts retried; ambiguous commit counted once',
     return r; };
   assert.equal((await serpapi.reserve('explore', { env: SERP_ENV, quotaDynamo: db, quotaClock: () => NOW })).ok, true);
   assert.equal(used(db, 'SERPAPI#offline-serp', 'daily#'), 2);
+});
+
+
+test('Explore pilot caps the tenth reservation across UTC days and billing windows', async () => {
+  const env = { ...SERP_ENV, SERPAPI_EXPLORE_PILOT: 'on', SERPAPI_QUOTA_ACCOUNT: 'gv-global-expansion-02-explore' };
+  const db = store({ stops: { 'SERPAPISTOP#gv-global-expansion-02-explore': serpapi._internal.config(env).fingerprint } });
+  const o = { env, quotaDynamo: db, quotaClock: () => NOW };
+  assert.equal((await serpapi.reserve('deals', o)).reason, 'serpapi-quota-pilot-scope');
+  assert.equal((await serpapi.reserve('explore', { ...o, env: { ...env, SERPAPI_EXPLORE_PILOT: 'off' } })).reason, 'serpapi-quota-pilot-scope');
+  const first = await Promise.all(Array.from({ length: 5 }, () => serpapi.reserve('explore', o)));
+  const next = await Promise.all(Array.from({ length: 5 }, () => serpapi.reserve('explore', { ...o, quotaClock: () => NOW + 32 * 86400000 })));
+  assert.equal([...first, ...next].filter(answer => answer.ok).length, 9);
+  assert.equal(next.filter(answer => !answer.ok)[0].window, 'campaign');
+  assert.equal(used(db, 'SERPAPI#gv-global-expansion-02-explore', 'campaign#'), 9);
 });

@@ -14,7 +14,8 @@ function dealsParams({ origin, nights }) {
 }
 
 const iata = v => /^[A-Z]{3}$/.test(String(v || '')) ? String(v) : null;
-const day = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null;
+const day = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) && Number.isFinite(Date.parse(v)) &&
+  new Date(v).toISOString().slice(0, 10) === v ? v : null;
 
 function normalizeDeals(body, { origin, env } = {}) {
   const excluded = excludedCountries(env), stats = { raw: 0, unpriced: 0, excluded: 0, invalid: 0, duplicate: 0 };
@@ -27,7 +28,7 @@ function normalizeDeals(body, { origin, env } = {}) {
     if (!(price > 0)) { stats.unpriced++; continue; }
     const country = String(d.country || d.destination_country || '').trim();
     if (country && excluded.has(country.toLowerCase())) { stats.excluded++; continue; }
-    if (!to || to === origin || (origin && from && from !== origin) || !start || !end || end <= start) { stats.invalid++; continue; }
+    if (!to || to === origin || (origin && from !== origin) || !start || !end || end <= start) { stats.invalid++; continue; }
     const row = { destination: to, name: String(d.destination || d.description || ''), country, departureDate: start, returnDate: end,
       nights: Math.round((Date.parse(end) - Date.parse(start)) / 86400000), priceUsd: price,
       stops: Number.isInteger(d.stops) ? d.stops : null, durationMinutes: Number(d.flight_duration) > 0 ? Math.round(Number(d.flight_duration)) : null,
