@@ -561,12 +561,11 @@ exports.handler = async function handler(event, context = {}) {
           ? 'Sign in again to search with your account.' : 'Trip search is temporarily unavailable.');
       const team = admission?.team || (contract && query.gvTeamOptIn !== '1' ? {}
         : await require('./services/domain/planner-v2/team-access').teamModeFor(event));
-      const tripQuery = generatedTourQuery687BP1(canary683K.query, event.headers || {});
       if (admission) {
-        tripQuery.pool = '1';
-        tripQuery.poolShow = admission.audience === 'member' ? '3' : '1';
+        canary683K.query.pool = '1';
+        canary683K.query.poolShow = admission.audience === 'member' ? '3' : '1';
       }
-      const result = await getGeneratedTour(tripQuery, {
+      const result = await getGeneratedTour(generatedTourQuery687BP1(canary683K.query, event.headers || {}), {
         ...require('./services/domain/tours/verified-alternative-headers').options(event.headers),
         onVerification: context[CAPTURE_VERIFICATION], getRemainingTimeInMillis: context.getRemainingTimeInMillis?.bind(context),
         ...(team.mode ? { plannerV2Mode: team.mode, plannerV2Team: team.subHash } : {}),
