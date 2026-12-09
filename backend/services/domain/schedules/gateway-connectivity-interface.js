@@ -90,13 +90,28 @@ function normalizeGroundLink(link) {
 
 function normalizeCatalogueEntry(raw, keyHint = null) {
   if (!raw || typeof raw !== 'object') return null;
+  const originObj = raw.origin && typeof raw.origin === 'object' ? raw.origin : null;
+  const destObj = raw.destination && typeof raw.destination === 'object' ? raw.destination : null;
+  const tpObj = raw.providers?.travelpayouts && typeof raw.providers.travelpayouts === 'object' ? raw.providers.travelpayouts : null;
+
   const primaryAirport = String(
-    raw.primaryAirportCode || raw.airportCode || raw.code || (AIRPORT_RE.test(String(keyHint || '').toUpperCase()) ? keyHint : '')
+    raw.primaryAirportCode ||
+    raw.airportCode ||
+    raw.code ||
+    originObj?.preferredAirportCode ||
+    tpObj?.preferredAirportCode ||
+    tpObj?.locationCode ||
+    originObj?.providerLocationCode ||
+    (AIRPORT_RE.test(String(keyHint || '').toUpperCase()) ? keyHint : '')
   ).trim().toUpperCase();
+
   const airportCodes = [...new Set([
     ...(AIRPORT_RE.test(primaryAirport) ? [primaryAirport] : []),
     ...(Array.isArray(raw.airportCodes) ? raw.airportCodes : []),
-    ...(Array.isArray(raw.travelpayoutsAirportCodes) ? raw.travelpayoutsAirportCodes : [])
+    ...(Array.isArray(raw.flightableAirportCodes) ? raw.flightableAirportCodes : []),
+    ...(Array.isArray(raw.travelpayoutsAirportCodes) ? raw.travelpayoutsAirportCodes : []),
+    ...(Array.isArray(originObj?.airportCodes) ? originObj.airportCodes : []),
+    ...(Array.isArray(tpObj?.airportCodes) ? tpObj.airportCodes : [])
   ].map(c => String(c || '').trim().toUpperCase()).filter(c => AIRPORT_RE.test(c)))];
 
   const cityId = String(raw.cityId || raw.globevoyCityId || primaryAirport || keyHint || '').trim().toLowerCase();
@@ -122,23 +137,39 @@ function normalizeCatalogueEntry(raw, keyHint = null) {
     Object.assign(seasonalScores, parseSeasonRange(raw.season));
   }
 
-  const minStayNights = Number.isFinite(Number(raw.minStayNights)) && Number(raw.minStayNights) >= 1
-    ? Math.round(Number(raw.minStayNights))
+  const rawMinStay = raw.minStayNights ?? destObj?.minimumRecommendedNights;
+  const rawMaxStay = raw.idealStayNights ?? destObj?.maximumRecommendedNights;
+  const minStayNights = Number.isFinite(Number(rawMinStay)) && Number(rawMinStay) >= 1
+    ? Math.round(Number(rawMinStay))
     : 2;
-  const idealStayNights = Number.isFinite(Number(raw.idealStayNights)) && Number(raw.idealStayNights) >= minStayNights
-    ? Math.round(Number(raw.idealStayNights))
+  const idealStayNights = Number.isFinite(Number(rawMaxStay)) && Number(rawMaxStay) >= minStayNights
+    ? Math.round(Number(rawMaxStay))
     : Math.max(minStayNights, 4);
+
+  const latVal = raw.lat ?? raw.latitude;
+  const lngVal = raw.lng ?? raw.longitude;
 
   return {
     cityId,
+    catalogueId: raw.catalogueId || null,
     code: AIRPORT_RE.test(primaryAirport) ? primaryAirport : (airportCodes[0] || null),
     airportCodes,
-    city: String(raw.city || raw.name || cityId).trim(),
+    city: String(raw.city || raw.displayName || raw.canonicalCityName || raw.name || cityId).trim(),
     country: raw.country ? String(raw.country).trim() : null,
     countryCode: raw.countryCode ? String(raw.countryCode).trim().toUpperCase() : null,
-    region: raw.region ? String(raw.region).trim().toLowerCase() : null,
-    lat: Number.isFinite(Number(raw.lat)) ? Number(raw.lat) : null,
-    lng: Number.isFinite(Number(raw.lng)) ? Number(raw.lng) : null,
+    region: raw.region
+      ? String(raw.region).trim().toLowerCase()
+      : (destObj?.regionCluster || raw.worldRegion)
+        ? String(destObj?.regionCluster || raw.worldRegion).trim().toLowerCase()
+        : null,
+    timeZone: raw.timeZone || null,
+    lat: Number.isFinite(Number(latVal)) ? Number(latVal) : null,
+    lng: Number.isFinite(Number(lngVal)) ? Number(lngVal) : null,
+    destinationEligible: destObj ? destObj.eligible !== false : raw.destinationEligible !== false,
+    registryGroup: raw.group || null,
+    registrySubtype: raw.groupSubtype || destObj?.routeNodeType || null,
+    requiresGatewayTransfer: Boolean(originObj?.requiresGatewayTransfer || raw.requiresGatewayTransfer),
+    selectionTier: raw.selectionTier || null,
     themes,
     seasonalScores,
     minStayNights,
@@ -148,26 +179,49 @@ function normalizeCatalogueEntry(raw, keyHint = null) {
   };
 }
 
+function extractRawEntries(source) {
+  if (!source) return [];
+  if (Array.isArray(source)) return source.map(r => [null, r]);
+  if (Array.isArray(source.cities)) return source.cities.map(r => [null, r]);
+  if (Array.isArray(source.records)) return source.records.map(r => [null, r]);
+  if (Array.isArray(source.destinations)) return source.destinations.map(r => [null, r]);
+  if (source.DESTINATIONS && typeof source.DESTINATIONS === 'object') return Object.entries(source.DESTINATIONS);
+  if (typeof source === 'object') return Object.entries(source);
+  return [];
+}
+
+function mergeCatalogueEntry(base, enrichment) {
+  if (!enrichment) return base;
+  return {
+    ...base,
+    code: base.code || enrichment.code,
+    airportCodes: [...new Set([...base.airportCodes, ...enrichment.airportCodes])],
+    city: base.city || enrichment.city,
+    country: base.country || enrichment.country,
+    countryCode: base.countryCode || enrichment.countryCode,
+    region: base.region || enrichment.region,
+    timeZone: base.timeZone || enrichment.timeZone,
+    lat: base.lat ?? enrichment.lat,
+    lng: base.lng ?? enrichment.lng,
+    themes: [...new Set([...base.themes, ...enrichment.themes])],
+    seasonalScores: Object.keys(base.seasonalScores).length ? base.seasonalScores : enrichment.seasonalScores,
+    groundLinks: base.groundLinks.length ? base.groundLinks : enrichment.groundLinks
+  };
+}
+
 /**
- * Pluggable adapter over either existing GlobeVoy destination records or the upcoming
- * research-curated 500-city destination intelligence catalogue.
+ * Pluggable adapter over:
+ *   1. GlobeVoy's unified 1,000-city registry (unified-city-registry-1000-668b.json, `records[]`),
+ *   2. The upcoming research-curated 500-city destination intelligence catalogue (`cities[]`),
+ *   3. Legacy destination-meta.js (`DESTINATIONS`), optionally passed as `enrichmentSource` to attach
+ *      themes/seasonality without limiting discovery to the 250-city legacy subset.
  */
-function createDestinationCatalogueAdapter(source = null) {
+function createDestinationCatalogueAdapter(source = null, { enrichmentSource = null } = {}) {
   const records = [];
   const byCityId = new Map();
   const byAirport = new Map();
 
-  const rawItems = Array.isArray(source)
-    ? source.map(r => [null, r])
-    : Array.isArray(source?.cities)
-      ? source.cities.map(r => [null, r])
-      : source?.DESTINATIONS && typeof source.DESTINATIONS === 'object'
-        ? Object.entries(source.DESTINATIONS)
-        : source && typeof source === 'object'
-          ? Object.entries(source)
-          : [];
-
-  for (const [keyHint, raw] of rawItems) {
+  for (const [keyHint, raw] of extractRawEntries(source)) {
     const entry = normalizeCatalogueEntry(raw, keyHint);
     if (!entry) continue;
     if (!byCityId.has(entry.cityId)) {
@@ -175,7 +229,29 @@ function createDestinationCatalogueAdapter(source = null) {
       byCityId.set(entry.cityId, entry);
     }
     for (const code of entry.airportCodes) {
-      if (!byAirport.has(code)) byAirport.set(code, entry);
+      const prev = byAirport.get(code);
+      const entryIsPrimaryDirect = code === entry.code && !entry.requiresGatewayTransfer;
+      const prevIsPrimaryDirect = prev ? (code === prev.code && !prev.requiresGatewayTransfer) : false;
+      if (!prev || (entryIsPrimaryDirect && !prevIsPrimaryDirect)) {
+        byAirport.set(code, entry);
+      }
+    }
+  }
+
+  // Optional non-restrictive metadata overlay (e.g., themes/seasonal hints from destination-meta or 500-city catalogue)
+  if (enrichmentSource) {
+    for (const [keyHint, raw] of extractRawEntries(enrichmentSource)) {
+      const enrich = normalizeCatalogueEntry(raw, keyHint);
+      if (!enrich) continue;
+      const existing = byCityId.get(enrich.cityId) ||
+        enrich.airportCodes.map(c => byAirport.get(c)).find(Boolean) || null;
+      if (existing) {
+        const merged = mergeCatalogueEntry(existing, enrich);
+        const idx = records.indexOf(existing);
+        if (idx >= 0) records[idx] = merged;
+        byCityId.set(merged.cityId, merged);
+        for (const code of merged.airportCodes) byAirport.set(code, merged);
+      }
     }
   }
 
@@ -325,6 +401,7 @@ function classifyGroup1Gateways({
       cityId: destRecord?.cityId || null,
       city: destRecord?.city || null,
       country: destRecord?.country || null,
+      countryCode: destRecord?.countryCode || null,
       travelMonth,
       evidenceStatus: 'date-matched',
       impliesLowPrice: false,
@@ -509,6 +586,7 @@ function discoverGroup2Destinations({
       cityId: item.cityId,
       city: item.city,
       country: item.country,
+      countryCode: destRec?.countryCode || null,
       gatewayCode: gateway,
       travelMonth: monthValid ? travelMonth : null,
       transportMode: item.transportMode,

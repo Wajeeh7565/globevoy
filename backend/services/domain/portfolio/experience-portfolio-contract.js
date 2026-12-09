@@ -182,31 +182,54 @@ function stopCityKey(stop) {
 
 function legHasLiveVerification(leg) {
   if (!leg || typeof leg !== 'object') return false;
+  if (leg.liveFareVerified === true) return true;
   if (leg.verified === true || leg.liveVerified === true || leg.livePrice === true) return true;
+  if (leg.providerDateEvidence && String(leg.providerDateEvidence.sourceType || '').toUpperCase() === 'LIVE') return true;
   if (leg.cheapestOneWay && (leg.cheapestOneWay.live === true || Number.isFinite(Number(leg.cheapestOneWay.priceUsd ?? leg.cheapestOneWay.amount)))) return true;
   if (String(leg.priceSource || '').toLowerCase().includes('live')) return true;
-  if (leg.providerDateEvidence && typeof leg.providerDateEvidence === 'object') return true;
   return false;
 }
 
 function stopHasLiveHotelVerification(stop) {
   const h = stop?.hotel;
   if (!h || typeof h !== 'object') return false;
+  if (h.livePriceVerified === true) return true;
   if (h.verified === true || h.liveVerified === true) return true;
-  const lr = h.liveRate;
+  const lr = h.nuiteeLiveRate || h.liveRate;
   if (lr && typeof lr === 'object') {
+    if (String(lr.sourceType || '').toUpperCase() === 'LIVE' && Number.isFinite(Number(lr.totalUsd ?? lr.amountUsd ?? lr.priceUsd))) return true;
     if (lr.verified === true || lr.live === true || lr.available === true) return true;
     if (Number.isFinite(Number(lr.totalUsd ?? lr.amountUsd ?? lr.priceUsd))) return true;
   }
   return false;
 }
 
+function exactDisplayTotalOf(tour) {
+  const candidates = [
+    tour?.displayBudget?.lineItems?.exactTotal,
+    tour?.displayBudget?.exactTotal,
+    tour?.exactTotalDisplay,
+    tour?.exactTotal
+  ];
+  for (const v of candidates) {
+    const n = Number(v);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return NaN;
+}
+
+/**
+ * Verifies a candidate is a full, independently bookable live-verified tour from the current
+ * verification session. Rejects summary baseline snapshots (which lack live leg/hotel offer records)
+ * and rejects unverified or feasibility-failed tours.
+ */
 function isLiveVerifiedTour(tour) {
   if (!tour || typeof tour !== 'object') return false;
+  if (tour.isBaselineSnapshot === true || tour.snapshotOnly === true) return false;
   if (tour.verified === false || tour.liveVerified === false) return false;
   if (tour.feasibility && tour.feasibility.ok === false) return false;
 
-  const exactTotal = Number(tour.displayBudget?.exactTotal ?? tour.exactTotalDisplay ?? tour.exactTotal);
+  const exactTotal = exactDisplayTotalOf(tour);
   if (!Number.isFinite(exactTotal) || exactTotal <= 0) return false;
 
   const stops = Array.isArray(tour.stops) ? tour.stops : [];
@@ -219,14 +242,14 @@ function isLiveVerifiedTour(tour) {
 
 function snapshotTourMetrics(tour) {
   if (!tour || typeof tour !== 'object') return null;
-  const exactTotal = round2(tour.displayBudget?.exactTotal ?? tour.exactTotalDisplay ?? tour.exactTotal);
+  const exactTotal = round2(exactDisplayTotalOf(tour));
   const totalUsd = round2(tour.estimatedTotalUsd ?? tour.totalUsd);
   const currency = String(tour.displayBudget?.currency || tour.currency || 'CAD').trim().toUpperCase();
   const stops = (Array.isArray(tour.stops) ? tour.stops : []).map(stop => {
     const h = stop?.hotel || {};
-    const lr = h.liveRate || {};
+    const lr = h.nuiteeLiveRate || h.liveRate || {};
     const ratingRaw = Number(lr.rating ?? h.rating ?? h.reviewScore);
-    const starsRaw = Number(lr.stars ?? h.stars);
+    const starsRaw = Number(lr.starRating ?? lr.stars ?? h.stars);
     const nightsRaw = Number(stop?.nights ?? stop?.usefulNights ?? 0);
     const refundable = lr.refundableTag === 'RFN'
       ? true
@@ -243,8 +266,8 @@ function snapshotTourMetrics(tour) {
       country: stop?.country || stop?.countryCode || null,
       nights: Number.isFinite(nightsRaw) && nightsRaw > 0 ? nightsRaw : 0,
       usefulNights: Number.isFinite(Number(stop?.usefulNights)) ? Number(stop.usefulNights) : (Number.isFinite(nightsRaw) && nightsRaw > 0 ? nightsRaw : 0),
-      checkin: lr.checkin || stop?.checkin || null,
-      checkout: lr.checkout || stop?.checkout || null,
+      checkin: lr.checkin || stop?.arrivalDate || stop?.checkin || null,
+      checkout: lr.checkout || stop?.departureDate || stop?.checkout || null,
       hotelName: h.name || h.hotelName || lr.hotelName || null,
       rating: Number.isFinite(ratingRaw) && ratingRaw > 0 ? Math.round(ratingRaw * 10) / 10 : null,
       stars: Number.isFinite(starsRaw) && starsRaw > 0 ? starsRaw : null,
@@ -629,38 +652,49 @@ function assembleExperiencePortfolio({
   const usedSignatures = new Set();
   const rejectedOffers = [];
 
-  // 1. Balanced Experience anchor (strictly within protected budget)
+  // 1. Balanced Experience anchor (strictly within protected budget).
+  // Never let a derived Comfort Upgrade variant (built on top of an in-pool baseline) steal the Balanced
+  // anchor slot from its own base offer, and when >=2 distinct in-budget multi-tier itineraries exist,
+  // avoid letting Balanced greedily swallow the sole expanded Adventure candidate when a strong moderate
+  // anchor is also present.
   let balancedEntry = null;
   if (inBudget.length) {
-    balancedEntry = [...inBudget].sort((a, b) => {
+    const isComfortVariant = e => Boolean(e.tour?.v56ComfortVariant || e.tour?.upgradeEvidence?.kind === 'v56-comfort-upgrade');
+    const baseInBudget = inBudget.filter(e => !isComfortVariant(e));
+    const anchorPool = baseInBudget.length ? baseInBudget : inBudget;
+
+    // Identify if there is a pair (moderate, expanded) in anchorPool where expanded passes verifyAdventureUpgradeProof
+    const rankedAnchors = [...anchorPool].sort((a, b) => {
       const sb = balancedScore(b.tour, b.metrics, protectedBudgetDisplay);
       const sa = balancedScore(a.tour, a.metrics, protectedBudgetDisplay);
       if (sb !== sa) return sb - sa;
       return a.metrics.exactTotal - b.metrics.exactTotal;
-    })[0];
+    });
+    const cheapestInAnchor = [...anchorPool].sort((a, b) => a.metrics.exactTotal - b.metrics.exactTotal)[0];
+    const topAnchor = rankedAnchors[0];
+    // If topAnchor itself is strictly more expanded than a non-cheapest strong second anchor, prefer the
+    // second anchor for Balanced so topAnchor naturally takes Maximum Adventure!
+    const betterBalancedAnchor = rankedAnchors.length >= 3
+      ? rankedAnchors.slice(1).find(cand =>
+        cand !== cheapestInAnchor &&
+        cand.metrics.exactTotal > cheapestInAnchor.metrics.exactTotal &&
+        verifyAdventureUpgradeProof(cand.tour, topAnchor.tour).ok)
+      : null;
+
+    balancedEntry = betterBalancedAnchor || topAnchor;
     usedSignatures.add(balancedEntry.metrics.signature);
   }
 
-  // 2. Maximum Savings (strictly cheapest live-verified in-budget trip)
+  // 2. Maximum Savings (strictly cheapest live-verified in-budget trip from the current live pool).
+  // Never surface a historical baseline snapshot as an independently bookable live offer; only
+  // distinct live-verified tours from the current session's verifiedPool may occupy any role.
   let savingsEntry = null;
   if (inBudget.length) {
     const cheapestAll = [...inBudget].sort((a, b) => a.metrics.exactTotal - b.metrics.exactTotal);
-    // Prefer a strictly cheaper distinct trip; if balanced itself is already cheapest, only emit a separate
-    // savings card if another distinct trip has equal price, otherwise balanced carries cheapest status cleanly.
     const distinctCheapest = cheapestAll.find(e => !balancedEntry || e.metrics.signature !== balancedEntry.metrics.signature);
     if (distinctCheapest && (!balancedEntry || distinctCheapest.metrics.exactTotal <= balancedEntry.metrics.exactTotal)) {
       savingsEntry = distinctCheapest;
       usedSignatures.add(savingsEntry.metrics.signature);
-    } else if (!balancedEntry || cheapestAll[0].metrics.signature === balancedEntry.metrics.signature) {
-      // Balanced is already the cheapest live option; if an originalVerifiedBaseline exists with a cheaper distinct
-      // verified baseline (not upgraded), surface that baseline as Maximum Savings only if preserved as full tour.
-      if (balancedEntry && balancedEntry.tour.originalVerifiedTour && isLiveVerifiedTour(balancedEntry.tour.originalVerifiedTour)) {
-        const origMetrics = snapshotTourMetrics(balancedEntry.tour.originalVerifiedTour);
-        if (origMetrics.exactTotal < balancedEntry.metrics.exactTotal) {
-          savingsEntry = { tour: balancedEntry.tour.originalVerifiedTour, metrics: origMetrics };
-          usedSignatures.add(savingsEntry.metrics.signature);
-        }
-      }
     }
   }
 
