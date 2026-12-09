@@ -163,12 +163,15 @@ function createSearch(instance, query, opts) {
         } else stats.prunedBudget++;
       }
       if (l.visited.length >= o.maxCities) continue;
+      let thirdChoices = 0;
       for (const c2 of instance.neighbours(l.city)) {
+        if (l.visited.length === 2 && thirdChoices >= (o.thirdCityWidth ?? Infinity)) break;
         if (c2 === instance.origin || l.visited.includes(c2) || !instance.cities.has(c2)) continue;
         const f = fare(l.city, c2, dep); if (!f) continue;
         if (rule && n < need(c2, f, dep)) continue;
         const m2 = m1 + f.mean, v2 = v1 + f.variance;
         if (!feasibleBound(m2, v2, c2, l.visited.length + 1)) { stats.prunedBudget++; continue; }
+        thirdChoices++;
         const visited = [...l.visited, c2];
         onLabel({ start: l.start, city: c2, date: f.schedule?.arrivalDate ?? dep, visited, vk: visited.length > 1 ? [...visited].sort().join(',') : c2, m: m2, v: v2, u: u1 + legValue(f), stops: l.stops + (f.stops || 0), parent: l, prev: l.city, inFare: f, inDate: dep,
           steps: [{ kind: 'stay', city: l.city, checkIn: l.date, nights: n, stay: s }, { kind: 'leg', from: l.city, to: c2, date: dep, fare: f }] });
@@ -188,7 +191,12 @@ function tripFrom(label, query, s) {
     perPassengerUsd: x.fare.perPassengerUsd ?? null, durationMinutes: x.fare.durationMinutes ?? null, dateEstimated: !!x.fare.dateEstimated, mirrored: !!x.fare.mirrored, monthCheapestUsd: x.fare.monthCheapestUsd ?? null,
     freshness: x.fare.freshness ?? null, calibrated: !!x.fare.calibrated, observedPriceUsd: x.fare.observedPriceUsd ?? null, observedAt: x.fare.observedAt ?? null,
     ...(x.fare.schedule ? { schedule: x.fare.schedule } : {}), estimateOnly: true, verificationRequired: true }));
-  const stays = steps.filter(x => x.kind === 'stay').map(x => ({ city: x.city, checkIn: x.checkIn, nights: x.nights, medianUsd: x.stay.medianUsd, mu: x.stay.mu, sd: x.stay.sd, tier: x.stay.tier || null, estimateOnly: true, verificationRequired: true }));
+  const stays = steps.filter(x => x.kind === 'stay').map(x => ({ city: x.city, checkIn: x.checkIn, nights: x.nights, medianUsd: x.stay.medianUsd, mu: x.stay.mu, sd: x.stay.sd, tier: x.stay.tier || null,
+    nightlyUsd: x.stay.nightlyUsd ?? null, source: x.stay.source || null, priorLevel: x.stay.priorLevel || null,
+    currency: x.stay.currency || 'USD', occupancyBasis: x.stay.occupancyBasis || null, taxBasis: x.stay.taxBasis || null,
+    ...(x.stay.evidenceAgeDays ? { evidenceAgeDays: x.stay.evidenceAgeDays } : {}),
+    ...(Array.isArray(x.stay.assumptions) && x.stay.assumptions.length ? { assumptions: x.stay.assumptions } : {}),
+    estimateOnly: true, verificationRequired: true }));
   const r = v => Math.round(v * 100) / 100;
   return { cities: stays.map(x => x.city), stays, legs, start: label.start, end: label.end, days: daysBetween(label.start, label.end), utility: Number(label.u.toFixed(4)),
     meanUsd: r(label.m), p10Usd: r(quantile(label.m, label.v, -1.2816)), p50Usd: r(quantile(label.m, label.v, 0)), p90Usd: r(quantile(label.m, label.v, 1.2816)),

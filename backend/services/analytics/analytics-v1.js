@@ -117,17 +117,42 @@ function recommendation(tour, searchId, position) {
     };
   });
   const allLive = flights.length > 0 && flights.filter(f => f.mode !== 'ground').every(f => f.live) && stays.every(s => s.live || !s.hotel);
+  const v2Sources = Array.isArray(v2?.hotelProvenance)
+    ? [...new Set(v2.hotelProvenance.map(p => p?.source).filter(Boolean))]
+    : null;
+  const upg = tour.upgradeEvidence || null;
+  const origLive = tour.originalVerifiedBaseline || upg?.originalLive || null;
   return {
     recId: searchId + '-' + role, role, position,
     cities: cities.map(c => str(c.cityId || c.id, 60)).filter(Boolean), nights: num(tour.totalNights),
     engine, poolRank: num(tour.poolRank), poolScore: num(tour.poolScore),
     ranking: { poolRank: num(tour.poolRank), poolScore: num(tour.poolScore), v2Rank: numOrNull(v2?.v2Rank), v2RankingScore: numOrNull(v2?.rankingScore), v2PWithinLimit: numOrNull(v2?.pWithinLimit) },
     budgetUsedPct: budget > 0 && verifiedUsd > 0 ? Math.round(verifiedUsd / budget * 1000) / 10 : null,
-    planned: { totalUsd: plannedUsd, flightsUsd: numOrNull(pt.flightsUsd), hotelsUsd: numOrNull(pt.hotelsUsd), v2PlanningUsd: numOrNull(v2?.planningUsd) },
+    planned: {
+      totalUsd: plannedUsd,
+      flightsUsd: numOrNull(pt.flightsUsd),
+      hotelsUsd: numOrNull(pt.hotelsUsd),
+      ...(numOrNull(v2?.p50Usd ?? pt.p50Usd) != null ? { v2MedianUsd: numOrNull(v2?.p50Usd ?? pt.p50Usd) } : {}),
+      v2PlanningUsd: numOrNull(v2?.planningUsd ?? pt.planningUsd),
+      ...(v2Sources && v2Sources.length ? { hotelSources: v2Sources } : {})
+    },
     verified: {
       totalUsd: verifiedUsd, flightsUsd: num(tour.totalFlightEstimateUsd), hotelsUsd: num(tour.totalHotelEstimateUsd),
       currency: str(db.currency, 3), total: num(li.exactTotal ?? db.tripEstimate), flights: num(db.flightEstimate), stays: num(db.accommodationEstimate),
-      allLive, liveFlightLegs: num(tour.ignavLiveFares?.liveFlightLegCount), flightLegs: num(tour.ignavLiveFares?.flightLegCount)
+      allLive, liveFlightLegs: num(tour.ignavLiveFares?.liveFlightLegCount), flightLegs: num(tour.ignavLiveFares?.flightLegCount),
+      ...(origLive ? {
+        originalLiveTotal: numOrNull(origLive.exactTotal),
+        originalLiveTotalUsd: numOrNull(origLive.totalUsd),
+        upgraded: Boolean(upg),
+        ...(upg ? {
+          upgradeKind: str(upg.kind, 30),
+          upgradeDeltaDisplay: numOrNull(upg.priceDeltaDisplay),
+          upgradeDeltaUsd: numOrNull(upg.priceDeltaUsd),
+          upgradeRatingDelta: numOrNull(upg.improvements?.ratingDelta),
+          upgradeGainedRefundable: num(upg.improvements?.gainedRefundableStays || 0),
+          upgradeGainedBreakfast: num(upg.improvements?.gainedBreakfastStays || 0)
+        } : {})
+      } : {})
     },
     priceChangePct: plannedUsd > 0 && verifiedUsd > 0 ? Math.round((verifiedUsd - plannedUsd) / plannedUsd * 1000) / 10 : null,
     flights, stays, shown: allLive, propensity: 1

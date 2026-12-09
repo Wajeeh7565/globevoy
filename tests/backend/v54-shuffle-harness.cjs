@@ -60,7 +60,7 @@ async function page(overrides = {}, hooks = {}) {
       plannerV2Team: hooks.plannerV2Team,
       verifiedAlternativeSession: hooks.session, verifiedAlternativeToken: hooks.token,
       applyIgnavLiveFares: hooks.flights || ((tour, query) => quoteFlights(tour, query)),
-      applyNuiteeLiveStays: hooks.hotels || ((tour, query) => quoteHotels(tour, query)),
+      applyNuiteeLiveStays: hooks.hotels || ((tour, query, opts) => quoteHotels(tour, query, 180, opts)),
       onVerification(data) { telemetry.push(data); }
     });
     return { result, telemetry };

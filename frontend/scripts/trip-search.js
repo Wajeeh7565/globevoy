@@ -180,6 +180,12 @@
   function cityKey(tour) {
     return (tour.cities || []).map(c => c.id || c.cityId || c.city).sort().join('|');
   }
+  function displayRole(tour, role) {
+    return tour?.verifiedBudgetFallback === true
+      ? { ...role, label: 'Verified trip within budget', line: 'This trip passed live price checks.' }
+      : role;
+  }
+
   function tripTotal(tour) {
     const n = Number(tour?.displayBudget?.tripEstimate);
     return Number.isFinite(n) ? n : Number(tour?.estimatedTotalUsd) || 0;
@@ -351,7 +357,7 @@
       });
       const labelled = unique.slice(0, member ? 3 : 1).map(tour => {
         const role = ROLES.find(r => r.id === (tour.tourRole || tour.fareMapRole)) || ROLES[0];
-        return { tour, role: role.id, meta: role };
+        return { tour, role: role.id, meta: displayRole(tour, role) };
       });
       if(alternativesOn)try {
         if(payload.verifiedAlternativeToken)sessionStorage.setItem(altKey,payload.verifiedAlternativeToken);
@@ -435,7 +441,7 @@
         labelled[cheapestIndex].tour = a;
       }
     }
-    labelled = labelled.map(x => ({ ...x, meta: ROLES.find(r => r.id === x.role) || ROLES[0] }));
+    labelled = labelled.map(x => ({ ...x, meta: displayRole(x.tour, ROLES.find(r => r.id === x.role) || ROLES[0]) }));
 
     const result = { at: Date.now(), trips: labelled, noTrip: labelled.length ? null : noTrip, failed: !labelled.length && failures === roles.length,
       timedOut: settled.some(row => row.status === 'rejected' && row.reason?.code === 'timeout') };

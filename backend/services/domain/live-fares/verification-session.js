@@ -65,12 +65,16 @@ function projectedUse(tour, env = process.env) {
   const p = projectedLive(tour, env), limit = Number(tour?.usableTripBudgetUsd);
   return p != null && limit > 0 ? p / limit : null;
 }
-function torontoPolicy(query = {}, origin, env = process.env) {
+function budgetHardeningOn(env, team) {
+  return Boolean(team) && String(env?.FARE_MAP_BUDGET_HARDENING || '').trim().toLowerCase() === 'on';
+}
+
+function torontoPolicy(query = {}, origin, env = process.env, hardened = false) {
   const originLabel = String(origin?.airportCode || origin?.originCode || origin?.code || query.originCode || query.origin || '').trim();
   const amount = budgetMinor(query);
   if (!/^(?:YYZ|YTO|YTZ|Toronto(?:\s*\((?:YYZ|YTO|YTZ)\))?)$/i.test(originLabel) ||
-      String(query.currency || '').toUpperCase() !== 'CAD' || amount < 100000 || amount > 400000) return null;
-  const tiers = fallbackTiersOn(env);
+      String(query.currency || '').toUpperCase() !== 'CAD' || !amount || (!hardened && (amount < 100000 || amount > 400000))) return null;
+  const tiers = hardened || fallbackTiersOn(env);
   return {
     requireMulti: !tiers && amount > 200000,
     allowInternationalSingle: tiers || amount <= 200000,
@@ -186,13 +190,14 @@ function createVerificationSession({ deadlineMs = DEFAULT_DEADLINE_MS, maxSends 
     }, remainingMs());
   });
 
-  function startCandidate(tour, reservedSends) {
+  function startCandidate(tour, reservedSends, maxCandidateSends) {
     const attempt = { attempt: attempts.length + 1, poolRank: tour.poolRank ?? null,
       cities: (tour.stops || []).map(stop => stop.cityId), legs: (tour.legs || []).map(leg => ({
         from: leg.from?.airportCode || leg.from?.code, to: leg.to?.airportCode || leg.to?.code, date: leg.departureDate })),
       planned: plannedCosts(tour), live: {}, stage: 'flights', reason: null, shown: false,
       timing: { startedMs: Date.now() - started } };
     attempts.push(attempt);
+    let sends = 0;
     return {
       attempt,
       signal: controller.signal,
@@ -200,10 +205,11 @@ function createVerificationSession({ deadlineMs = DEFAULT_DEADLINE_MS, maxSends 
       stopReason,
       cache(provider, layer) { cacheEvents.push({ attempt: attempt.attempt, provider, layer }); },
       beginSend(provider) {
-        const blocked = stopReason() || (remainingSends() <= reservedSends ? 'verification-provider-budget' : null);
+        const blocked = stopReason() || (remainingSends() <= reservedSends || sends >= maxCandidateSends ? 'verification-provider-budget' : null);
         if (blocked) return { blocked };
         const request = { attempt: attempt.attempt, provider, status: null, started: Date.now(), outcome: null };
         requests.push(request);
+        sends++;
         return {
           headers(status) { if (!request.outcome && Number.isInteger(status)) request.status = status; },
           finish(outcome, rateFailure) { finish(request, outcome, rateFailure); }
@@ -217,8 +223,8 @@ function createVerificationSession({ deadlineMs = DEFAULT_DEADLINE_MS, maxSends 
     return Promise.race([Promise.resolve().then(work), expired]);
   }
 
-  async function verify(tour, { verifyFlights, verifyStays, reservedSends = 0 }) {
-    const verification = startCandidate(tour, reservedSends);
+  async function verify(tour, { verifyFlights, verifyStays, reservedSends = 0, maxCandidateSends = Infinity }) {
+    const verification = startCandidate(tour, reservedSends, maxCandidateSends);
     const timing = verification.attempt.timing;
     const outcome = await run(async () => {
       const flights = await verifyFlights(tour, verification);
@@ -287,5 +293,5 @@ function stableSearchSeed(query = {}, now = Date.now()) {
   return createHash('sha256').update(`gv-stable-v1:${identity}`).digest('hex').slice(0, 24);
 }
 
-module.exports = { staysGraceMs, hotelOutcome, POLICY_VERSION, DEFAULT_DEADLINE_MS, DEFAULT_MAX_SENDS, budgetMinor, verificationStage1Enabled, verificationBudget, torontoPolicy, fallbackTiersOn, availabilityFirstOn, rescueFactors, projectedLive, projectedUse, rescueConfidence,
+module.exports = { staysGraceMs, hotelOutcome, POLICY_VERSION, DEFAULT_DEADLINE_MS, DEFAULT_MAX_SENDS, budgetMinor, verificationStage1Enabled, verificationBudget, budgetHardeningOn, torontoPolicy, fallbackTiersOn, availabilityFirstOn, rescueFactors, projectedLive, projectedUse, rescueConfidence,
   confirmedFlightFloorMinor, liveStayCosts, createVerificationSession, stableVisitorSeed, stableSearchSeed };
