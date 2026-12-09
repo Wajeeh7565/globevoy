@@ -36,7 +36,6 @@
     const id = String(q.get('snapshot') || '').trim();
     const search = root.GlobevoyTripSearch;
     if (search?.isPortfolioSnapshot(id)) {
-      if (!search.isMember()) return null;
       const exact = fromWindow(id) || fromSnapshot(id);
       if (exact) return search.portfolioSnapshotId(exact) === id ? exact : null;
       try {

@@ -557,6 +557,27 @@
       "date": "2026-12-09",
       "reason": "Load the V56.1 portfolio-aware results scripts and add the conditional browser save control",
       "approvedBy": "Repository owner in chat (GV-V56.1 frontend implementation request)"
+    },
+    {
+      "page": "frontend/pages/booking.html",
+      "sha256": "04ab35292cb3332c7a8d63526377371318a7076e065e5faaebd1a973ddfefe68",
+      "date": "2026-12-09",
+      "reason": "Load the public V2 portfolio frontend contract",
+      "approvedBy": "Repository owner in chat (GlobeVoy Final Public Serving Implementation)"
+    },
+    {
+      "page": "frontend/pages/multi-city-trip.html",
+      "sha256": "b3d4c65d16d62b0f4c02d06bc2c3fc3847f0649dd768ebd85d30ada0d81a5537",
+      "date": "2026-12-09",
+      "reason": "Load the public V2 portfolio frontend contract",
+      "approvedBy": "Repository owner in chat (GlobeVoy Final Public Serving Implementation)"
+    },
+    {
+      "page": "frontend/pages/results.html",
+      "sha256": "3d4074cf3189585fffdcd0810a45100ee0a244754e453feb6fc8c891ed859d67",
+      "date": "2026-12-09",
+      "reason": "Load the public V2 portfolio frontend contract",
+      "approvedBy": "Repository owner in chat (GlobeVoy Final Public Serving Implementation)"
     }
   ]
 }

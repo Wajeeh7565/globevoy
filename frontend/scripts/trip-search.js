@@ -273,7 +273,8 @@
 
   function portfolioSnapshotId(tour) {
     const option = portfolioOption(tour);
-    const owner = option && memberId();
+    const owner = option && (tour.publicGuestPortfolio === true
+      ? (!memberId() && 'guest:' + GUEST_ID) : memberId());
     return owner ? PORTFOLIO_SNAPSHOT_PREFIX + option.role + '-' +
       (hash(JSON.stringify([owner, portfolioOfferKey(tour, option)])) >>> 0).toString(36) : null;
   }
@@ -328,7 +329,7 @@
       const saved = JSON.parse(sessionStorage.getItem(key) || 'null');
       if (saved?.trips?.some(trip => isFullyLive(trip.tour))) {
         if (!saved.trips.some(trip => hasPortfolio(trip.tour))) return saved;
-        const trips = owner && saved.portfolioOwner === owner ? saved.trips
+        const trips = saved.portfolioOwner === (owner || 'guest:' + GUEST_ID) ? saved.trips
           .filter(trip => portfolioMatchesSearch(trip.tour, search))
           .map(trip => portfolioEntry(trip.tour)).filter(Boolean) : [];
         if (trips.length) return { ...saved, trips };
@@ -483,7 +484,9 @@
       const tours = [payload.tour].concat(Array.isArray(payload.tours) ? payload.tours : []).filter(Boolean);
       const unique = [];
       const keys = new Set(seen.map(unorderedRoute));
-      const portfolio = owner && owner === memberId() && tours.some(hasPortfolio);
+      const publicGuest = !member && !memberId() && payload.publicV2?.audience === 'guest' &&
+        payload.publicV2.portfolio === true;
+      const portfolio = (publicGuest || (owner && owner === memberId())) && tours.some(hasPortfolio);
       const offerRoles = new Set();
       const balanced = portfolio && tours.find(t => t.portfolioRole === 'balanced-experience' &&
         portfolioEntry(t) && portfolioMatchesSearch(t, search));
@@ -492,7 +495,7 @@
       tours.forEach(t => {
         if (hasPortfolio(t)) {
           if (!portfolio) return;
-          const entry = portfolioEntry(t);
+          const entry = portfolioEntry({ ...t, publicGuestPortfolio: publicGuest });
           const option = entry && portfolioOption(t);
           if (!entry || !portfolioMatchesSearch(t, search) ||
               (refresh && keys.has(unorderedRoute(routeKey(t)))) || offerRoles.has(entry.role) ||
@@ -525,7 +528,7 @@
         poolSize: Number(payload.poolSize) || 0, poolRemaining: Number(payload.poolRemaining) || 0,
         multiCityHint: labelled.length && payload.multiCityHint ? payload.multiCityHint : null };
       if (labelled.length) {
-        try { sessionStorage.setItem(key, JSON.stringify(portfolio ? { ...result, portfolioOwner: owner } : result)); } catch (_) { /* storage full */ }
+        try { sessionStorage.setItem(key, JSON.stringify(portfolio ? { ...result, portfolioOwner: owner || 'guest:' + GUEST_ID } : result)); } catch (_) { /* storage full */ }
       }
       return complete(result, labelled.length ? 'results' : 'empty');
     }
@@ -637,7 +640,7 @@
 
   // Keep the trip in this browser and put its snapshot in the address.
   function saveInBrowser(tour, search) {
-    if (hasPortfolio(tour) && !portfolioSnapshotId(tour)) return null;
+    if (hasPortfolio(tour) && (!memberId() || !portfolioSnapshotId(tour))) return null;
     const details = new URL(tripDetailsUrl(tour, search), location.href);
     const p = details.searchParams;
     p.set('pace', search.pace);

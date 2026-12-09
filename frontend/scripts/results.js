@@ -148,7 +148,7 @@
         <strong>${esc(v.cities.map(c => c.name).join(' → '))}</strong>
         <span class="option-meta"><span>${plural(v.nights, 'night', 'nights')}</span><span>${t.portfolio ? S.exactMoney(t.portfolio.total, v.cur) : money(t.tour.displayBudget?.tripEstimate, v.cur)}</span></span>
       </button>`;
-    }).join('') + (!member && !savedView ? S.ROLES.slice(1).map(r => `<button class="option-tab is-locked" type="button" data-unlock>
+    }).join('') + (!member && !savedView && !trips.some(t => t.portfolio) ? S.ROLES.slice(1).map(r => `<button class="option-tab is-locked" type="button" data-unlock>
         <span class="option-role">${esc(r.label)}</span>
         <strong class="ghost" aria-hidden="true"><i></i><i></i></strong>
         <span class="option-meta"><svg class="lock" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span>Sign in to see this trip</span></span>
@@ -225,7 +225,7 @@
     $('#book').href = S.tripDetailsUrl(tour, search);
     $('#book').onclick = () => feedback('book_click');
     const save = $('#save-portfolio-option');
-    save.hidden = !portfolio || savedView;
+    save.hidden = !member || !portfolio || savedView;
     save.textContent = 'Save in this browser';
     const saveSelected = () => {
       if (S.saveInBrowser(tour, search)) {
@@ -239,7 +239,7 @@
       }
     };
     $('#portfolio-save-status').textContent = '';
-    save.onclick = portfolio && !savedView ? saveSelected : null;
+    save.onclick = member && portfolio && !savedView ? saveSelected : null;
     window.__gvGeneratedTour = tour;
 
     renderJourneyCards(v);
@@ -250,7 +250,7 @@
     const d = document.createElement('details');
     d.className = 'mobile-breakdown';
     d.innerHTML = '<summary>Price breakdown</summary>' + $('#summary-list').outerHTML.replace('id="summary-list"', '') + `<p>Budget ${esc($('#summary-budget').textContent)}. ${esc($('#summary-note').textContent)}</p><a class="btn primary" href="${esc($('#book').href)}">View trip &amp; book</a>`;
-    if (portfolio && !savedView) {
+    if (member && portfolio && !savedView) {
       const mobileSave = document.createElement('button');
       mobileSave.type = 'button';
       mobileSave.className = 'btn';
@@ -704,7 +704,7 @@
     }
     if (S.isPortfolioSnapshot(new URLSearchParams(location.search).get('snapshot'))) {
       showState('error', { kicker: 'Saved trip', title: 'Saved option unavailable',
-        copy: 'Sign in and open this option in the browser you saved it in, or start a new search.',
+        copy: 'Open this option in its original browser and account, or start a new search.',
         primaryText: 'New search', primaryHref: homeUrl() });
       return;
     }
