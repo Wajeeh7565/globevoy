@@ -3867,7 +3867,34 @@ async function getFareMapGeneratedTourCore(query,options) {
   // Shared verification budget (FARE_MAP_VERIFICATION_BUDGET, unset by default): the Stage 1
   // send meter and deadline for pool pages outside the Toronto pilot too, and the cap of the
   // pilot itself. Only sends and time are limited outside the pilot; its other rules are not.
-  const sharedBudget=verificationBudget(options.env||process.env);
+  const v56Env=options.env||process.env;
+  const sharedBudget=verificationBudget(v56Env);
+  const portfolioContract=require('../portfolio/experience-portfolio-contract');
+  const portfolioEligible=Boolean(options.plannerV2Team)||options.portfolioAllowOfflineTest===true;
+  const v56PortfolioRequested=portfolioEligible&&poolRequested&&want>1?portfolioContract.portfolioMode(v56Env):'off';
+  // GV-V56.1-R1: Mandatory provider budget enforcement for every V56 execution path.
+  // Fails closed to the unchanged V55 path whenever FARE_MAP_VERIFICATION_BUDGET is missing (non-pilot),
+  // disabled, invalid, or exceeds the maximum 20 combined Ignav + Nuitee send cap.
+  const V56_MAX_COMBINED_SENDS=20;
+  const v56MeteringGate=(()=>{
+    if(v56PortfolioRequested==='off')return {ok:false,reason:'portfolio-off',maxSends:null};
+    const rawBudgetStr=String(v56Env.FARE_MAP_VERIFICATION_BUDGET??'').trim();
+    if(rawBudgetStr!==''){
+      if(!sharedBudget)return {ok:false,reason:'invalid-or-disabled-verification-budget',maxSends:null};
+      if(sharedBudget.sends>V56_MAX_COMBINED_SENDS)return {ok:false,reason:'verification-budget-exceeds-v56-max-20',maxSends:null};
+    }
+    if(options.liveCheckMaxSends!==undefined&&options.liveCheckMaxSends!==null){
+      const optCap=Number(options.liveCheckMaxSends);
+      if(!Number.isInteger(optCap)||optCap<1||optCap>V56_MAX_COMBINED_SENDS){
+        return {ok:false,reason:'invalid-live-check-max-sends',maxSends:null};
+      }
+    }
+    const resolvedCap=options.liveCheckMaxSends??sharedBudget?.sends??(pilot?DEFAULT_MAX_SENDS:null);
+    if(!Number.isInteger(resolvedCap)||resolvedCap<1||resolvedCap>V56_MAX_COMBINED_SENDS){
+      return {ok:false,reason:'missing-mandatory-verification-budget',maxSends:null};
+    }
+    return {ok:true,reason:'metered',maxSends:Math.min(V56_MAX_COMBINED_SENDS,resolvedCap)};
+  })();
   const metered=!!options.experimentBudget||!!pilot||!!(sharedBudget&&poolRequested);
   const availableMs=metered?options.getRemainingTimeInMillis?.():undefined;
   // GV-REC-V2 team testing: a V2 search (V2 trips lead the pool, team accounts only) may use a longer live-check
@@ -3876,10 +3903,15 @@ async function getFareMapGeneratedTourCore(query,options) {
   const v2DeadlineMs=(()=>{const n=Number((options.env||process.env).PLANNER_V2_LIVE_DEADLINE_MS);return v2Team&&n>=15000&&n<=25000?n:null;})();
   if(v2DeadlineMs)diagnostics.v2LiveDeadlineMs=v2DeadlineMs;
   const session=metered?createVerificationSession({deadlineMs:Math.min(options.liveCheckDeadlineMs??v2DeadlineMs??sharedBudget?.deadlineMs??(pilot?DEFAULT_DEADLINE_MS:25000),
-    Number.isFinite(availableMs)?Math.max(0,availableMs-700):Infinity),maxSends:options.liveCheckMaxSends??sharedBudget?.sends,
+    Number.isFinite(availableMs)?Math.max(0,availableMs-700):Infinity),maxSends:v56MeteringGate.ok?v56MeteringGate.maxSends:(options.liveCheckMaxSends??sharedBudget?.sends),
     // GV-REC-V2-V52 (NUITEE_STAY_GRACE_MS, default 0): pending hotel quotes of a candidate whose flights passed may finish
     // after the deadline, within the search's remaining time; no new send starts during the grace.
     graceMs:nuiteeReliabilityScoped(options.env||process.env,v2Team,options.nuiteeV1Cohort===true)?require('../live-fares/verification-session').staysGraceMs(options.env||process.env):0,hardLimitMs:Number.isFinite(availableMs)?Math.max(0,availableMs-700):Infinity}):null;
+  const sessionMeteredForV56=Boolean(session&&session.remainingSends()>0&&session.remainingSends()<=V56_MAX_COMBINED_SENDS);
+  const v56PortfolioMode=(v56PortfolioRequested!=='off'&&v56MeteringGate.ok&&sessionMeteredForV56)?v56PortfolioRequested:'off';
+  if(v56PortfolioRequested!=='off'&&v56PortfolioMode==='off'){
+    diagnostics.experiencePortfolioFallback={requestedMode:v56PortfolioRequested,reason:v56MeteringGate.ok?'missing-verification-session':v56MeteringGate.reason};
+  }
   const verificationSummaries=[];
   const reliabilityArm={earlyStays:0,earlyStaysUsed:0};// GV-V54: logged with the verification record
   let verificationChecks=0;
@@ -4009,14 +4041,17 @@ async function getFareMapGeneratedTourCore(query,options) {
   const party=normalizeParty(query),pricingQuery={...query,adults:party.adults,children:party.children,infants:party.infants,rooms:party.rooms,passengers:party.travellers};delete pricingQuery.travellers;
   const started=Date.now(),deadlineMs=Number(options.liveCheckDeadlineMs)||25000;
   const liveCount=t=>(t?.legs||[]).filter(l=>l?.providerDateEvidence?.sourceType==='LIVE').length+(t?.stops||[]).filter(st=>st?.hotel?.nuiteeLiveRate).length;
-  // GV-V56.1 (EXPERIENCE_PORTFOLIO_V56=off|shadow|on, default off): single shared candidate & verification pool
-  // assembling up to 4 distinct live-verified options (Maximum Savings, Balanced Experience, Comfort Upgrade,
-  // Maximum Adventure) inside the existing 20-send cap and explicit-consent budget-flexibility guard.
-  const portfolioContract=require('../portfolio/experience-portfolio-contract');
-  const portfolioEligible=Boolean(options.plannerV2Team)||options.portfolioAllowOfflineTest===true;
-  const v56PortfolioMode=portfolioEligible&&poolRequested&&want>1?portfolioContract.portfolioMode(env):'off';
+  // GV-V56.1-R1: Canonical protected trip allowance across both pilot and non-pilot paths (always preserves
+  // the 10% customer spending reserve; never falls back to 100% of enteredDisplayBudget).
   const enteredDisplayBudget=Number(query.budget);
-  const protectedDisplayBudget=pilot?.protectedMinor?pilot.protectedMinor/100:Number(result?.requested?.displayBudget?.protectedTotal??result?.requested?.displayBudget?.spendableTotal??enteredDisplayBudget);
+  const rawQueryBudgetMinor=require('../live-fares/verification-session').budgetMinor(query);
+  const protectedDisplayBudget=pilot?.protectedMinor
+    ? pilot.protectedMinor/100
+    : Number.isFinite(Number(result?.requested?.displayBudget?.lineItems?.spendableTotal))
+      ? Number(result.requested.displayBudget.lineItems.spendableTotal)
+      : Number.isFinite(rawQueryBudgetMinor)
+        ? Math.floor((rawQueryBudgetMinor*9)/10)/100
+        : NaN;
   const v56BudgetFlex=v56PortfolioMode!=='off'?portfolioContract.parseBudgetFlexConsent(query,env,{
     currency:pricingQuery.currency||query.currency||'CAD',
     enteredBudgetDisplay:enteredDisplayBudget,protectedBudgetDisplay:protectedDisplayBudget
@@ -5005,23 +5040,31 @@ async function getFareMapGeneratedTourCore(query,options) {
           ...(flexUsd>0&&spendableUsd>0?[Math.max(0,spendableUsd+flexUsd-baseFlightsUsd)]:[])
         ].filter(c=>c>baseHotelUsd);
         const cacheOnlyFetch=async()=>{throw new Error('v56-comfort-cache-only');};
-        const cacheOnlyVerify=balancedRow.verification?{...balancedRow.verification,reserve:()=>false,reserveProvider:()=>false}:undefined;
+        // Non-mutating verification stub: blocks any provider admission (beginSend) and avoids mutating
+        // live/shadow cache-event telemetry during cache-only Comfort Upgrade synthesis.
+        const cacheOnlyVerify=balancedRow.verification?{
+          signal:balancedRow.verification.signal,
+          remainingMs:()=>balancedRow.verification.remainingMs?.()??0,
+          stopReason:()=>'cache-only',
+          beginSend:()=>({blocked:'cache-only'}),
+          cache:()=>{}
+        }:undefined;
         for(let ci=0;ci<ceilingsUsd.length;ci++){
           const isFlexPass=ci>0;
           try{
             const priced=await priceFinalTourWithNuitee(
               {ok:true,tour:balancedRow.unpriced,tours:[balancedRow.unpriced],diagnostics:{}},
               pricingQuery,
-              {...options,fetch:cacheOnlyFetch,cacheOnly:true,rateCache,hotelBudgetUsd:ceilingsUsd[ci],upgradePolicy:{role:'best-balance',perStayPct:1.5,minGain:0.5},verification:cacheOnlyVerify,requirePrivateRoom:!!pilot,requireRepairEvidence:hardened}
+              {...options,fetch:cacheOnlyFetch,cacheOnly:true,shadowCacheRead:v56PortfolioMode==='shadow',rateCache,hotelBudgetUsd:ceilingsUsd[ci],upgradePolicy:{role:'best-balance',perStayPct:1.5,minGain:0.5},verification:cacheOnlyVerify,requirePrivateRoom:!!pilot,requireRepairEvidence:hardened}
             );
             const ct=priced?.tour;
             const liveDisp=Number(ct?.displayBudget?.lineItems?.exactTotal??ct?.displayBudget?.exactTotal);
             const ceilingDisp=isFlexPass?v56BudgetFlex.effectiveCeilingDisplay:protectedDisplayBudget;
             if(ct&&verifiedStays(ct,balancedRow.source)&&(ct.stops||[]).some(st=>st?.hotel?.budgetUpgrade)&&Number.isFinite(liveDisp)&&liveDisp<=ceilingDisp+1e-6){
               const withEvidence=attachUpgradeEvidence(balancedRow.tour,ct,'v56-comfort-upgrade');
-              const proof=portfolioContract.verifyComfortUpgradeProof(balancedRow.tour,withEvidence);
+              const proof=portfolioContract.verifyComfortUpgradeProof(balancedRow.tour,withEvidence,{requirePrivateRoom:!!pilot});
               if(proof.ok){
-                comfortCandidateRow={...balancedRow,tour:withEvidence,role:portfolioContract.PORTFOLIO_ROLES.COMFORT_UPGRADE,comfortFromCache:true};
+                comfortCandidateRow={...balancedRow,tour:{...withEvidence,v56ComfortVariant:true},role:portfolioContract.PORTFOLIO_ROLES.COMFORT_UPGRADE,comfortFromCache:true};
                 break;
               }
             }
@@ -5040,7 +5083,7 @@ async function getFareMapGeneratedTourCore(query,options) {
       const portfolio=portfolioContract.assembleExperiencePortfolio({
         verifiedPool:sharedVerifiedPool,
         query,
-        budget:{enteredBudgetDisplay:enteredDisplayBudget,protectedBudgetDisplay:protectedDisplayBudget,currency:pricingQuery.currency||query.currency||'CAD'},
+        budget:{enteredBudgetDisplay:enteredDisplayBudget,protectedBudgetDisplay:protectedDisplayBudget,currency:pricingQuery.currency||query.currency||'CAD',requirePrivateRoom:!!pilot},
         env
       });
       diagnostics.experiencePortfolio={
@@ -5077,9 +5120,17 @@ async function getFareMapGeneratedTourCore(query,options) {
             portfolioOption:{
               role:opt.role,
               label:opt.label,
+              exactTotalDisplay:opt.exactTotalDisplay,
+              enteredBudgetDisplay:opt.enteredBudgetDisplay,
+              protectedBudgetDisplay:opt.protectedBudgetDisplay,
+              plannedSpendingReserveDisplay:opt.plannedSpendingReserveDisplay,
+              remainingSpendingReserveDisplay:opt.remainingSpendingReserveDisplay,
+              spendingReserveUsedDisplay:opt.spendingReserveUsedDisplay,
+              aboveProtectedBudgetDisplay:opt.aboveProtectedBudgetDisplay,
+              aboveEnteredBudgetDisplay:opt.aboveEnteredBudgetDisplay,
+              approvedAdditionalSpendingDisplay:opt.approvedAdditionalSpendingDisplay,
               budgetStatus:opt.budgetStatus,
               requiresBudgetFlexConsent:opt.requiresBudgetFlexConsent,
-              aboveEnteredBudgetDisplay:opt.aboveEnteredBudgetDisplay,
               budgetDeltaDisplay:opt.budgetDeltaDisplay,
               budgetUtilization:opt.budgetUtilization,
               flexDisclosure:opt.flexDisclosure,

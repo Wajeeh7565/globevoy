@@ -266,8 +266,12 @@ async function priceStop(stop, index, tour, query, env, options, apiKey, currenc
   // without upgrades, then with its role's upgrade limit); the second pass reuses the reply.
   const cacheKey = options.rateCache ? JSON.stringify(body) : null;
   const hit = Boolean(cacheKey && options.rateCache.has(cacheKey));
+  // GV-V56.1-R1: strictly cache-only reads MUST terminate before provider admission, reservation, or send accounting.
+  if (options.cacheOnly === true && !hit) {
+    return { index, applied: false, reason: 'cache-only-miss' };
+  }
   if (hit) {
-    options.verification?.cache('nuitee', 'request');
+    if (options.shadowCacheRead !== true) options.verification?.cache('nuitee', 'request');
     const meta = RATE_CACHE_META.get(options.rateCache.get(cacheKey));
     if (trace) { trace.quoteSource = meta?.quoteSource || 'coalesced'; trace.stage = meta?.stage || 'verify'; }
   } else {

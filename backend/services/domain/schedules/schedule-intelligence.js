@@ -24,6 +24,9 @@
 const DAY_MS = 86400000;
 const COVERED = new Set(['ok', 'empty']);
 const DEFAULT_EXPIRY_DAYS = 90;
+const DERIVED_SCHEMA = 'gv-schedule-route-stats-v1';
+const DERIVED_SCHEMA_VERSION = 2;
+const SUPPORTED_SCHEMA_VERSIONS = new Set([1, 2]);
 const MODES = new Set(['shadow', 'on']);
 const AIRLINE_CODE = /^[A-Z0-9]{2,3}$/;
 const resolvedOperators = operations => [...new Set(operations
@@ -180,7 +183,7 @@ function deriveRouteStats({ operations, windows, provenance = {}, derivedAt = ne
   }
   // Departure airports with a full covered week but no service to a destination are knowable only for pairs we ask
   // about; screenLeg reports them from the coverage index.
-  return { schema: 'gv-schedule-route-stats-v1', derivedAt, expiresAt, coverage: [...covered].map(([airport, days]) => ({ airport, days: [...days].sort(), fullWeek: longestRun(days).length >= 7 })), routes: out };
+  return { schema: DERIVED_SCHEMA, schemaVersion: DERIVED_SCHEMA_VERSION, derivedAt, expiresAt, coverage: [...covered].map(([airport, days]) => ({ airport, days: [...days].sort(), fullWeek: longestRun(days).length >= 7 })), routes: out };
 }
 
 function validExpiryMs(expiresAt, now) {
@@ -250,9 +253,17 @@ function isValidRouteRow(row, coverage) {
   return Object.keys(row.monthStats || {}).every(month => months.has(month) && row.monthStats[month]);
 }
 
-function validateDerivedDataset(dataset, { now = Date.now(), requirePeriodStats = false } = {}) {
+function validateDerivedDataset(dataset, { now = Date.now(), requirePeriodStats = false, requireSchemaVersion = false } = {}) {
   const errors = [];
-  if (dataset?.schema !== 'gv-schedule-route-stats-v1') return { ok: false, errors: ['invalid-schema'] };
+  if (dataset?.schema !== DERIVED_SCHEMA) return { ok: false, errors: ['invalid-schema'] };
+  const hasVersion = dataset.schemaVersion !== undefined;
+  if (hasVersion && (!Number.isSafeInteger(dataset.schemaVersion) || !SUPPORTED_SCHEMA_VERSIONS.has(dataset.schemaVersion))) {
+    errors.push('invalid-schema-version');
+  }
+  if (requireSchemaVersion && dataset.schemaVersion !== DERIVED_SCHEMA_VERSION) {
+    errors.push('missing-or-outdated-schema-version');
+  }
+  const effectiveRequirePeriodStats = requirePeriodStats || dataset.schemaVersion === DERIVED_SCHEMA_VERSION;
   if (!validExpiryMs(dataset.expiresAt, now)) errors.push('expired-or-invalid-expiresAt');
   if (!Array.isArray(dataset.routes)) errors.push('missing-routes-array');
   if (!Array.isArray(dataset.coverage)) errors.push('missing-coverage-array');
@@ -271,7 +282,7 @@ function validateDerivedDataset(dataset, { now = Date.now(), requirePeriodStats 
       continue;
     }
     routes.add(key);
-    if (requirePeriodStats) {
+    if (effectiveRequirePeriodStats) {
       if (!row.months?.length) errors.push('missing-route-months:' + key);
       for (const m of row.months || []) {
         if (!row.monthStats?.[m.month]) errors.push('missing-month-stats:' + key + '|' + m.month);
@@ -279,6 +290,54 @@ function validateDerivedDataset(dataset, { now = Date.now(), requirePeriodStats 
     }
   }
   return { ok: errors.length === 0, errors };
+}
+
+/**
+ * Pure, backward-compatible migration from a legacy unversioned (v1) derived dataset to an
+ * explicitly versioned v2 dataset (schemaVersion: 2). Refuses to relabel invalid, expired,
+ * raw-contaminated, or period-incomplete datasets, and reports sampled month coverage honestly.
+ */
+function migrateDerivedDatasetToV2(dataset, { now = Date.now(), migratedAt = new Date().toISOString(), expectedMonths = 6 } = {}) {
+  const check = validateDerivedDataset(dataset, { now, requirePeriodStats: true });
+  if (!check.ok) {
+    return { ok: false, errors: check.errors, dataset: null, coverageSummary: null };
+  }
+  const sampledMonthsByAirport = {};
+  const allMonths = new Set();
+  for (const c of dataset.coverage) {
+    const months = [...new Set(c.days.map(d => d.slice(0, 7)))].sort();
+    sampledMonthsByAirport[c.airport] = months;
+    for (const m of months) allMonths.add(m);
+  }
+  const warnings = [];
+  if (allMonths.size < expectedMonths) {
+    warnings.push(`sampled-months-below-target:${allMonths.size}/${expectedMonths}`);
+  }
+  const migrated = {
+    ...dataset,
+    schema: DERIVED_SCHEMA,
+    schemaVersion: DERIVED_SCHEMA_VERSION,
+    schemaMigratedFrom: dataset.schemaVersion ?? 1,
+    migratedAt
+  };
+  const postCheck = validateDerivedDataset(migrated, { now, requirePeriodStats: true, requireSchemaVersion: true });
+  if (!postCheck.ok) {
+    return { ok: false, errors: postCheck.errors, dataset: null, coverageSummary: null };
+  }
+  return {
+    ok: true,
+    errors: [],
+    warnings,
+    dataset: migrated,
+    coverageSummary: {
+      airports: Object.keys(sampledMonthsByAirport),
+      sampledMonths: [...allMonths].sort(),
+      sampledMonthsCount: allMonths.size,
+      expectedMonths,
+      meetsExpectedMonths: allMonths.size >= expectedMonths,
+      sampledMonthsByAirport
+    }
+  };
 }
 
 function indexStats(dataset) {
@@ -454,4 +513,4 @@ function loadScheduleIndex(env = process.env, { dataset = null, now = Date.now()
   }
 }
 
-module.exports = { prescreenMode, coveredDays, longestRun, frequencyRun, weeksOf, frequencyClass, deriveRouteStats, validateDerivedDataset, indexStats, screenLeg, scoreLeg, screenItinerary, scheduleArrivalOffset, loadScheduleIndex, DEFAULT_RULES };
+module.exports = { DERIVED_SCHEMA, DERIVED_SCHEMA_VERSION, prescreenMode, coveredDays, longestRun, frequencyRun, weeksOf, frequencyClass, deriveRouteStats, validateDerivedDataset, migrateDerivedDatasetToV2, indexStats, screenLeg, scoreLeg, screenItinerary, scheduleArrivalOffset, loadScheduleIndex, DEFAULT_RULES };

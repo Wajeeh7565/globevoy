@@ -190,23 +190,34 @@ function extractRawEntries(source) {
   return [];
 }
 
+// GV-V56.1-R1: Overlay enrichment NEVER mutates canonical registry identities, provider airport
+// mappings, coordinates, country/region, gateway-transfer flags, or eligibility. Only optional
+// descriptive intelligence (themes, seasonalScores, groundLinks, qualityTier) may be enriched.
 function mergeCatalogueEntry(base, enrichment) {
   if (!enrichment) return base;
   return {
     ...base,
-    code: base.code || enrichment.code,
-    airportCodes: [...new Set([...base.airportCodes, ...enrichment.airportCodes])],
-    city: base.city || enrichment.city,
-    country: base.country || enrichment.country,
-    countryCode: base.countryCode || enrichment.countryCode,
-    region: base.region || enrichment.region,
-    timeZone: base.timeZone || enrichment.timeZone,
-    lat: base.lat ?? enrichment.lat,
-    lng: base.lng ?? enrichment.lng,
     themes: [...new Set([...base.themes, ...enrichment.themes])],
     seasonalScores: Object.keys(base.seasonalScores).length ? base.seasonalScores : enrichment.seasonalScores,
-    groundLinks: base.groundLinks.length ? base.groundLinks : enrichment.groundLinks
+    groundLinks: base.groundLinks.length ? base.groundLinks : enrichment.groundLinks,
+    qualityTier: base.qualityTier === 'standard' && enrichment.qualityTier && enrichment.qualityTier !== 'standard'
+      ? enrichment.qualityTier
+      : base.qualityTier
   };
+}
+
+function normName(v) {
+  return String(v || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function enrichmentMatchesCandidate(enrich, candidate) {
+  if (!enrich || !candidate) return false;
+  if (enrich.countryCode && candidate.countryCode && enrich.countryCode !== candidate.countryCode) return false;
+  if (enrich.country && candidate.country && normName(enrich.country) !== normName(candidate.country)) return false;
+  if (enrich.city && candidate.city && enrich.city.toLowerCase() !== enrich.cityId && normName(enrich.city) !== normName(candidate.city)) {
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -214,12 +225,13 @@ function mergeCatalogueEntry(base, enrichment) {
  *   1. GlobeVoy's unified 1,000-city registry (unified-city-registry-1000-668b.json, `records[]`),
  *   2. The upcoming research-curated 500-city destination intelligence catalogue (`cities[]`),
  *   3. Legacy destination-meta.js (`DESTINATIONS`), optionally passed as `enrichmentSource` to attach
- *      themes/seasonality without limiting discovery to the 250-city legacy subset.
+ *      themes/seasonality without altering canonical identities, airport ownership, or eligibility.
  */
 function createDestinationCatalogueAdapter(source = null, { enrichmentSource = null } = {}) {
   const records = [];
   const byCityId = new Map();
   const byAirport = new Map();
+  const byAirportAll = new Map();
 
   for (const [keyHint, raw] of extractRawEntries(source)) {
     const entry = normalizeCatalogueEntry(raw, keyHint);
@@ -229,6 +241,10 @@ function createDestinationCatalogueAdapter(source = null, { enrichmentSource = n
       byCityId.set(entry.cityId, entry);
     }
     for (const code of entry.airportCodes) {
+      if (!byAirportAll.has(code)) byAirportAll.set(code, []);
+      const list = byAirportAll.get(code);
+      if (!list.some(item => item.cityId === entry.cityId)) list.push(entry);
+
       const prev = byAirport.get(code);
       const entryIsPrimaryDirect = code === entry.code && !entry.requiresGatewayTransfer;
       const prevIsPrimaryDirect = prev ? (code === prev.code && !prev.requiresGatewayTransfer) : false;
@@ -238,19 +254,45 @@ function createDestinationCatalogueAdapter(source = null, { enrichmentSource = n
     }
   }
 
-  // Optional non-restrictive metadata overlay (e.g., themes/seasonal hints from destination-meta or 500-city catalogue)
+  // Optional non-restrictive metadata overlay: preserves all canonical identities, provider airport
+  // mappings, shared-airport hub precedence, and registry eligibility.
   if (enrichmentSource) {
     for (const [keyHint, raw] of extractRawEntries(enrichmentSource)) {
       const enrich = normalizeCatalogueEntry(raw, keyHint);
       if (!enrich) continue;
-      const existing = byCityId.get(enrich.cityId) ||
-        enrich.airportCodes.map(c => byAirport.get(c)).find(Boolean) || null;
+      let existing = byCityId.get(enrich.cityId) || null;
+      if (!existing && enrich.airportCodes.length) {
+        const candidates = [];
+        const seenIds = new Set();
+        for (const c of enrich.airportCodes) {
+          for (const cand of (byAirportAll.get(c) || [])) {
+            if (!seenIds.has(cand.cityId)) { seenIds.add(cand.cityId); candidates.push(cand); }
+          }
+        }
+        const compatible = candidates.filter(cand => enrichmentMatchesCandidate(enrich, cand));
+        if (compatible.length === 1) {
+          existing = compatible[0];
+        } else if (compatible.length > 1) {
+          // Prefer exact city-name match on shared airports; never blindly attach satellite data to hub or vice versa
+          existing = compatible.find(cand => enrich.city && normName(cand.city) === normName(enrich.city)) || null;
+        }
+      }
       if (existing) {
         const merged = mergeCatalogueEntry(existing, enrich);
         const idx = records.indexOf(existing);
         if (idx >= 0) records[idx] = merged;
         byCityId.set(merged.cityId, merged);
-        for (const code of merged.airportCodes) byAirport.set(code, merged);
+        // Update shared-airport lists in place and ONLY update byAirport for airports this city already owns
+        for (const code of existing.airportCodes) {
+          const list = byAirportAll.get(code);
+          if (list) {
+            const pos = list.findIndex(item => item.cityId === merged.cityId);
+            if (pos >= 0) list[pos] = merged;
+          }
+          if (byAirport.get(code)?.cityId === merged.cityId) {
+            byAirport.set(code, merged);
+          }
+        }
       }
     }
   }
@@ -262,6 +304,7 @@ function createDestinationCatalogueAdapter(source = null, { enrichmentSource = n
     list: () => records,
     getByCityId: cityId => byCityId.get(String(cityId || '').trim().toLowerCase()) || null,
     getByAirport: code => byAirport.get(String(code || '').trim().toUpperCase()) || null,
+    getAllByAirport: code => [...(byAirportAll.get(String(code || '').trim().toUpperCase()) || [])],
     matchInterests(record, interests = []) {
       const wanted = normalizeTokenList(interests);
       if (!wanted.length) return { score: 0.5, matched: [], neutral: true };
