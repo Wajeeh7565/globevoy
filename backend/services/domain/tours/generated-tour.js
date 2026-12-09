@@ -4083,7 +4083,8 @@ async function getFareMapGeneratedTourCore(query,options) {
       const legacyBudget=!pilot&&!rolePolicy&&(useBudget||candidateTour?.poolUpgrade===true);
       const policy=rolePolicy&&!poolMode&&Number(tour.estimatedTotalUsd)/Math.max(1,Number(tour.usableTripBudgetUsd))<UPGRADE_USE_BELOW?upgradePolicyFor(role):null;
       const hotelBudgetUsd=(legacyBudget||policy)&&Number(tour.usableTripBudgetUsd)>0&&Number(tour.estimatedTotalUsd)>0?upgradeRoom(tour,hotelUsd,legacyBudget?.97:1):null;
-      const pricingOptions={...options,rateCache,verification,requirePrivateRoom:!!pilot,requireRepairEvidence:hardened||v56PortfolioMode!=='off'};
+      const pricingOptions={...options,rateCache,verification,requirePrivateRoom:!!pilot,
+        requireRepairEvidence:hardened||v56PortfolioMode==='on',capturePortfolioEvidence:v56PortfolioMode!=='off'};
       let priced=await priceFinalTourWithNuitee({ok:true,tour,tours:[tour],diagnostics:{}},pricingQuery,hotelBudgetUsd>0?{...pricingOptions,hotelBudgetUsd,...(policy?{upgradePolicy:policy}:{})}:pricingOptions);
       const overWithRealHotels=p=>pilot?verifiedStays(p?.tour,candidateTour)&&!!p.tour.displayBudget?.lineItems&&!withinPilotBudget(p.tour):p?.diagnostics?.nuiteeLiveStays?.reason==='nuitee-final-tour-over-budget-kept-estimate'||
         ((p?.tour?.stops||[]).length>0&&p.tour.stops.every(st=>st?.hotel?.nuiteeLiveRate)&&
@@ -4333,7 +4334,7 @@ async function getFareMapGeneratedTourCore(query,options) {
     const hotelBudgetUsd=upgradeRoom(r.tour,liveHotelUsd,1);
     if(!(hotelBudgetUsd>liveHotelUsd))return r;
     let priced;
-    try{priced=await priceFinalTourWithNuitee({ok:true,tour:r.unpriced,tours:[r.unpriced],diagnostics:{}},pricingQuery,{...options,rateCache,hotelBudgetUsd,upgradePolicy:policy,verification:r.verification,requirePrivateRoom:!!pilot,requireRepairEvidence:hardened});}catch(_){return r;}
+    try{priced=await priceFinalTourWithNuitee({ok:true,tour:r.unpriced,tours:[r.unpriced],diagnostics:{}},pricingQuery,{...options,rateCache,hotelBudgetUsd,upgradePolicy:policy,verification:r.verification,requirePrivateRoom:!!pilot,requireRepairEvidence:hardened,capturePortfolioEvidence:v56PortfolioMode==='shadow'});}catch(_){return r;}
     const t=priced?.tour,stops=t?.stops||[];
     if(!verifiedStays(t,r.source)||(pilot?!withinPilotBudget(t):overWithProtectedDisplayBudget(t)||!(Number(t.estimatedTotalUsd)<=Number(t.usableTripBudgetUsd))))return r;
     if(!stops.some(st=>st?.hotel?.budgetUpgrade))return r;
@@ -4354,7 +4355,7 @@ async function getFareMapGeneratedTourCore(query,options) {
     const lux=String(env.FARE_MAP_LUXURY_TIERS||'').trim().toLowerCase()==='on'&&Number(r.tour.totalBudgetUsd)>=9000;
     const policy={role:'best-balance',perStayPct:lux?2.5:Number(r.tour.totalBudgetUsd)>=5000?1.5:.5,minGain:.5};
     let priced;
-    try{priced=await priceFinalTourWithNuitee({ok:true,tour:r.unpriced,tours:[r.unpriced],diagnostics:{}},pricingQuery,{...options,rateCache,hotelBudgetUsd,upgradePolicy:policy,verification:r.verification,requirePrivateRoom:!!pilot,requireRepairEvidence:hardened});}catch(_){return r;}
+    try{priced=await priceFinalTourWithNuitee({ok:true,tour:r.unpriced,tours:[r.unpriced],diagnostics:{}},pricingQuery,{...options,rateCache,hotelBudgetUsd,upgradePolicy:policy,verification:r.verification,requirePrivateRoom:!!pilot,requireRepairEvidence:hardened,capturePortfolioEvidence:v56PortfolioMode==='shadow'});}catch(_){return r;}
     const t=priced?.tour,stops=t?.stops||[];
     if(!verifiedStays(t,r.source)||(pilot?!withinPilotBudget(t):overWithProtectedDisplayBudget(t)||!(Number(t.estimatedTotalUsd)<=spendable)))return r;
     if(!stops.some(st=>st?.hotel?.budgetUpgrade)||!(Number(t.estimatedTotalUsd)>Number(r.tour.estimatedTotalUsd)))return r;
@@ -5019,18 +5020,20 @@ async function getFareMapGeneratedTourCore(query,options) {
     // Zero extra provider sends: Comfort Upgrade synthesizes exclusively from existing current-session rateCache
     // replies via a strict cache-only Nuitee guard, preserving the original Balanced offer untouched.
     if(v56PortfolioMode!=='off'&&labelled.length){
+      const portfolioBudget={enteredBudgetDisplay:enteredDisplayBudget,protectedBudgetDisplay:protectedDisplayBudget,
+        currency:pricingQuery.currency||query.currency||'CAD',requirePrivateRoom:!!pilot};
       // Choose the Comfort Upgrade anchor from the contract's own Balanced Experience anchor so Comfort Upgrade
       // always upgrades the actual Balanced Experience itinerary (exact same route & matching originalVerifiedBaseline).
       const preAnchor=portfolioContract.assembleExperiencePortfolio({
         verifiedPool:labelled.map(r=>r.tour),
-        query,
-        budget:{enteredBudgetDisplay:enteredDisplayBudget,protectedBudgetDisplay:protectedDisplayBudget,currency:pricingQuery.currency||query.currency||'CAD'},
+        query:pricingQuery,
+        budget:portfolioBudget,
         env
       });
       const preBalancedTour=preAnchor.options.find(o=>o.role===portfolioContract.PORTFOLIO_ROLES.BALANCED_EXPERIENCE)?.tour||null;
-      const balancedRow=(preBalancedTour&&labelled.find(r=>r.tour===preBalancedTour))||labelled.find(r=>r.role==='best-balance')||labelled[0];
+      const balancedRow=preBalancedTour&&labelled.find(r=>r.tour===preBalancedTour);
       let comfortCandidateRow=null;
-      if(balancedRow?.unpriced&&((rateCache&&rateCache.size>0)||options.applyNuiteeLiveStays)){
+      if(balancedRow?.unpriced&&rateCache.size>0){
         const baseHotelUsd=(balancedRow.tour.stops||[]).reduce((sum,st)=>sum+(Number(st?.hotel?.estimatedStayUsd??st?.hotel?.totalStayUsd)||0),0);
         const baseFlightsUsd=Math.max(0,Number(balancedRow.tour.estimatedTotalUsd)-baseHotelUsd);
         const spendableUsd=Number(balancedRow.tour.usableTripBudgetUsd)||0;
@@ -5053,19 +5056,23 @@ async function getFareMapGeneratedTourCore(query,options) {
         for(let ci=0;ci<ceilingsUsd.length;ci++){
           const isFlexPass=ci>0;
           try{
+            // Pricing synchronizes the hotel into nested page views. Keep those writes on a copy.
+            const unpriced=structuredClone(balancedRow.unpriced);
             const priced=await priceFinalTourWithNuitee(
-              {ok:true,tour:balancedRow.unpriced,tours:[balancedRow.unpriced],diagnostics:{}},
+              {ok:true,tour:unpriced,tours:[unpriced],diagnostics:{}},
               pricingQuery,
-              {...options,fetch:cacheOnlyFetch,cacheOnly:true,shadowCacheRead:v56PortfolioMode==='shadow',rateCache,hotelBudgetUsd:ceilingsUsd[ci],upgradePolicy:{role:'best-balance',perStayPct:1.5,minGain:0.5},verification:cacheOnlyVerify,requirePrivateRoom:!!pilot,requireRepairEvidence:true}
+              {...options,fetch:cacheOnlyFetch,cacheOnly:true,shadowCacheRead:true,rateCache,hotelBudgetUsd:ceilingsUsd[ci],
+                upgradePolicy:{role:'best-balance',perStayPct:1.5,minGain:0.5},verification:cacheOnlyVerify,
+                requirePrivateRoom:!!pilot,requireRepairEvidence:true,capturePortfolioEvidence:true}
             );
             const ct=priced?.tour;
             const liveDisp=Number(ct?.displayBudget?.lineItems?.exactTotal??ct?.displayBudget?.exactTotal);
             const ceilingDisp=isFlexPass?v56BudgetFlex.effectiveCeilingDisplay:protectedDisplayBudget;
             if(ct&&verifiedStays(ct,balancedRow.source)&&(ct.stops||[]).some(st=>st?.hotel?.budgetUpgrade)&&Number.isFinite(liveDisp)&&liveDisp<=ceilingDisp+1e-6){
-              const withEvidence=attachUpgradeEvidence(balancedRow.tour,ct,'v56-comfort-upgrade');
-              const proof=portfolioContract.verifyComfortUpgradeProof(balancedRow.tour,withEvidence,{requirePrivateRoom:!!pilot});
+              const proof=portfolioContract.verifyComfortUpgradeProof(balancedRow.tour,ct,{query:pricingQuery,requirePrivateRoom:!!pilot,rateCache});
               if(proof.ok){
-                comfortCandidateRow={...balancedRow,tour:{...withEvidence,v56ComfortVariant:true},role:portfolioContract.PORTFOLIO_ROLES.COMFORT_UPGRADE,comfortFromCache:true};
+                const withEvidence={...ct,originalVerifiedBaseline:proof.originalVerifiedBaseline,upgradeEvidence:proof.upgradeEvidence};
+                comfortCandidateRow={...balancedRow,tour:withEvidence,role:portfolioContract.PORTFOLIO_ROLES.COMFORT_UPGRADE};
                 break;
               }
             }
@@ -5078,22 +5085,24 @@ async function getFareMapGeneratedTourCore(query,options) {
       if(v56BudgetFlex.allowed)for(const fr of flexVerifiedPool)rowByTour.set(fr.tour,fr);
       const sharedVerifiedPool=[
         ...labelled.map(r=>r.tour),
-        ...(comfortCandidateRow?[comfortCandidateRow.tour]:[]),
         ...(v56BudgetFlex.allowed?flexVerifiedPool.map(fr=>fr.tour):[])
       ];
       const portfolio=portfolioContract.assembleExperiencePortfolio({
         verifiedPool:sharedVerifiedPool,
-        query,
-        budget:{enteredBudgetDisplay:enteredDisplayBudget,protectedBudgetDisplay:protectedDisplayBudget,currency:pricingQuery.currency||query.currency||'CAD',requirePrivateRoom:!!pilot},
+        comfortUpgrade:comfortCandidateRow?{baseline:balancedRow.tour,tour:comfortCandidateRow.tour}:null,
+        rateCache,
+        query:pricingQuery,
+        budget:portfolioBudget,
         env
       });
       diagnostics.experiencePortfolio={
         mode:v56PortfolioMode,
         sharedPoolSize:portfolio.sharedPoolSize,
         liveVerifiedPoolSize:portfolio.liveVerifiedPoolSize,
+        rejectedUnverifiedCount:portfolio.rejectedUnverifiedCount,
         optionCount:portfolio.options.length,
         roles:portfolio.options.map(o=>o.role),
-        zeroExtraSendComfortBuilt:Boolean(comfortCandidateRow),
+        zeroExtraSendComfortBuilt:portfolio.options.some(o=>o.role===portfolioContract.PORTFOLIO_ROLES.COMFORT_UPGRADE),
         flexPoolCandidates:flexVerifiedPool.length,
         budgetFlex:portfolio.budgetFlex,
         invariants:portfolio.invariants,

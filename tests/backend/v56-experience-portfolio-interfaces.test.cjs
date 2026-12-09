@@ -33,7 +33,8 @@ const nuiteeStays = require('../../backend/services/domain/live-fares/nuitee-liv
 const unifiedRegistry = require('../../backend/data/unified-city-registry-1000-668b.json');
 const destinationMeta = require('../../backend/data/destination-meta');
 const optimizer = require('../../backend/services/domain/fare-map/fare-map-optimizer');
-const { applyTravellerPricingToTour } = require('../../backend/services/domain/pricing/traveller-pricing');
+const { attachTourPresentation, currencyToUsdRate, verifiedLineItems } = require('../../backend/services/domain/pricing/budget-presentation');
+const { applyTravellerPricingToTour, priceTransportLeg } = require('../../backend/services/domain/pricing/traveller-pricing');
 const h = require('./v54-shuffle-harness.cjs');
 
 function makeLiveTour({
@@ -47,76 +48,71 @@ function makeLiveTour({
   originalVerifiedBaseline = null,
   upgradeEvidence = null
 }) {
-  const observedAt = '2026-12-09T06:00:00.000Z';
-  return {
-    id,
-    verified,
-    liveVerified: verified,
-    flightsVerified: verified,
-    hotelsVerified: verified,
-    experienceScore,
-    displayBudget: { exactTotal, currency },
-    estimatedTotalUsd: Math.round((exactTotal / 1.38) * 100) / 100,
-    stops: stops.map(s => {
-      const checkin = s.checkin || '2027-05-11';
-      const checkout = s.checkout || '2027-05-15';
-      const refundableTag = s.refundableTag !== undefined
-        ? s.refundableTag
-        : (s.refundable === true ? 'RFN' : s.refundable === false ? 'NRFN' : 'NRFN');
-      return {
-        cityId: s.cityId,
-        city: s.city || s.cityId,
-        country: s.country || 'PT',
-        arrivalDate: checkin,
-        departureDate: checkout,
-        nights: s.nights ?? 4,
-        usefulNights: s.usefulNights ?? s.nights ?? 4,
-        themes: s.themes || ['culture'],
-        hotel: {
-          name: s.hotelName || `${s.cityId} Hotel`,
-          livePriceVerified: verified,
-          rating: s.rating ?? 7.8,
-          nuiteeLiveRate: {
-            sourceType: verified ? (s.sourceType || 'LIVE') : 'CACHED',
-            checkin,
-            checkout,
-            rating: s.rating ?? 7.8,
-            refundableTag,
-            boardName: s.boardName || 'Room Only',
-            privateRoom: s.privateRoom !== undefined ? s.privateRoom : true,
-            feesVerified: s.feesVerified !== undefined ? s.feesVerified : true,
-            payAtHotelAmount: s.payAtHotelAmount !== undefined ? s.payAtHotelAmount : 0,
-            currency: s.currency || currency,
-            verifiedOccupancy: s.verifiedOccupancy !== undefined ? s.verifiedOccupancy : { adults: 1, children: 0, rooms: 1 },
-            totalUsd: s.hotelUsd ?? 400,
-            observedAt: s.observedAt !== undefined ? s.observedAt : observedAt
-          }
+  const observedAt = new Date().toISOString();
+  const usdRate = currencyToUsdRate(currency);
+  const addDays = (value, days) => new Date(Date.parse(value) + days * 86400000).toISOString().slice(0, 10);
+  const flightPrices = legs.map(l => l.partyAmount ?? 200);
+  const hotelMinor = Math.round((exactTotal - flightPrices.reduce((sum, price) => sum + price, 0)) * 100);
+  const offers = [];
+  for (const [i, s] of stops.entries()) {
+    const checkin = s.checkin || offers.at(-1)?.departureDate || '2027-05-11';
+    const checkout = s.checkout || addDays(checkin, s.nights ?? 4);
+    const countryCode = s.country || 'PT';
+    const city = s.city || s.cityId;
+    const hotelId = id + '-' + s.cityId;
+    const fees = s.payAtHotelAmount ?? 0;
+    const perHotelMinor = Math.floor(hotelMinor / stops.length) + (i === 0 ? hotelMinor % stops.length : 0);
+    const amount = perHotelMinor / 100 - fees;
+    const refundableTag = s.refundableTag !== undefined ? s.refundableTag : s.refundable ? 'RFN' : 'NRFN';
+    offers.push({
+      cityId: s.cityId, city, country: countryCode, countryCode, arrivalDate: checkin, departureDate: checkout,
+      nights: s.nights ?? 4, usefulNights: s.usefulNights ?? s.nights ?? 4, themes: s.themes || ['culture'],
+      hotel: {
+        name: s.hotelName || s.cityId + ' Hotel',
+        nuiteeHotelId: hotelId,
+        livePriceVerified: verified,
+        rating: s.rating ?? 7.8,
+        nuiteeLiveRate: {
+          hotelId, requestMarket: { city, country: countryCode },
+          sourceType: verified ? (s.sourceType || 'LIVE') : 'CACHED',
+          checkin, checkout, amount, rating: s.rating ?? 7.8, refundableTag,
+          boardName: s.boardName || 'Room Only', privateRoom: s.privateRoom ?? true,
+          feesVerified: s.feesVerified === undefined ? true : s.feesVerified,
+          payAtHotelAmount: s.payAtHotelAmount === undefined ? 0 : s.payAtHotelAmount,
+          currency: s.currency || currency,
+          verifiedOccupancy: s.verifiedOccupancy === undefined ? { adults: 1, children: 0, rooms: 1 } : s.verifiedOccupancy,
+          verifiedRoomOccupancies: [{ adults: 1, children: [] }],
+          totalUsd: Math.round((amount + fees) * usdRate),
+          observedAt: s.observedAt === undefined ? observedAt : s.observedAt
         }
-      };
-    }),
-    legs: legs.map(l => {
-      const departureDate = l.departureDate || '2027-05-10';
-      return {
-        from: { airportCode: l.from },
-        to: { airportCode: l.to },
-        departureDate,
-        stops: l.stops ?? 0,
-        liveFareVerified: verified,
-        providerDateEvidence: {
-          sourceType: verified ? (l.sourceType || 'LIVE') : 'CACHED',
-          exactDateMatch: l.exactDateMatch !== undefined ? l.exactDateMatch : true,
-          departureDate: l.evidenceDepartureDate || departureDate,
-          passengers: l.passengers !== undefined ? l.passengers : 1,
-          providerCurrency: l.currency || currency,
-          providerPartyTotalAmount: l.partyAmount !== undefined ? l.partyAmount : (l.priceUsd ?? 350),
-          observedAt: l.observedAt !== undefined ? l.observedAt : observedAt
-        },
-        cheapestOneWay: { live: verified, durationMinutes: l.durationMin ?? 420, priceUsd: l.priceUsd ?? 350 }
-      };
-    }),
+      }
+    });
+  }
+  const flightLegs = legs.map((l, i) => {
+    const departureDate = l.departureDate || offers[i - 1]?.departureDate || '2027-05-10';
+    const arrivalDate = offers[i]?.arrivalDate || departureDate;
+    const amount = flightPrices[i];
+    const ev = {
+      origin: l.from, destination: l.to, sourceType: verified ? (l.sourceType || 'LIVE') : 'CACHED',
+      exactDateMatch: l.exactDateMatch ?? true, productionEligible: verified,
+      departureDate: l.evidenceDepartureDate || departureDate, arrivalDate,
+      passengers: l.passengers ?? 1, providerCurrency: l.currency || currency,
+      providerPartyTotalAmount: amount, fareAmountBasis: 'party-total', ignavId: l.from + '-' + l.to + '-' + departureDate,
+      segments: [{ arriveLocal: arrivalDate + 'T15:00:00' }], observedAt: l.observedAt === undefined ? observedAt : l.observedAt
+    };
+    return priceTransportLeg({ from: { airportCode: l.from }, to: { airportCode: l.to }, departureDate, arrivalDate,
+      stops: l.stops ?? 0, liveFareVerified: verified, providerDateEvidence: ev,
+      cheapestOneWay: { ...ev, durationMinutes: l.durationMin ?? 420 } },
+    { adults: 1, currency }, { amountBasis: 'party-total', partyTotalAmountUsd: amount * usdRate });
+  });
+  const tour = {
+    id, verified, liveVerified: verified, flightsVerified: verified, hotelsVerified: verified, experienceScore,
+    fareMap: { arrivalDatesVerified: true }, legs: flightLegs, stops: offers,
+    estimatedTotalUsd: Math.round(exactTotal * usdRate),
     ...(originalVerifiedBaseline ? { originalVerifiedBaseline } : {}),
     ...(upgradeEvidence ? { upgradeEvidence } : {})
   };
+  return { ...tour, displayBudget: { currency, lineItems: verifiedLineItems(tour, currency) } };
 }
 
 function makeDerivedScheduleFixture(months = ['2027-05']) {
@@ -533,7 +529,38 @@ test('Blocker B: Comfort Upgrade enforces strict cache-only termination before p
     stops: [{ cityId: 'LIS', nights: 4, checkin: '2027-05-11', checkout: '2027-05-15', rating: 9.0, refundable: true, boardName: 'Bed and Breakfast', privateRoom: true, feesVerified: true, verifiedOccupancy: { adults: 1, children: 0, rooms: 1 } }],
     legs: [{ from: 'YYZ', to: 'LIS', departureDate: '2027-05-10', stops: 0, durationMin: 420, passengers: 1 }, { from: 'LIS', to: 'YYZ', departureDate: '2027-05-15', stops: 0, durationMin: 450, passengers: 1 }]
   });
-  assert.equal(verifyComfortUpgradeProof(balanced, validComfort, { requirePrivateRoom: true }).ok, true);
+  const rateCache = new Map();
+  const query = { currency: 'CAD', budget: 3000, adults: 1, rooms: 1 };
+  const policy = { env: { ENABLE_NUITEE_LIVE_STAYS: 'true', NUITEE_SECRET_ID: 'offline' }, rateCache,
+    getSecretValue: async () => JSON.stringify({ apiKey: 'prod_test_not_real' }), capturePortfolioEvidence: true,
+    requireRepairEvidence: true, requirePrivateRoom: true };
+  const payload = { hotels: [], data: [] };
+  for (const offer of [balanced, validComfort]) {
+    const { hotel } = offer.stops[0];
+    const { amount, refundableTag, boardName, rating } = hotel.nuiteeLiveRate;
+    const hotelId = hotel.nuiteeHotelId;
+    payload.hotels.push({ id: hotelId, name: hotel.name, rating });
+    payload.data.push({ hotelId, roomTypes: [{ offerId: 'offer-' + hotelId, offerRetailRate: { amount, currency: 'CAD' },
+      rates: [{ name: 'Private Double Room', adultCount: 1, childCount: 0, childrenAges: [], boardName,
+        retailRate: { total: [{ amount, currency: 'CAD' }], taxesAndFees: [] }, cancellationPolicies: { refundableTag } }] }] });
+  }
+  let providerSends = 0;
+  const pricedBaseline = await nuiteeStays.applyNuiteeLiveStays(balanced, query, { ...policy, fetch: async () => {
+    providerSends++;
+    return { status: 200, text: async () => JSON.stringify(payload) };
+  } });
+  const original = structuredClone(pricedBaseline.tour);
+  const repriced = await nuiteeStays.applyNuiteeLiveStays(balanced, query, { ...policy,
+    cacheOnly: true, hotelBudgetUsd: 2000, upgradePolicy: { perStayPct: 0.5, minGain: 0.5 },
+    fetch: async () => { providerSends++; throw new Error('cache-only'); } });
+  const quotedBaseline = attachTourPresentation(pricedBaseline.tour, query);
+  const quotedUpgrade = attachTourPresentation(repriced.tour, query);
+  const proof = verifyComfortUpgradeProof(quotedBaseline, quotedUpgrade, { query, rateCache, requirePrivateRoom: true });
+  assert.equal(proof.ok, true, proof.reasons.join(', '));
+  assert.equal(proof.improvements.ratingDelta, 1.2);
+  assert.equal(proof.improvements.gainedBreakfastStays, 1);
+  assert.equal(providerSends, 1);
+  assert.deepEqual(pricedBaseline.tour, original);
 
   // Price-only upgrade with zero comfort gain -> REJECTED!
   const priceOnly = makeLiveTour({
@@ -689,57 +716,54 @@ test('Blocker A + B + C serving-path integration: mandatory <=20 metering gate, 
       let ignavSends = 0;
       let nuiteeSends = 0;
       const flights = async (tour, q) => {
-        const isSingle = (tour.stops || []).length === 1;
-        const isAdv = (Number(tour.totalNights) || 0) >= 9;
-        const perLeg = isSingle ? 250 : isAdv ? (adventureExceedsByFlex ? 520 : 350) : 310;
-        ignavSends += (tour.legs || []).length;
+        const isSingle = tour.stops.length === 1;
+        const isAdv = Number(tour.totalNights) >= 9;
+        const scale = q.currency === 'USD' ? 0.735 : 1;
+        const perLeg = Math.round(scale * (isSingle ? 250 : isAdv ? (adventureExceedsByFlex ? 520 : 350) : 310));
+        ignavSends += tour.legs.length;
         const quoted = await h.quoteFlights(tour, q, perLeg);
         const cur = String(q.currency || 'CAD').toUpperCase();
-        if (cur !== 'CAD') {
-          quoted.tour.legs = quoted.tour.legs.map(l => ({ ...l, providerDateEvidence: { ...l.providerDateEvidence, providerCurrency: cur } }));
-        }
-        return quoted;
+        const legs = quoted.tour.legs.map(leg => {
+          const origin = leg.from.airportCode || leg.from.code, destination = leg.to.airportCode || leg.to.code;
+          const evidence = { ...leg.providerDateEvidence, origin, destination, providerCurrency: cur,
+            fareAmountBasis: 'party-total', ignavId: origin + '-' + destination + '-' + leg.departureDate };
+          return priceTransportLeg({ ...leg, providerDateEvidence: evidence, cheapestOneWay: evidence }, q,
+            { amountBasis: 'party-total', partyTotalAmountUsd: perLeg * currencyToUsdRate(cur) });
+        });
+        return { ...quoted, tour: applyTravellerPricingToTour({ ...quoted.tour, legs }, q) };
       };
       const hotels = async (tour, q, opts = {}) => {
-        if (opts.cacheOnly !== true) nuiteeSends += (tour.stops || []).length;
-        const observedAt = new Date().toISOString();
-        const cur = String(q.currency || 'CAD').toUpperCase();
-        const usdScale = cur === 'USD' ? 1 : 0.735;
-        const isSingle = (tour.stops || []).length === 1;
-        const isAdv = (tour.stops || []).reduce((s, st) => s + (Number(st.nights) || 0), 0) >= 9;
-        const upgradeRequested = Boolean(opts.upgradePolicy && comfortAvailable);
-        const basePerStop = isSingle ? 220 : isAdv ? (adventureExceedsByFlex ? 440 : 290) : 260;
-        const perStop = upgradeRequested ? basePerStop + 130 : basePerStop;
-        const stops = (tour.stops || []).map(stop => ({
-          ...stop,
-          hotel: {
-            ...stop.hotel,
-            name: upgradeRequested ? 'Comfort Boutique Hotel' : 'Standard Private Hotel',
-            provider: 'nuitee',
-            livePriceVerified: true,
-            rating: upgradeRequested ? 9.0 : 7.8,
-            estimatedStayUsd: perStop * usdScale,
-            totalStayUsd: perStop * usdScale,
-            ...(upgradeRequested ? { budgetUpgrade: { fromHotelId: 'std-1', fromRating: 7.8, extraUsd: Math.round(130 * usdScale), role: 'best-balance', ratingGain: 1.2 } } : {}),
-            nuiteeLiveRate: {
-              sourceType: 'LIVE',
-              privateRoom: true,
-              feesVerified: true,
-              verifiedOccupancy: { adults: 1, children: 0, rooms: 1 },
-              amount: perStop,
-              currency: cur,
-              totalUsd: perStop * usdScale,
-              rating: upgradeRequested ? 9.0 : 7.8,
-              refundableTag: upgradeRequested ? 'RFN' : 'NRFN',
-              boardName: upgradeRequested ? 'Bed and Breakfast' : 'Room Only',
-              observedAt,
-              checkin: stop.arrivalDate,
-              checkout: stop.departureDate,
-              payAtHotelAmount: 0
+        const isSingle = tour.stops.length === 1;
+        const isAdv = tour.stops.reduce((sum, stop) => sum + stop.nights, 0) >= 9;
+        const scale = q.currency === 'USD' ? 0.735 : 1;
+        const basePerStop = Math.round(scale * (isSingle ? 220 : isAdv ? (adventureExceedsByFlex ? 440 : 290) : 260));
+        return nuiteeStays.applyNuiteeLiveStays(tour, q, { ...opts,
+          getSecretValue: async () => JSON.stringify({ apiKey: 'prod_test_not_real' }),
+          fetch: async (_url, init) => {
+            assert.equal(opts.cacheOnly, undefined, 'Cache-only repricing must never call fetch');
+            nuiteeSends++;
+            const request = JSON.parse(init.body);
+            const fixtures = [
+              ['standard', 'Standard Private Hotel', 7.8, basePerStop, 'NRFN', 'Room Only'],
+              ...(comfortAvailable ? [['comfort', 'Comfort Boutique Hotel', 9.0, basePerStop + Math.round(130 * scale), 'RFN', 'Bed and Breakfast']] : [])
+            ];
+            const payload = { hotels: [], data: [] };
+            for (const [id, name, rating, amount, refundableTag, boardName] of fixtures) {
+              payload.hotels.push({ id, name, rating, starRating: 3 });
+              payload.data.push({ hotelId: id, roomTypes: [{
+                offerId: 'offer-' + id,
+                offerRetailRate: { amount, currency: request.currency },
+                rates: request.occupancies.map(occupancy => ({
+                  name: 'Private Double Room', boardName, adultCount: occupancy.adults,
+                  childCount: occupancy.children.length, childrenAges: occupancy.children,
+                  cancellationPolicies: { refundableTag },
+                  retailRate: { total: [{ amount, currency: request.currency }], taxesAndFees: [] }
+                }))
+              }] });
             }
+            return { status: 200, text: async () => JSON.stringify(payload) };
           }
-        }));
-        return { tour: applyTravellerPricingToTour({ ...tour, stops }, q), summary: { applied: true } };
+        });
       };
       return { flights, hotels, counts: () => ({ ignavSends, nuiteeSends, total: ignavSends + nuiteeSends }) };
     };
@@ -778,6 +802,12 @@ test('Blocker A + B + C serving-path integration: mandatory <=20 metering gate, 
     assert.equal(resPilotOn.result.tours.length, 4);
     assert.ok(pPilotOn.counts().total <= 20);
     assert.equal(resPilotOn.result.diagnostics.experiencePortfolioFallback, undefined);
+    const liveBalanced = resPilotOn.result.tours.find(t => t.portfolioRole === PORTFOLIO_ROLES.BALANCED_EXPERIENCE);
+    const liveComfort = resPilotOn.result.tours.find(t => t.portfolioRole === PORTFOLIO_ROLES.COMFORT_UPGRADE);
+    assert.ok(resPilotOn.result.diagnostics.experiencePortfolio.zeroExtraSendComfortBuilt);
+    assert.deepEqual(liveComfort.legs.map(l => l.providerDateEvidence), liveBalanced.legs.map(l => l.providerDateEvidence));
+    assert.equal(liveComfort.originalVerifiedBaseline.exactTotal, liveBalanced.displayBudget.lineItems.exactTotal);
+    assert.ok(liveComfort.portfolioOption.proof.improvements.ratingDelta >= 0.5);
     // Verify R2-C reserve fields on serving path with flex disabled (budget 3000 -> protected 2700 -> reserve 300)
     const pilotBalOpt = resPilotOn.result.tours.find(t => t.portfolioRole === PORTFOLIO_ROLES.BALANCED_EXPERIENCE).portfolioOption;
     assert.equal(pilotBalOpt.plannedSpendingReserveDisplay, 300);
@@ -824,7 +854,7 @@ test('Blocker A + B + C serving-path integration: mandatory <=20 metering gate, 
       flights: pNonPilotMetered.flights,
       hotels: pNonPilotMetered.hotels
     });
-    assert.equal(resNonPilotMetered.result.tours.length, 4);
+    assert.equal(resNonPilotMetered.result.tours.length, 4, JSON.stringify({ portfolio: resNonPilotMetered.result.diagnostics.experiencePortfolio, cards: resNonPilotMetered.result.tours.map(t => [t.tourRole, t.displayBudget.lineItems]) }));
     assert.equal(resNonPilotMetered.result.tours[0].portfolioOption.enteredBudgetDisplay, 2200);
     assert.equal(resNonPilotMetered.result.tours[0].portfolioOption.protectedBudgetDisplay, 1980, 'Non-pilot path must preserve 10% spending reserve');
     assert.equal(resNonPilotMetered.result.tours[0].portfolioOption.plannedSpendingReserveDisplay, 220);
@@ -895,4 +925,110 @@ test('buildSharedVerificationPlan prioritizes shared outbound legs in one unifie
   assert.equal(plan.uniqueOutboundKeys, 2);
   assert.equal(plan.estimatedLegReuseCount, 2);
   assert.equal(plan.queue[0].sharedOutboundKey, 'YYZ>LIS:2027-05-10');
+});
+
+
+test('R3-A: shadow leaves V55 cards, verification and Nuitée request bodies unchanged with incomplete or complete room evidence', async () => {
+  const { ARMS, buildCases, runArm } = require('../performance/v55-quality-benchmark.cjs');
+  const { getGeneratedTour } = require('../../backend/services/domain/tours/generated-tour');
+  const fixture = buildCases().find(c => c.id.startsWith('LHR|4000'));
+  async function replay(mode, omitOccupancy) {
+    const arm = { ...ARMS[3], env: { ...ARMS[3].env, FARE_MAP_VERIFICATION_STAGE1: 'off',
+      FARE_MAP_BUDGET_HARDENING: 'off', EXPERIENCE_PORTFOLIO_V56: mode } };
+    let response, telemetry;
+    const requests = [];
+    const { rows: [row] } = await runArm(arm, [fixture], 3, async (query, options) => {
+      response = await getGeneratedTour(query, { ...options, onVerification: data => {
+        telemetry = data;
+        options.onVerification(data);
+      }, fetch: async (url, init) => {
+        requests.push(init.body);
+        const reply = await options.fetch(url, init);
+        if (!omitOccupancy || reply.status !== 200) return reply;
+        return { ...reply, text: async () => {
+          const payload = JSON.parse(await reply.text());
+          for (const hotel of payload.data) for (const room of hotel.roomTypes) for (const rate of room.rates) {
+            delete rate.adultCount;
+            delete rate.childCount;
+            delete rate.childrenAges;
+          }
+          return JSON.stringify(payload);
+        } };
+      } });
+      return response;
+    });
+    return { cards: row.shownCards, ignav: row.ignavHttpCalls, nuitee: row.nuiteeHttpCalls, requests: requests.sort(),
+      usage: telemetry.usage, checks: response.diagnostics.poolChecks,
+      shadow: response.diagnostics.experiencePortfolio };
+  }
+
+  for (const incomplete of [true, false]) {
+    const { shadow: _, ...off } = await replay('off', incomplete);
+    const { shadow, ...observed } = await replay('shadow', incomplete);
+    assert.equal(off.cards.length, 3, 'V55 control must serve three real adapter quotes');
+    assert.deepEqual(observed, off, 'Shadow must preserve the V55 cards, sends, request bodies and meter');
+    if (incomplete) assert.equal(shadow.rejectedUnverifiedCount, 3);
+    else assert.equal(shadow.liveVerifiedPoolSize, 3);
+  }
+});
+
+test('R3-B: live evidence binds the flight, stay, party, currency, age and reconciled price', async t => {
+  const fixture = makeLiveTour({ id: 'exact', exactTotal: 1450,
+    stops: [{ cityId: 'LIS', checkin: '2027-05-11', checkout: '2027-05-15' }],
+    legs: [{ from: 'YYZ', to: 'LIS', departureDate: '2027-05-10' }, { from: 'LIS', to: 'YYZ', departureDate: '2027-05-15' }] });
+  const verify = tour => assembleExperiencePortfolio({ verifiedPool: [tour], query: { currency: 'CAD', adults: 1, rooms: 1 },
+    budget: { enteredBudgetDisplay: 2600, protectedBudgetDisplay: 2340 }, env: { EXPERIENCE_PORTFOLIO_V56: 'on' } });
+  assert.equal(verify(fixture).options[0].exactTotalDisplay, 1450);
+  const mutations = {
+    'wrong flight origin': x => { x.legs[0].providerDateEvidence.origin = 'YUL'; },
+    'wrong flight destination': x => { x.legs[0].providerDateEvidence.destination = 'OPO'; },
+    'wrong flight arrival': x => { x.legs[0].providerDateEvidence.arrivalDate = '2027-05-12'; },
+    'wrong flight party': x => { x.legs[0].providerDateEvidence.passengers = 2; },
+    'wrong flight currency': x => { x.legs[0].providerDateEvidence.providerCurrency = 'USD'; },
+    'wrong flight party composition': x => { x.legs[0].pricingIntegrity.children = 1; },
+    'wrong flight party price': x => { x.legs[0].providerDateEvidence.providerPartyTotalAmount += 100; },
+    'wrong hotel currency': x => { x.stops[0].hotel.nuiteeLiveRate.currency = 'EUR'; },
+    'wrong hotel occupancy': x => { x.stops[0].hotel.nuiteeLiveRate.verifiedOccupancy = { adults: 2, children: 0, rooms: 1 }; },
+    'wrong room count': x => { x.stops[0].hotel.nuiteeLiveRate.verifiedOccupancy.rooms = 2; },
+    'wrong hotel city': x => { x.stops[0].hotel.nuiteeLiveRate.requestMarket.city = 'OPO'; },
+    'wrong hotel property': x => { x.stops[0].hotel.nuiteeLiveRate.hotelId = 'different-property'; },
+    'wrong verified hotel USD total': x => { x.stops[0].hotel.nuiteeLiveRate.totalUsd += 100; },
+    'null hotel fees': x => { x.stops[0].hotel.nuiteeLiveRate.payAtHotelAmount = null; },
+    'stale flight': x => { x.legs[0].providerDateEvidence.observedAt = '2020-01-01T00:00:00.000Z'; },
+    'future hotel': x => { x.stops[0].hotel.nuiteeLiveRate.observedAt = '2099-01-01T00:00:00.000Z'; },
+    'missing itinerary stay dates': x => { delete x.stops[0].arrivalDate; delete x.stops[0].departureDate; },
+    'unreconciled displayed total': x => { x.displayBudget.exactTotal = 1; if (x.displayBudget.lineItems) x.displayBudget.lineItems.exactTotal = 1; }
+  };
+  for (const [name, mutate] of Object.entries(mutations)) {
+    await t.test(name, () => {
+      const offer = structuredClone(fixture);
+      mutate(offer);
+      assert.deepEqual(verify(offer).options, []);
+    });
+  }
+});
+
+test('R3-C: Comfort cannot come from an ordinary pool row or replace the verified flight', () => {
+  const legs = [{ from: 'YYZ', to: 'LIS', departureDate: '2027-05-10' }, { from: 'LIS', to: 'YYZ', departureDate: '2027-05-15' }];
+  const baseline = makeLiveTour({ id: 'balanced', exactTotal: 1450, experienceScore: 1, legs,
+    stops: [{ cityId: 'LIS', rating: 8, refundable: true }] });
+  const better = makeLiveTour({ id: 'higher-rated', exactTotal: 1550, experienceScore: 0.1, legs,
+    stops: [{ cityId: 'LIS', rating: 9.4, refundable: true }] });
+  const savings = makeLiveTour({ id: 'savings', exactTotal: 950, experienceScore: 0.1,
+    legs: [{ from: 'YYZ', to: 'OPO' }, { from: 'OPO', to: 'YYZ' }], stops: [{ cityId: 'OPO', rating: 7 }] });
+  const assemble = (extra = {}) => assembleExperiencePortfolio({ verifiedPool: [baseline, better, savings],
+    ...extra,
+    budget: { enteredBudgetDisplay: 2600, protectedBudgetDisplay: 2340 }, env: { EXPERIENCE_PORTFOLIO_V56: 'on' } });
+  const original = structuredClone(baseline);
+  assert.deepEqual(assemble().options.map(x => x.role), ['maximum-savings', 'balanced-experience']);
+  assert.deepEqual(assemble({ comfortUpgrade: { baseline, tour: better }, rateCache: new Map() }).options.map(x => x.role),
+    ['maximum-savings', 'balanced-experience'], 'The caller must also prove reuse of the same real session cache entry');
+  assert.deepEqual(baseline, original);
+  better.legs[0].providerDateEvidence.ignavId = 'different-offer';
+  assert.ok(verifyComfortUpgradeProof(baseline, better).reasons.includes('mismatched-flight-offer:0'),
+    'same route and date do not identify the same flight');
+  const unprovedFees = structuredClone(baseline);
+  delete unprovedFees.stops[0].hotel.nuiteeLiveRate.feesVerified;
+  assert.equal(verifyComfortUpgradeProof(unprovedFees, makeLiveTour({ id: 'higher-rated', exactTotal: 1550, legs,
+    stops: [{ cityId: 'LIS', rating: 9.4, refundable: true }] })).ok, false);
 });

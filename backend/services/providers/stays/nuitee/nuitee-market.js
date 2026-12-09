@@ -5,6 +5,14 @@ const propertyId = /^[A-Za-z0-9_-]{2,64}$/;
 const cityName = value => String(value ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
   .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
+// The city-rate reply can omit property location. When present it must agree with the quoted market.
+function matchesReportedMarket(property, request) {
+  const city = cityName(property?.city_name ?? property?.city);
+  const country = String(property?.country_code ?? property?.country ?? '').trim().toUpperCase();
+  return (!city || city === cityName(request.cityName)) &&
+    (!/^[A-Z]{2}$/.test(country) || country === request.countryCode);
+}
+
 function point(record) {
   const { latitude, longitude } = record || {};
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude) ||
@@ -62,4 +70,4 @@ function catalogueMarkets(evidence, registry) {
   return markets;
 }
 
-module.exports = { matchesMarket, matchesOccupancies, catalogueMarkets, propertyId };
+module.exports = { matchesMarket, matchesReportedMarket, matchesOccupancies, catalogueMarkets, propertyId };

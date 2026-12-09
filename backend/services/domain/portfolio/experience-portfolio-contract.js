@@ -1,5 +1,12 @@
 'use strict';
 
+const { currencyToUsdRate, normalizeCurrency, verifiedLineItems } = require('../pricing/budget-presentation');
+const { normalizeParty } = require('../pricing/traveller-pricing');
+const { observationIsCurrent } = require('../live-fares/ignav-fare-cache');
+const { endpointCode, portfolioFlightRequest } = require('../live-fares/ignav-live-fares');
+const { OFFER_MAX_AGE_MS, portfolioHotelQuote, sameCachedHotelRequest } = require('../live-fares/nuitee-live-stays');
+const { _internal: { occupancyForQuery, resolveCountryCode } } = require('../../providers/stays/nuitee/nuitee-hotel-708c');
+
 // GV-V56 Experience Portfolio Contract & Shared-Pool Assembly Interface
 //
 // Strictly additive, default-off (EXPERIENCE_PORTFOLIO_V56=off) interface layer for:
@@ -50,7 +57,6 @@ const DEFAULT_FLEX_CAP_BY_CURRENCY = Object.freeze({
 const DEFAULT_MAX_FLEX_PERCENT = 0.15;
 const LOW_UTILIZATION_THRESHOLD = 0.45;
 const DEFAULT_COMFORT_MIN_RATING_DELTA = 0.5;
-const DEFAULT_COMFORT_MIN_DURATION_SAVED_MIN = 90;
 const DEFAULT_ADVENTURE_MIN_EXTRA_NIGHTS = 2;
 
 const round2 = value => (Number.isFinite(Number(value)) ? Math.round(Number(value) * 100) / 100 : null);
@@ -181,7 +187,7 @@ function stopCityKey(stop) {
 }
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const CURRENCY_RE = /^[A-Z]{3}$/;
+const TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i;
 
 function isIsoDate(value) {
   if (typeof value !== 'string' || !ISO_DATE_RE.test(value)) return false;
@@ -189,57 +195,67 @@ function isIsoDate(value) {
   return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === value;
 }
 
-function isCurrencyCode(value) {
-  return typeof value === 'string' && CURRENCY_RE.test(value.trim().toUpperCase());
+function observationTime(value) {
+  return typeof value === 'string' && TIMESTAMP_RE.test(value) && isIsoDate(value.slice(0, 10)) ? Date.parse(value) : NaN;
 }
 
-/**
- * Positive canonical live-flight verification check.
- * Requires explicit liveFareVerified=true AND canonical LIVE providerDateEvidence
- * (exact date match, matching departureDate, currency, passenger count, positive amount, observedAt).
- * Never infers live verification from numeric prices, cached evidence, or absence of errors.
- */
-function legHasLiveVerification(leg) {
-  if (!leg || typeof leg !== 'object') return false;
-  if (leg.liveFareVerified !== true) return false;
-  const ev = leg.providerDateEvidence;
-  if (!ev || typeof ev !== 'object') return false;
-  if (String(ev.sourceType || '').trim().toUpperCase() !== 'LIVE') return false;
-  if (ev.exactDateMatch !== true) return false;
-  if (!isIsoDate(leg.departureDate) || ev.departureDate !== leg.departureDate) return false;
-  if (!isCurrencyCode(ev.providerCurrency)) return false;
-  const partyAmount = Number(ev.providerPartyTotalAmount);
-  if (!Number.isFinite(partyAmount) || partyAmount <= 0) return false;
-  const passengers = Number(ev.passengers);
-  if (!Number.isInteger(passengers) || passengers < 1) return false;
-  if (!Number.isFinite(Date.parse(ev.observedAt))) return false;
-  return true;
+const airport = node => String(node?.airportCode || node?.code || '').trim().toUpperCase();
+function providerArrival(ev) {
+  const last = Array.isArray(ev?.segments) ? ev.segments.at(-1) : null;
+  return typeof last?.arriveLocal === 'string' ? last.arriveLocal.slice(0, 10) : null;
 }
 
-/**
- * Positive canonical live-hotel verification check.
- * Requires explicit hotel.livePriceVerified=true AND canonical LIVE nuiteeLiveRate
- * (valid checkin/checkout dates matching stop dates when present, currency, positive totalUsd,
- * non-negative payAtHotelAmount, observedAt).
- * Never infers live verification from numeric prices, cached rates, or absence of errors.
- */
-function stopHasLiveHotelVerification(stop) {
-  const h = stop?.hotel;
-  if (!h || typeof h !== 'object') return false;
-  if (h.livePriceVerified !== true) return false;
-  const lr = h.nuiteeLiveRate;
-  if (!lr || typeof lr !== 'object') return false;
-  if (String(lr.sourceType || '').trim().toUpperCase() !== 'LIVE') return false;
-  if (!isIsoDate(lr.checkin) || !isIsoDate(lr.checkout) || !(lr.checkout > lr.checkin)) return false;
-  if (stop.arrivalDate && lr.checkin !== stop.arrivalDate) return false;
-  if (stop.departureDate && lr.checkout !== stop.departureDate) return false;
-  if (!isCurrencyCode(lr.currency)) return false;
-  const totalUsd = Number(lr.totalUsd);
-  if (!Number.isFinite(totalUsd) || totalUsd <= 0) return false;
-  const payAtHotel = Number(lr.payAtHotelAmount);
-  if (!Number.isFinite(payAtHotel) || payAtHotel < 0) return false;
-  if (!Number.isFinite(Date.parse(lr.observedAt))) return false;
-  return true;
+function legHasLiveVerification(leg, party, currency, now) {
+  const ev = leg?.providerDateEvidence;
+  const pricing = leg?.pricingIntegrity;
+  const from = leg?.from && endpointCode(leg.from), to = leg?.to && endpointCode(leg.to);
+  const arrival = providerArrival(ev);
+  const request = portfolioFlightRequest(ev);
+  return leg?.liveFareVerified === true && ev?.sourceType === 'LIVE' && ev.productionEligible === true &&
+    /^[A-Z]{3}$/.test(from) && /^[A-Z]{3}$/.test(to) && from !== to && ev.origin === from && ev.destination === to &&
+    ev.exactDateMatch === true && isIsoDate(leg.departureDate) && ev.departureDate === leg.departureDate &&
+    isIsoDate(arrival) && (!leg.arrivalDate || leg.arrivalDate === arrival) && (!ev.arrivalDate || ev.arrivalDate === arrival) &&
+    ev.providerCurrency === currency && Number.isFinite(ev.providerPartyTotalAmount) && ev.providerPartyTotalAmount > 0 &&
+    ev.passengers === party.travellers && pricing?.amountBasis === 'party-total' &&
+    (!request || (request.adults === party.adults && request.children === party.children &&
+      request.origin === from && request.destination === to && request.departureDate === leg.departureDate)) &&
+    pricing.adults === party.adults && pricing.children === party.children && pricing.infants === party.infants &&
+    pricing.partyTotalUsd === Math.round(ev.providerPartyTotalAmount * currencyToUsdRate(currency)) &&
+    Number.isFinite(observationTime(ev.observedAt)) && observationIsCurrent(ev.observedAt, now);
+}
+
+function stayHasLiveVerification(stop, party, occupancies, currency, now, expansion) {
+  const hotel = stop?.hotel;
+  const rate = hotel?.nuiteeLiveRate;
+  const quote = portfolioHotelQuote(rate);
+  const observed = observationTime(rate?.observedAt);
+  const receipt = quote?.receivedAt ?? observed;
+  const room = rate?.amount, fees = rate?.payAtHotelAmount;
+  const city = expansion && stop?.nuiteeSearchCity ? stop.nuiteeSearchCity : stop?.city;
+  const country = resolveCountryCode(stop);
+  return hotel?.livePriceVerified === true && rate?.sourceType === 'LIVE' &&
+    isIsoDate(stop.arrivalDate) && isIsoDate(stop.departureDate) && stop.arrivalDate < stop.departureDate &&
+    rate.checkin === stop.arrivalDate && rate.checkout === stop.departureDate &&
+    stop.nights === (Date.parse(rate.checkout) - Date.parse(rate.checkin)) / 86400000 &&
+    !!hotel.nuiteeHotelId && (quote?.hotelId ?? rate.hotelId) === hotel.nuiteeHotelId &&
+    (!hotel.nuiteeWhitelabel || (hotel.nuiteeWhitelabel.hotelId === hotel.nuiteeHotelId &&
+      hotel.nuiteeWhitelabel.offerObservedAt === rate.observedAt)) &&
+    !!city && (quote?.city ?? rate.requestMarket?.city) === city &&
+    !!country && (quote?.country ?? rate.requestMarket?.country) === country &&
+    (!expansion || rate.marketVerified === true) &&
+    (rate.feesVerified === undefined ? !!quote : rate.feesVerified === true) &&
+    occupanciesEqual(rate.verifiedOccupancy === undefined ? quote?.occupancy : rate.verifiedOccupancy,
+      { adults: party.adults, children: party.children, rooms: party.rooms }) &&
+    JSON.stringify(quote?.occupancies ?? rate.verifiedRoomOccupancies) === JSON.stringify(occupancies) &&
+    rate.currency === currency && Number.isFinite(room) && room > 0 && Number.isFinite(fees) && fees >= 0 &&
+    (rate.bookingAmount === undefined || rate.bookingAmount === room) &&
+    (!hotel.payAtHotel || (hotel.payAtHotel.currency === currency && hotel.payAtHotel.amount === fees)) &&
+    (!quote || (room === quote.amount && fees === quote.payAtHotelAmount && rate.refundableTag === quote.refundableTag &&
+      (rate.hotelId === undefined || rate.hotelId === quote.hotelId) &&
+      (rate.requestMarket === undefined || (rate.requestMarket?.city === quote.city && rate.requestMarket?.country === quote.country)))) &&
+    rate.totalUsd === Math.round((room + fees) * currencyToUsdRate(currency)) &&
+    Number.isFinite(observed) && observed <= now && now - observed <= OFFER_MAX_AGE_MS &&
+    receipt <= now && now - receipt <= OFFER_MAX_AGE_MS;
 }
 
 function exactDisplayTotalOf(tour) {
@@ -261,33 +277,39 @@ function exactDisplayTotalOf(tour) {
  * verification session using positive canonical leg and hotel evidence. Rejects summary baseline
  * snapshots, cached flights, numeric-only prices, and incomplete/unverified offers.
  */
-function isLiveVerifiedTour(tour) {
+function isLiveVerifiedTour(tour, { query = {}, now = Date.now() } = {}) {
   if (!tour || typeof tour !== 'object') return false;
   if (tour.isBaselineSnapshot === true || tour.snapshotOnly === true) return false;
   if (tour.verified === false || tour.liveVerified === false) return false;
   if (tour.feasibility && tour.feasibility.ok === false) return false;
 
-  const exactTotal = exactDisplayTotalOf(tour);
-  if (!Number.isFinite(exactTotal) || exactTotal <= 0) return false;
-
   const stops = Array.isArray(tour.stops) ? tour.stops : [];
   const legs = Array.isArray(tour.legs) ? tour.legs : [];
-  if (!stops.length || !legs.length) return false;
+  if (!stops.length || legs.length !== stops.length + 1) return false;
+  const currency = tour.displayBudget?.currency;
+  if (!currency || normalizeCurrency(query?.currency || currency) !== currency) return false;
+  const party = normalizeParty({ ...tour.passengerPricing, ...query });
+  if (party.infants) return false; // Ignav does not quote infant parties.
+  let occupancies;
+  try {
+    occupancies = occupancyForQuery({ ...query, adults: party.adults, children: party.children, rooms: party.rooms }).occupancies;
+  } catch (_) { return false; }
+  if (!legs.every(leg => legHasLiveVerification(leg, party, currency, now))) return false;
+  if (!stops.every((stop, i) => providerArrival(legs[i].providerDateEvidence) === stop?.arrivalDate &&
+      legs[i + 1].departureDate === stop.departureDate &&
+      stayHasLiveVerification(stop, party, occupancies, currency, now, tour.fareMap?.expansionCandidate === true))) return false;
 
-  return legs.every(legHasLiveVerification) && stops.every(stopHasLiveHotelVerification);
+  const displayed = tour.displayBudget.lineItems;
+  const verified = verifiedLineItems({ ...tour, backendLegs: undefined }, currency);
+  return !!verified && displayed?.exactTotal === verified.exactTotal &&
+    JSON.stringify(displayed.flights) === JSON.stringify(verified.flights) &&
+    JSON.stringify(displayed.stays) === JSON.stringify(verified.stays);
 }
 
 function normalizeOccupancy(occ) {
-  if (!occ || typeof occ !== 'object') return null;
-  const adults = Number(occ.adults);
-  const children = Number(occ.children ?? 0);
-  const rooms = Number(occ.rooms ?? 1);
-  if (!Number.isFinite(adults) || adults <= 0) return null;
-  return {
-    adults: Math.trunc(adults),
-    children: Number.isFinite(children) && children >= 0 ? Math.trunc(children) : 0,
-    rooms: Number.isFinite(rooms) && rooms >= 1 ? Math.trunc(rooms) : 1
-  };
+  if (!occ || !Number.isInteger(occ.adults) || occ.adults < 1 ||
+      !Number.isInteger(occ.children) || occ.children < 0 || !Number.isInteger(occ.rooms) || occ.rooms < 1) return null;
+  return { adults: occ.adults, children: occ.children, rooms: occ.rooms };
 }
 
 function occupanciesEqual(a, b) {
@@ -303,6 +325,7 @@ function snapshotTourMetrics(tour) {
   const stops = (Array.isArray(tour.stops) ? tour.stops : []).map(stop => {
     const h = stop?.hotel || {};
     const lr = h.nuiteeLiveRate || h.liveRate || {};
+    const quote = portfolioHotelQuote(lr);
     const ratingRaw = Number(lr.rating ?? h.rating ?? h.reviewScore);
     const starsRaw = Number(lr.starRating ?? lr.stars ?? h.stars);
     const nightsRaw = Number(stop?.nights ?? stop?.usefulNights ?? 0);
@@ -310,11 +333,7 @@ function snapshotTourMetrics(tour) {
       ? true
       : lr.refundableTag === 'NRFN'
         ? false
-        : typeof lr.refundable === 'boolean'
-          ? lr.refundable
-          : typeof h.refundable === 'boolean'
-            ? h.refundable
-            : null;
+        : null;
     const payAtHotelRaw = lr.payAtHotelAmount;
     return {
       cityId: stopCityKey(stop),
@@ -330,22 +349,25 @@ function snapshotTourMetrics(tour) {
       boardName: lr.boardName || h.boardName || null,
       refundable,
       privateRoom: typeof lr.privateRoom === 'boolean' ? lr.privateRoom : (typeof h.privateRoom === 'boolean' ? h.privateRoom : null),
-      feesVerified: typeof lr.feesVerified === 'boolean' ? lr.feesVerified : null,
+      feesVerified: lr.feesVerified ?? (quote ? true : null),
       payAtHotelAmount: Number.isFinite(Number(payAtHotelRaw)) ? Number(payAtHotelRaw) : null,
       currency: lr.currency ? String(lr.currency).trim().toUpperCase() : null,
-      verifiedOccupancy: normalizeOccupancy(lr.verifiedOccupancy),
+      verifiedOccupancy: normalizeOccupancy(lr.verifiedOccupancy ?? quote?.occupancy),
       amountUsd: round2(lr.totalUsd ?? h.estimatedStayUsd ?? h.totalStayUsd),
       themes: Array.isArray(stop?.themes) ? stop.themes : (stop?.theme ? [stop.theme] : [])
     };
   });
 
   const legs = (Array.isArray(tour.legs) ? tour.legs : []).map(leg => ({
-    from: String(leg?.from?.airportCode || leg?.from?.code || '').trim().toUpperCase(),
-    to: String(leg?.to?.airportCode || leg?.to?.code || '').trim().toUpperCase(),
+    from: airport(leg?.from),
+    to: airport(leg?.to),
     departureDate: String(leg?.departureDate || '').slice(0, 10) || null,
     stops: Math.max(0, Number(leg?.stops ?? leg?.transfers ?? 0)),
     durationMin: Math.max(0, Number(leg?.cheapestOneWay?.durationMinutes ?? leg?.durationMinutes ?? 0)),
-    liveVerified: legHasLiveVerification(leg),
+    arrivalDate: providerArrival(leg?.providerDateEvidence),
+    flightId: leg?.providerDateEvidence?.ignavId,
+    segments: leg?.providerDateEvidence?.segments,
+    fare: leg?.providerDateEvidence?.providerPartyTotalAmount,
     passengers: Number.isFinite(Number(leg?.providerDateEvidence?.passengers)) ? Number(leg.providerDateEvidence.passengers) : null,
     currency: leg?.providerDateEvidence?.providerCurrency ? String(leg.providerDateEvidence.providerCurrency).trim().toUpperCase() : null,
     exactDateMatch: typeof leg?.providerDateEvidence?.exactDateMatch === 'boolean' ? leg.providerDateEvidence.exactDateMatch : null
@@ -398,22 +420,18 @@ function snapshotTourMetrics(tour) {
  */
 function verifyComfortUpgradeProof(balancedTour, candidateTour, options = {}) {
   const minRatingDelta = Number.isFinite(Number(options.minRatingDelta)) ? Number(options.minRatingDelta) : DEFAULT_COMFORT_MIN_RATING_DELTA;
-  const minDurationSavedMin = Number.isFinite(Number(options.minDurationSavedMin)) ? Number(options.minDurationSavedMin) : DEFAULT_COMFORT_MIN_DURATION_SAVED_MIN;
   const requirePrivateRoom = options.requirePrivateRoom === true;
-
-  if (!isLiveVerifiedTour(balancedTour) || !isLiveVerifiedTour(candidateTour)) {
-    return { ok: false, reasons: ['candidate-or-baseline-not-live-verified'], priceDeltaDisplay: null, improvements: null };
-  }
-
+  const live = isLiveVerifiedTour(balancedTour, options) && isLiveVerifiedTour(candidateTour, options);
   const base = snapshotTourMetrics(balancedTour);
   const cand = snapshotTourMetrics(candidateTour);
+  if (!base || !cand) return { ok: false, reasons: ['candidate-or-baseline-not-live-verified'], priceDeltaDisplay: null, improvements: null };
   const priceDeltaDisplay = Number.isFinite(cand.exactTotal) && Number.isFinite(base.exactTotal)
     ? round2(cand.exactTotal - base.exactTotal)
     : null;
 
   // GV-V56.1-R2: Explicit positive matching-request relationship between Balanced Experience and Comfort Upgrade.
   // Rejects missing verification evidence and unknown cancellation terms; never infers parity from omitted fields.
-  const mismatchReasons = [];
+  const mismatchReasons = live ? [] : ['candidate-or-baseline-not-live-verified'];
   if (!base.routeKey || base.routeKey !== cand.routeKey || base.stops.length !== cand.stops.length) {
     mismatchReasons.push('mismatched-itinerary-route');
   }
@@ -422,9 +440,12 @@ function verifyComfortUpgradeProof(balancedTour, candidateTour, options = {}) {
   } else {
     for (let i = 0; i < base.legs.length; i++) {
       const bl = base.legs[i], cl = cand.legs[i];
-      if (!bl.liveVerified || !cl.liveVerified) mismatchReasons.push(`flight-leg-unverified:${i}`);
       if (!bl.from || !bl.to || !bl.departureDate || bl.from !== cl.from || bl.to !== cl.to || bl.departureDate !== cl.departureDate) {
         mismatchReasons.push(`mismatched-flight-leg:${i}`);
+      }
+      if (!bl.flightId || bl.flightId !== cl.flightId || bl.arrivalDate !== cl.arrivalDate ||
+          bl.fare !== cl.fare || JSON.stringify(bl.segments) !== JSON.stringify(cl.segments)) {
+        mismatchReasons.push(`mismatched-flight-offer:${i}`);
       }
       if (bl.passengers == null || cl.passengers == null || bl.passengers !== cl.passengers) {
         mismatchReasons.push(`mismatched-flight-passengers:${i}`);
@@ -452,7 +473,7 @@ function verifyComfortUpgradeProof(balancedTour, candidateTour, options = {}) {
       if ((requirePrivateRoom || bs.privateRoom === true) && cs.privateRoom !== true) {
         mismatchReasons.push(`private-room-requirement-violated:${i}`);
       }
-      if (cs.feesVerified !== true || cs.payAtHotelAmount == null || cs.payAtHotelAmount < 0) {
+      if (bs.feesVerified !== true || cs.feesVerified !== true || cs.payAtHotelAmount == null || cs.payAtHotelAmount < 0) {
         mismatchReasons.push(`mandatory-fees-not-verified:${i}`);
       }
       if (!bs.currency || !cs.currency || bs.currency !== cs.currency) {
@@ -465,48 +486,31 @@ function verifyComfortUpgradeProof(balancedTour, candidateTour, options = {}) {
       }
     }
   }
+  if (!options.rateCache || !Array.isArray(candidateTour.stops) || !candidateTour.stops.every((stop, i) =>
+    sameCachedHotelRequest(balancedTour.stops?.[i]?.hotel?.nuiteeLiveRate, stop?.hotel?.nuiteeLiveRate, options.rateCache))) {
+    mismatchReasons.push('unproven-cache-reuse');
+  }
   if (mismatchReasons.length) {
     return { ok: false, reasons: mismatchReasons, priceDeltaDisplay, improvements: null };
   }
 
-  const existingImp = candidateTour.upgradeEvidence?.improvements || null;
-  const baselineMatchesBalanced = Boolean(
-    candidateTour.originalVerifiedBaseline &&
-    Number.isFinite(candidateTour.originalVerifiedBaseline.exactTotal) &&
-    Math.abs(candidateTour.originalVerifiedBaseline.exactTotal - base.exactTotal) < 0.01 &&
-    candidateTour.originalVerifiedBaseline.stops?.map(s => String(s.cityId || '').toUpperCase()).join('>') === base.routeKey
-  );
-
-  let ratingDelta = null;
+  const ratingDelta = Number.isFinite(cand.avgRating) && Number.isFinite(base.avgRating)
+    ? round2(cand.avgRating - base.avgRating) : null;
   let gainedRefundableStays = 0;
   let gainedBreakfastStays = 0;
-  let stopsReduced = Math.max(0, base.flights.totalStops - cand.flights.totalStops);
-  let durationSavedMin = Math.max(0, base.flights.totalDurationMin - cand.flights.totalDurationMin);
-
-  if (baselineMatchesBalanced && existingImp) {
-    ratingDelta = Number.isFinite(existingImp.ratingDelta) ? round2(existingImp.ratingDelta) : null;
-    gainedRefundableStays = Math.max(0, Number(existingImp.gainedRefundableStays) || 0);
-    gainedBreakfastStays = Math.max(0, Number(existingImp.gainedBreakfastStays) || 0);
-    stopsReduced = Math.max(stopsReduced, Number(existingImp.stopsReduced) || 0);
-    durationSavedMin = Math.max(durationSavedMin, Number(existingImp.durationSavedMin) || 0);
-  } else {
-    if (Number.isFinite(cand.avgRating) && Number.isFinite(base.avgRating)) {
-      ratingDelta = round2(cand.avgRating - base.avgRating);
-    }
-    for (let i = 0; i < cand.stops.length; i++) {
-      const prev = base.stops[i];
-      const next = cand.stops[i];
-      if (next.refundable === true && prev.refundable === false) gainedRefundableStays++;
-      if (isBreakfastBoard(next.boardName) && isRoomOnlyBoard(prev.boardName)) gainedBreakfastStays++;
-    }
+  const stopsReduced = 0;
+  const durationSavedMin = 0;
+  for (let i = 0; i < cand.stops.length; i++) {
+    const prev = base.stops[i];
+    const next = cand.stops[i];
+    if (next.refundable === true && prev.refundable === false) gainedRefundableStays++;
+    if (isBreakfastBoard(next.boardName) && isRoomOnlyBoard(prev.boardName)) gainedBreakfastStays++;
   }
 
   const reasons = [];
   if (Number.isFinite(ratingDelta) && ratingDelta >= minRatingDelta) reasons.push(`hotel-rating-improved:+${ratingDelta}`);
   if (gainedRefundableStays >= 1) reasons.push(`gained-refundable-stays:+${gainedRefundableStays}`);
   if (gainedBreakfastStays >= 1) reasons.push(`gained-breakfast-stays:+${gainedBreakfastStays}`);
-  if (stopsReduced >= 1) reasons.push(`fewer-flight-stops:-${stopsReduced}`);
-  if (durationSavedMin >= minDurationSavedMin) reasons.push(`shorter-flight-time:-${durationSavedMin}m`);
 
   // Guard against comfort regressions hidden behind one minor perk
   const ratingRegressed = Number.isFinite(ratingDelta) && ratingDelta <= -0.3;
@@ -531,14 +535,14 @@ function verifyComfortUpgradeProof(balancedTour, candidateTour, options = {}) {
     reasons,
     priceDeltaDisplay,
     improvements,
-    originalVerifiedBaseline: candidateTour.originalVerifiedBaseline || {
+    originalVerifiedBaseline: {
       exactTotal: base.exactTotal,
       currency: base.currency,
       totalUsd: base.totalUsd,
       stops: base.stops,
       flights: base.flights
     },
-    upgradeEvidence: candidateTour.upgradeEvidence || {
+    upgradeEvidence: {
       kind: 'v56-comfort-upgrade',
       originalLive: { exactTotal: base.exactTotal, currency: base.currency, totalUsd: base.totalUsd },
       upgradedLive: { exactTotal: cand.exactTotal, currency: cand.currency, totalUsd: cand.totalUsd },
@@ -554,7 +558,7 @@ function verifyComfortUpgradeProof(balancedTour, candidateTour, options = {}) {
  */
 function verifyAdventureUpgradeProof(balancedTour, candidateTour, options = {}) {
   const minExtraNights = Number.isFinite(Number(options.minExtraNights)) ? Number(options.minExtraNights) : DEFAULT_ADVENTURE_MIN_EXTRA_NIGHTS;
-  if (!isLiveVerifiedTour(balancedTour) || !isLiveVerifiedTour(candidateTour)) {
+  if (!isLiveVerifiedTour(balancedTour, options) || !isLiveVerifiedTour(candidateTour, options)) {
     return { ok: false, reasons: ['candidate-or-baseline-not-live-verified'], priceDeltaDisplay: null, expansion: null };
   }
   const base = snapshotTourMetrics(balancedTour);
@@ -778,6 +782,8 @@ function buildPortfolioOption({
  */
 function assembleExperiencePortfolio({
   verifiedPool = [],
+  comfortUpgrade = null,
+  rateCache = null,
   query = {},
   budget = {},
   env = process.env,
@@ -787,6 +793,7 @@ function assembleExperiencePortfolio({
   const currency = String(budget.currency || query.currency || 'CAD').trim().toUpperCase();
   const enteredBudgetDisplay = Number(budget.enteredBudgetDisplay ?? query.budget);
   const protectedBudgetDisplay = Number(budget.protectedBudgetDisplay ?? enteredBudgetDisplay);
+  const verification = { query, now: Date.now(), requirePrivateRoom: budget.requirePrivateRoom === true };
 
   const budgetFlex = parseBudgetFlexConsent(query, env, {
     currency,
@@ -798,7 +805,7 @@ function assembleExperiencePortfolio({
   const liveEntries = [];
   const rejectedUnverified = [];
   for (const tour of Array.isArray(verifiedPool) ? verifiedPool : []) {
-    if (!isLiveVerifiedTour(tour)) {
+    if (!isLiveVerifiedTour(tour, verification)) {
       rejectedUnverified.push({ reason: 'not-live-verified', id: tour?.id || null });
       continue;
     }
@@ -822,15 +829,11 @@ function assembleExperiencePortfolio({
   const rejectedOffers = [];
 
   // 1. Balanced Experience anchor (strictly within protected budget).
-  // Never let a derived Comfort Upgrade variant (built on top of an in-pool baseline) steal the Balanced
-  // anchor slot from its own base offer, and when >=2 distinct in-budget multi-tier itineraries exist,
-  // avoid letting Balanced greedily swallow the sole expanded Adventure candidate when a strong moderate
-  // anchor is also present.
+  // Comfort repricing is supplied separately. Keep an expanded Adventure candidate distinct
+  // when a strong moderate anchor is also present.
   let balancedEntry = null;
   if (inBudget.length) {
-    const isComfortVariant = e => Boolean(e.tour?.v56ComfortVariant || e.tour?.upgradeEvidence?.kind === 'v56-comfort-upgrade');
-    const baseInBudget = inBudget.filter(e => !isComfortVariant(e));
-    const anchorPool = baseInBudget.length ? baseInBudget : inBudget;
+    const anchorPool = inBudget;
 
     // Identify if there is a pair (moderate, expanded) in anchorPool where expanded passes verifyAdventureUpgradeProof
     const rankedAnchors = [...anchorPool].sort((a, b) => {
@@ -847,7 +850,7 @@ function assembleExperiencePortfolio({
       ? rankedAnchors.slice(1).find(cand =>
         cand !== cheapestInAnchor &&
         cand.metrics.exactTotal > cheapestInAnchor.metrics.exactTotal &&
-        verifyAdventureUpgradeProof(cand.tour, topAnchor.tour).ok)
+        verifyAdventureUpgradeProof(cand.tour, topAnchor.tour, verification).ok)
       : null;
 
     balancedEntry = betterBalancedAnchor || topAnchor;
@@ -867,35 +870,21 @@ function assembleExperiencePortfolio({
     }
   }
 
-  // 3. Comfort Upgrade (requires machine-verified comfort proof vs Balanced; in-budget first, flex only with consent)
+  // 3. Comfort upgrades come only from the request's cache-only repricing of this anchor.
   let comfortEntry = null;
   let comfortProof = null;
-  if (balancedEntry) {
-    const comfortCandidates = [...inBudget, ...flexEligible].filter(e => !usedSignatures.has(e.metrics.signature));
-    const verifiedComfort = [];
-    for (const entry of comfortCandidates) {
-      const proof = verifyComfortUpgradeProof(balancedEntry.tour, entry.tour, {
-        requirePrivateRoom: budget.requirePrivateRoom === true
-      });
-      if (proof.ok) {
-        verifiedComfort.push({ entry, proof });
-      } else {
-        rejectedOffers.push({ role: PORTFOLIO_ROLES.COMFORT_UPGRADE, routeKey: entry.metrics.routeKey, reasons: proof.reasons });
-      }
-    }
-    verifiedComfort.sort((a, b) => {
-      const aFlex = a.entry.metrics.exactTotal > protectedBudgetDisplay;
-      const bFlex = b.entry.metrics.exactTotal > protectedBudgetDisplay;
-      if (aFlex !== bFlex) return aFlex ? 1 : -1;
-      const aScore = (a.proof.improvements.ratingDelta || 0) * 2 + a.proof.improvements.gainedRefundableStays + a.proof.improvements.gainedBreakfastStays + a.proof.improvements.stopsReduced * 1.5 + (a.proof.improvements.durationSavedMin || 0) / 120;
-      const bScore = (b.proof.improvements.ratingDelta || 0) * 2 + b.proof.improvements.gainedRefundableStays + b.proof.improvements.gainedBreakfastStays + b.proof.improvements.stopsReduced * 1.5 + (b.proof.improvements.durationSavedMin || 0) / 120;
-      if (bScore !== aScore) return bScore - aScore;
-      return a.entry.metrics.exactTotal - b.entry.metrics.exactTotal;
-    });
-    if (verifiedComfort.length) {
-      comfortEntry = verifiedComfort[0].entry;
-      comfortProof = verifiedComfort[0].proof;
-      usedSignatures.add(comfortEntry.metrics.signature);
+  if (balancedEntry && comfortUpgrade?.baseline === balancedEntry.tour) {
+    const tour = comfortUpgrade.tour;
+    const metrics = snapshotTourMetrics(tour);
+    const ceiling = budgetFlex.allowed ? budgetFlex.effectiveCeilingDisplay : protectedBudgetDisplay;
+    const proof = verifyComfortUpgradeProof(balancedEntry.tour, tour, { ...verification, rateCache });
+    if (proof.ok && metrics.exactTotal <= ceiling && metrics.exactTotal >= balancedEntry.metrics.exactTotal &&
+        !usedSignatures.has(metrics.signature)) {
+      comfortEntry = { tour, metrics };
+      comfortProof = proof;
+      usedSignatures.add(metrics.signature);
+    } else if (!proof.ok) {
+      rejectedOffers.push({ role: PORTFOLIO_ROLES.COMFORT_UPGRADE, routeKey: metrics?.routeKey, reasons: proof.reasons });
     }
   }
 
@@ -906,7 +895,7 @@ function assembleExperiencePortfolio({
     const adventureCandidates = [...inBudget, ...flexEligible].filter(e => !usedSignatures.has(e.metrics.signature));
     const verifiedAdventure = [];
     for (const entry of adventureCandidates) {
-      const proof = verifyAdventureUpgradeProof(balancedEntry.tour, entry.tour);
+      const proof = verifyAdventureUpgradeProof(balancedEntry.tour, entry.tour, verification);
       if (proof.ok) {
         verifiedAdventure.push({ entry, proof });
       } else {

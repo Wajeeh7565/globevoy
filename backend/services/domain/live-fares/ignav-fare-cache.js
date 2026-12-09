@@ -22,10 +22,14 @@ function keyFor(input = {}, env = process.env) {
   return JSON.stringify([ignav._internal.credentialScope(env), body, currency]);
 }
 
+function observationIsCurrent(observedAt, now) {
+  const observed = Date.parse(observedAt);
+  return Number.isFinite(observed) && observed <= now + 60000 && now - observed <= MAX_OBSERVATION_AGE_MS;
+}
+
 function usable(entry, now) {
   if (!entry?.result?.ok || !Number.isFinite(entry.savedAt) || now - entry.savedAt > TTL_MS || entry.savedAt - now > 60000) return false;
-  const observed = Date.parse(entry.result.observedAt);
-  return Number.isFinite(observed) && observed <= now + 60000 && now - observed <= MAX_OBSERVATION_AGE_MS;
+  return observationIsCurrent(entry.result.observedAt, now);
 }
 
 function resign(result, env) {
@@ -269,4 +273,4 @@ async function searchOneWayCached(input = {}, options = {}) {
   return awaitSharedEntry(sharedEntry, options, { coalesced: false });
 }
 
-module.exports = { VERSION: 'GV-IGNAV-CACHE-001', TTL_MS, searchOneWayCached, _internal: { keyFor, usable, memory, leaseKey } };
+module.exports = { VERSION: 'GV-IGNAV-CACHE-001', TTL_MS, searchOneWayCached, observationIsCurrent, _internal: { keyFor, usable, memory, leaseKey } };

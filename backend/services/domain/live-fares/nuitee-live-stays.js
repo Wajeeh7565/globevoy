@@ -14,7 +14,7 @@
 const HOTEL_LIMIT = 20;
 const RATE_TIMEOUT_MS = 12000;
 const nuitee = require('../../providers/stays/nuitee/nuitee-hotel-708c');
-const { matchesMarket, matchesOccupancies, propertyId } = require('../../providers/stays/nuitee/nuitee-market');
+const { matchesMarket, matchesReportedMarket, matchesOccupancies, propertyId } = require('../../providers/stays/nuitee/nuitee-market');
 const { applyTravellerPricingToTour } = require('../pricing/traveller-pricing');
 const { currencyToUsdRate, normalizeCurrency } = require('../pricing/budget-presentation');
 
@@ -23,6 +23,8 @@ const FLAG = 'ENABLE_NUITEE_LIVE_STAYS';
 const DEFAULT_WL_DOMAIN = 'wajeeh-4443-racp8.nuitee.link';
 const MAX_STOPS = 4;
 const GOOD_RATING = 7.0;
+// Keep in step with the White Label checkout freshness limit in booking-trip-v2.js.
+const OFFER_MAX_AGE_MS = 30 * 60 * 1000;
 const RATE_URL = nuitee.RATE_URL;
 const internal = nuitee._internal;
 
@@ -204,7 +206,11 @@ function chooseOffer(payload = {}, currency, options = {}) {
           continue;
         }
       }
-      offers.push({ ...withFees, hostelClass: hostelClass(offer, hotel || null) });
+      const portfolioVerified = options.capturePortfolioEvidence &&
+        matchesReportedMarket(hotel, options.capturePortfolioEvidence) &&
+        (options.requireRepairEvidence || (matchesOccupancies(rt.rates, options.occupancies) &&
+          (requireFeeEvidence || !feeEvidenceRejection(offer, rt.rates, currency, options.roomCount))));
+      offers.push({ ...withFees, ...(portfolioVerified ? { portfolioVerified } : {}), hostelClass: hostelClass(offer, hotel || null) });
     }
   }
   let valid = offers;
@@ -255,6 +261,16 @@ function stopRequest(stop, index, tour, query, env, currency) {
 }
 
 const RATE_CACHE_META = new WeakMap();
+const PORTFOLIO_QUOTES = new WeakMap();
+
+function portfolioHotelQuote(rate) { return PORTFOLIO_QUOTES.get(rate); }
+
+function sameCachedHotelRequest(baselineRate, upgradedRate, rateCache) {
+  const before = portfolioHotelQuote(baselineRate), after = portfolioHotelQuote(upgradedRate);
+  return !!rateCache && before?.cache === rateCache && after?.cache === rateCache && after.cacheOnly &&
+    before.key === after.key && before.entry === after.entry && rateCache.get(after.key) === after.entry &&
+    RATE_CACHE_META.has(after.entry);
+}
 
 async function priceStop(stop, index, tour, query, env, options, apiKey, currency) {
   const trace = options.quoteTrace || null;
@@ -265,25 +281,30 @@ async function priceStop(stop, index, tour, query, env, options, apiKey, currenc
   // rateCache (GV-HOTEL-UPGRADE-002): one search may price the same stay twice (first
   // without upgrades, then with its role's upgrade limit); the second pass reuses the reply.
   const cacheKey = options.rateCache ? JSON.stringify(body) : null;
-  const hit = Boolean(cacheKey && options.rateCache.has(cacheKey));
+  const cachedReply = cacheKey ? options.rateCache.get(cacheKey) : null;
+  const hit = Boolean(cachedReply);
   // GV-V56.1-R1: strictly cache-only reads MUST terminate before provider admission, reservation, or send accounting.
   if (options.cacheOnly === true && !hit) {
     return { index, applied: false, reason: 'cache-only-miss' };
   }
   if (hit) {
-    if (options.shadowCacheRead !== true) options.verification?.cache('nuitee', 'request');
-    const meta = RATE_CACHE_META.get(options.rateCache.get(cacheKey));
+    if (options.cacheOnly !== true && options.shadowCacheRead !== true) options.verification?.cache('nuitee', 'request');
+    const meta = RATE_CACHE_META.get(cachedReply);
     if (trace) { trace.quoteSource = meta?.quoteSource || 'coalesced'; trace.stage = meta?.stage || 'verify'; }
   } else {
     if (trace) { trace.quoteSource = 'live'; trace.stage = 'verify'; }
   }
   if (cacheKey && !hit) {
-    const p = nuitee.postJson(RATE_URL, body, apiKey, options).catch(e => { options.rateCache.delete(cacheKey); throw e; });
-    RATE_CACHE_META.set(p, { quoteSource: 'coalesced', stage: 'verify' });
+    const meta = { quoteSource: 'coalesced', stage: 'verify' };
+    const p = nuitee.postJson(RATE_URL, body, apiKey, options)
+      .then(reply => { meta.receivedAt = Date.now(); return reply; })
+      .catch(e => { options.rateCache.delete(cacheKey); throw e; });
+    RATE_CACHE_META.set(p, meta);
     options.rateCache.set(cacheKey, p);
   }
-  const result = cacheKey ? await options.rateCache.get(cacheKey) : await nuitee.postJson(RATE_URL, body, apiKey, options);
-  if (cacheKey && result.status !== 200) options.rateCache.delete(cacheKey);
+  const entry = cacheKey ? options.rateCache.get(cacheKey) : null;
+  const result = entry ? await entry : await nuitee.postJson(RATE_URL, body, apiKey, options);
+  if (cacheKey && result.status !== 200 && options.cacheOnly !== true) options.rateCache.delete(cacheKey);
   // Reply size and the provider time limit used, for the per-stop timing rows (no provider content).
   const meta = { responseBytes: result.responseBytes ?? null, ...(result.providerTimeoutS != null ? { providerTimeoutS: result.providerTimeoutS } : {}) };
   const { rateFailure } = result;
@@ -295,7 +316,9 @@ async function priceStop(stop, index, tour, query, env, options, apiKey, currenc
   const travellers = (body.occupancies || []).reduce((n, o) => n + (Number(o.adults) || 0) + ((o.children || []).length || 0), 0);
   const roomRejections = options.requirePrivateRoom ? {} : undefined;
   const feeRejections = feeEvidenceOn(env) ? {} : undefined;
-  const offerOptions = { env, requireRepairEvidence: options.requireRepairEvidence, roomCount: body.occupancies.length, solo: travellers <= 1, requirePrivateRoom: options.requirePrivateRoom,
+  const offerOptions = { env, requireRepairEvidence: options.requireRepairEvidence,
+    capturePortfolioEvidence: options.capturePortfolioEvidence ? body : null,
+    roomCount: body.occupancies.length, solo: travellers <= 1, requirePrivateRoom: options.requirePrivateRoom,
     occupancies: body.occupancies, roomRejections, feeRejections,
     ...(verifyMarket ? { market: { stop, occupancies: body.occupancies } } : {}) };
   const pool = chooseOffer(result.payload || {}, currency, { ...offerOptions, all: true }) || [];
@@ -307,7 +330,8 @@ async function priceStop(stop, index, tour, query, env, options, apiKey, currenc
   }
   const offer = selectBestOffer(pool, { cheapest: options.hotelChoice === 'cheapest' });
   return { index, applied: true, offer, pool, stayWindow, marketVerified: verifyMarket, roomRejections, ...(feeRejections ? { feeRejections } : {}), ...meta, usableOffers: pool.length,
-    occupancies: body.occupancies, roomCount: body.occupancies.length };
+    occupancies: body.occupancies, roomCount: body.occupancies.length,
+    ...(options.capturePortfolioEvidence ? { body, entry, cacheKey, receivedAt: RATE_CACHE_META.get(entry)?.receivedAt ?? Date.now() } : {}) };
 }
 
 // Best use of budget (GV-HOTEL-BUDGET-UPGRADE-001): when the caller passes the most the
@@ -390,9 +414,11 @@ async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
   if (!stops.length) return { tour, summary: { ...base, reason: 'no-stays' } };
 
   let apiKey;
-  try { apiKey = await nuitee.getApiKey(env, options); }
-  catch (_) { return { tour, summary: { ...base, reason: 'nuitee-secret-unavailable' } }; }
-  if (internal.keyMode(apiKey) !== 'production') return { tour, summary: { ...base, reason: 'nuitee-key-not-production' } };
+  if (options.cacheOnly !== true) {
+    try { apiKey = await nuitee.getApiKey(env, options); }
+    catch (_) { return { tour, summary: { ...base, reason: 'nuitee-secret-unavailable' } }; }
+    if (internal.keyMode(apiKey) !== 'production') return { tour, summary: { ...base, reason: 'nuitee-key-not-production' } };
+  }
 
   const currency = normalizeCurrency(query.currency || query.displayCurrency || 'CAD');
   const usdRate = currencyToUsdRate(currency);
@@ -429,6 +455,11 @@ async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
     const url = whitelabelUrl(domain, row.offer.hotelId, row.stayWindow.checkin, row.stayWindow.checkout, row.occupancies);
     if (!url) { row.applied = false; row.reason = 'whitelabel-link-invalid'; continue; }
     const previous = stop.hotel || {};
+    const occupancy = {
+      adults: row.occupancies.reduce((total, room) => total + room.adults, 0),
+      children: row.occupancies.reduce((total, room) => total + (room.children?.length || 0), 0),
+      rooms: row.roomCount
+    };
     stop.hotel = {
       ...previous,
       name: row.offer.hotelName || previous.name,
@@ -462,11 +493,12 @@ async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
           feesVerified: true,
           rating: row.offer.rating ?? null,
           starRating: row.offer.starRating,
-          verifiedOccupancy: {
-            adults: row.occupancies.reduce((total, room) => total + room.adults, 0),
-            children: row.occupancies.reduce((total, room) => total + (room.children?.length || 0), 0),
-            rooms: row.roomCount
-          }
+          verifiedOccupancy: occupancy,
+          ...(row.offer.portfolioVerified ? {
+            hotelId: row.offer.hotelId,
+            requestMarket: { city: row.body.cityName, country: row.body.countryCode },
+            verifiedRoomOccupancies: row.occupancies
+          } : {})
         } : {}),
         bookingAmount: row.offer.amount,
         payAtHotelAmount: row.offer.payAtHotel ? row.offer.payAtHotel.amount : 0,
@@ -483,6 +515,15 @@ async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
       ...(row.upgraded ? { budgetUpgrade: { fromHotelId: row.upgraded.fromHotelId, fromRating: row.upgraded.fromRating, extraUsd: row.upgraded.extraUsd, ...(row.upgraded.role !== undefined ? { role: row.upgraded.role, ratingGain: row.upgraded.ratingGain } : {}), reason: 'Better-rated hotel chosen with budget the route left unspent.' } } : {}),
       nuiteeWhitelabel: { url, checkoutUrl: checkoutUrl(domain, row.offer.offerId), offerObservedAt: observedAt, domain, hotelId: row.offer.hotelId, label: 'Book this hotel', merchant: 'Nuitee' }
     };
+    if (row.offer.portfolioVerified) {
+      PORTFOLIO_QUOTES.set(stop.hotel.nuiteeLiveRate, {
+        hotelId: row.offer.hotelId, city: row.body.cityName, country: row.body.countryCode,
+        occupancies: row.occupancies, occupancy, amount: row.offer.amount,
+        payAtHotelAmount: row.offer.payAtHotel?.amount ?? 0, refundableTag: row.offer.refundableTag,
+        receivedAt: row.receivedAt, cache: options.rateCache, key: row.cacheKey, entry: row.entry,
+        cacheOnly: options.cacheOnly === true
+      });
+    }
   }
   const appliedCount = rows.filter(r => r.applied).length;
   const patched = appliedCount ? applyTravellerPricingToTour({ ...tour, stops: nextStops }, query) : tour;
@@ -601,10 +642,12 @@ async function prefetchNuiteeStays(tour = {}, query = {}, options = {}) {
       if (!req.body) return;
       const key = JSON.stringify(req.body);
       if (options.rateCache.has(key)) return;
+      const meta = { quoteSource: 'prefetched', stage: 'prefetch' };
       const pending = nuitee.postJson(RATE_URL, req.body, apiKey, { ...options, requestAccounting: { count: 0 }, timeoutMs: options.timeoutMs || RATE_TIMEOUT_MS })
+        .then(reply => { meta.receivedAt = Date.now(); return reply; })
         .catch(error => { options.rateCache.delete(key); throw error; });
       pending.catch(() => {});
-      RATE_CACHE_META.set(pending, { quoteSource: 'prefetched', stage: 'prefetch' });
+      RATE_CACHE_META.set(pending, meta);
       options.rateCache.set(key, pending);
       started++;
     });
@@ -613,4 +656,6 @@ async function prefetchNuiteeStays(tour = {}, query = {}, options = {}) {
 }
 
 module.exports = {
-  _hotelClass: { hostelClass, HOSTEL }, VERSION, FLAG, enabled, status, applyNuiteeLiveStays, prefetchNuiteeStays, _internal: { ERROR_CLASSES, errorClass, stopRequest, chooseOffer, whitelabelUrl, checkoutUrl, upgradeHotels, meaningful, payAtHotel, priced, prefetchArrivalOffset } };
+  _hotelClass: { hostelClass, HOSTEL }, VERSION, FLAG, enabled, status, applyNuiteeLiveStays, prefetchNuiteeStays,
+  OFFER_MAX_AGE_MS, portfolioHotelQuote, sameCachedHotelRequest,
+  _internal: { ERROR_CLASSES, errorClass, stopRequest, chooseOffer, whitelabelUrl, checkoutUrl, upgradeHotels, meaningful, payAtHotel, priced, prefetchArrivalOffset } };

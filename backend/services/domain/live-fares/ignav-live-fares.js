@@ -21,6 +21,9 @@ const { strictBudgetFit685CR1 } = require('../pricing/whole-trip-fare-reconcilia
 
 const VERSION = 'GV-FLIGHT-IGNAV-002';
 const MAX_FLIGHT_LEGS = 4;
+const FLIGHT_QUOTE_REQUESTS = new WeakMap();
+
+function portfolioFlightRequest(evidence) { return FLIGHT_QUOTE_REQUESTS.get(evidence?.priceEvidence); }
 
 function safeIata(value) { const c = String(value || '').trim().toUpperCase(); return /^[A-Z]{3}$/.test(c) ? c : null; }
 function safeDate(value) { const t = String(value || '').slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(t) ? t : null; }
@@ -185,6 +188,7 @@ async function applyIgnavLiveFares(tour = {}, query = {}, options = {}) {
     const fare = results[i].cheapest;
     const partyTotalUsd = fare.partyTotalAmount * usdRate;
     const evidence = buildEvidence(task, fare, currency, partyTotalUsd, results[i].observedAt);
+    if (results[i].request) FLIGHT_QUOTE_REQUESTS.set(evidence.priceEvidence, results[i].request);
     nextLegs[task.index] = priceTransportLeg({
       ...nextLegs[task.index],
       mode: 'flight',
@@ -222,4 +226,4 @@ async function applyIgnavLiveFares(tour = {}, query = {}, options = {}) {
   };
 }
 
-module.exports = { VERSION, enabled, status, applyIgnavLiveFares, endpointCode };
+module.exports = { VERSION, enabled, status, applyIgnavLiveFares, endpointCode, portfolioFlightRequest };

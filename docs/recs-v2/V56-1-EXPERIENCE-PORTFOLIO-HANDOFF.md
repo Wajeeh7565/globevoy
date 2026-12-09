@@ -1,9 +1,41 @@
-# GV-V56.1-R2 — Experience Portfolio Integration & Blocker Corrections Handoff
+# GV-V56.1-R3 — Experience Portfolio Acceptance Handoff
 
 **Branch:** `feature/gv-v56-experience-portfolio-interfaces`  
 **Base (`main`):** `903bdcfe8395cdf4516b796c2fa41559f2283d9a` (untouched; production Lambda v56 & Amplify Job 285 unchanged)  
-**Prior Reviewed Heads:** `e9e6b03b0218a60636f51aac2bd410a258817076` (R1), `08792bd14f36998fbe1009f3346e7fe9e6ede677` (R2)  
+**R3 starting point:** `7caa804612b61c196c0cb0bc10ee200805097210` (independent R2 review).
+
 **Activation State:** All V56 flags strictly **disabled by default** (`EXPERIENCE_PORTFOLIO_V56=off`, `EXPERIENCE_PORTFOLIO_FLEX_V56=off`, `GATEWAY_DISCOVERY_V56=off`, `SCHEDULE_PRESCREEN=off`). Zero merges, deployments, AWS changes, paid requests, or schedule expansions. Independent acceptance remains Codex's responsibility.
+
+---
+
+## R3 corrections and independent reproduction
+
+| Blocker | R2 fault | R3 invariant |
+| --- | --- | --- |
+| A. Shadow | `requireRepairEvidence` also applied in shadow. The ordinary Nuitée quote selector discarded legacy room replies without explicit occupancy. London served three cards in off and zero in shadow at the same 19 sends. | Shadow preserves V55 pricing and candidate eligibility. The adapter can validate the already selected reply privately, after the ordinary selection. The portfolio records excluded evidence in `rejectedUnverifiedCount`. Shadow does not admit requests, update the rate cache, or alter serving verification counts. |
+| B. Evidence | The portfolio accepted mismatched airports, party or quote currency, out-of-window timestamps and a displayed C$1 despite unchanged provider amounts. | Route, dates, normalized party, room assignment, quote market and property, and fee evidence must agree. Reuse the existing Ignav observation policy, White Label offer age and provider minor-unit price breakdown. An incomplete quote remains a normal V55 card in shadow and is omitted from the V56 portfolio. |
+| C. Comfort | An ordinary verified-pool row could qualify with a different flight, missing baseline fees, or no proof of cache reuse. | The assembler accepts only the cache-only reprice of its own Balanced anchor, with the same Ignav flight and the same exact-request Nuitée response in the current rate cache. Both offers must reconcile independently and have positive occupancy, mandatory fees and known cancellation terms. Improvements are recalculated from the two offers. The reprice uses a copy of the unpriced itinerary, and Comfort is omitted when the proof is incomplete. |
+
+Relevant code is in [generated-tour.js](../../backend/services/domain/tours/generated-tour.js), [experience-portfolio-contract.js](../../backend/services/domain/portfolio/experience-portfolio-contract.js) and [nuitee-live-stays.js](../../backend/services/domain/live-fares/nuitee-live-stays.js).
+
+Run the permanent R3 reproductions from the checkout root:
+
+```sh
+node --test --test-name-pattern 'R3-' tests/backend/v56-experience-portfolio-interfaces.test.cjs
+```
+
+To verify fail-before independently, apply only the test-file diff to a detached checkout of the R2 starting point and run the same command. The original fail-before run failed all three groups, with **0/16 passing** including negative controls. The positive integration controls on R3 use real adapters with mocked provider responses. London returns three cards in off and shadow and accounts for 11 Ignav and eight Nuitée sends in both modes, even when occupancy fields are absent from all hotel replies. Toronto’s unset meter reports a limit of 20, uses 18 sends and checks six candidates. The valid cache-only upgrade adds no provider sends, and unknown cancellation, a different flight and an unproven cache entry fail the selection gate.
+
+Run the complete targeted set and repository checks:
+
+```sh
+node --test tests/backend/v56-experience-portfolio-interfaces.test.cjs tests/backend/v55-1-quality-fixes.test.cjs tests/backend/v54-shuffle-parity.test.cjs tests/backend/nuitee-live-stays.test.cjs tests/backend/schedule-intelligence.test.cjs tests/backend/schedule-seasonality.test.cjs tests/backend/v54-hybrid-quality-and-schedules.test.cjs tests/backend/v55-quality-and-blockers.test.cjs
+npm run test:repo
+```
+
+R3 targeted results were **117/117** with **zero failures**, including the 96 prior targeted tests. The offline default repository suite also passed all **153 commands**. The independent replay confirmed public/off parity, a 20-send combined limit on the Toronto C$5,000 fixture and the existing C$260 / C$890 / C$1,150 reserve breakdown.
+
+V56 remains default-off. Budget flex and runtime schedule scoring stay off. The portfolio may contain fewer than four cards. V55 quotes without sufficient evidence remain eligible under V55 rules and are excluded from the portfolio. The R3 checks use offline fixtures and mocked provider responses. Independent acceptance is still required.
 
 ---
 

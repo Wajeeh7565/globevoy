@@ -227,5 +227,6 @@ module.exports = {
   buildDisplayBudget,
   attachRecommendationPresentation,
   attachTourPresentation,
+  verifiedLineItems,
   presentationPolicy
 };
