@@ -247,3 +247,21 @@ test('optimizer never waits for discovery; late rows top up later reads; optiona
   assert.ok(!waited.diagnostics.discoveryMissedFirstDepth, 'a bounded wait at depth 0 can include rows that arrive in time');
   assert.ok(waited.tours.some(t => (t.legs || []).some(l => l.providerDateEvidence?.source === 'serpapi-explore')));
 });
+
+
+test('completed regions publish estimated rows while another request remains pending', async () => {
+  const controller = new AbortController();
+  let publish;
+  const ready = new Promise(resolve => { publish = resolve; });
+  const client = { search: async (_engine, params, { signal }) => {
+    if (params.arrival_area_id === '/m/02j9z') return { ok: true, body: EXPLORE };
+    await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+    return { ok: false, reason: 'timeout' };
+  } };
+  const result = discovery.collect(TORONTO, { env: { ...ON, SERPAPI_DEALS: 'off',
+    SERPAPI_EXPLORE_REGIONS: 'europe,asia' }, client, onRows: publish, signal: controller.signal });
+  const partial = await ready;
+  assert.ok(partial.get('YYZ#2027-03').some(row => row.destination === 'LIS' && row.estimateOnly));
+  controller.abort();
+  assert.ok((await result).rows.size > 0);
+});

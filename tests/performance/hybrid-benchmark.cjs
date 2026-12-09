@@ -21,6 +21,9 @@ const opt = require('../../backend/services/domain/fare-map/fare-map-optimizer')
 const legacy = require('../../backend/services/domain/routing/multicity-routes');
 const B = require('./recommendation-benchmark.cjs');
 const { createSerpApiClient } = require('../../backend/services/providers/flights/serpapi/serpapi-client');
+const { SERPAPI_SPEC } = require('../../backend/services/providers/flights/serpapi/serpapi-quota');
+const { createProviderQuota } = require('../../backend/services/providers/shared/provider-quota');
+const fixtureReservation = createProviderQuota({ ...SERPAPI_SPEC, requirePersistent: false }).reserve;
 const discovery = require('../../backend/services/domain/discovery/serpapi-discovery');
 const { createCalendarMatrix } = require('../../backend/services/domain/calendar/calendar-matrix');
 const { calendarRows, mergeRowMaps } = require('../../backend/services/domain/calendar/calendar-collector');
@@ -150,7 +153,7 @@ async function runCase(engineName, originName, budgetCad, partyName, calendarCac
   let rows = null, discoveryMs = 0, calendarRequests = 0;
   const t0 = process.hrtime.bigint();
   if (engine.serp) {
-    const client = createSerpApiClient({ fetch: fakeFetch(counter) });
+    const client = createSerpApiClient({ fetch: fakeFetch(counter), reserve: fixtureReservation });
     const d = await discovery.forQuery(query, { env, client, clock: () => NOW, state: { regionFloorsUsd: { 'north-america': 120, 'south-america': 300, caribbean: 200, europe: 280, asia: 450, africa: 450, oceania: 700 } } });
     rows = d.rows; discoveryMs = counter.latencies.length ? Math.min(5000, Math.max(...counter.latencies)) : 0;
   }
