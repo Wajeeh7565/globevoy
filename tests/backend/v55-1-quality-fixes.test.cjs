@@ -290,6 +290,21 @@ test('V55.1-2: arrival-aware prefetch shifts reliable overnight arrivals (+1) wi
   assert.equal(liveSameDay.summary.applied, true);
   assert.deepEqual(safetySeen.map(b => b.checkin), ['2027-01-15', '2027-01-14'], 'unexpected same-day live arrival re-quotes exact live check-in 2027-01-14');
   assert.equal(liveSameDay.tour.stops[0].hotel.nuiteeLiveRate.checkin, '2027-01-14');
+
+  // A connecting itinerary may already carry the destination-local arrival date in the plan.
+  // The last segment wins over an earlier segment and any model offset.
+  const connected = structuredClone(lisTour);
+  Object.assign(connected.stops[0], { arrivalDate: '2027-01-15', nights: 5 });
+  connected.legs[0].providerDateEvidence = { sourceType: 'LIVE', segments: [
+    { arriveLocal: '2027-01-14T22:15:00' }, { arriveLocal: '2027-01-15T08:30:00' }
+  ] };
+  connected.plannerV2 = { expectedOffsets: [2] };
+  assert.equal(prefetchArrivalOffset(connected, connected.stops[0], 0), 1);
+  const connectedBodies = [];
+  await nuiteeStays.prefetchNuiteeStays(connected, q, { env: nuiteeEnv, getSecretValue: prodSecret, rateCache: new Map(),
+    arrivalAwarePrefetch: true, fetch: makeFetch(connectedBodies) });
+  assert.deepEqual(connectedBodies.map(b => [b.checkin, b.checkout]), [['2027-01-15', '2027-01-20']]);
+
 });
 
 // ---------------------------------------------------------------------------
@@ -383,7 +398,7 @@ test('V55.1-3: cross-engine destination diversity avoids Lisbon + Lisbon-Malaga 
 // ---------------------------------------------------------------------------
 // 4. V1 pre-verification screen (Reproduces C$2,000 CMN>LIS & C$3,000 lisbon-pt 4n)
 // ---------------------------------------------------------------------------
-test('V55.1-4: V1 pre-screen drops doomed overnight/transit-burden V1 candidates before live sends while preserving valid V1 trips and fallback floor', async () => {
+test('V55.1-4: V1 pre-screen leaves possible same-day candidates eligible and preserves a valid fallback', async () => {
   const realSearch = optimizer.search;
   try {
     const toronto = { airportCode: 'YYZ', latitude: 43.6777, longitude: -79.6248, timezone: 'America/Toronto', countryCode: 'CA' };
@@ -437,9 +452,9 @@ test('V55.1-4: V1 pre-screen drops doomed overnight/transit-burden V1 candidates
       },
       hotels: (tour, q) => h.quoteHotels(tour, q, 180)
     });
-    assert.equal(res.result.diagnostics.v1PreScreened?.skipped, 2, 'Both doomed V1 candidates (CMN>LIS 2n & LIS 4n) screened out before live sends');
-    assert.ok(!checkedRoutes.includes('casablanca-ma>lisbon-pt'), 'Doomed CMN>LIS consumed zero Ignav requests');
-    assert.ok(!checkedRoutes.includes('lisbon-pt'), 'Doomed LIS 4n consumed zero Ignav requests');
+    assert.equal(res.result.diagnostics.v1PreScreened?.skipped, undefined);
+    assert.ok(checkedRoutes.includes('casablanca-ma>lisbon-pt') || checkedRoutes.includes('lisbon-pt'),
+      'Geometry-only overnight prediction must not exclude both alternatives before live evidence');
     assert.equal(res.result.tours.length, 1, 'Valid V1 multi-city alternative verified and returned');
   } finally {
     optimizer.search = realSearch;
@@ -547,4 +562,58 @@ test('V55.1-6: topUpBestUse preserves originalVerifiedBaseline and records measu
   assert.equal(rec.verified.upgradeRatingDelta, tour.upgradeEvidence.improvements.ratingDelta);
   assert.equal(rec.verified.upgradeGainedRefundable, tour.upgradeEvidence.improvements.gainedRefundableStays);
   assert.equal(rec.verified.upgradeGainedBreakfast, tour.upgradeEvidence.improvements.gainedBreakfastStays);
+});
+
+test('budget hardening keeps Toronto safeguards continuous without enabling them for public traffic', async () => {
+  const { torontoPolicy, budgetHardeningOn } = require('../../backend/services/domain/live-fares/verification-session');
+  const env = { FARE_MAP_BUDGET_HARDENING: 'on', FARE_MAP_FALLBACK_TIERS: 'on', FARE_MAP_VERIFICATION_BUDGET: '20' };
+  for (const budget of [1000,2500,3000,3999,4000,4001,5000,7500,10000]) {
+    const query = { origin: 'Toronto (YYZ)', currency: 'CAD', budget };
+    assert.equal(torontoPolicy(query, null, env, true).protectedMinor, budget * 90);
+    assert.equal(Boolean(torontoPolicy(query, null, env)), budget <= 4000);
+  }
+  assert.equal(budgetHardeningOn(env, ''), false);
+  const wrongRooms = await h.page({ budget: 5000, poolShow: '3' }, {
+    env, plannerV2Team: 'offline-team',
+    hotels(tour, q, options) {
+      assert.equal(options.requirePrivateRoom, true);
+      assert.equal(options.requireRepairEvidence, true);
+      const quote = h.quoteHotels(tour, q);
+      for (const stop of quote.tour.stops) stop.hotel.nuiteeLiveRate.privateRoom = false;
+      return quote;
+    }
+  });
+  assert.equal(wrongRooms.result.tours.length, 0);
+  const fixed = await h.page({ budget: 5000, departureDate: '2027-03-22', returnDate: '2027-03-29' }, {
+    env, plannerV2Team: 'offline-team',
+    flights() { assert.fail('a displaced fixed-date candidate must never reach transport'); }
+  });
+  assert.equal(fixed.result.tours.length, 0);
+  const publicPage = await h.page({ budget: 5000 }, {
+    env, hotels(tour, q, options) {
+      assert.equal(options.requirePrivateRoom, false);
+      return h.quoteHotels(tour, q);
+    }
+  });
+  assert.equal(publicPage.result.diagnostics.budgetHardening, undefined);
+});
+
+test('concurrent candidates retain the complete allowance for an exact-date hotel correction', async () => {
+  const session = createVerificationSession({ maxSends: 7, deadlineMs: 3000 });
+  const complete = count => ({ verifyFlights: async (_, v) => {
+    for (let i=0; i<count; i++) v.beginSend('ignav').finish('response');
+    return { ready: true };
+  }, verifyStays: async (_, result, v) => {
+    const corrected = v.beginSend('nuitee');
+    if (corrected.blocked) return { reason: corrected.blocked };
+    corrected.finish('response');
+    return { ok: true };
+  } });
+  try {
+    const first = session.verify({}, { ...complete(4), maxCandidateSends: 4 });
+    const fallback = session.verify({}, { ...complete(2), maxCandidateSends: 3 });
+    assert.equal((await first).reason, 'verification-provider-budget');
+    assert.equal((await fallback).ok, true);
+    assert.equal(session.remainingSends(), 0);
+  } finally { session.close(); }
 });

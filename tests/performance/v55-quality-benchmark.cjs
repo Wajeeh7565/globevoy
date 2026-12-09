@@ -242,7 +242,10 @@ function createMockProviders(world, hotelEvidence, { injectFaultRate = 0.06, del
         roomTypes: [{
           offerId: `offer-${id}-${checkin}`,
           offerRetailRate: { amount, currency: cur },
-          rates: Array.from({ length: rooms }, () => ({
+          rates: Array.from({ length: rooms }, (_, index) => ({
+            adultCount: body.occupancies[index].adults,
+            childCount: body.occupancies[index].children.length,
+            childrenAges: body.occupancies[index].children,
             name: 'Private Standard Room',
             boardName: rating >= 8.4 ? 'Breakfast Included' : 'Room Only',
             cancellationPolicies: { refundableTag: 'RFN' },
@@ -442,6 +445,9 @@ async function runArm(arm, cases, want, runSearch = getGeneratedTour) {
         shownCount: tours.length,
         emptyReason: tours.length ? null : res.reason,
         verificationReasons: (verif.attempts || []).map(a => a.reason || 'ok'),
+        shownCards: tours.map(t => ({ route: (t.stops||[]).map(st=>st.cityId).join('>'), total: t.displayBudget?.lineItems?.exactTotal, role:t.tourRole })),
+        headRoleLabel: head?.tourRoleLabel || null,
+        headExactTotal: head?.displayBudget?.lineItems?.exactTotal ?? null,
         headRoute: head ? (head.stops || []).map(s => s.cityId || s.city).join('>') : null,
         headMultiCity: head ? (head.stops || []).length >= 2 : false,
         anyMultiCity: tours.some(t => (t.stops || []).length >= 2),

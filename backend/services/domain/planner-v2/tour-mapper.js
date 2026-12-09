@@ -46,9 +46,10 @@ function toTour(trip, { cities, query, accommodationProvider = null, now = Date.
       const nights = Math.max(1, Number(st.nights || vs?.nights) || 1);
       const prov = {
         city: vs?.city || st.airportCode || st.cityId || null,
-        nights,
+        nights: Number(vs?.nights) || nights,
+        checkIn: vs?.checkIn || null,
         medianUsd: Number.isFinite(stayUsd) && stayUsd > 0 ? Math.round(stayUsd * 100) / 100 : null,
-        nightlyUsd: Number.isFinite(Number(vs?.nightlyUsd)) ? Math.round(Number(vs.nightlyUsd) * 100) / 100 : (Number.isFinite(stayUsd) && stayUsd > 0 ? Math.round((stayUsd / nights) * 100) / 100 : null),
+        nightlyUsd: vs?.nightlyUsd != null && Number.isFinite(Number(vs.nightlyUsd)) ? Math.round(Number(vs.nightlyUsd) * 100) / 100 : (Number.isFinite(stayUsd) && stayUsd > 0 ? Math.round((stayUsd / nights) * 100) / 100 : null),
         tier: vs?.tier || null,
         source: vs?.source || null,
         priorLevel: vs?.priorLevel || null,
@@ -59,7 +60,9 @@ function toTour(trip, { cities, query, accommodationProvider = null, now = Date.
         ...(Array.isArray(vs?.assumptions) && vs.assumptions.length ? { assumptions: vs.assumptions } : {})
       };
       hotelProvenance.push(prov);
-      if (Number.isFinite(stayUsd) && stayUsd > 0 && vs?.source && vs.source !== 'regional-constant') {
+      if (Number.isFinite(stayUsd) && stayUsd > 0 && vs?.currency === 'USD' &&
+          vs.city === trip.cities[idx] && Number(vs.nights) === nights &&
+          (!vs.checkIn || vs.checkIn === st.arrivalDate) && vs.source && vs.source !== 'regional-constant') {
         patchedHotels = true;
         const roundedStayUsd = Math.round(stayUsd);
         const perRoomNight = Math.round((roundedStayUsd / (nights * Math.max(1, party.rooms))) * 100) / 100;
@@ -84,8 +87,9 @@ function toTour(trip, { cities, query, accommodationProvider = null, now = Date.
           }
         };
       }
-      return st;
+      return { ...st, hotel: { ...st.hotel, v2HotelProvenance: prov } };
     });
+    tour = { ...tour, stops: nextStops };
     if (patchedHotels) {
       const flightsUsd = Math.round(Number(tour.totalFlightEstimateUsd ?? tour.totalTransportEstimateUsd) || 0);
       const hotelsUsd = Math.round(nextStops.reduce((s, st) => s + (Number(st?.hotel?.estimatedStayUsd) || 0), 0));

@@ -515,11 +515,14 @@ function prefetchArrivalOffset(tour, stop, index) {
   const depDate = typeof leg?.departureDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(leg.departureDate) ? leg.departureDate : null;
   if (!depDate) return 0;
   // 1. Exact arrival-date evidence on leg (schedule or cached live evidence).
-  const exactArr = [leg?.providerDateEvidence?.arrivalDate, leg?.schedule?.arrivalDate, leg?.arrivalDate]
-    .find(d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= depDate);
+  const proof=leg.providerDateEvidence;
+  const lastSegment=proof?.sourceType==='LIVE'?proof.segments?.at(-1):null;
+  const exactArr = [lastSegment?.arriveLocal, proof?.arrivalDate, leg?.schedule?.arrivalDate, leg?.arrivalDate]
+    .map(value=>String(value||'').slice(0,10))
+    .find(day=>/^\d{4}-\d{2}-\d{2}$/.test(day)&&addIsoDays(day,0)===day);
   if (exactArr) {
     const diff = Math.round((Date.parse(exactArr) - Date.parse(depDate)) / 86400000);
-    return diff >= 0 && diff <= 2 ? diff : 0;
+    return diff >= -1 && diff <= 2 ? diff : 0;
   }
   // 2. Planner V2 feasibility-computed offset (already derived from IANA time zones, longitude, and airborne hours).
   const v2Off = tour?.plannerV2?.expectedOffsets?.[index];
@@ -566,11 +569,10 @@ async function prefetchNuiteeStays(tour = {}, query = {}, options = {}) {
     const apiKey = await nuitee.getApiKey(env, options);
     if (internal.keyMode(apiKey) !== 'production') return 0;
     const currency = normalizeCurrency(query.currency || query.displayCurrency || 'CAD');
-    const arrivalAware = options.arrivalAwarePrefetch === true ||
-      clean(env.NUITEE_ARRIVAL_AWARE_PREFETCH).toLowerCase() === 'on' ||
-      clean(env.PLANNER_V2_QUALITY_V55).toLowerCase() === 'on';
+    const arrivalAware = options.arrivalAwarePrefetch === true;
     let started = 0;
     stops.slice(0, MAX_STOPS).forEach((stop, index) => {
+      if (started >= (options.prefetchLimit ?? Infinity)) return;
       const origNights = Number(stop.nights || 0);
       if (!(origNights > 0)) return;
       let targetStop = stop;
@@ -578,17 +580,17 @@ async function prefetchNuiteeStays(tour = {}, query = {}, options = {}) {
       if (arrivalAware) {
         const offset = prefetchArrivalOffset(tour, stop, index);
         const legDep = tour?.legs?.[index]?.departureDate;
-        const baseCheckin = (typeof stop.arrivalDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(stop.arrivalDate)) ? stop.arrivalDate : legDep;
-        if (offset > 0 && baseCheckin && origNights - offset >= 2) {
-          const shiftedCheckin = addIsoDays(baseCheckin, offset);
-          const checkout = (typeof stop.departureDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(stop.departureDate))
-            ? stop.departureDate : addIsoDays(baseCheckin, origNights);
-          if (shiftedCheckin && checkout && shiftedCheckin < checkout) {
-            targetStop = { ...stop, arrivalDate: shiftedCheckin, departureDate: checkout, nights: origNights - offset };
-            const nextStops = stops.slice();
-            nextStops[index] = targetStop;
-            targetTour = { ...tour, stops: nextStops };
-          }
+        const shiftedCheckin = legDep ? addIsoDays(legDep, offset) : null;
+        const checkout = stop.departureDate || tour.legs?.[index+1]?.departureDate;
+        const nights = (Date.parse(checkout)-Date.parse(shiftedCheckin))/86400000;
+        if (!shiftedCheckin || !Number.isInteger(nights) || nights<2) return;
+        if (shiftedCheckin!==stop.arrivalDate || checkout!==stop.departureDate || nights!==origNights) {
+          targetStop = { ...stop, checkin:shiftedCheckin, checkIn:shiftedCheckin, arrivalDate:shiftedCheckin,
+            checkout, checkOut:checkout, departureDate:checkout, nights,
+            hotel:{...stop.hotel, checkin:shiftedCheckin, checkIn:shiftedCheckin, checkout, checkOut:checkout} };
+          const nextStops = stops.slice();
+          nextStops[index] = targetStop;
+          targetTour = { ...tour, stops: nextStops };
         }
       }
       const req = stopRequest(targetStop, index, targetTour, query, env, currency);
