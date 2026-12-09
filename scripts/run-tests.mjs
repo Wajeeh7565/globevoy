@@ -103,6 +103,7 @@ const groups = {
     ['node', '--test', 'tests/backend/v54-shuffle-parity.test.cjs'],
     ['node', '--test', 'tests/backend/v55-quality-and-blockers.test.cjs'],
     ['node', '--test', 'tests/backend/v55-1-quality-fixes.test.cjs'],
+    ['node', '--test', 'tests/backend/v56-experience-portfolio-interfaces.test.cjs'],
     ['node', '--test', 'tests/backend/v54-hotel-calibration.test.cjs'],
     ['node', '--test', 'tests/backend/planner-v2-validation-report.test.cjs'],
     ['node', '--test', 'tests/backend/booking-evidence.test.cjs'],
