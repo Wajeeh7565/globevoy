@@ -348,7 +348,10 @@
       });
       if (!response.ok) return null;
       const data = await response.json();
+      const portfolio = root.GlobevoyTripSearch?.portfolioOption(tour);
       return data.ok && Number(data.expiresAt) > Date.now() &&
+        (!portfolio || (data.quote?.displayBudget?.currency === portfolio.currency &&
+          data.quote.displayBudget.lineItems?.exactTotal === portfolio.total)) &&
         selectionKey(data.quote) === selectionKey(tour) ? data : null;
     } catch (_) {
       return null;
