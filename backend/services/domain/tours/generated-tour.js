@@ -5187,6 +5187,22 @@ async function getFareMapGeneratedTourCore(query,options) {
         shown:shownRows.map(r=>tierOf(r.source))};
       tours.forEach((t,i)=>{t.fallbackTier=tierOf(shownRows[i].source);});
     }
+    // Advisory only, after the serving decision and provider accounting are complete.
+    if (options.plannerV2Team && String(env.GATEWAY_DISCOVERY_V56 || '').trim().toLowerCase() === 'shadow') {
+      try {
+        const origin = result.requested?.origin;
+        const departure = safeIsoDate(query.departureDate || query.startDate || query.fromDate);
+        const discovery = require('../schedules/gateway-connectivity-interface').gatewayDiscoveryShadow({
+          env,
+          originCode: origin?.airportCode || origin?.code,
+          travelMonth: departure?.slice(0, 7) || query.preferredMonth || query.month,
+          interests: String(query.interests || query.priorities || '').split(','),
+          scheduleDataset: options.scheduleDataset,
+          now: options.now || Date.now()
+        });
+        if (discovery) diagnostics.gatewayDiscovery = discovery;
+      } catch (_) { /* A broken advisory input cannot affect served recommendations. */ }
+    }
     if(!tours.length)return {...empty(liveAttempts.at(-1)||'fare-map-no-route'),...poolInfo,diagnostics:{...result.diagnostics,...diagnostics}};
     // GV-RECS-FALLBACK-001: a single-city fallback still says what a two-city trip needs.
     const multiUsd=Number(result?.requested?.suggestedMultiCityBudgetUsd)||null;

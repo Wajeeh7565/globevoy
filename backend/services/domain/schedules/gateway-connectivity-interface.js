@@ -15,12 +15,13 @@
 //   - High flight frequency NEVER implies low price (impliesLowPrice: false everywhere). Live Ignav +
 //     Nuitée verification and calibrated priors always govern affordability.
 
-const { validateDerivedDataset, indexStats } = require('./schedule-intelligence');
+const { validateDerivedDataset, indexStats, loadScheduleIndex } = require('./schedule-intelligence');
 const {
   C2_OVERLAY_SCHEMA,
   C2_PROJECTION_SCHEMA,
   C2_MASTER_SHA256,
   c2CatalogueOverlayMode,
+  loadBundledC2Overlay,
   normalizeInterestCategory,
   translateC2CatalogueOverlay
 } = require('./c2-catalogue-translator');
@@ -854,11 +855,44 @@ function discoverGroup2Destinations({
   };
 }
 
+function gatewayDiscoveryShadow({ env, originCode, travelMonth, interests, scheduleDataset, now } = {}) {
+  if (gatewayDiscoveryMode(env) !== 'shadow') return null;
+  if (!AIRPORT_RE.test(String(originCode || '')) || !MONTH_RE.test(String(travelMonth || ''))) return null;
+  const scheduleIndex = loadScheduleIndex(env, { dataset: scheduleDataset, now });
+  const catalogueAdapter = createDestinationCatalogueAdapter(
+    require('../../../data/unified-city-registry-1000-668b.json'),
+    { env, c2Overlay: c2CatalogueOverlayMode(env) === 'off' ? null : loadBundledC2Overlay() }
+  );
+  const gateways = classifyGroup1Gateways({ originCode, travelMonth, scheduleIndex, catalogueAdapter, now, maxResults: 3 });
+  return {
+    mode: 'shadow',
+    travelMonth,
+    evidenceStatus: gateways.evidenceStatus,
+    c2Applied: catalogueAdapter.c2OverlayStatus.applied,
+    gateways: gateways.gateways.map(gateway => {
+      const onward = discoverGroup2Destinations({
+        gatewayCode: gateway.gatewayCode, originCode, travelMonth, interests,
+        scheduleIndex, catalogueAdapter, now, maxResults: 3
+      });
+      return {
+        code: gateway.gatewayCode,
+        onwardEvidence: onward.scheduleEvidenceStatus,
+        destinations: onward.destinations.map(destination => ({
+          cityId: destination.cityId,
+          evidence: destination.scheduleEvidence,
+          matchedInterests: destination.matchedInterests
+        }))
+      };
+    })
+  };
+}
+
 module.exports = {
   CATALOGUE_SCHEMA,
   gatewayDiscoveryMode,
   createDestinationCatalogueAdapter,
   classifyGroup1Gateways,
   discoverGroup2Destinations,
+  gatewayDiscoveryShadow,
   _internal: { haversineKm, parseSeasonRange, normalizeCatalogueEntry }
 };

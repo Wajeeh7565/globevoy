@@ -19,7 +19,8 @@ const {
   gatewayDiscoveryMode,
   createDestinationCatalogueAdapter,
   classifyGroup1Gateways,
-  discoverGroup2Destinations
+  discoverGroup2Destinations,
+  gatewayDiscoveryShadow
 } = require('../../backend/services/domain/schedules/gateway-connectivity-interface');
 const {
   DERIVED_SCHEMA,
@@ -156,6 +157,53 @@ test('V56 feature flags default strictly off', () => {
   assert.equal(portfolioMode({}), 'off');
   assert.equal(portfolioFlexEnabled({}), false);
   assert.equal(gatewayDiscoveryMode({}), 'off');
+});
+
+test('release gateway shadow uses month-matched evidence and C2, with neutral missing coverage', () => {
+  const options = {
+    env: { GATEWAY_DISCOVERY_V56: 'shadow', CATALOGUE_OVERLAY_C2_V56: 'on' },
+    originCode: 'YYZ', travelMonth: '2027-05', interests: ['history'],
+    scheduleDataset: makeDerivedScheduleFixture(), now: Date.parse('2026-12-09T12:00:00Z')
+  };
+  const matched = gatewayDiscoveryShadow(options);
+  assert.equal(matched.c2Applied, true);
+  assert.equal(matched.evidenceStatus, 'date-matched');
+  assert.equal(matched.gateways[0].code, 'LIS');
+  assert.equal(matched.gateways[0].onwardEvidence, 'date-matched');
+  assert.ok(matched.gateways[0].destinations.some(destination => destination.cityId === 'madrid-es'));
+  for (const changes of [{ travelMonth: '2027-06' }, { originCode: 'LHR' }, { now: Date.parse('2027-05-01T00:00:00Z') }]) {
+    const unknown = gatewayDiscoveryShadow({ ...options, ...changes });
+    assert.equal(unknown.evidenceStatus, 'unknown');
+    assert.deepEqual(unknown.gateways, []);
+  }
+  assert.equal(gatewayDiscoveryShadow({ ...options, env: {} }), null);
+  assert.equal(gatewayDiscoveryShadow({ ...options, env: { GATEWAY_DISCOVERY_V56: 'on' } }), null);
+});
+
+test('release gateway serving shadow preserves results and provider sends and excludes the public lane', async () => {
+  const { ARMS, buildCases, runArm } = require('../performance/v55-quality-benchmark.cjs');
+  const { getGeneratedTour } = require('../../backend/services/domain/tours/generated-tour');
+  const fixture = buildCases().find(c => c.id === 'YYZ|5000|CAD|solo');
+  const scheduleDataset = makeDerivedScheduleFixture(['2027-01']);
+  async function run(arm, mode) {
+    let diagnostics;
+    const { rows: [row] } = await runArm({
+      ...arm, env: { ...arm.env, FARE_MAP_VERIFICATION_STAGE1: 'off',
+        GATEWAY_DISCOVERY_V56: mode, CATALOGUE_OVERLAY_C2_V56: 'on' }
+    }, [fixture], 3, async (query, options) => {
+      const result = await getGeneratedTour(query, { ...options, scheduleDataset });
+      diagnostics = result.diagnostics?.gatewayDiscovery;
+      return result;
+    });
+    return { diagnostics, cards: row.shownCards, ignav: row.ignavHttpCalls, nuitee: row.nuiteeHttpCalls };
+  }
+  const off = await run(ARMS[3], 'off');
+  const { diagnostics, ...shadow } = await run(ARMS[3], 'shadow');
+  assert.ok(off.cards.length);
+  assert.equal(diagnostics?.evidenceStatus, 'date-matched');
+  assert.equal(diagnostics?.c2Applied, true);
+  assert.deepEqual({ ...shadow, diagnostics: undefined }, off);
+  assert.deepEqual(await run(ARMS[0], 'shadow'), await run(ARMS[0], 'off'));
 });
 
 test('parseBudgetFlexConsent is strictly fail-closed without flag and explicit customer opt-in', () => {
