@@ -205,13 +205,17 @@ function departures(w, raw) {
 function validatePilot(plan, ledger, captureDir, now) {
   const scope = collector.coverage(plan.pilotWindows, ledger);
   const counts = new Map(plan.pilotWindows.map(w => [w.airport, 0]));
+  let capturedBytes = 0;
+  let captures = 0;
   for (const w of plan.pilotWindows) {
     const item = captureFor(captureDir, w, now);
     if (!item) continue;
+    captures++;
+    capturedBytes += Buffer.byteLength(JSON.stringify(item));
     counts.set(w.airport, counts.get(w.airport) + normalizer.buildDataset(departures(w, item.response)).operations.length);
   }
   const ok = scope.complete === scope.airportDays && counts.size === 6 && [...counts.values()].every(n => n > 0);
-  return { ok, ...scope, normalizedDepartures: Object.fromEntries(counts) };
+  return { ok, ...scope, captures, capturedBytes, normalizedDepartures: Object.fromEntries(counts) };
 }
 
 function deriveCampaign(plan, { root = ROOT, now = Date.now(), stage1 = null } = {}) {

@@ -32,6 +32,7 @@ test('monthly scenarios count physical airports, both FIDS directions, trailing 
     assert.equal(summary.expectedUnits + summary.retrySlots * 2, summary.maxUnits);
     assert.equal(summary.expectedRequests + summary.retrySlots, summary.maxRequests);
   }
+  assert.ok(['HND', 'ICN', 'JFK', 'LAX', 'NBO', 'AKL', 'SCL', 'AMS'].every(code => starter.fullWindows.some(w => w.airport === code)));
   const reused = makePlan({ start, routeDate, reuseAirportMonths: ['YYZ|2027-01', 'YYZ|2027-03'] });
   assert.equal(reused.summary.reusedAirportWeeks, 1);
   assert.equal(reused.summary.expectedUnits, starter.summary.expectedUnits - 28);
@@ -98,6 +99,7 @@ test('approved six-continent pilot validates, continues and resumes against exac
   const deps = { env: { SCHEDULE_COLLECT: 'on', ADB_API_KEY: 'offline' }, fetch, now: () => now, root, limiter: async () => {} };
   const pilotOnly = await collectCampaign(plan, { ...approved, mode: 'pilot' }, deps);
   assert.equal(pilotOnly.decision, 'pilot-validated');
+  assert.ok(pilotOnly.pilotValidation.capturedBytes > 0);
   assert.deepEqual(pilotOnly.totals, { requests: 86, units: 168, usd: 0, unitsUnknown: 0 });
   const result = await collectCampaign(plan, approved, deps);
   assert.equal(result.decision, 'collection-ended');

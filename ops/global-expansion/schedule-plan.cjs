@@ -17,6 +17,15 @@ const ANCHORS = {
   Oceania: ['SYD', 'AKL'],
   'South America': ['GRU', 'BOG']
 };
+// Order the largest regional panels explicitly so a small budget doesn't select hubs alphabetically.
+const HUB_PRIORITY = {
+  Africa: ['CAI', 'NBO', 'CMN', 'CPT', 'ACC', 'LOS', 'DAR', 'DSS', 'TUN', 'KGL', 'WDH', 'LUN'],
+  Asia: ['HND', 'HKG', 'ICN', 'DEL', 'BKK', 'DOH', 'KUL', 'TPE', 'MNL', 'CGK', 'PVG', 'BOM', 'PEK', 'NRT', 'AUH', 'HAN', 'DAC', 'LHE'],
+  Europe: ['AMS', 'FRA', 'MAD', 'LIS', 'FCO', 'MUC', 'VIE', 'CPH', 'ZRH', 'ATH', 'HEL', 'KEF'],
+  'North America': ['JFK', 'LAX', 'ORD', 'MEX', 'YVR', 'MIA', 'DFW', 'SFO', 'IAD', 'SEA', 'PTY', 'YUL', 'IAH', 'SJU'],
+  Oceania: ['MEL', 'BNE', 'PER', 'NAN', 'PPT', 'CHC', 'WLG', 'ADL', 'CNS', 'POM', 'NOU', 'HIR'],
+  'South America': ['SCL', 'LIM', 'EZE', 'GIG', 'UIO', 'MDE', 'BSB', 'MVD', 'GYE', 'VVI', 'REC', 'ASU']
+};
 const REGIONAL_HUBS = new Set(('IST CAI CMN NBO CPT ACC LOS DSS TUN DAR MPM LUN WDH HKG HND NRT ICN TPE BKK KUL MNL CGK DEL BOM DOH AUH RUH AMM MCT TBS KTM DAC SGN HAN KIX PVG PEK CAN CTU UBN CMB MLE ARN OSL CPH HEL AMS FRA MUC ZRH CDG MAD BCN LIS FCO VIE PRG WAW ATH KEF DUB MAN BRU HEL JFK EWR IAD ORD DFW MIA IAH SFO LAX SEA YVR YUL YYC MEX CUN PTY SJO GUA SAL SJU BGI NAS EZE SCL LIM UIO GYE MVD ASU VVI BSB GIG REC FOR MAO BEL MDE CTG MEL BNE PER ADL CNS DRW NAN PPT NOU POM HIR APW WLG CHC').split(' '));
 const UNIT = { fids: 2, routes: 6, feedStatus: 0, feedAirports: 0 };
 const hash = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -65,8 +74,10 @@ function makePlan({ units = 5000, start, count = 6, rotation = 0, routeDate, win
   const regionRows = new Map();
   for (const region of REGION_ORDER) {
     const anchor = ANCHORS[region].map(code => byAirport.get(code));
+    const priority = new Map(HUB_PRIORITY[region].map((iata, index) => [iata, index]));
+    const rank = row => priority.get(row.iata) ?? Number.MAX_SAFE_INTEGER;
     const peers = [...byAirport.values()].filter(a => a.region === region && !ANCHORS[region].includes(a.iata))
-      .sort((a, b) => hubWeight(b) - hubWeight(a) || a.iata.localeCompare(b.iata));
+      .sort((a, b) => rank(a) - rank(b) || hubWeight(b) - hubWeight(a) || a.iata.localeCompare(b.iata));
     const slots = scenario.weeksPerMonth / REGION_ORDER.length - anchor.length;
     for (const period of months) {
       // Sample largest markets monthly and rotate other international and regional airports.
