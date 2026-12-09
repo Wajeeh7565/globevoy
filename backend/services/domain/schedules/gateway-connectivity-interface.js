@@ -16,6 +16,14 @@
 //     Nuitée verification and calibrated priors always govern affordability.
 
 const { validateDerivedDataset, indexStats } = require('./schedule-intelligence');
+const {
+  C2_OVERLAY_SCHEMA,
+  C2_PROJECTION_SCHEMA,
+  C2_MASTER_SHA256,
+  c2CatalogueOverlayMode,
+  normalizeInterestCategory,
+  translateC2CatalogueOverlay
+} = require('./c2-catalogue-translator');
 
 const CATALOGUE_SCHEMA = 'gv-destination-intelligence-catalogue-v1';
 const GATEWAY_MODES = new Set(['off', 'shadow', 'on']);
@@ -149,6 +157,9 @@ function normalizeCatalogueEntry(raw, keyHint = null) {
   const latVal = raw.lat ?? raw.latitude;
   const lngVal = raw.lng ?? raw.longitude;
 
+  const explicitlyNonBookable = raw.activation?.bookable === false || raw.status === 'research_only';
+  const seasonalStates = raw.seasonalStates && typeof raw.seasonalStates === 'object' ? { ...raw.seasonalStates } : null;
+
   return {
     cityId,
     catalogueId: raw.catalogueId || null,
@@ -165,13 +176,24 @@ function normalizeCatalogueEntry(raw, keyHint = null) {
     timeZone: raw.timeZone || null,
     lat: Number.isFinite(Number(latVal)) ? Number(latVal) : null,
     lng: Number.isFinite(Number(lngVal)) ? Number(lngVal) : null,
-    destinationEligible: destObj ? destObj.eligible !== false : raw.destinationEligible !== false,
+    destinationEligible: explicitlyNonBookable
+      ? false
+      : (destObj ? destObj.eligible !== false : raw.destinationEligible !== false),
     registryGroup: raw.group || null,
     registrySubtype: raw.groupSubtype || destObj?.routeNodeType || null,
     requiresGatewayTransfer: Boolean(originObj?.requiresGatewayTransfer || raw.requiresGatewayTransfer),
     selectionTier: raw.selectionTier || null,
     themes,
     seasonalScores,
+    ...(seasonalStates ? { seasonalStates } : {}),
+    ...(raw.seasonNotesDoNotGate === true ? { seasonNotesDoNotGate: true } : {}),
+    ...(Array.isArray(raw.activityProfiles) && raw.activityProfiles.length ? { activityProfiles: raw.activityProfiles } : {}),
+    ...(raw.experienceIntelligence && typeof raw.experienceIntelligence === 'object'
+      ? { experienceIntelligence: raw.experienceIntelligence }
+      : {}),
+    ...(raw.c2OverlayMeta && typeof raw.c2OverlayMeta === 'object'
+      ? { c2OverlayMeta: raw.c2OverlayMeta }
+      : {}),
     minStayNights,
     idealStayNights,
     qualityTier: raw.qualityTier ? String(raw.qualityTier).trim().toLowerCase() : 'standard',
@@ -190,15 +212,30 @@ function extractRawEntries(source) {
   return [];
 }
 
-// GV-V56.1-R1: Overlay enrichment NEVER mutates canonical registry identities, provider airport
-// mappings, coordinates, country/region, gateway-transfer flags, or eligibility. Only optional
-// descriptive intelligence (themes, seasonalScores, groundLinks, qualityTier) may be enriched.
+function isStandaloneForbiddenC2Source(source) {
+  if (!source || typeof source !== 'object') return false;
+  if (source.standaloneLoadForbidden === true || source.runtimePolicy?.standaloneLoadForbidden === true) return true;
+  if (source.schema === C2_OVERLAY_SCHEMA || source.schema === 'globevoy/destination-intelligence/c2') return true;
+  if (source.schema === C2_PROJECTION_SCHEMA && source.status === 'offline_proposed_contract_no_production_loader') return true;
+  if (source.schema === 'gv-di-500-c2-translated-enrichment-v1') return true;
+  return false;
+}
+
+// GV-V56.1-R1 / GV-DI-500-I1: Overlay enrichment NEVER mutates canonical registry identities,
+// provider airport mappings, coordinates, country/region, gateway-transfer flags, stay nights,
+// or bookable eligibility. Only optional descriptive intelligence may be enriched.
 function mergeCatalogueEntry(base, enrichment) {
   if (!enrichment) return base;
   return {
     ...base,
+    catalogueId: base.catalogueId || enrichment.catalogueId || null,
     themes: [...new Set([...base.themes, ...enrichment.themes])],
     seasonalScores: Object.keys(base.seasonalScores).length ? base.seasonalScores : enrichment.seasonalScores,
+    ...(enrichment.seasonalStates ? { seasonalStates: enrichment.seasonalStates } : {}),
+    ...(enrichment.seasonNotesDoNotGate === true ? { seasonNotesDoNotGate: true } : {}),
+    ...(enrichment.activityProfiles?.length ? { activityProfiles: enrichment.activityProfiles } : {}),
+    ...(enrichment.experienceIntelligence ? { experienceIntelligence: enrichment.experienceIntelligence } : {}),
+    ...(enrichment.c2OverlayMeta ? { c2OverlayMeta: enrichment.c2OverlayMeta } : {}),
     groundLinks: base.groundLinks.length ? base.groundLinks : enrichment.groundLinks,
     qualityTier: base.qualityTier === 'standard' && enrichment.qualityTier && enrichment.qualityTier !== 'standard'
       ? enrichment.qualityTier
@@ -227,11 +264,37 @@ function enrichmentMatchesCandidate(enrich, candidate) {
  *   3. Legacy destination-meta.js (`DESTINATIONS`), optionally passed as `enrichmentSource` to attach
  *      themes/seasonality without altering canonical identities, airport ownership, or eligibility.
  */
-function createDestinationCatalogueAdapter(source = null, { enrichmentSource = null } = {}) {
+function createDestinationCatalogueAdapter(source = null, {
+  enrichmentSource = null,
+  enrichmentMatchMode = 'default',
+  c2Overlay = null,
+  c2Master = null,
+  env = process.env,
+  expectedMasterSha256 = C2_MASTER_SHA256,
+  forceC2Overlay = false
+} = {}) {
   const records = [];
   const byCityId = new Map();
   const byAirport = new Map();
   const byAirportAll = new Map();
+
+  // GV-DI-500-I1: Never allow C2 research overlays or offline projections to load standalone
+  // as a bookable primary catalogue. Existing 1,000-city registry must remain the sole base.
+  if (isStandaloneForbiddenC2Source(source)) {
+    return {
+      schema: source?.schema || CATALOGUE_SCHEMA,
+      version: source?.version || source?.release || null,
+      size: 0,
+      rejectedReason: 'c2-standalone-load-forbidden',
+      list: () => [],
+      getByCityId: () => null,
+      getByAirport: () => null,
+      getAllByAirport: () => [],
+      matchInterests: () => ({ score: 0.5, matched: [], neutral: true }),
+      seasonSuitability: () => ({ score: 0.5, known: false }),
+      groundConnectionsFrom: () => []
+    };
+  }
 
   for (const [keyHint, raw] of extractRawEntries(source)) {
     const entry = normalizeCatalogueEntry(raw, keyHint);
@@ -256,12 +319,18 @@ function createDestinationCatalogueAdapter(source = null, { enrichmentSource = n
 
   // Optional non-restrictive metadata overlay: preserves all canonical identities, provider airport
   // mappings, shared-airport hub precedence, and registry eligibility.
-  if (enrichmentSource) {
-    for (const [keyHint, raw] of extractRawEntries(enrichmentSource)) {
+  const applyEnrichmentPackage = (pkg, exactOnly) => {
+    if (!pkg) return 0;
+    let applied = 0;
+    for (const [keyHint, raw] of extractRawEntries(pkg)) {
       const enrich = normalizeCatalogueEntry(raw, keyHint);
       if (!enrich) continue;
       let existing = byCityId.get(enrich.cityId) || null;
-      if (!existing && enrich.airportCodes.length) {
+      if (exactOnly) {
+        if (!existing || !enrich.countryCode || !existing.countryCode || enrich.countryCode !== existing.countryCode) {
+          continue;
+        }
+      } else if (!existing && enrich.airportCodes.length) {
         const candidates = [];
         const seenIds = new Set();
         for (const c of enrich.airportCodes) {
@@ -293,7 +362,43 @@ function createDestinationCatalogueAdapter(source = null, { enrichmentSource = n
             byAirport.set(code, merged);
           }
         }
+        applied++;
       }
+    }
+    return applied;
+  };
+
+  if (enrichmentSource) {
+    const exactOnly = enrichmentMatchMode === 'exact-city-country' || enrichmentSource?.exactCityCountryOnly === true;
+    applyEnrichmentPackage(enrichmentSource, exactOnly);
+  }
+
+  let c2OverlayStatus = { mode: c2CatalogueOverlayMode(env), applied: false, appliedCount: 0, errors: [], stats: null };
+  if (c2Overlay && (forceC2Overlay || c2OverlayStatus.mode !== 'off')) {
+    const translated = translateC2CatalogueOverlay({
+      overlay: c2Overlay,
+      registry: source,
+      expectedMasterSha256,
+      master: c2Master
+    });
+    if (translated.ok) {
+      const appliedCount = applyEnrichmentPackage(translated, true);
+      c2OverlayStatus = {
+        mode: forceC2Overlay && c2OverlayStatus.mode === 'off' ? 'offline-explicit' : c2OverlayStatus.mode,
+        applied: true,
+        appliedCount,
+        sourceMasterSha256: translated.sourceMasterSha256,
+        errors: [],
+        stats: translated.stats
+      };
+    } else {
+      c2OverlayStatus = {
+        mode: c2OverlayStatus.mode,
+        applied: false,
+        appliedCount: 0,
+        errors: translated.errors,
+        stats: null
+      };
     }
   }
 
@@ -301,6 +406,7 @@ function createDestinationCatalogueAdapter(source = null, { enrichmentSource = n
     schema: source?.schema || CATALOGUE_SCHEMA,
     version: source?.version || null,
     size: records.length,
+    c2OverlayStatus,
     list: () => records,
     getByCityId: cityId => byCityId.get(String(cityId || '').trim().toLowerCase()) || null,
     getByAirport: code => byAirport.get(String(code || '').trim().toUpperCase()) || null,
@@ -308,6 +414,77 @@ function createDestinationCatalogueAdapter(source = null, { enrichmentSource = n
     matchInterests(record, interests = []) {
       const wanted = normalizeTokenList(interests);
       if (!wanted.length) return { score: 0.5, matched: [], neutral: true };
+      const exp = record?.experienceIntelligence;
+      if (exp && typeof exp === 'object') {
+        const posSet = new Set(exp.supportedPositive || []);
+        const lowSet = new Set(exp.supportedLow || []);
+        const nomMap = exp.editorialNominations || {};
+        const fallbackThemes = new Set(record?.themes || []);
+        const supportedPositive = [];
+        const editorialNominated = [];
+        const supportedLow = [];
+        const unknown = [];
+        const provenance = {};
+        let scoreSum = 0;
+
+        for (const rawToken of wanted) {
+          const cat = normalizeInterestCategory(rawToken);
+          if (posSet.has(cat)) {
+            supportedPositive.push(rawToken);
+            provenance[rawToken] = {
+              state: 'supported-positive',
+              category: cat,
+              calibratedScore: exp.scores?.[cat] ?? null,
+              sourceRefs: ['INT']
+            };
+            scoreSum += 1.0;
+          } else if (nomMap[cat]?.relevant === true) {
+            editorialNominated.push(rawToken);
+            provenance[rawToken] = {
+              state: 'editorial-nomination',
+              category: cat,
+              calibratedScore: null,
+              sourceRefs: [...(nomMap[cat].sourceRefs || [])]
+            };
+            scoreSum += 1.0;
+          } else if (lowSet.has(cat)) {
+            supportedLow.push(rawToken);
+            provenance[rawToken] = {
+              state: 'supported-low',
+              category: cat,
+              calibratedScore: exp.scores?.[cat] ?? null,
+              sourceRefs: ['INT']
+            };
+            scoreSum += 0.15;
+          } else if (fallbackThemes.has(rawToken)) {
+            supportedPositive.push(rawToken);
+            provenance[rawToken] = { state: 'legacy-theme', category: cat, calibratedScore: null, sourceRefs: [] };
+            scoreSum += 1.0;
+          } else {
+            unknown.push(rawToken);
+            provenance[rawToken] = { state: 'unknown', category: cat, calibratedScore: null, sourceRefs: [] };
+            scoreSum += 0.5;
+          }
+        }
+
+        const matched = [...supportedPositive, ...editorialNominated];
+        const allUnknown = unknown.length === wanted.length;
+        return {
+          score: Number((scoreSum / wanted.length).toFixed(4)),
+          matched,
+          neutral: allUnknown,
+          qualitative: {
+            supportedPositive,
+            editorialNominated,
+            supportedLow,
+            unknown,
+            provenance,
+            fixedPanelMean: exp.fixedPanelMean ?? null,
+            knownDimensions: exp.coverage?.knownDimensions ?? 0
+          }
+        };
+      }
+
       const have = new Set(record?.themes || []);
       const matched = wanted.filter(w => have.has(w));
       return {
@@ -318,6 +495,19 @@ function createDestinationCatalogueAdapter(source = null, { enrichmentSource = n
     },
     seasonSuitability(record, travelMonth) {
       const m = MONTH_RE.test(String(travelMonth || '')) ? String(travelMonth).slice(5, 7) : null;
+      if (record?.seasonalStates && typeof record.seasonalStates === 'object') {
+        if (!m) return { score: 0.5, known: false, state: 'unknown', advisoryOnly: true };
+        const state = record.seasonalStates[m];
+        if (!state || state === 'unknown') {
+          return { score: 0.5, known: false, state: 'unknown', advisoryOnly: true };
+        }
+        const score = record.seasonalScores?.[m];
+        if (Number.isFinite(score)) {
+          return { score, known: true, state, advisoryOnly: true };
+        }
+        return { score: 0.5, known: false, state: 'unknown', advisoryOnly: true };
+      }
+
       if (!m || !record?.seasonalScores || Object.keys(record.seasonalScores).length === 0) {
         return { score: 0.5, known: false };
       }
