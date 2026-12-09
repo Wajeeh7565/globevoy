@@ -55,6 +55,12 @@ function approval(plan, overrides = {}) {
 test('paid execution fails before I/O on bad account horizon, unsigned scope and comparison price', async () => {
   const plan = fixture(5000);
   assert.throws(() => validateApproval(plan, approval(plan), now), /date coverage/);
+  const fiveMonths = makePlan({ start, count: 5 });
+  const partialAllowance = approval(fiveMonths, { remainingUnits: 4200 });
+  const caps = { maxRequests: fiveMonths.summary.expectedRequests + 50, maxUnits: 4000 };
+  assert.equal(validateApproval(fiveMonths, { ...partialAllowance, caps }, now).units, 4000);
+  assert.throws(() => validateApproval(fiveMonths, partialAllowance, now), /budget/);
+  assert.throws(() => validateApproval(fiveMonths, { ...partialAllowance, caps: { ...caps, maxUnits: 1 } }, now), /budget/);
   const direct = fixture(40000);
   assert.throws(() => validateApproval(direct, approval(direct, { planUnits: 40000, monthlyUsd: 19 }), now), /budget/);
   let sent = 0;

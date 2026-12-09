@@ -42,8 +42,12 @@ function validateApproval(plan, approval, now) {
   const checkedAt = Date.parse(account?.checkedAt);
   const cycleEnd = Date.parse(account?.cycleEndsAt);
   const needsFull = scope === 'pilot-and-full';
-  const requests = needsFull ? plan.summary.maxRequests : plan.summary.pilotFidsRequests + 2 + plan.pilotWindows.length;
-  const units = needsFull ? plan.summary.maxUnits : plan.summary.pilotFidsUnits + plan.pilotWindows.length * UNIT.fids;
+  const requestCeiling = needsFull ? plan.summary.maxRequests : plan.summary.pilotFidsRequests + 2 + plan.pilotWindows.length;
+  const unitCeiling = needsFull ? plan.summary.maxUnits : plan.summary.pilotFidsUnits + plan.pilotWindows.length * UNIT.fids;
+  const expectedRequests = needsFull ? plan.summary.expectedRequests : plan.summary.pilotFidsRequests + 2;
+  const expectedUnits = needsFull ? plan.summary.expectedUnits : plan.summary.pilotFidsUnits;
+  const requests = approval?.caps?.maxRequests ?? requestCeiling;
+  const units = approval?.caps?.maxUnits ?? unitCeiling;
   if (approval?.schema !== 'gv-schedule-approval-v1' || approval.planHash !== plan.hash || !['pilot','pilot-and-full'].includes(scope) ||
       typeof approval.approvedBy !== 'string' || !approval.approvedBy.trim() ||
       !account || typeof account.entitlementReference !== 'string' || !account.entitlementReference.trim() ||
@@ -53,6 +57,7 @@ function validateApproval(plan, approval, now) {
       !Number.isFinite(account.monthlyUsd) || account.monthlyUsd < 0 || account.monthlyUsd > 15 ||
       account.fidsUnits !== UNIT.fids || account.feedUnits !== UNIT.feedStatus ||
       (needsFull && plan.routeJobs.length && (account.routeStatsUnits !== UNIT.routes || account.routeStatsAvailable !== true)) ||
+      !amounts(units, expectedUnits) || units > unitCeiling || !amounts(requests, expectedRequests) || requests > requestCeiling ||
       account.overageDisabled !== true || !amounts(account.remainingUnits, units) || !amounts(account.remainingHttp, requests) ||
       !amounts(account.minIntervalMs, plan.summary.minRequestSpacingMs) ||
       !validFrom || !validUntil || days[0] < validFrom || days.at(-1) > validUntil ||
