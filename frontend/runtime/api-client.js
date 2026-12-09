@@ -97,8 +97,8 @@
   }
 
   // GV-REC-V2 team testing: a team member who opted in on this browser (?gvteam=v2; ?gvteam=off undoes it) sends their
-  // sign-in token with trip searches. The backend verifies the token and its own allowlist before anything changes;
-  // the opt-in alone does nothing, and other visitors send no token (and so no extra CORS preflight).
+  // sign-in token with trip searches. The backend verifies its signature and applies its own allowlist.
+  // Public member searches use the full account session, independently of the team opt-in.
   const TEAM_KEY = 'globevoy.v2team', AUTH_KEY = 'globevoy.auth.session.705b-r3';
   try {
     const flag = new URLSearchParams(window.location.search).get('gvteam');
@@ -108,14 +108,14 @@
   function teamHeaders() {
     try {
       if (window.localStorage.getItem(TEAM_KEY) !== '1') return null;
-      return memberSearchHeaders();
+      return memberSearchHeaders({ legacyTeam: true });
     } catch (_) { return null; }
   }
-  function memberSearchHeaders() {
+  function memberSearchHeaders({ legacyTeam = false } = {}) {
     try {
       const s = JSON.parse(window.sessionStorage.getItem(AUTH_KEY) || 'null');
-      if (s?.version !== 'GV-ACCOUNT-705B-R3' || !s.user?.sub || !s.accessToken ||
-          !(Number(s.expiresAt) > Date.now() + 30000)) return null;
+      if (!s?.accessToken || !(Number(s.expiresAt) > Date.now() + 30000)) return null;
+      if (!legacyTeam && (s.version !== 'GV-ACCOUNT-705B-R3' || !s.user?.sub)) return null;
       return { Authorization: 'Bearer ' + s.accessToken };
     } catch (_) { return null; }
   }

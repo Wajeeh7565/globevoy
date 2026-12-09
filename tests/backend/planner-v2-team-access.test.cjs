@@ -51,7 +51,7 @@ test('generated-tour: the team mode applies to that request only; the global fla
   } finally { if (old === undefined) delete process.env.ENABLE_GENERATED_TOUR_651A; else process.env.ENABLE_GENERATED_TOUR_651A = old; }
 });
 
-test('browser: the token goes with trip searches only after the team opt-in and only while signed in', async () => {
+test('browser: team opt-in accepts the legacy session and public members need a current versioned session', async () => {
   const fs = require('node:fs'), vm = require('node:vm');
   const src = fs.readFileSync(require('node:path').join(__dirname, '../../frontend/runtime/api-client.js'), 'utf8');
   const run = async (search, session) => {
@@ -69,4 +69,5 @@ test('browser: the token goes with trip searches only after the team opt-in and 
   assert.equal((await run('?gvteam=v2', null)).Authorization, undefined, 'opt-in, signed out');
   assert.equal((await run('?gvteam=v2', { ...live, expiresAt: Date.now() + 1000 })).Authorization, undefined, 'expiring token');
   assert.equal((await run('?gvteam=v2', live)).Authorization, 'Bearer tok');
+  assert.equal((await run('', { ...live, version: 'GV-ACCOUNT-705B-R3', user: { sub: 'offline-member' } })).Authorization, 'Bearer tok');
 });
