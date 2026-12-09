@@ -164,7 +164,7 @@
       });
     });
     $$('[data-unlock]').forEach(b => b.addEventListener('click', () => S.signIn()));
-    $('#options-note').textContent = member
+    $('#options-note').textContent = savedView && trips[0]?.portfolio ? 'Saved in this browser' : member
       ? (trips.length > 1 ? '' : 'One trip passed every live price check')
       : '';
   }

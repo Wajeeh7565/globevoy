@@ -7,6 +7,7 @@ const signingEnv = { BOOKING_EVIDENCE_SIGNING_KEY: 'offline-portfolio-browser-fi
 function verifyFixtureQuote(token) { return bookingEvidence.verify(token, signingEnv); }
 
 function portfolioFixture([balanced, savings, adventure]) {
+  const observedAt = new Date().toISOString();
   const roles = [
     ['balanced-experience', 'Balanced Experience', 1450.17, balanced],
     ['maximum-savings', 'Maximum Savings', 1194.31, savings],
@@ -23,7 +24,7 @@ function portfolioFixture([balanced, savings, adventure]) {
       improvements: { ratingDelta: 1.2, gainedBreakfastStays: 1, gainedRefundableStays: 1 }
     } : role === 'maximum-adventure' ? {
       ok: true, priceDeltaDisplay: difference(total, 1450.17),
-      expansion: { extraCities: 1, extraCountries: 1, extraUsefulNights: 2 }
+      expansion: { extraCities: 0, extraCountries: 1, extraUsefulNights: 0 }
     } : null;
     tour.displayBudget = { ...tour.displayBudget, currency: 'CAD', symbol: 'C$', totalBudget: entered,
       tripEstimate: Math.round(total), reserveAmount: 260, amountLeft: Math.round(protectedBudget - total) };
@@ -32,7 +33,8 @@ function portfolioFixture([balanced, savings, adventure]) {
     legs.forEach(leg => {
       leg.liveFareVerified = true;
       leg.providerDateEvidence = { ...leg.providerDateEvidence, sourceType: 'LIVE', providerCurrency: 'CAD',
-        providerPartyTotalAmount: fare, observedAt: new Date().toISOString() };
+        providerPartyTotalAmount: fare, observedAt };
+      leg.cheapestOneWay = { ...leg.cheapestOneWay, observedAt };
     });
     tour.backendLegs = legs;
     tour.fareMap = { ...tour.fareMap, arrivalDatesVerified: true };
@@ -42,7 +44,7 @@ function portfolioFixture([balanced, savings, adventure]) {
       city.hotel = { ...city.hotel, name: role === 'comfort-upgrade' ? 'Comfort House' : city.hotel?.name,
         livePriceVerified: true, nuiteeHotelId: role + '-hotel-' + index,
         nuiteeLiveRate: { ...city.hotel?.nuiteeLiveRate, sourceType: 'LIVE', currency: 'CAD', amount, payAtHotelAmount: 0,
-          totalUsd: Math.round(amount * 0.735), observedAt: new Date().toISOString(),
+          totalUsd: Math.round(amount * 0.735), observedAt,
           checkin: city.hotel?.checkIn || city.arrivalDate || legs[index].departureDate,
           checkout: city.hotel?.checkOut || city.departureDate || legs[index + 1].departureDate } };
       return { room: Math.round(amount), mandatoryFees: 0 };
