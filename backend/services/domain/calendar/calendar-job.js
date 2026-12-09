@@ -175,16 +175,25 @@ async function reconcile(store, storeOrigin, runId, apply, clock) {
 
 // Backfill unresolved claims from legacy V54 runs/<runId>.json files into unresolved-claims.json. Never sends requests.
 async function backfillLegacyClaims(store, storeOrigin, origin, { legacyRunIds = null, clock = Date.now } = {}) {
-  const listed = Array.isArray(legacyRunIds) ? [...new Set(legacyRunIds.map(String).filter(Boolean))]
-    : (typeof store.listRunIds === 'function' ? await store.listRunIds(storeOrigin) : null);
-  if (listed === null) return { ok: false, reason: 'calendar-legacy-claims-backfill-required', scannedRuns: 0, imported: [] };
+  const unavailable = { ok: false, reason: 'calendar-legacy-claims-backfill-required', scannedRuns: 0, imported: [] };
+  const listed = await store.listRunIds?.(storeOrigin);
+  if (!Array.isArray(listed)) return unavailable;
+  // An operator-provided list can confirm the observed inventory; it cannot replace an authoritative listing.
+  if (legacyRunIds != null && (!Array.isArray(legacyRunIds) ||
+      JSON.stringify([...new Set(legacyRunIds)].sort()) !== JSON.stringify([...listed].sort()))) return unavailable;
   const uRec = await store.readJson(storeOrigin, UNRESOLVED_NAME);
   const entries = { ...(uRec?.value?.entries || {}) };
   const imported = [];
   for (const rid of listed) {
     const r = await store.readJson(storeOrigin, `runs/${rid}.json`);
-    if (!r?.value) continue;
+    const value = r?.value;
+    if (!value || value.runId !== rid || (value.storeOrigin || value.origin) !== storeOrigin ||
+        !value.done || typeof value.done !== 'object' || Array.isArray(value.done) ||
+        (value.claims != null && (typeof value.claims !== 'object' || Array.isArray(value.claims)))) return unavailable;
     for (const a of ambiguousOf(r.value.done || {}, r.value.claims || {})) {
+      if (entries[a.key] && entries[a.key].runId !== rid) {
+        return { ...unavailable, reason: 'calendar-conflicting-legacy-claims', conflict: a.key };
+      }
       if (!entries[a.key]) {
         entries[a.key] = { runId: rid, state: a.state, claimedAt: a.claimedAt, baseline: a.baseline, legacyBackfilled: true };
         imported.push({ key: a.key, runId: rid, state: a.state });
@@ -192,7 +201,7 @@ async function backfillLegacyClaims(store, storeOrigin, origin, { legacyRunIds =
     }
   }
   const at = new Date(clock()).toISOString();
-  const payload = { origin, storeOrigin, updatedAt: at, legacyBackfilled: true, entries };
+  const payload = { origin, storeOrigin, updatedAt: at, legacyBackfilled: true, legacyInventoryVersion: 1, entries };
   const w = await store.writeJson(storeOrigin, UNRESOLVED_NAME, payload, uRec ? { ifMatch: uRec.etag } : { ifNoneMatch: '*' });
   return { ok: true, scannedRuns: listed.length, imported, entries, etag: w.etag, payload };
 }
@@ -264,7 +273,7 @@ async function handler(event = {}, deps = {}) {
     const l = await acquireLease(store, storeOrigin, 'legacy-backfill', clock(), Number.isFinite(left) ? left + LEASE_MARGIN_MS : LEASE_DEFAULT_MS);
     if (!l.ok) return { ok: false, reason: 'calendar-job-already-running', heldBy: l.heldBy, expiresAt: l.expiresAt || null };
     try {
-      const bf = await backfillLegacyClaims(store, storeOrigin, origin, { legacyRunIds: event.legacyRunIds || null, clock });
+      const bf = await backfillLegacyClaims(store, storeOrigin, origin, { legacyRunIds: event.legacyRunIds ?? null, clock });
       return { ...bf, backfillLegacy: true, storeOrigin, sent: 0 };
     } finally { await releaseLease(store, storeOrigin, l, clock()); }
   }
@@ -296,25 +305,15 @@ async function handler(event = {}, deps = {}) {
       done = record?.value?.done || {};
       claims = { ...(record?.value?.claims || {}) };
       unresolvedRec = await store.readJson(storeOrigin, UNRESOLVED_NAME);
-      if (!unresolvedRec || unresolvedRec.value?.legacyBackfilled !== true) {
-        // GV-QUALITY-V55-R2: before allowing paid collection on a store without a backfilled unresolved-claims.json,
-        // automatically backfill legacy V54 runs/<id>.json when listing is available (or explicit legacyRunIds given),
-        // or fail closed if prior matrix data exists and legacy runs cannot be enumerated.
-        const bf = await backfillLegacyClaims(store, storeOrigin, origin, { legacyRunIds: event.legacyRunIds || null, clock });
-        if (bf.ok) {
-          unresolvedEntries = { ...bf.entries };
-          unresolvedEtag = bf.etag;
-          legacyImported = bf.imported;
-        } else if (matrix.size() > 0 && event.confirmNoLegacyClaims !== true) {
-          return { ok: false, reason: 'calendar-legacy-claims-backfill-required', runId, storeOrigin, sent: 0,
-            hint: 'Run { backfillLegacy: true, legacyRunIds: [...] } or confirmNoLegacyClaims: true after verifying legacy V54 runs.' };
-        } else {
-          unresolvedEntries = { ...(unresolvedRec?.value?.entries || {}) };
-          unresolvedEtag = unresolvedRec?.etag || null;
-        }
+      if (unresolvedRec?.value?.legacyInventoryVersion !== 1) {
+        const bf = await backfillLegacyClaims(store, storeOrigin, origin, { legacyRunIds: event.legacyRunIds ?? null, clock });
+        if (!bf.ok) return { ok: false, reason: bf.reason, runId, storeOrigin, sent: 0 };
+        unresolvedEntries = { ...bf.entries };
+        unresolvedEtag = bf.etag;
+        legacyImported = bf.imported;
       } else {
-        unresolvedEntries = { ...(unresolvedRec?.value?.entries || {}) };
-        unresolvedEtag = unresolvedRec?.etag || null;
+        unresolvedEntries = { ...(unresolvedRec.value.entries || {}) };
+        unresolvedEtag = unresolvedRec.etag;
       }
     }
     const allowRebuyUnresolved = event.allowRebuyUnresolved === true;
@@ -353,7 +352,7 @@ async function handler(event = {}, deps = {}) {
       if (!runId) return true;
       try {
         const w = await store.writeJson(storeOrigin, UNRESOLVED_NAME,
-          { origin, storeOrigin, updatedAt: new Date(clock()).toISOString(), legacyBackfilled: true, entries: unresolvedEntries },
+          { origin, storeOrigin, updatedAt: new Date(clock()).toISOString(), legacyBackfilled: true, legacyInventoryVersion: 1, entries: unresolvedEntries },
           unresolvedEtag ? { ifMatch: unresolvedEtag } : { ifNoneMatch: '*' });
         unresolvedEtag = w.etag; return true;
       } catch (e) { saveError = String(e?.code || e?.name || 'calendar-unresolved-claims-error'); return false; }

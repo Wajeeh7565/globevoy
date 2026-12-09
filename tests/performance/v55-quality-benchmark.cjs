@@ -383,7 +383,7 @@ const ARMS = [
   }
 ];
 
-async function runArm(arm, cases, want) {
+async function runArm(arm, cases, want, runSearch = getGeneratedTour) {
   const prevFlag = process.env.ENABLE_GENERATED_TOUR_651A;
   process.env.ENABLE_GENERATED_TOUR_651A = 'true';
   const rows = [];
@@ -403,7 +403,7 @@ async function runArm(arm, cases, want) {
       const telemetry = [];
       const query = { ...c.query, pool: '1', poolShow: String(want), gid: `v55-bench-${c.id}` };
       const t0 = Date.now();
-      const res = await getGeneratedTour(query, {
+      const res = await runSearch(query, {
         env,
         now: nowMs,
         plannerV2Mode: arm.plannerV2Mode,
@@ -440,6 +440,8 @@ async function runArm(arm, cases, want) {
         id: c.id,
         highBudget: c.highBudget,
         shownCount: tours.length,
+        emptyReason: tours.length ? null : res.reason,
+        verificationReasons: (verif.attempts || []).map(a => a.reason || 'ok'),
         headRoute: head ? (head.stops || []).map(s => s.cityId || s.city).join('>') : null,
         headMultiCity: head ? (head.stops || []).length >= 2 : false,
         anyMultiCity: tours.some(t => (t.stops || []).length >= 2),
@@ -497,11 +499,29 @@ async function runArm(arm, cases, want) {
   };
 }
 
+// Preserve the IDs and inputs from the independent V55 review for comparisons across RCs.
+function originalHeldOutCases() {
+  return [
+    ['YYZ', 'Toronto (YYZ)', 4100, 'CAD', 2, 1, 2],
+    ['LHR', 'London (LHR)', 1450, 'GBP', 1, 0, 1],
+    ['JFK', 'New York (JFK)', 3300, 'USD', 2, 0, 1, ['2027-01-04', '2027-01-10']],
+    ['DXB', 'Dubai (DXB)', 5300, 'USD', 2, 2, 2],
+    ['YVR', 'Vancouver (YVR)', 4800, 'CAD', 2, 0, 1],
+    ['CDG', 'Paris (CDG)', 2600, 'EUR', 2, 0, 1]
+  ].map(([code, origin, budget, currency, adults, children, rooms, dates]) => ({
+    id: 'hold|' + code + '|' + budget, origin, highBudget: budget >= 4000,
+    query: { origin, budget, currency, adults, children, rooms,
+      ...(dates ? { departureDate: dates[0], returnDate: dates[1], dateMode: 'exact', nights: 6 } : { month: '2027-01' }) }
+  }));
+}
+
 async function main() {
   const cases = buildCases();
-  const heldOut = buildHeldOutCases();
+  const original = process.argv.includes('--original-held-out');
+  const heldOut = original ? originalHeldOutCases() : buildHeldOutCases();
   const report = {
-    benchmark: 'gv-quality-v55-r2-cache-enabled-serving-replay',
+    benchmark: 'gv-quality-v55-r3-cache-enabled-serving-replay',
+    heldOutCohort: original ? 'independent-v55-original' : 'r2-handoff',
     generatedAt: new Date().toISOString(),
     node: process.version,
     fareCacheEnabled: true,
@@ -520,13 +540,13 @@ async function main() {
     report.heldOutMember.push(await runArm(arm, heldOut, 3));
   }
   const fmt = list => list.map(({ rows, ...s }) => s);
-  console.log('\n=== V55-R2 CACHE-ENABLED SERVING REPLAY — GUEST (want=1, 13 cases) ===');
+  console.log('\n=== V55-R3 CACHE-ENABLED SERVING REPLAY — GUEST (want=1, 13 cases) ===');
   console.table(fmt(report.guest));
-  console.log('\n=== V55-R2 CACHE-ENABLED SERVING REPLAY — MEMBER (want=3, 13 cases) ===');
+  console.log('\n=== V55-R3 CACHE-ENABLED SERVING REPLAY — MEMBER (want=3, 13 cases) ===');
   console.table(fmt(report.member));
-  console.log('\n=== V55-R2 HELD-OUT COHORT — GUEST (want=1, 6 cases) ===');
+  console.log('\n=== V55-R3 HELD-OUT COHORT — GUEST (want=1, 6 cases) ===');
   console.table(fmt(report.heldOutGuest));
-  console.log('\n=== V55-R2 HELD-OUT COHORT — MEMBER (want=3, 6 cases) ===');
+  console.log('\n=== V55-R3 HELD-OUT COHORT — MEMBER (want=3, 6 cases) ===');
   console.table(fmt(report.heldOutMember));
   if (SAVE) {
     const outPath = path.join(__dirname, '../../.cache/v55-quality-benchmark.json');
@@ -541,4 +561,5 @@ async function main() {
   }
 }
 
-main().catch(err => { console.error(err); process.exitCode = 1; });
+if (require.main === module) main().catch(err => { console.error(err); process.exitCode = 1; });
+module.exports = { ARMS, buildCases, originalHeldOutCases, runArm };

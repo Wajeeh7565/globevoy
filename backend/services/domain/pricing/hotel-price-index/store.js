@@ -48,19 +48,22 @@ async function read(cityId, options = {}) {
   if (!table) return null;
   try {
     const r = await (options.dynamo || fareStore._internal.client(options)).send(fareStore._internal.cmd('GetItemCommand', { TableName: table, Key: key(cityId) }));
-    if (!r?.Item?.summary?.S) return null;
-    if (Number(r.Item.ttl?.N || 0) * 1000 < now) return null; // expired but not yet deleted by TTL
-    return JSON.parse(r.Item.summary.S);
+    const summary = decodeItem(r?.Item);
+    return summary?.ttlMs > now && Date.parse(summary.collectedAt) <= now ? summary : null;
   } catch (_) { return null; }
 }
 
+function decodeItem(item) {
+  const ttlMs = Number(item?.ttl?.N) * 1000;
+  const collectedAt = item?.collectedAt?.S;
+  if (!Number.isFinite(ttlMs) || !Number.isFinite(Date.parse(collectedAt))) return null;
+  const summary = JSON.parse(item.summary.S);
+  return summary?.cityId ? { ...summary, ttlMs, collectedAt } : null;
+}
+
 function filterFreshEntries(entries, now) {
-  const map = new Map();
-  for (const [cityId, entry] of entries || []) {
-    if (!entry || !(entry.ttlMs > now)) continue;
-    map.set(cityId, entry.summary);
-  }
-  return map;
+  return new Map([...entries || []].filter(([, summary]) =>
+    summary.ttlMs > now && Date.parse(summary.collectedAt) <= now));
 }
 
 /** All unexpired city summaries as Map(cityId -> summary). Cached 10 min; waits at most 1 s.
@@ -77,9 +80,10 @@ async function loadAll(options = {}) {
     do {
       const r = await db.send(fareStore._internal.cmd('QueryCommand', { TableName: table, KeyConditionExpression: 'pk = :pk', ExpressionAttributeValues: { ':pk': { S: PK } }, ...(startKey ? { ExclusiveStartKey: startKey } : {}) }));
       for (const it of r?.Items || []) {
-        const ttlMs = Number(it.ttl?.N || 0) * 1000;
-        if (!(ttlMs > now)) continue;
-        try { const s = JSON.parse(it.summary.S); if (s?.cityId) entries.set(s.cityId, { summary: s, ttlMs }); } catch (_) {}
+        try {
+          const summary = decodeItem(it);
+          if (summary?.ttlMs > now) entries.set(summary.cityId, summary);
+        } catch (_) { /* malformed individual row */ }
       }
       startKey = r?.LastEvaluatedKey;
     } while (startKey && entries.size < 2000);

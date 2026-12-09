@@ -155,7 +155,10 @@ function createSpendLedger() {
       const out = {};
       for (const r of rows) {
         const p = out[r.provider] ||= { reserved: 0, refused: 0, units: 0, estimatedCostMicroUsd: 0, byPurpose: {}, byReason: {} };
-        if (r.ok) { p.reserved++; p.units += r.units; p.estimatedCostMicroUsd += r.costMicroUsd; p.byPurpose[r.purpose] = (p.byPurpose[r.purpose] || 0) + r.units; }
+        if (r.phase === 'http-send') {
+          p.httpSends = (p.httpSends || 0) + 1;
+          p.estimatedCostMicroUsd += r.costMicroUsd;
+        } else if (r.ok) { p.reserved++; p.units += r.units; p.estimatedCostMicroUsd += r.costMicroUsd; p.byPurpose[r.purpose] = (p.byPurpose[r.purpose] || 0) + r.units; }
         else { p.refused++; p.byReason[r.reason] = (p.byReason[r.reason] || 0) + 1; }
       }
       return out;
@@ -263,21 +266,25 @@ function createProviderQuota(spec) {
     const e = spec.endpoints[endpoint];
     const purpose = spec.purposeOf(endpoint, options);
     const ledger = options.spendLedger;
+    const separated = options.separateHttpSpend === true;
+    const unitCost = Number(env[spec.envPrefix + 'UNIT_MICRO_USD']) || spec.defaultUnitMicroUsd || 0;
     const attribute = (ok, units, reason) => ledger?.add({ provider: spec.provider, endpoint, purpose, units, ok, reason: reason || null,
-      costMicroUsd: ok ? units * (Number(env[spec.envPrefix + 'UNIT_MICRO_USD']) || spec.defaultUnitMicroUsd || 0) : 0,
+      ...(separated ? { phase: 'reservation' } : {}),
+      costMicroUsd: ok && !separated ? units * unitCost : 0,
       audience: options.audience || null });
     if (!e) { attribute(false, 0, R('unconfigured')); return { ok: false, reason: R('unconfigured') }; }
     // Emergency kill switch in settings: refuses every request at once, no store needed.
     if (String(env[spec.envPrefix + 'KILL'] || '').trim().toLowerCase() === 'on') { attribute(false, 0, R('killed')); return { ok: false, reason: R('killed') }; }
     const enabled = env[spec.envPrefix + 'ENABLED'] === 'on';
     const units = enabled ? Number(env[spec.envPrefix + e.unitsEnv]) || 0 : Number(env[spec.envPrefix + e.unitsEnv]) || e.defaultUnits || 1;
+    const accepted = { ok: true, ...(separated ? { units, purpose, costMicroUsd: units * unitCost } : {}) };
     const search = options.searchSpend;
     if (search && !search.take(spec.provider, units)) { attribute(false, units, R('search-cap')); return { ok: false, reason: R('search-cap') }; }
-    if (!enabled) { attribute(true, units); return { ok: true }; }
+    if (!enabled) { attribute(true, units); return accepted; }
     const result = await ledgerReserve(endpoint, purpose, units, options, env);
     if (!result.ok && search) search.release(spec.provider, units);
     attribute(result.ok, units, result.reason);
-    return result;
+    return result.ok ? accepted : result;
   }
 
   return { reserve, config, billingWindow, _internal: { errorKind, readConfig: env => readConfig(spec, env), CONFLICT_RETRIES, QUEUE_WAIT_MS, RETRY_MIN_REMAINING_MS } };

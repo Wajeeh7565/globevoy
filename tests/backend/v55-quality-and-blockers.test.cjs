@@ -425,7 +425,7 @@ test('Case 7: Porto-Madrid bounded adaptive 1-night stay-trim repair rescues +3.
           hotel: {
             ...stop.hotel, name: 'Private hotel', provider: 'nuitee', livePriceVerified: true,
             estimatedStayUsd: amt * 0.735, totalStayUsd: amt * 0.735,
-            nuiteeLiveRate: { sourceType: 'LIVE', privateRoom: true, amount: amt, currency: 'CAD', totalUsd: amt * 0.735, observedAt, checkin: stop.arrivalDate, checkout: stop.departureDate, payAtHotelAmount: 0 }
+            nuiteeLiveRate: { sourceType: 'LIVE', privateRoom: true, amount: amt, currency: 'CAD', totalUsd: amt * 0.735, observedAt, checkin: stop.arrivalDate, checkout: stop.departureDate, payAtHotelAmount: 0, feesVerified: true, verifiedOccupancy: { adults: q.adults, children: q.children, rooms: q.rooms } }
           }
         };
       });
@@ -434,6 +434,7 @@ test('Case 7: Porto-Madrid bounded adaptive 1-night stay-trim repair rescues +3.
 
     // Flag OFF: over-budget candidate fails cleanly.
     const offRes = await h.page({ budget: 2500, poolShow: '1' }, {
+      plannerV2Team: 'offline-team-fixture',
       env: { FARE_MAP_ADAPTIVE_REPAIR: 'off' },
       flights: flightsHook, hotels: hotelsHook
     });
@@ -441,7 +442,8 @@ test('Case 7: Porto-Madrid bounded adaptive 1-night stay-trim repair rescues +3.
 
     // Flag ON: trims 1 night, re-verifies return leg + stay live, passes within C$2,250!
     repairedLegChecked = false;
-    const onRes = await h.page({ budget: 2500, poolShow: '1' }, {
+    const onRes = await h.page({ budget: 2500, poolShow: '1', flexibleDates: 'true' }, {
+      plannerV2Team: 'offline-team-fixture',
       env: { FARE_MAP_ADAPTIVE_REPAIR: 'on' },
       flights: flightsHook, hotels: hotelsHook
     });
@@ -452,13 +454,25 @@ test('Case 7: Porto-Madrid bounded adaptive 1-night stay-trim repair rescues +3.
     assert.equal(onRes.result.diagnostics.adaptiveRepairs?.[0]?.outcome, 'repaired');
 
     // Fail-closed: if the repaired return leg fails live verification, NO unverified trip is displayed!
-    const failRes = await h.page({ budget: 2500, poolShow: '1' }, {
+    const failRes = await h.page({ budget: 2500, poolShow: '1', adaptiveDuration: true }, {
+      plannerV2Team: 'offline-team-fixture',
       env: { FARE_MAP_ADAPTIVE_REPAIR: 'on' },
       flights: (tour, q) => tour._v55Repaired ? { tour, summary: { applied: false, reason: 'ignav-no-fares' } } : h.quoteFlights(tour, q, 355),
       hotels: hotelsHook
     });
     assert.equal(failRes.result.tours.length, 0, 'failed repair never displays an unverified trip');
     assert.equal(failRes.result.diagnostics.adaptiveRepairs?.[0]?.outcome, 'rejected');
+
+    const missingFees = await h.page({ budget: 2500, flexibleDates: true, startDate: '2027-03-01' }, {
+      plannerV2Team: 'offline-team-fixture', env: { FARE_MAP_ADAPTIVE_REPAIR: 'on' }, flights: flightsHook,
+      hotels(tour, query, options) {
+        const result = hotelsHook(tour, query);
+        if (options.requireRepairEvidence) delete result.tour.stops.at(-1).hotel.nuiteeLiveRate.feesVerified;
+        return result;
+      }
+    });
+    assert.equal(missingFees.result.tours.length, 0);
+    assert.equal(missingFees.result.diagnostics.adaptiveRepairs?.[0]?.outcome, 'rejected');
   } finally {
     optimizer.search = realSearch;
   }
@@ -536,25 +550,32 @@ test('R2 Probe 1 (A1): Fixed-return and fixed-nights searches MUST NEVER be trim
         hotel: {
           ...stop.hotel, name: 'Private hotel', provider: 'nuitee', livePriceVerified: true,
           estimatedStayUsd: (stop.nights >= 4 ? 629 : 470) * 0.735, totalStayUsd: (stop.nights >= 4 ? 629 : 470) * 0.735,
-          nuiteeLiveRate: { sourceType: 'LIVE', privateRoom: true, amount: stop.nights >= 4 ? 629 : 470, currency: 'CAD', totalUsd: (stop.nights >= 4 ? 629 : 470) * 0.735, observedAt, checkin: stop.arrivalDate, checkout: stop.departureDate, payAtHotelAmount: 0 }
+          nuiteeLiveRate: { sourceType: 'LIVE', privateRoom: true, amount: stop.nights >= 4 ? 629 : 470, currency: 'CAD', totalUsd: (stop.nights >= 4 ? 629 : 470) * 0.735, observedAt, checkin: stop.arrivalDate, checkout: stop.departureDate, payAtHotelAmount: 0, feesVerified: true, verifiedOccupancy: { adults: q.adults, children: q.children, rooms: q.rooms } }
         }
       }));
       return { tour: require('../../backend/services/domain/pricing/traveller-pricing').applyTravellerPricingToTour({ ...tour, stops }, q), summary: { applied: true } };
     };
 
-    // Fixed returnDate MUST refuse repair!
-    const fixedRet = await h.page({ budget: 2500, poolShow: '1', departureDate: '2027-03-01', returnDate: '2027-03-09' }, {
+    for (const constraints of [
+      {},
+      { flexibleDates: 'false', adaptiveDuration: 'true' },
+      { flexible: 'false', adaptiveDuration: true },
+      { exactNights: 'true', flexibleDates: true },
+      { dateMode: 'exact', departureDate: '2027-03-01', flexibleDates: true },
+      { dates: 'exact', fromDate: '2027-03-01', flexibleDates: true },
+      ...['returnDate', 'endDate', 'toDate'].map(k => ({ [k]: '2027-03-09', flexibleDates: true })),
+      ...['nights', 'totalNights', 'tripNights', 'durationNights', 'tripLength'].map(k => ({ [k]: '8', flexibleDates: true }))
+    ]) {
+      const response = await h.page({ budget: 2500, poolShow: '1', ...constraints }, {
+        plannerV2Team: 'offline-team-fixture', env: { FARE_MAP_ADAPTIVE_REPAIR: 'on' }, flights: flightsHook, hotels: hotelsHook
+      });
+      assert.equal(repairAttempted, false, JSON.stringify(constraints));
+      assert.equal(response.result.tours.length, 0);
+    }
+    await h.page({ budget: 2500, flexibleDates: true }, {
       env: { FARE_MAP_ADAPTIVE_REPAIR: 'on' }, flights: flightsHook, hotels: hotelsHook
     });
-    assert.equal(repairAttempted, false, 'fixed returnDate must NEVER trigger stay-trim repair');
-    assert.equal(fixedRet.result.tours.length, 0);
-
-    // Fixed nights MUST refuse repair!
-    const fixedNights = await h.page({ budget: 2500, poolShow: '1', nights: 8 }, {
-      env: { FARE_MAP_ADAPTIVE_REPAIR: 'on' }, flights: flightsHook, hotels: hotelsHook
-    });
-    assert.equal(repairAttempted, false, 'fixed nights must NEVER trigger stay-trim repair');
-    assert.equal(fixedNights.result.tours.length, 0);
+    assert.equal(repairAttempted, false, 'a public request cannot opt into the team feature');
   } finally {
     optimizer.search = realSearch;
   }
@@ -576,14 +597,30 @@ test('R2 Probe 2 (A2): Expired hotel evidence is rejected at use time on warm-ca
       return {
         Items: [{
           pk: { S: 'PI#city' }, sk: { S: 'barcelona-es' },
-          ttl: { N: String(ttlSec) },
+          ttl: { N: String(ttlSec) }, collectedAt: { S: new Date(t0).toISOString() },
           summary: { S: JSON.stringify({ cityId: 'barcelona-es', levelRatio: 2.52, goodHotelMedianUsd: 189, byStars: { '3': 167 } }) }
         }]
       };
     }
   };
   const freshPi = await piStore.loadAll({ env: piEnv, dynamo: mockDb, clock: () => t0 });
-  assert.equal(freshPi.has('barcelona-es'), true, 'unexpired entry loads');
+  assert.equal(freshPi.get('barcelona-es').collectedAt, new Date(t0).toISOString());
+  assert.equal(freshPi.get('barcelona-es').ttlMs, t0 + 60_000);
+  let now = t0;
+  const city = { code: 'BCN', cityId: 'barcelona-es', countryCode: 'ES', family: 'europe' };
+  const prior = createV2HotelEvidencePrior({ basePrior: createHotelPrior({ baseNightly: () => 75 }),
+    baseNightly: () => 75, priceIndex: freshPi, clock: () => now });
+  const { buildInstance } = require('../../backend/services/domain/planner-v2/planner-instance');
+  const planner = buildInstance({ origin: 'YYZ', dates: [], fareBook: {}, catalogue: [city], hotelPrior: prior, minTier: 'standard' });
+  const quoted = planner.stay('BCN', '2027-01-12', 4);
+  assert.equal(prior.prior(city, '2027-01-12').evidenceAgeDays.priceIndex, 0);
+  now += 60_000;
+  assert.equal(prior.prior(city, '2027-01-12').level, 'own-constant');
+  assert.ok(planner.stay('BCN', '2027-01-12', 4).medianUsd < quoted.medianUsd);
+  const oldRecord = { ...freshPi.get(city.cityId), collectedAt: '2022-01-01T00:00:00Z' };
+  const stalePrior = createV2HotelEvidencePrior({ basePrior: createHotelPrior({ baseNightly: () => 75 }),
+    baseNightly: () => 75, priceIndex: new Map([[city.cityId, oldRecord]]), clock: () => t0 });
+  assert.equal(stalePrior.prior(city, '2027-01-12').level, 'own-constant');
 
   // 2 minutes later (still inside 10-min warm cache!): entry TTL has expired -> warm cache MUST drop it!
   const warmAfterExpiry = await piStore.loadAll({ env: piEnv, dynamo: mockDb, clock: () => t0 + 120_000 });
@@ -658,7 +695,6 @@ test('R2 Probe 3 & 4 (A2): Exact check-in date cache keys in planner-instance AN
 });
 
 test('R2 Probe 5 & 6 (A3): Legacy V54 unresolved claims backfill AND interrupted reconciliation mirror cleanup', async () => {
-  const { createCalendarMatrix } = require('../../backend/services/domain/calendar/calendar-matrix');
   const oneJob = [{ from: 'MAD', to: 'OPO', month: '2027-03', kind: 'intercity' }];
 
   // Probe 5A: Legacy V54 run left an unresolved claim in runs/legacy-v54.json with NO unresolved-claims.json yet.
@@ -678,9 +714,6 @@ test('R2 Probe 5 & 6 (A3): Legacy V54 unresolved claims backfill AND interrupted
 
   // Probe 5B: Store WITHOUT listRunIds and WITH existing matrix data -> MUST fail closed until operator backfills!
   const backend2 = memoryBackend(), rawStore2 = calendarStore(backend2);
-  const m = createCalendarMatrix();
-  m.put({ from: 'YYZ', to: 'LIS', date: '2027-03-10', priceUsd: 350, stops: 0, durationMinutes: 420, observedAt: new Date(NOW).toISOString() });
-  await rawStore2.save('YTO', m, null);
   await rawStore2.writeJson('YTO', 'runs/legacy-v54.json', {
     runId: 'legacy-v54', origin: 'YYZ', storeOrigin: 'YTO',
     done: {}, claims: { 'MAD>OPO|2027-03': { at: new Date(NOW - 60_000).toISOString(), state: 'claimed-no-outcome', baseline: { cells: 0, digest: 'abc' } } }
@@ -694,10 +727,18 @@ test('R2 Probe 5 & 6 (A3): Legacy V54 unresolved claims backfill AND interrupted
   assert.equal(rBlocked.ok, false);
   assert.equal(rBlocked.reason, 'calendar-legacy-claims-backfill-required');
   assert.equal(sBlocked.calls(), 0);
-  // Explicit operator backfill with legacyRunIds succeeds with 0 paid calls and protects the claim!
+  // Neither an operator-supplied partial list nor an empty matrix can prove inventory completeness.
+  const partial = await calJob.handler(
+    { globevoyJob: 'ignav-calendar', origin: 'YYZ', storeOrigin: 'YTO', backfillLegacy: true, legacyRunIds: [] },
+    { env: CAL_ENV, store: rawStore2, source: sBlocked, clock: () => NOW + 1000 }
+  );
+  assert.equal(partial.ok, false);
+  assert.equal(await rawStore2.readJson('YTO', 'unresolved-claims.json'), null);
+  // The supplied IDs must match the complete store listing.
+
   const bf = await calJob.handler(
     { globevoyJob: 'ignav-calendar', origin: 'YYZ', storeOrigin: 'YTO', backfillLegacy: true, legacyRunIds: ['legacy-v54'] },
-    { env: CAL_ENV, store: noListStore, source: sBlocked, clock: () => NOW + 1000, getRemainingTimeInMillis: () => 85000 }
+    { env: CAL_ENV, store: rawStore2, source: sBlocked, clock: () => NOW + 1000, getRemainingTimeInMillis: () => 85000 }
   );
   assert.equal(bf.ok, true);
   assert.equal(bf.sent, 0);
@@ -755,7 +796,7 @@ test('R2 Probe 7 (A4): Cross-invocation file-backed experiment budget enforces l
     try {
       const blocked = await getGeneratedTour({ ...h.QUERY, budget: 2500 }, {
         env: h.BASE_ENV,
-        experimentBudget: b2,
+        plannerV2Team: 'offline-team-fixture', experimentBudget: b2,
         applyIgnavLiveFares: () => { providerCalled = true; return h.quoteFlights(); },
         applyNuiteeLiveStays: () => { providerCalled = true; return h.quoteHotels(); }
       });
@@ -859,6 +900,23 @@ test('R2 Probe 9 (A6): Legacy AeroDataBox rows without monthStats stay unknown (
   assert.equal(si.validateDerivedDataset(legacyDs, { now, requirePeriodStats: true }).ok, false);
 
   // Artifact with raw flight fields MUST fail validation and loadScheduleIndex returns null!
+  const valid = structuredClone(legacyDs);
+  const stats = { fullWeekCovered: true, frequency: 'daily', departuresLocal: ['08:55'],
+    arrivalsLocal: ['09:42'], minDurationMin: 360, minArrivalDayOffset: 0, maxArrivalDayOffset: 1, operatorsCount: 2 };
+  valid.routes[0].monthStats = { '2027-01': stats };
+  assert.ok(si.loadScheduleIndex({}, { dataset: valid, now }));
+  for (const patch of [
+    { frequency: 'BANANA' }, { departuresLocal: ['98:99'] }, { arrivalsLocal: ['8:00'] },
+    { operatorsCount: -1 }, { operatorsCount: 8 }, { minArrivalDayOffset: 99 }, { fullWeekCovered: false }
+  ]) {
+    const malformed = structuredClone(valid);
+    Object.assign(malformed.routes[0].monthStats['2027-01'], patch);
+    assert.equal(si.validateDerivedDataset(malformed, { now, requirePeriodStats: true }).ok, false);
+    assert.equal(si.loadScheduleIndex({}, { dataset: malformed, now }), null);
+  }
+  const badCoverage = structuredClone(valid);
+  badCoverage.coverage[0].days[0] = '2027-02-30';
+  assert.equal(si.loadScheduleIndex({}, { dataset: badCoverage, now }), null);
   const rawContaminated = structuredClone(legacyDs);
   rawContaminated.routes[0].flightNumber = 'AC801';
   assert.equal(si.validateDerivedDataset(rawContaminated, { now }).ok, false);
@@ -918,3 +976,110 @@ test('R2 Probe 11 (A7): Lowest cost stays cheapest after upgrades AND preserved 
 });
 
 
+test('R3 calendar inventory walks every S3 page and refuses incomplete listings', async () => {
+  const { s3Backend } = require('../../backend/services/domain/opportunities/opportunity-catalogue-store');
+  class ListObjectsV2Command { constructor(input) { this.input = input; } }
+  const inputs = [];
+  const pages = [
+    { IsTruncated: true, NextContinuationToken: 'next', Contents: [{ Key: 'fare-calendar/YTO/runs/old.json' }] },
+    { IsTruncated: false, Contents: [{ Key: 'fare-calendar/YTO/runs/new.json' }] }
+  ];
+  const backend = s3Backend({ bucket: 'offline', sdk: { ListObjectsV2Command },
+    client: { async send(cmd) { inputs.push(cmd.input); return pages.shift(); } } });
+  const store = calendarStore(backend);
+  assert.deepEqual(await store.listRunIds('YTO'), ['new', 'old']);
+  assert.equal(inputs[0].Prefix, 'fare-calendar/YTO/runs/');
+  assert.equal(inputs[1].ContinuationToken, 'next');
+  pages.push({ IsTruncated: true });
+  assert.equal(await store.listRunIds('YTO'), null);
+});
+
+test('R3 bounded runner meters the previously unmetered serving path across actual process restarts', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gv-r3-spend-'));
+  try {
+    const { execFileSync } = require('node:child_process');
+    const ledgerPath = path.join(dir, 'cohort.json');
+    const script = `
+      const { runSequentialExperiment } = require('./ops/planner-v2/run-v55-sequential-experiment.cjs');
+      const { ARMS, buildCases, runArm } = require('./tests/performance/v55-quality-benchmark.cjs');
+      const arm = {...ARMS[4], env: {...ARMS[4].env, FARE_MAP_VERIFICATION_BUDGET: ''}};
+      const cases = buildCases().filter(c => c.id === 'LHR|4000|GBP|couple');
+      const config = JSON.parse(process.argv[1]);
+      let summary;
+      runArm(arm, cases, 1, async (query, options) => {
+        const run = await runSequentialExperiment({ ...config, experimentId: 'r3-fixture',
+          cases: [{ id: 'london', query, options }] });
+        summary = run.budget;
+        return run.results[0];
+      }).then(r => console.log(JSON.stringify({ row: r.rows[0], usage: summary.used })), e => {
+        console.log(JSON.stringify({ error: e.message }));
+      });
+    `;
+    const child = (file, caps, initialize) => JSON.parse(execFileSync(process.execPath, ['-e', script,
+      JSON.stringify({ ledgerPath: file, caps, initialize })], { encoding: 'utf8' }).trim().split(/\r?\n/).at(-1));
+    const caps = { maxIgnav: 8, maxNuitee: 1, maxTotal: 5 };
+    const first = child(ledgerPath, caps, true);
+    assert.deepEqual(first.usage, { ignav: 4, nuitee: 1, total: 5 });
+    assert.equal(first.row.ignavHttpCalls, 4);
+    assert.equal(first.row.nuiteeHttpCalls, 1);
+    const restarted = child(ledgerPath, { maxIgnav: 20, maxNuitee: 20, maxTotal: 40 }, false);
+    assert.deepEqual(restarted.usage, first.usage);
+    assert.equal(restarted.row.ignavHttpCalls + restarted.row.nuiteeHttpCalls, 0);
+    const zero = child(path.join(dir, 'zero.json'), { maxIgnav: 0, maxNuitee: 0, maxTotal: 0 }, true);
+    assert.equal(zero.row.ignavHttpCalls + zero.row.nuiteeHttpCalls, 0);
+    const persisted = JSON.parse(fs.readFileSync(ledgerPath, 'utf8'));
+    for (const used of [{ ignav: 4, nuitee: 1 }, { ignav: 4, nuitee: 1, total: 1 }]) {
+      fs.writeFileSync(ledgerPath, JSON.stringify({ ...persisted, used }));
+      assert.match(child(ledgerPath, caps, false).error, /ledger.*invalid/);
+    }
+    fs.writeFileSync(ledgerPath + '.lock', '');
+    assert.match(child(ledgerPath, caps, false).error, /EEXIST/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('R3 shared Ignav separates committed quota from sends and attributes a promoted sponsor', async () => {
+  const env = { ENABLE_IGNAV_FLIGHTS: 'true', IGNAV_API_KEY: 'offline', FARE_MAP_TABLE: 'offline',
+    IGNAV_QUOTA_ENABLED: 'on', IGNAV_QUOTA_APPROVED: 'true', IGNAV_CONTROL_TABLE: 'quota-test',
+    IGNAV_QUOTA_ACCOUNT: 'offline-account', IGNAV_QUOTA_PERIOD: 'monthly', IGNAV_QUOTA_PERIOD_START: '2026-11-09T00:00:00Z',
+    IGNAV_QUOTA_DAILY: '670', IGNAV_QUOTA_BILLING: '4750', IGNAV_QUOTA_FARE_UNITS: '1', IGNAV_QUOTA_LINK_UNITS: '1',
+    IGNAV_QUOTA_WARN_PERCENT: '50,80,95' };
+  const { createSpendLedger } = require('../../backend/services/providers/shared/provider-quota');
+  for (const join of [false, true]) {
+    fareCache._internal.memory.clear();
+    let entered, release, fetches = 0, commits = 0;
+    const quotaStarted = new Promise(resolve => { entered = resolve; });
+    const inFlight = new Promise(resolve => { release = resolve; });
+    const shared = { env, cacheDynamo: { send: async () => ({}) }, quotaClock: () => NOW,
+      quotaDynamo: { async send(cmd) {
+        if (cmd.constructor.name === 'TransactWriteItemsCommand') {
+          commits++;
+          entered();
+          await inFlight;
+        }
+        return {};
+      } },
+      requestGuard: ignav._internal.createGuard(),
+      fetchFn: async () => { fetches++; return { ok: false, status: 503, text: async () => '' }; }
+    };
+    const a = new AbortController(), b = new AbortController();
+    const aLedger = createSpendLedger(), bLedger = createSpendLedger();
+    const aCounter = {}, bCounter = {};
+    const verification = ac => ({ signal: ac.signal, beginSend: () => ({ headers() {}, finish() {} }), cache() {}, remainingMs: () => 5000 });
+    const input = { origin: 'YYZ', destination: 'LIS', departureDate: '2027-03-12', adults: 1, currency: 'CAD' };
+    const init = fareCache.searchOneWayCached(input, { ...shared, verification: verification(a), spendLedger: aLedger, counter: aCounter });
+    await quotaStarted;
+    const joined = join ? fareCache.searchOneWayCached(input, { ...shared, verification: verification(b), spendLedger: bLedger, counter: bCounter }) : null;
+    a.abort();
+    release();
+    await init;
+    if (joined) await joined;
+    else await new Promise(resolve => setImmediate(resolve));
+    assert.equal(commits, 1);
+    assert.equal(fetches, join ? 1 : 0);
+    assert.equal(aCounter.calls, undefined);
+    assert.equal(aLedger.summary().ignav.reserved, 1);
+    assert.equal(aLedger.summary().ignav.estimatedCostMicroUsd, 0);
+    assert.equal(bCounter.calls, join ? 1 : undefined);
+    assert.equal(bLedger.summary().ignav?.estimatedCostMicroUsd || 0, join ? 2000 : 0);
+  }
+});

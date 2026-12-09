@@ -102,7 +102,7 @@ test('RC2: malformed expiry, malformed route rows, and cross-period (Jan-only vs
   const badIdx = sched.indexStats({ ...ds, expiresAt: 'not-a-date' });
   assert.equal(badIdx.valid, false);
   assert.equal(sched.screenLeg({ from: 'LIS', to: 'MAD', date: '2027-01-14' }, badIdx, { now }).status, 'unknown');
-  // 2. Malformed route rows must be discarded safely and never throw in screenLeg.
+  // 2. A malformed row invalidates the retained artifact.
   const withMalformed = {
     ...ds,
     routes: [
@@ -112,10 +112,9 @@ test('RC2: malformed expiry, malformed route rows, and cross-period (Jan-only vs
       null
     ]
   };
-  const idx = sched.loadScheduleIndex({}, { dataset: withMalformed, now });
+  assert.equal(sched.loadScheduleIndex({}, { dataset: withMalformed, now }), null);
+  const idx = sched.loadScheduleIndex({}, { dataset: ds, now });
   assert.ok(idx && idx.valid);
-  assert.doesNotThrow(() => sched.screenLeg({ from: 'YYZ', to: 'MAD', date: '2027-01-14', shortTrip: true }, idx, { now }));
-  assert.equal(sched.screenLeg({ from: 'YYZ', to: 'MAD', date: '2027-01-14', shortTrip: true }, idx, { now }).status, 'unknown');
   // 3. Date-matched seasonality: January-only evidence scores January, but returns unknown/0 on a June trip!
   const janBad = sched.scoreLeg({ from: 'PRG', to: 'RMO', date: '2027-01-14', shortTrip: true }, idx, { now });
   assert.equal(janBad.status, 'impractical');

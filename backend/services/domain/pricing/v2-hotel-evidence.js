@@ -40,24 +40,28 @@ function medianOf(values) {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
+function timestamp(value) {
+  return typeof value === 'number' ? value : Date.parse(value);
+}
+
+function evidenceExpiry(from, maxAge, now) {
+  if (from == null) return Infinity;
+  const at = timestamp(from);
+  return Number.isFinite(at) && at <= now ? at + maxAge : -Infinity;
+}
+
+function piExpiry(pi, now) {
+  return Math.min(pi.ttlMs ?? Infinity, pi.expiresAt == null ? Infinity : timestamp(pi.expiresAt),
+    evidenceExpiry(pi.collectedAt, PI_MAX_AGE_MS, now));
+}
+
 function isPiFresh(pi, now) {
-  if (!pi || typeof pi !== 'object') return false;
-  if (Number.isFinite(pi.ttlMs) && pi.ttlMs <= now) return false;
-  if (pi.expiresAt != null) {
-    const exp = typeof pi.expiresAt === 'number' ? pi.expiresAt : Date.parse(pi.expiresAt);
-    if (Number.isFinite(exp) && exp <= now) return false;
-  }
-  if (pi.collectedAt != null) {
-    const col = typeof pi.collectedAt === 'number' ? pi.collectedAt : Date.parse(pi.collectedAt);
-    if (Number.isFinite(col) && now - col > PI_MAX_AGE_MS) return false;
-  }
-  return true;
+  return Boolean(pi && typeof pi === 'object' && piExpiry(pi, now) > now);
 }
 
 function isMemFresh(mem, now) {
-  if (!mem || typeof mem !== 'object' || !(Number(mem.ratio) > 0)) return false;
-  if (mem.at != null && Number.isFinite(Number(mem.at)) && now - Number(mem.at) > MEM_MAX_AGE_MS) return false;
-  return true;
+  return Boolean(mem && typeof mem === 'object' && Number(mem.ratio) > 0 &&
+    evidenceExpiry(mem.at, MEM_MAX_AGE_MS, now) > now);
 }
 
 function buildRegionPriceIndexMedians(priceIndex, now = Date.now()) {
@@ -140,12 +144,15 @@ function createV2HotelEvidencePrior({
     dailySeasonalityHits: 0,
     holidayAdjustments: 0
   };
-  let cachedRegionAt = -1, cachedRegionMedians = null;
+  let cachedRegionUntil = -Infinity, cachedRegionMedians = null;
   function getRegionMedians(now) {
     if (!piMap) return null;
-    if (cachedRegionAt !== now) {
+    if (now >= cachedRegionUntil) {
       cachedRegionMedians = buildRegionPriceIndexMedians(piMap, now);
-      cachedRegionAt = now;
+      cachedRegionUntil = Infinity;
+      for (const row of piMap.values()) {
+        if (isPiFresh(row, now)) cachedRegionUntil = Math.min(cachedRegionUntil, piExpiry(row, now));
+      }
     }
     return cachedRegionMedians;
   }
@@ -273,7 +280,7 @@ function createV2HotelEvidencePrior({
       }
     }
 
-    const piAgeDays = pi?.collectedAt ? Number(((now - Date.parse(pi.collectedAt)) / DAY_MS).toFixed(1)) : null;
+    const piAgeDays = pi?.collectedAt ? Number(((now - timestamp(pi.collectedAt)) / DAY_MS).toFixed(1)) : null;
     const memAgeDays = mem?.at ? Number(((now - Number(mem.at)) / DAY_MS).toFixed(1)) : null;
     const round = v => Math.round(v * 100) / 100;
     return {
@@ -299,7 +306,26 @@ function createV2HotelEvidencePrior({
     };
   }
 
+  // All stays can depend on regional evidence; invalidate memoized estimates at the earliest evidence boundary.
+  let freshUntil = -Infinity;
+  let epoch = 0;
+  function freshnessEpoch() {
+    const now = Number(clock());
+    if (now >= freshUntil) {
+      epoch++;
+      freshUntil = Infinity;
+      for (const row of piMap?.values() || []) {
+        if (isPiFresh(row, now)) freshUntil = Math.min(freshUntil, piExpiry(row, now));
+      }
+      for (const row of memMap?.values() || []) {
+        if (isMemFresh(row, now)) freshUntil = Math.min(freshUntil, evidenceExpiry(row.at, MEM_MAX_AGE_MS, now));
+      }
+    }
+    return epoch;
+  }
+
   return {
+    freshnessEpoch,
     prior,
     refused: [],
     tiers: Object.keys(TIERS),

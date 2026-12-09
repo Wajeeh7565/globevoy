@@ -163,7 +163,7 @@ function abortReasonOf(options = {}) {
 function awaitSharedEntry(entry, options, { coalesced = false } = {}) {
   const signal = callerSignalOf(options);
   if (signal?.aborted) return Promise.resolve({ ok: false, reason: abortReasonOf(options) });
-  const waiter = { active: true, signal, verification: options.verification || null };
+  const waiter = { active: true, signal, options, verification: options.verification || null };
   entry.waiters.add(waiter);
   const releaseWaiter = () => {
     if (!waiter.active) return;
@@ -217,38 +217,33 @@ async function searchOneWayCached(input = {}, options = {}) {
   // (e.g. shared cache read). If all waiters aborted pre-send, block BEFORE reserving quota or billing.
   const sharedController = new AbortController();
   const sharedEntry = { controller: sharedController, waiters: new Set(), settled: false, promise: null };
+  const activeWaiters = () => [...sharedEntry.waiters].filter(w => w.active && !w.signal?.aborted);
   const sponsorOf = () => {
-    for (const w of sharedEntry.waiters) {
-      if (w.active && !w.signal?.aborted && w.verification && !w.verification.signal?.aborted) return w.verification;
-    }
-    return null;
-  };
-  const hasAnyActiveWaiter = () => {
-    for (const w of sharedEntry.waiters) if (w.active && !w.signal?.aborted) return true;
-    return false;
+    const active = activeWaiters();
+    return active.find(w => w.verification) || active[0];
   };
   const sharedVerification = {
     ...(options.verification || {}),
     signal: sharedController.signal,
-    cache(provider, layer) { sponsorOf()?.cache?.(provider, layer); },
+    cache(provider, layer) { sponsorOf()?.verification?.cache?.(provider, layer); },
     remainingMs() {
       const rem = [...sharedEntry.waiters]
         .filter(w => w.active && !w.signal?.aborted && typeof w.verification?.remainingMs === 'function')
         .map(w => w.verification.remainingMs());
-      return rem.length ? Math.max(...rem) : (hasAnyActiveWaiter() ? Infinity : 0);
+      return rem.length ? Math.max(...rem) : (activeWaiters().length ? Infinity : 0);
     },
     stopReason() {
-      if (!hasAnyActiveWaiter() || sharedController.signal.aborted) return 'verification-deadline';
+      if (!activeWaiters().length || sharedController.signal.aborted) return 'verification-deadline';
       const sp = sponsorOf();
-      return sp?.stopReason?.() || null;
+      return sp?.verification?.stopReason?.() || null;
     },
     beginSend(provider) {
-      if (!hasAnyActiveWaiter() || sharedController.signal.aborted) {
+      if (!activeWaiters().length || sharedController.signal.aborted) {
         sharedController.abort();
         return { blocked: 'verification-deadline' };
       }
       const sp = sponsorOf();
-      if (sp) return sp.beginSend(provider);
+      if (sp?.verification) return sp.verification.beginSend(provider);
       // Active waiter without a verification object (direct caller): allow send unblocked.
       return { headers() {}, finish() {} };
     }
@@ -256,10 +251,11 @@ async function searchOneWayCached(input = {}, options = {}) {
   const sharedOptions = {
     ...options,
     signal: undefined,
+    currentSendSponsor: () => sponsorOf()?.options,
     verification: sharedVerification
   };
   // Register initiating waiter BEFORE starting loadFare so pre-admission abort checks see it synchronously.
-  const initWaiter = { active: true, signal: initSignal, verification: options.verification || null };
+  const initWaiter = { active: true, signal: initSignal, options, verification: options.verification || null };
   sharedEntry.waiters.add(initWaiter);
   const promise = loadFare(key, input, sharedOptions, table, now);
   sharedEntry.promise = promise.finally(() => {

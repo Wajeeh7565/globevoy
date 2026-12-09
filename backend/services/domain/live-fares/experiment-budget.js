@@ -43,7 +43,8 @@ function createExperimentBudget({
   maxTotal = null,
   minSearchReserveIgnav = 2,
   minSearchReserveNuitee = 1,
-  ledgerPath = null
+  ledgerPath = null,
+  requireExistingLedger = false
 } = {}) {
   const caps = {
     ignav: positiveInt(maxIgnav, 40),
@@ -62,51 +63,42 @@ function createExperimentBudget({
   }
 
   let memState = defaultState();
+  const isCount = value => Number.isSafeInteger(value) && value >= 0;
+  const validCounts = counts => counts && ['ignav', 'nuitee', 'total'].every(p => isCount(counts[p]));
+  const consistentCounts = counts => validCounts(counts) && counts.ignav + counts.nuitee === counts.total;
 
   function readState() {
     if (!ledgerPath) return memState;
-    if (!fs.existsSync(ledgerPath)) return memState;
     try {
       const parsed = JSON.parse(fs.readFileSync(ledgerPath, 'utf8'));
-      if (parsed && typeof parsed === 'object' && parsed.used) {
-        // Keep the strictest caps between caller and persisted ledger so a second invocation cannot raise caps.
-        const effCaps = {
-          ignav: Math.min(caps.ignav, positiveInt(parsed.caps?.ignav, caps.ignav)),
-          nuitee: Math.min(caps.nuitee, positiveInt(parsed.caps?.nuitee, caps.nuitee)),
-          total: Math.min(caps.total, positiveInt(parsed.caps?.total, caps.total))
-        };
-        memState = {
-          experimentId: parsed.experimentId || experimentId,
-          caps: effCaps,
-          used: {
-            ignav: positiveInt(parsed.used.ignav, 0),
-            nuitee: positiveInt(parsed.used.nuitee, 0),
-            total: positiveInt(parsed.used.total, 0)
-          },
-          blocked: {
-            searches: positiveInt(parsed.blocked?.searches, 0),
-            ignav: positiveInt(parsed.blocked?.ignav, 0),
-            nuitee: positiveInt(parsed.blocked?.nuitee, 0)
-          },
-          searches: Array.isArray(parsed.searches) ? parsed.searches.map(s => ({ ...s })) : []
-        };
+      const tags = new Set();
+      const attributed = { ignav: 0, nuitee: 0, total: 0 };
+      if (parsed?.experimentId !== experimentId || !validCounts(parsed.caps) || !consistentCounts(parsed.used) ||
+          !isCount(parsed.blocked?.searches) || !isCount(parsed.blocked?.ignav) || !isCount(parsed.blocked?.nuitee) ||
+          !Array.isArray(parsed.searches)) throw new Error('Invalid experiment ledger');
+      for (const row of parsed.searches) {
+        if (typeof row?.tag !== 'string' || !row.tag || tags.has(row.tag) || !consistentCounts(row)) {
+          throw new Error('Invalid experiment attribution');
+        }
+        tags.add(row.tag);
+        for (const p of Object.keys(attributed)) attributed[p] += row[p];
       }
+      for (const p of Object.keys(attributed)) {
+        if (attributed[p] > parsed.used[p] || parsed.used[p] > parsed.caps[p]) throw new Error('Invalid experiment counter');
+      }
+      const effCaps = Object.fromEntries(Object.keys(caps).map(p => [p, Math.min(caps[p], parsed.caps[p])]));
+      if (Object.keys(caps).some(p => parsed.used[p] > effCaps[p])) throw new Error('Experiment exceeds reduced cap');
+      memState = { ...parsed, caps: effCaps };
       return memState;
-    } catch (_) {
-      // Fail closed on corrupt ledger: treat as exhausted rather than silently resetting to 0!
-      return {
-        ...memState,
-        used: { ignav: caps.ignav, nuitee: caps.nuitee, total: caps.total },
-        corruptLedger: true
-      };
+    } catch (error) {
+      if (error.code === 'ENOENT' && !requireExistingLedger && !memState.used.total) return memState;
+      return { ...memState, used: { ...caps }, corruptLedger: true };
     }
   }
 
   function saveState(st) {
+    if (ledgerPath) writeAtomicJson(ledgerPath, { ...st, updatedAt: new Date().toISOString() });
     memState = st;
-    if (ledgerPath) {
-      writeAtomicJson(ledgerPath, { ...st, updatedAt: new Date().toISOString() });
-    }
   }
 
   function remainingOf(st) {
@@ -187,6 +179,8 @@ function createExperimentBudget({
     return {
       ...verification,
       beginSend(provider) {
+        const stopped = verification.stopReason?.();
+        if (verification.signal?.aborted || stopped) return { blocked: stopped || 'verification-deadline' };
         const check = reserveSend(provider, searchTag);
         if (!check.ok) return { blocked: check.reason };
         const res = verification.beginSend(provider);
@@ -200,6 +194,7 @@ function createExperimentBudget({
     const st = readState();
     return {
       experimentId: st.experimentId,
+      corruptLedger: st.corruptLedger === true,
       scope: ledgerPath ? 'file-backed-cross-invocation' : 'in-process',
       caps: { ...st.caps },
       used: { ...st.used },
@@ -209,7 +204,12 @@ function createExperimentBudget({
     };
   }
 
-  return { canStartSearch, reserveSend, refundSend, wrapVerification, remaining, summary };
+  function initializeLedger() {
+    if (!ledgerPath || fs.existsSync(ledgerPath)) throw new Error('Experiment ledger already exists or has no path');
+    saveState(defaultState());
+  }
+
+  return { initializeLedger, canStartSearch, reserveSend, refundSend, wrapVerification, remaining, summary };
 }
 
 module.exports = { createExperimentBudget };

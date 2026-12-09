@@ -315,6 +315,15 @@ async function main(argv = process.argv.slice(2), deps = {}) {
   const now = deps.now || Date.now;
   const env = deps.env || process.env;
   const a = args(argv);
+  if (typeof a['validate-derived'] === 'string') {
+    const dataset = JSON.parse(fs.readFileSync(path.resolve(a['validate-derived']), 'utf8'));
+    const { validateDerivedDataset } = require('../../backend/services/domain/schedules/schedule-intelligence');
+    const validation = validateDerivedDataset(dataset, { now: now(), requirePeriodStats: true });
+    const summary = { ok: validation.ok, routes: dataset.routes?.length, coverageAirports: dataset.coverage?.length,
+      errorCount: validation.errors.length, firstErrors: validation.errors.slice(0, 10) };
+    log(JSON.stringify(summary));
+    return summary;
+  }
   const ledgerFile = insideCache(a.ledger || path.join(root, 'ledger.json'));
   const capturesDir = insideCache(a['captures-dir'] || path.join(root, 'captures'));
 
@@ -447,6 +456,6 @@ async function main(argv = process.argv.slice(2), deps = {}) {
   } finally { release(); }
 }
 
-if (require.main === module) main().catch(e => { console.error(safeErrorMessage(e)); process.exit(e instanceof CollectorError ? e.exitCode : 1); });
+if (require.main === module) main().then(result => { if (process.argv.includes('--validate-derived') && !result?.ok) process.exitCode = 1; }).catch(e => { console.error(safeErrorMessage(e)); process.exit(e instanceof CollectorError ? e.exitCode : 1); });
 module.exports = { main, ALLOWED_KEY_HOSTS, _internal: { windowHours, localDayHours, coveredDayHours, windowDates, fileStore, writeAtomic, acquireLock,
   assertKeyDestination, parseSecret, safeErrorMessage, captureExpired, purgeExpired, readCaptures, movementsOf, CollectorError } };

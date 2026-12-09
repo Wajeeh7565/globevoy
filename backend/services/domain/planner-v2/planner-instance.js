@@ -37,8 +37,14 @@ function buildInstance({ origin, dates, matrix, fareBook, catalogue, hotelPrior,
       observedPriceUsd: cell.observedPriceUsd, observedAt: cell.observedAt };
   }
   const stayCache = new Map();
+  let stayEvidenceEpoch;
   function stay(code, checkIn, nights) {
     const city = cities.get(code); if (!city) return null;
+    const epoch = hotelPrior?.freshnessEpoch?.();
+    if (epoch !== stayEvidenceEpoch) {
+      stayCache.clear();
+      stayEvidenceEpoch = epoch;
+    }
     const dateAware = hotelPrior?.dateAware === true;
     const period = dateAware ? checkIn.slice(0, 10) : checkIn.slice(0, 7);
     // GV-QUALITY-V55-R2: include exact check-in date AND stay length in date-aware cache keys so
