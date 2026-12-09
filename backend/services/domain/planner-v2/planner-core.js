@@ -188,7 +188,12 @@ function tripFrom(label, query, s) {
     perPassengerUsd: x.fare.perPassengerUsd ?? null, durationMinutes: x.fare.durationMinutes ?? null, dateEstimated: !!x.fare.dateEstimated, mirrored: !!x.fare.mirrored, monthCheapestUsd: x.fare.monthCheapestUsd ?? null,
     freshness: x.fare.freshness ?? null, calibrated: !!x.fare.calibrated, observedPriceUsd: x.fare.observedPriceUsd ?? null, observedAt: x.fare.observedAt ?? null,
     ...(x.fare.schedule ? { schedule: x.fare.schedule } : {}), estimateOnly: true, verificationRequired: true }));
-  const stays = steps.filter(x => x.kind === 'stay').map(x => ({ city: x.city, checkIn: x.checkIn, nights: x.nights, medianUsd: x.stay.medianUsd, mu: x.stay.mu, sd: x.stay.sd, tier: x.stay.tier || null, estimateOnly: true, verificationRequired: true }));
+  const stays = steps.filter(x => x.kind === 'stay').map(x => ({ city: x.city, checkIn: x.checkIn, nights: x.nights, medianUsd: x.stay.medianUsd, mu: x.stay.mu, sd: x.stay.sd, tier: x.stay.tier || null,
+    nightlyUsd: x.stay.nightlyUsd ?? null, source: x.stay.source || null, priorLevel: x.stay.priorLevel || null,
+    currency: x.stay.currency || 'USD', occupancyBasis: x.stay.occupancyBasis || null, taxBasis: x.stay.taxBasis || null,
+    ...(x.stay.evidenceAgeDays ? { evidenceAgeDays: x.stay.evidenceAgeDays } : {}),
+    ...(Array.isArray(x.stay.assumptions) && x.stay.assumptions.length ? { assumptions: x.stay.assumptions } : {}),
+    estimateOnly: true, verificationRequired: true }));
   const r = v => Math.round(v * 100) / 100;
   return { cities: stays.map(x => x.city), stays, legs, start: label.start, end: label.end, days: daysBetween(label.start, label.end), utility: Number(label.u.toFixed(4)),
     meanUsd: r(label.m), p10Usd: r(quantile(label.m, label.v, -1.2816)), p50Usd: r(quantile(label.m, label.v, 0)), p90Usd: r(quantile(label.m, label.v, 1.2816)),

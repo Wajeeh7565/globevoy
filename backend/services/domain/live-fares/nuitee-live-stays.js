@@ -507,6 +507,50 @@ async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
   };
 }
 
+// GV-V55.1: compute reliable arrival-day offset for speculative hotel prefetch ONLY (never alters live priceStop verification).
+// Uses exact dated arrival evidence -> Planner V2 feasibility offset -> geometry+IANA timezone burden offset (never blind +1).
+function prefetchArrivalOffset(tour, stop, index) {
+  const legs = Array.isArray(tour?.legs) ? tour.legs : [];
+  const leg = legs[index];
+  const depDate = typeof leg?.departureDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(leg.departureDate) ? leg.departureDate : null;
+  if (!depDate) return 0;
+  // 1. Exact arrival-date evidence on leg (schedule or cached live evidence).
+  const exactArr = [leg?.providerDateEvidence?.arrivalDate, leg?.schedule?.arrivalDate, leg?.arrivalDate]
+    .find(d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= depDate);
+  if (exactArr) {
+    const diff = Math.round((Date.parse(exactArr) - Date.parse(depDate)) / 86400000);
+    return diff >= 0 && diff <= 2 ? diff : 0;
+  }
+  // 2. Planner V2 feasibility-computed offset (already derived from IANA time zones, longitude, and airborne hours).
+  const v2Off = tour?.plannerV2?.expectedOffsets?.[index];
+  if (Number.isInteger(v2Off) && v2Off >= 0 && v2Off <= 2) return v2Off;
+  // 3. Reliable geometry + IANA time zones via stay-burden.arrivalDayOffset (for V1/current trips).
+  const fromNode = leg?.from || (index === 0 ? tour?.origin : tour?.stops?.[index - 1]) || null;
+  const toNode = leg?.to || stop || null;
+  const fromTz = fromNode?.timeZone || fromNode?.timezone || null;
+  const toTz = toNode?.timeZone || toNode?.timezone || null;
+  const fromLat = Number(fromNode?.latitude), fromLon = Number(fromNode?.longitude);
+  const toLat = Number(toNode?.latitude), toLon = Number(toNode?.longitude);
+  if (Number.isFinite(fromLat) && Number.isFinite(fromLon) && Number.isFinite(toLat) && Number.isFinite(toLon)) {
+    const { _internal: rf } = require('../routing/route-feasibility');
+    const burden = require('../routing/stay-burden');
+    const distanceKm = Number(leg?.distanceKm) > 0 ? Number(leg.distanceKm) : rf.haversineKm({ latitude: fromLat, longitude: fromLon }, { latitude: toLat, longitude: toLon });
+    const stops = Number.isInteger(leg?.stops ?? leg?.transfers) ? (leg.stops ?? leg.transfers) : (distanceKm >= burden.LONG.km ? 1 : 0);
+    const durMin = Number(leg?.durationMinutes) > 0 ? Number(leg.durationMinutes) : null;
+    const travelHours = rf.estimateLegTravelHours({ transfers: stops, durationMinutes: durMin }, distanceKm);
+    const airborneHours = Math.max(0, travelHours - 3.5);
+    const off = burden.arrivalDayOffset({ airborneHours, distanceKm, departureDate: depDate, fromTimeZone: fromTz, toTimeZone: toTz, fromLongitude: fromLon, toLongitude: toLon });
+    return Number.isInteger(off) && off >= 0 && off <= 2 ? off : 0;
+  }
+  return 0;
+}
+
+function addIsoDays(isoDate, days) {
+  const ms = Date.parse(isoDate + 'T00:00:00Z');
+  if (!Number.isFinite(ms)) return null;
+  return new Date(ms + days * 86400000).toISOString().slice(0, 10);
+}
+
 // GV-REC-V2 team testing (PLANNER_V2_HOTEL_PREFETCH): start each stay's rate request with the trip's planned dates
 // while its flights are being checked, into the search's rateCache. priceStop later builds the request from the
 // flight-checked tour: when the dates are unchanged it is the same request and reuses the reply in flight; when a
@@ -522,10 +566,32 @@ async function prefetchNuiteeStays(tour = {}, query = {}, options = {}) {
     const apiKey = await nuitee.getApiKey(env, options);
     if (internal.keyMode(apiKey) !== 'production') return 0;
     const currency = normalizeCurrency(query.currency || query.displayCurrency || 'CAD');
+    const arrivalAware = options.arrivalAwarePrefetch === true ||
+      clean(env.NUITEE_ARRIVAL_AWARE_PREFETCH).toLowerCase() === 'on' ||
+      clean(env.PLANNER_V2_QUALITY_V55).toLowerCase() === 'on';
     let started = 0;
     stops.slice(0, MAX_STOPS).forEach((stop, index) => {
-      if (!(Number(stop.nights || 0) > 0)) return;
-      const req = stopRequest(stop, index, tour, query, env, currency);
+      const origNights = Number(stop.nights || 0);
+      if (!(origNights > 0)) return;
+      let targetStop = stop;
+      let targetTour = tour;
+      if (arrivalAware) {
+        const offset = prefetchArrivalOffset(tour, stop, index);
+        const legDep = tour?.legs?.[index]?.departureDate;
+        const baseCheckin = (typeof stop.arrivalDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(stop.arrivalDate)) ? stop.arrivalDate : legDep;
+        if (offset > 0 && baseCheckin && origNights - offset >= 2) {
+          const shiftedCheckin = addIsoDays(baseCheckin, offset);
+          const checkout = (typeof stop.departureDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(stop.departureDate))
+            ? stop.departureDate : addIsoDays(baseCheckin, origNights);
+          if (shiftedCheckin && checkout && shiftedCheckin < checkout) {
+            targetStop = { ...stop, arrivalDate: shiftedCheckin, departureDate: checkout, nights: origNights - offset };
+            const nextStops = stops.slice();
+            nextStops[index] = targetStop;
+            targetTour = { ...tour, stops: nextStops };
+          }
+        }
+      }
+      const req = stopRequest(targetStop, index, targetTour, query, env, currency);
       if (!req.body) return;
       const key = JSON.stringify(req.body);
       if (options.rateCache.has(key)) return;
@@ -541,4 +607,4 @@ async function prefetchNuiteeStays(tour = {}, query = {}, options = {}) {
 }
 
 module.exports = {
-  _hotelClass: { hostelClass, HOSTEL }, VERSION, FLAG, enabled, status, applyNuiteeLiveStays, prefetchNuiteeStays, _internal: { ERROR_CLASSES, errorClass, stopRequest, chooseOffer, whitelabelUrl, checkoutUrl, upgradeHotels, meaningful, payAtHotel, priced } };
+  _hotelClass: { hostelClass, HOSTEL }, VERSION, FLAG, enabled, status, applyNuiteeLiveStays, prefetchNuiteeStays, _internal: { ERROR_CLASSES, errorClass, stopRequest, chooseOffer, whitelabelUrl, checkoutUrl, upgradeHotels, meaningful, payAtHotel, priced, prefetchArrivalOffset } };

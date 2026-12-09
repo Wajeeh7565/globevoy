@@ -495,9 +495,27 @@ test('Case 8: Deadline scheduler skips doomed late 2-city check, low-cost fallba
   assert.ok(upRes.result.tours[0].displayBudget.lineItems.exactTotal <= 2250);
 
   // 8b. Deadline scheduler skips 2-city candidates in Round 2 when remaining time < 9.5 s (like LIS>BLQ at 14s/22s!).
-  // Round 1 runs up to 3 parallel checks; fail all 3 in Round 1 so Round 2 starts with < 9.0 s remaining!
+  // GV-V55.1: FARE_MAP_DEADLINE_SCHEDULER is strictly scoped to the authenticated team lane (plannerV2Team);
+  // public/non-team searches MUST ignore the flag even if set.
+  let publicAttempts = 0;
+  const pubDlRes = await h.page({ budget: 2500, poolShow: '1' }, {
+    env: { FARE_MAP_FALLBACK_TIERS: 'on', FARE_MAP_DEADLINE_SCHEDULER: 'on', FARE_MAP_VERIFICATION_BUDGET: '20/9000' },
+    flights: async (tour, q) => {
+      publicAttempts++;
+      if (publicAttempts <= 3) {
+        await new Promise(r => setTimeout(r, 40));
+        return { tour, summary: { applied: false, reason: 'ignav-no-fares' } };
+      }
+      return h.quoteFlights(tour, q, 300);
+    },
+    hotels: (tour, q) => h.quoteHotels(tour, q, 180)
+  });
+  assert.equal(pubDlRes.result.diagnostics.deadlineSchedulerSkipped || 0, 0, 'deadline scheduler stays inactive on public/non-team traffic');
+
+  // Authenticated team lane: Round 1 fails 3 checks so Round 2 starts with < 9.0 s remaining and skips doomed 2-city checks.
   let flightAttempts = 0;
   const dlRes = await h.page({ budget: 2500, poolShow: '1' }, {
+    plannerV2Team: 'offline-team-fixture',
     env: { FARE_MAP_FALLBACK_TIERS: 'on', FARE_MAP_DEADLINE_SCHEDULER: 'on', FARE_MAP_VERIFICATION_BUDGET: '20/9000' },
     flights: async (tour, q) => {
       flightAttempts++;
@@ -509,7 +527,7 @@ test('Case 8: Deadline scheduler skips doomed late 2-city check, low-cost fallba
     },
     hotels: (tour, q) => h.quoteHotels(tour, q, 180)
   });
-  assert.ok((dlRes.result.diagnostics.deadlineSchedulerSkipped || 0) >= 1, 'deadline scheduler skipped 2-city candidates with < 9.5 s remaining');
+  assert.ok((dlRes.result.diagnostics.deadlineSchedulerSkipped || 0) >= 1, 'deadline scheduler skipped 2-city candidates with < 9.5 s remaining on authenticated team lane');
 });
 
 // ---------------------------------------------------------------------------

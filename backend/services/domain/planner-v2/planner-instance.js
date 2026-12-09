@@ -55,7 +55,9 @@ function buildInstance({ origin, dates, matrix, fareBook, catalogue, hotelPrior,
     if (!stayCache.has(k)) {
       const plan = planStay({ hotelPrior, city, month: period, nights, party, minTier, allowDorm });
       stayCache.set(k, plan.ok ? { mu: plan.best.mu, sd: plan.best.sd, medianUsd: plan.best.totalUsd, tier: plan.best.tier, rooms: plan.best.rooms, beds: plan.best.beds,
-        nightlyUsd: plan.best.nightlyUsd, assumptions: plan.best.assumptions } : null);
+        nightlyUsd: plan.best.nightlyUsd, source: plan.best.source || null, priorLevel: plan.best.priorLevel || null,
+        currency: plan.best.currency || 'USD', occupancyBasis: plan.best.occupancyBasis || null, taxBasis: plan.best.taxBasis || null,
+        evidenceAgeDays: plan.best.evidenceAgeDays || null, assumptions: plan.best.assumptions } : null);
     }
     return stayCache.get(k);
   }

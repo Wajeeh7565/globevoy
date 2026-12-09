@@ -4148,6 +4148,92 @@ async function getFareMapGeneratedTourCore(query,options) {
   const UPGRADE_USE_BELOW=.75;
   const upgradePolicyFor=r=>r==='best-balance'?{role:r,perStayPct:.5,minGain:.5}:r==='most-memorable'?{role:r,perStayPct:.25,minGain:.5}:null;
   const upgradeRoom=(t,hotelUsd,share)=>Math.floor(Number(t.usableTripBudgetUsd)*share-(Number(t.estimatedTotalUsd)-hotelUsd));
+  // GV-V55.1: preserve original verified baseline before optional accommodation upgrades and record measurable delta.
+  function snapshotVerifiedBaseline(tour) {
+    if (!tour) return null;
+    const exact = Number(tour.displayBudget?.lineItems?.exactTotal);
+    const totalUsd = Number(tour.estimatedTotalUsd);
+    const flightsUsd = Number(tour.totalFlightEstimateUsd);
+    const hotelsUsd = Number(tour.totalHotelEstimateUsd);
+    const stops = (tour.stops || []).map(st => {
+      const h = st?.hotel || {}, lr = h.nuiteeLiveRate || {};
+      const r = Number(h.rating ?? lr.rating ?? h.reviewScore);
+      const stars = Number(h.stars ?? lr.starRating);
+      return {
+        cityId: st.cityId || st.id || null,
+        nights: Number(st.nights) || 0,
+        hotelId: lr.hotelId || h.hotelId || null,
+        hotelName: h.name || h.hotelName || null,
+        rating: Number.isFinite(r) && r > 0 ? Math.round(r * 10) / 10 : null,
+        stars: Number.isFinite(stars) && stars > 0 ? stars : null,
+        boardName: lr.boardName || null,
+        refundable: lr.refundableTag ? lr.refundableTag !== 'NRFN' : null,
+        amountUsd: Number.isFinite(Number(lr.totalUsd ?? h.estimatedStayUsd)) ? Math.round(Number(lr.totalUsd ?? h.estimatedStayUsd) * 100) / 100 : null
+      };
+    });
+    const legs = tour.legs || [];
+    const totalStops = legs.reduce((s, l) => s + Math.max(0, Number(l.stops ?? l.transfers ?? 0)), 0);
+    const totalDurationMin = legs.reduce((s, l) => s + Math.max(0, Number(l.cheapestOneWay?.durationMinutes ?? l.durationMinutes ?? 0)), 0);
+    return {
+      exactTotal: Number.isFinite(exact) ? Math.round(exact * 100) / 100 : null,
+      currency: String(tour.displayBudget?.currency || pricingQuery.currency || 'CAD').toUpperCase(),
+      totalUsd: Number.isFinite(totalUsd) ? Math.round(totalUsd * 100) / 100 : null,
+      flightsUsd: Number.isFinite(flightsUsd) ? Math.round(flightsUsd * 100) / 100 : null,
+      hotelsUsd: Number.isFinite(hotelsUsd) ? Math.round(hotelsUsd * 100) / 100 : null,
+      stops,
+      flights: { legs: legs.length, totalStops, totalDurationMin }
+    };
+  }
+  function attachUpgradeEvidence(prevTour, upgradedTour, kind) {
+    const baseline = prevTour?.originalVerifiedBaseline || snapshotVerifiedBaseline(prevTour);
+    const after = snapshotVerifiedBaseline(upgradedTour);
+    if (!baseline || !after) return upgradedTour;
+    const avgOf = (list, key) => {
+      const vals = list.map(x => x[key]).filter(Number.isFinite);
+      return vals.length ? Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 100) / 100 : null;
+    };
+    const isBreakfast = b => /breakfast|half.?board|full.?board|all.?inclusive/i.test(String(b || ''));
+    const stopDiffs = after.stops.map((st, idx) => {
+      const pre = baseline.stops[idx] || {};
+      return {
+        cityId: st.cityId,
+        fromHotel: pre.hotelName || null,
+        toHotel: st.hotelName || null,
+        fromRating: pre.rating ?? null,
+        toRating: st.rating ?? null,
+        ratingDelta: Number.isFinite(st.rating) && Number.isFinite(pre.rating) ? Math.round((st.rating - pre.rating) * 10) / 10 : null,
+        fromRefundable: pre.refundable ?? null,
+        toRefundable: st.refundable ?? null,
+        fromBoard: pre.boardName || null,
+        toBoard: st.boardName || null,
+        extraUsd: Number.isFinite(st.amountUsd) && Number.isFinite(pre.amountUsd) ? Math.round((st.amountUsd - pre.amountUsd) * 100) / 100 : null
+      };
+    });
+    const avgRatingBefore = avgOf(baseline.stops, 'rating');
+    const avgRatingAfter = avgOf(after.stops, 'rating');
+    const gainedRefundableStays = stopDiffs.filter(s => s.toRefundable === true && s.fromRefundable !== true).length;
+    const gainedBreakfastStays = stopDiffs.filter(s => isBreakfast(s.toBoard) && !isBreakfast(s.fromBoard)).length;
+    const upgradedStaysCount = (upgradedTour.stops || []).filter(st => st?.hotel?.budgetUpgrade).length;
+    const evidence = {
+      kind,
+      originalLive: { exactTotal: baseline.exactTotal, currency: baseline.currency, totalUsd: baseline.totalUsd, hotelsUsd: baseline.hotelsUsd },
+      upgradedLive: { exactTotal: after.exactTotal, currency: after.currency, totalUsd: after.totalUsd, hotelsUsd: after.hotelsUsd },
+      priceDeltaDisplay: Number.isFinite(after.exactTotal) && Number.isFinite(baseline.exactTotal) ? Math.round((after.exactTotal - baseline.exactTotal) * 100) / 100 : null,
+      priceDeltaUsd: Number.isFinite(after.totalUsd) && Number.isFinite(baseline.totalUsd) ? Math.round((after.totalUsd - baseline.totalUsd) * 100) / 100 : null,
+      improvements: {
+        upgradedStaysCount,
+        avgRatingBefore,
+        avgRatingAfter,
+        ratingDelta: Number.isFinite(avgRatingAfter) && Number.isFinite(avgRatingBefore) ? Math.round((avgRatingAfter - avgRatingBefore) * 100) / 100 : null,
+        gainedRefundableStays,
+        gainedBreakfastStays,
+        stopsReduced: Math.max(0, (baseline.flights?.totalStops || 0) - (after.flights?.totalStops || 0)),
+        durationSavedMin: Math.max(0, (baseline.flights?.totalDurationMin || 0) - (after.flights?.totalDurationMin || 0)),
+        stops: stopDiffs
+      }
+    };
+    return { ...upgradedTour, originalVerifiedBaseline: baseline, upgradeEvidence: evidence };
+  }
   async function upgradeForRole(r){
     const policy=upgradePolicyFor(r.role);
     if(!policy||!r.unpriced)return r;
@@ -4161,8 +4247,9 @@ async function getFareMapGeneratedTourCore(query,options) {
     const t=priced?.tour,stops=t?.stops||[];
     if(!verifiedStays(t,r.source)||(pilot?!withinPilotBudget(t):overWithProtectedDisplayBudget(t)||!(Number(t.estimatedTotalUsd)<=Number(t.usableTripBudgetUsd))))return r;
     if(!stops.some(st=>st?.hotel?.budgetUpgrade))return r;
-    diagnostics.roleUpgrades=(diagnostics.roleUpgrades||[]).concat([{role:r.role,upgraded:stops.filter(st=>st?.hotel?.budgetUpgrade).length,extraUsd:stops.reduce((x,st)=>x+(Number(st?.hotel?.budgetUpgrade?.extraUsd)||0),0)}]);
-    return {...r,tour:t};
+    const withEvidence=attachUpgradeEvidence(r.tour,t,'role-upgrade');
+    diagnostics.roleUpgrades=(diagnostics.roleUpgrades||[]).concat([{role:r.role,upgraded:stops.filter(st=>st?.hotel?.budgetUpgrade).length,extraUsd:stops.reduce((x,st)=>x+(Number(st?.hotel?.budgetUpgrade?.extraUsd)||0),0),priceDeltaDisplay:withEvidence.upgradeEvidence?.priceDeltaDisplay??null,ratingDelta:withEvidence.upgradeEvidence?.improvements?.ratingDelta??null}]);
+    return {...r,tour:withEvidence};
   }
   const topUpOn=String(env.FARE_MAP_BEST_USE_TOPUP||'').trim().toLowerCase()==='on';
   const TOPUP_FROM=.85/.9,TOPUP_TO=.97;
@@ -4181,8 +4268,9 @@ async function getFareMapGeneratedTourCore(query,options) {
     const t=priced?.tour,stops=t?.stops||[];
     if(!verifiedStays(t,r.source)||(pilot?!withinPilotBudget(t):overWithProtectedDisplayBudget(t)||!(Number(t.estimatedTotalUsd)<=spendable)))return r;
     if(!stops.some(st=>st?.hotel?.budgetUpgrade)||!(Number(t.estimatedTotalUsd)>Number(r.tour.estimatedTotalUsd)))return r;
-    diagnostics.bestUseTopUp={fromUse:Number(use.toFixed(3)),toUse:Number((Number(t.estimatedTotalUsd)/spendable).toFixed(3)),upgraded:stops.filter(st=>st?.hotel?.budgetUpgrade).length};
-    return {...r,tour:t};
+    const withEvidence=attachUpgradeEvidence(r.tour,t,'best-use-topup');
+    diagnostics.bestUseTopUp={fromUse:Number(use.toFixed(3)),toUse:Number((Number(t.estimatedTotalUsd)/spendable).toFixed(3)),upgraded:stops.filter(st=>st?.hotel?.budgetUpgrade).length,priceDeltaDisplay:withEvidence.upgradeEvidence?.priceDeltaDisplay??null,ratingDelta:withEvidence.upgradeEvidence?.improvements?.ratingDelta??null};
+    return {...r,tour:withEvidence};
   }
   // The page asks for each trip role separately (best overall, lowest cost, most
   // inspiring) in parallel; give each role its own route so three different trips come back.
@@ -4201,8 +4289,10 @@ async function getFareMapGeneratedTourCore(query,options) {
   // and fallback rules apply to every other slot. Budget protection, the send cap and the deadline are unchanged.
   const engineOf=t=>t?.selectionSource==='planner-v2'?'planner-v2':'current';
   const isV2=t=>engineOf(t)==='planner-v2';
+  const v55QualityOn=Boolean(options.plannerV2Team)&&(String(env.PLANNER_V2_QUALITY_V55||'').trim().toLowerCase()==='on'||options.v55Quality===true);
   const v2Slots=v2Team?(()=>{const e=options.env||process.env;const raw=(want===1&&e.PLANNER_V2_GUEST_LIVE_SLOTS!==undefined&&e.PLANNER_V2_GUEST_LIVE_SLOTS!=='')?e.PLANNER_V2_GUEST_LIVE_SLOTS:e.PLANNER_V2_LIVE_SLOTS;const n=raw===undefined||raw===''?2:Math.trunc(Number(raw));return Number.isFinite(n)?Math.max(0,Math.min(3,n)):2;})():0;
-  const deadlineSchedulerOn=String(env.FARE_MAP_DEADLINE_SCHEDULER||'').trim().toLowerCase()==='on'||options.deadlineScheduler===true;
+  // GV-V55.1: scope FARE_MAP_DEADLINE_SCHEDULER strictly to the authenticated team lane (never alters public V1 traffic).
+  const deadlineSchedulerOn=(Boolean(options.plannerV2Team)&&String(env.FARE_MAP_DEADLINE_SCHEDULER||'').trim().toLowerCase()==='on')||options.deadlineScheduler===true;
   const adaptiveUpgradeOn=Boolean(options.plannerV2Team)&&String(env.FARE_MAP_ADAPTIVE_UPGRADE||'').trim().toLowerCase()==='on';
   const minRequiredMsFor=t=>{
     const baseMin=Math.max(2000,Number(env.FARE_MAP_MIN_CHECK_MS)||6000);
@@ -4253,11 +4343,12 @@ async function getFareMapGeneratedTourCore(query,options) {
   // V53: with PLANNER_V2_HOTEL_PREFETCH=on, a V2 team search already prefetches every candidate's stays, so
   // NUITEE_EARLY_STAYS adds nothing there; recorded so a team experiment is not read as its effect.
   if(earlyStays>0&&v2HotelPrefetch)diagnostics.earlyStaysCoveredByV2Prefetch=true;
+  const arrivalAwarePrefetch=v55QualityOn||String(env.NUITEE_ARRIVAL_AWARE_PREFETCH||'').trim().toLowerCase()==='on';
   const withPrefetch=fn=>hotelPrefetch?(t,verification)=>{
     const early=!v2HotelPrefetch;
     if(!early||earlyStaysUsed<earlyStays){
       if(early){earlyStaysUsed++;reliabilityArm.earlyStaysUsed=earlyStaysUsed;}
-      try{require('../live-fares/nuitee-live-stays').prefetchNuiteeStays(t,pricingQuery,{...options,rateCache,verification,requirePrivateRoom:!!pilot});
+      try{require('../live-fares/nuitee-live-stays').prefetchNuiteeStays(t,pricingQuery,{...options,rateCache,verification,requirePrivateRoom:!!pilot,arrivalAwarePrefetch});
         if(early)diagnostics.earlyStays=(diagnostics.earlyStays||0)+1;else diagnostics.v2HotelPrefetch=(diagnostics.v2HotelPrefetch||0)+1;}catch(_){}
     }
     return fn(t,verification);}:fn;
@@ -4346,6 +4437,53 @@ async function getFareMapGeneratedTourCore(query,options) {
     estimatedPoolSize=estimatedPool.length;
     const queue=String(env.FARE_MAP_REFRESH_ROTATION||'').trim().toLowerCase()==='on'&&excluded.size?optimizer.rotateQueue(estimatedPool,excluded):estimatedPool.filter(t=>!excluded.has(tripKey(t)));
     for(const t of estimatedPool)if(excluded.has(tripKey(t)))shuffle.note('seen',t);
+    const citiesOf=t=>new Set((t?.stops||[]).map(st=>String(st.cityId||st.city||'').toLowerCase()).filter(Boolean));
+    const sharesAnyCity=(a,b)=>{const ca=citiesOf(a);for(const c of citiesOf(b))if(ca.has(c))return true;return false;};
+    // GV-V55.1: evidence-aware V1 pre-verification screen (transit burden + minimum useful stay under reliable arrival offset).
+    // Preserves valid V1 alternatives (never empties V1 fallback pool) while dropping doomed checks like 4n transatlantic singles
+    // or CMN>LIS 2n stays before burning Ignav/Nuitee sends.
+    const v1PreScreenReason=t=>{
+      if(isV2(t)||!requireLive||estimatesAllowed)return null;
+      const rules=require('../routing/early-travel-burden').earlyBurden(t,query,options.earlyScheduleEvidence);
+      if(rules.length)return rules[0];
+      const stops=t?.stops||[],legs=t?.legs||[];
+      if(!stops.length||legs.length!==stops.length+1)return null;
+      const { prefetchArrivalOffset } = require('../live-fares/nuitee-live-stays')._internal;
+      const { _internal: rf } = require('../routing/route-feasibility');
+      const adjustedStops=stops.map((st,i)=>{
+        const off=prefetchArrivalOffset(t,st,i);
+        const rawN=Number(st.nights)||0;
+        return { ...st, nights: Math.max(0, rawN - off) };
+      });
+      if(adjustedStops.some(st=>st.nights<2))return 'arrival-leaves-insufficient-stay';
+      const nodes=[t.origin,...stops,t.origin];
+      const evalLegs=legs.map((l,i)=>{
+        const a=nodes[i],b=nodes[i+1];
+        const dist=Number(l.distanceKm)>0?Number(l.distanceKm):(Number.isFinite(Number(a?.latitude))&&Number.isFinite(Number(b?.latitude))?rf.haversineKm(a,b):0);
+        return { mode:'flight', transfers:Number.isInteger(l.stops??l.transfers)?(l.stops??l.transfers):0, ...(Number(l.durationMinutes)>0?{durationMinutes:Number(l.durationMinutes)}:{}), distanceKm:dist };
+      });
+      const res=evaluateTour({ origin:t.origin, stops:adjustedStops, legs:evalLegs, totalNights:adjustedStops.reduce((s,st)=>s+st.nights,0) }, query);
+      const hardRules=/^(?:insufficient-nights-for-travel-burden|insufficient-usable-destination-time|too-much-of-trip-is-spent-in-transit|minimum-two-nights-per-destination-not-met|five-night-|short-trip-ultra-long-haul-)/;
+      const hit=(res.reasons||[]).find(r=>hardRules.test(String(r)));
+      return hit?String(hit).split(':')[0]:null;
+    };
+    if(v55QualityOn&&v2Team){
+      const v1Candidates=queue.filter(t=>!isV2(t));
+      const screenedOut=new Map();
+      for(const t of v1Candidates){
+        const r=v1PreScreenReason(t);
+        if(r)screenedOut.set(t,r);
+      }
+      // Preserve at least 1 V1 fallback if every V1 candidate would be screened out.
+      if(screenedOut.size>0&&screenedOut.size<v1Candidates.length){
+        const reasons={};
+        for(let i=queue.length-1;i>=0;i--){
+          const r=screenedOut.get(queue[i]);
+          if(r){queue.splice(i,1);reasons[r]=(reasons[r]||0)+1;}
+        }
+        diagnostics.v1PreScreened={skipped:screenedOut.size,reasons};
+      }
+    }
     for(let i=queue.length-1;i>=0;i--){if(!notFailed(queue[i])){shuffle.note('failed',queue[i]);queue.splice(i,1);}else if(earlyFilter&&!earlyFilter(queue[i]))queue.splice(i,1);}
     // Member fill: the pool can hold the same route twice (same cities and dates, e.g. a single-city trip that is
     // also the Lowest Cost slot); a member page checks and shows each route once.
@@ -4518,11 +4656,23 @@ async function getFareMapGeneratedTourCore(query,options) {
       }
       // V2 lane: the V2 trips still needed go to the front in V2's order; in the first round the current engine's
       // lead trip (the head its own rules chose) is checked alongside them as the fallback.
+      // GV-V55.1: cross-engine destination diversity — when V55 quality is active on multi-card pages, prefer a
+      // non-overlapping V1 lead within the top same-tier V1 candidates (score within 0.12) instead of duplicating
+      // a city already in V2's lead slots (e.g. Lisbon + Lisbon-Malaga), falling back when inventory is limited.
       if(v2Slots&&!provisional){
         const needV2=v2Slots-shown.filter(r=>isV2(r.source)).length;
         const v2Next=needV2>0?queue.filter(isV2).sort(byV2).slice(0,needV2):[];
         if(v2Next.length){
-          const v1Lead=rounds===0?queue.filter(t=>!isV2(t)).slice(0,1):[];
+          const v1Pool=queue.filter(t=>!isV2(t));
+          let v1Lead=rounds===0?v1Pool.slice(0,1):[];
+          if(v55QualityOn&&want>1&&rounds===0&&v1Pool.length>1){
+            const topV1=v1Pool[0];
+            if(v2Next.some(v2=>sharesAnyCity(v2,topV1))){
+              const topTier=tierOf(topV1),topScore=Number(topV1.poolScore)||0;
+              const alt=v1Pool.slice(1,5).find(c=>tierOf(c)<=topTier&&(Number(c.poolScore)||0)>=topScore-0.12&&!v2Next.some(v2=>sharesAnyCity(v2,c)));
+              if(alt){v1Lead=[alt];diagnostics.crossEngineDiversityPromoted=(diagnostics.crossEngineDiversityPromoted||0)+1;}
+            }
+          }
           const front=[...v2Next,...v1Lead];
           queue.splice(0,queue.length,...front,...queue.filter(t=>!front.includes(t)));
           planned=Math.max(lead?front.length:planned,front.length);diagnostics.v2LaneRounds=(diagnostics.v2LaneRounds||0)+1;
@@ -4606,7 +4756,24 @@ async function getFareMapGeneratedTourCore(query,options) {
       // Availability first: within a tier, the passing trip that uses more of the budget comes first.
       const liveUse=r=>Number(r?.tour?.estimatedTotalUsd)/Math.max(1,Number(r?.tour?.usableTripBudgetUsd))||0;
       const ordered0=tiersOn?results.slice().sort((x,y)=>(x.source?tierOf(x.source):9)-(y.source?tierOf(y.source):9)||(availOn?liveUse(y)-liveUse(x):0)):results;
-      const ordered=v2Slots?[...ordered0.filter(r=>isV2(r.source)).sort((x,y)=>byV2(x.source,y.source)).slice(0,Math.max(0,v2Slots-shown.filter(r=>isV2(r.source)).length)),...ordered0].filter((r,k,a)=>a.indexOf(r)===k):ordered0;
+      const orderedBase=v2Slots?[...ordered0.filter(r=>isV2(r.source)).sort((x,y)=>byV2(x.source,y.source)).slice(0,Math.max(0,v2Slots-shown.filter(r=>isV2(r.source)).length)),...ordered0].filter((r,k,a)=>a.indexOf(r)===k):ordered0;
+      // GV-V55.1: cross-engine destination diversity on multi-card pages — pick non-overlapping verified winners first
+      // when equally strong alternatives passed in the same batch, while preserving overlapping winners if inventory is limited.
+      const ordered=(()=>{
+        if(!v55QualityOn||want<=1)return orderedBase;
+        const passing=orderedBase.filter(r=>!r.reason&&r.tour);
+        if(passing.length<=1)return orderedBase;
+        const failedOrErr=orderedBase.filter(r=>r.reason||!r.tour);
+        const primary=[], deferred=[];
+        const picked=[...shown];
+        for(const r of passing){
+          const overlaps=picked.some(p=>sharesAnyCity(p.tour||p.source,r.tour||r.source));
+          if(!overlaps){primary.push(r);picked.push(r);}
+          else deferred.push(r);
+        }
+        if(deferred.length&&primary.length)diagnostics.crossEngineOverlapDeferred=(diagnostics.crossEngineOverlapDeferred||0)+deferred.length;
+        return [...primary,...deferred,...failedOrErr];
+      })();
       for(const r of ordered){
         if(r.guardReasons)options.onFareMapRejection?.(r);
         liveAttempts.push(r.reason||'ok');
