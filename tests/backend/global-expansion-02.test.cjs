@@ -86,7 +86,7 @@ function campaignFixture(t, { routeStats = false, routeResponse = () => ({ statu
       return { status: 200, json: async () => ({ service: 'FlightSchedules', status: 'OK' }) };
     }
     if (url.pathname.endsWith('airports')) {
-      return { status: 200, json: async () => ({ items: airports.map(row => row.icao) }) };
+      return { status: 200, json: async () => ({ items: ['CAD4', 'Z13', 'CKX', ...airports.map(row => row.icao)] }) };
     }
     if (url.pathname.includes('/stats/routes/')) return routeResponse(url.pathname);
     const [from, startLocal] = url.pathname.split('/').slice(4, 6);

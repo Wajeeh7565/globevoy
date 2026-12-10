@@ -227,8 +227,11 @@ async function collectCampaign(plan, approval, { env = process.env, fetch = glob
       return { status: body.status, from: datePart(body.minAvailableLocalDate), through: datePart(body.maxAvailableLocalDate) };
     });
     const { row: supportedIcao } = await readOnce('feedAirports', metadataUrl(auth.base, 'feedAirports'), UNIT.feedAirports, body => {
-      if (!Array.isArray(body?.items) || !body.items.length || !body.items.every(icao => /^[A-Z]{4}$/.test(icao))) throw new Error('Missing schedule-airport evidence');
-      return [...new Set(body.items)];
+      if (!Array.isArray(body?.items) || !body.items.every(code => typeof code === 'string')) throw new Error('Invalid schedule-airport feed');
+      // The live feed includes local identifiers as well as ICAO codes. Collection joins by ICAO only.
+      const icao = [...new Set(body.items.filter(code => /^[A-Z]{4}$/.test(code)))];
+      if (!icao.length) throw new Error('Missing ICAO schedule-airport evidence');
+      return icao;
     });
     const supported = new Set(supportedIcao);
     const dated = w => (!health.from || w.localDate >= health.from) && (!health.through || w.localDate <= health.through);
