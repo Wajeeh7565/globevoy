@@ -40,6 +40,7 @@ const groups = {
     ['node', '--test', 'tests/backend/global-expansion-02.test.cjs'],
     ['node', '--test', 'tests/backend/global-expansion-execution.test.cjs'],
     ['node', '--test', 'tests/backend/v55-vs-v2-acceptance.test.cjs'],
+    ['node', '--test', 'tests/backend/promoted-destinations-v2.test.cjs'],
     ['node', '--test', 'tests/backend/schedule-intelligence.test.cjs'],
     ['node', '--test', 'tests/backend/v54-hybrid-quality-and-schedules.test.cjs'],
     ['node', '--test', 'tests/backend/schedule-collector-safety.test.cjs'],

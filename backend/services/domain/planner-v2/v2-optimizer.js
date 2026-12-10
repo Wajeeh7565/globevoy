@@ -236,7 +236,8 @@ async function runV2(query, options = {}) {
   const boundedThird = budgetHardeningOn(env, options.plannerV2Team || (options.publicV2 && !options.nuiteeV1Cohort)) &&
     torontoPolicy(query, origin, env, true);
   if (boundedThird) pq.opts.thirdCityWidth = 4;
-  const cat = catalogue({ exclude: [...homeCodes], wanted: wantedThemes(query) });
+  const cat = catalogue({ exclude: [...homeCodes], wanted: wantedThemes(query), env, includePromoted: options.includePromoted, promotedRows: options.promotedRows });
+  const promotedDestinations = cat.filter(c => c.row?.expansionCandidate === true).length;
   const cities = new Map(cat.map(c => [c.code, c]));
   const fareIds = fareCityCodes.resolver(cat.map(c => c.row), I.code, env, [...homeCodes], 'v2');
   const schedEligible = !!options.plannerV2Team || options.scheduleAllowOfflineTest === true ||
@@ -361,6 +362,7 @@ async function runV2(query, options = {}) {
     if (s.cheapestUsd == null || t.planningUsd < s.cheapestUsd) s.cheapestUsd = Math.round(t.planningUsd); }
   const onward = cat.filter(c => book.coverage(c.code).some(x => x.to !== originCode && cities.has(x.to))).length;
   return { ok: true, ms: Date.now() - t0, timings: { loadMs: tLoad, searchMs: tSearch, fallbackMs: tFallback }, ranked, order, verification, feasibility: feas.enabled ? { ...feas.stats } : { enabled: false }, scope: archive?.candidate?.scope || result.scope, shapes, onwardCities: onward, limitUsd: result.limitUsd, fallback: fb, reads, coverage, fareBook: book.stats, cities, originCode,
+    ...(promotedDestinations ? { promotedDestinations } : {}),
     ...(archive ? { archive: archive.diagnostics } : {}),
     ...(intelligence ? { destinationIntelligence: { c2: intelligence.c2Applied, gatewaySchedule: intelligence.scheduleLoaded } } : {}),
     ...(schedulePrescreen ? { schedulePrescreen } : {}),
@@ -374,6 +376,7 @@ function summary(v2) {
     searchedCities: v2.scope.searchedCities, ranked: v2.ranked.length, toVerify: v2.order.length, cause: v2.fallback.diagnosis.cause, guidance: v2.fallback.guidance,
     calibration: v2.calibration || null, fareBook: v2.fareBook || null, shapes: v2.shapes || null, onwardCities: v2.onwardCities ?? null,
     verification: v2.verification || null, feasibility: v2.feasibility || null,
+    ...(v2.promotedDestinations ? { promotedDestinations: v2.promotedDestinations } : {}),
     ...(v2.archive ? { archive: v2.archive } : {}),
     ...(v2.destinationIntelligence ? { destinationIntelligence: v2.destinationIntelligence } : {}),
     ...(v2.schedulePrescreen ? { schedulePrescreen: v2.schedulePrescreen } : {}),

@@ -1,24 +1,40 @@
 'use strict';
 
 // Matched V55 (control) vs V2 (treatment) live acceptance campaign manifest,
-// fail-closed execution gate, and invariant evaluator.
+// fail-closed execution gate, metered serving runner, and strict invariant evaluator.
 //
 // Default mode (--dry-run) makes ZERO network or AWS calls.
-// Live execution (--execute --approval <file>) is strictly refused without an
-// explicit owner-signed approval JSON within the 12-search / 240-send ceiling.
+// Live execution (--execute --approval <file>) is strictly refused without:
+//   1. an explicit owner-signed approval JSON matching the planHash within the
+//      12-search / 240-send ceiling, AND
+//   2. valid persistent DynamoDB quota configuration for both Ignav and Nuitee.
 
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { parseArgs } = require('node:util');
 
+const { createExperimentBudget } = require('../../backend/services/domain/live-fares/experiment-budget');
+const ignavQuota = require('../../backend/services/providers/flights/ignav/ignav-quota');
+const nuiteeQuota = require('../../backend/services/providers/stays/nuitee/nuitee-quota');
+
 const CAMPAIGN_SCHEMA = 'gv-v55-vs-v2-acceptance-campaign-v1';
 const APPROVAL_SCHEMA = 'gv-v55-vs-v2-acceptance-approval-v1';
+const RUN_SCHEMA = 'gv-v55-vs-v2-acceptance-run-v1';
 const MAX_SEARCHES = 12;
 const MAX_SENDS_PER_SEARCH = 20;
 const MAX_COMBINED_SENDS = 240;
+const MAX_CANDIDATE_CHECKS = 8;
 const IGNAV_UNIT_USD = 0.002;
 const MAX_IGNAV_WORST_CASE_USD = 0.48;
+const VALID_PORTFOLIO_ROLES = new Set([
+  'maximum-savings',
+  'balanced-experience',
+  'comfort-upgrade',
+  'maximum-adventure'
+]);
+
+const DEFAULT_LAMBDA_SETTINGS_PATH = path.resolve(__dirname, '../../backend/config/lambda-settings.json');
 
 const DEFAULT_PAIRS = Object.freeze([
   {
@@ -35,8 +51,10 @@ const DEFAULT_PAIRS = Object.freeze([
       rooms: 1,
       departureDate: '2027-03-04',
       returnDate: '2027-03-11',
+      month: '2027-03',
       flexible: true,
-      pool: '1'
+      pool: '1',
+      poolShow: '3'
     }
   },
   {
@@ -53,8 +71,10 @@ const DEFAULT_PAIRS = Object.freeze([
       rooms: 1,
       departureDate: '2027-03-04',
       returnDate: '2027-03-18',
+      month: '2027-03',
       flexible: true,
-      pool: '1'
+      pool: '1',
+      poolShow: '3'
     }
   },
   {
@@ -72,8 +92,10 @@ const DEFAULT_PAIRS = Object.freeze([
       rooms: 1,
       departureDate: '2027-03-04',
       returnDate: '2027-03-11',
+      month: '2027-03',
       flexible: true,
-      pool: '1'
+      pool: '1',
+      poolShow: '3'
     }
   },
   {
@@ -90,8 +112,10 @@ const DEFAULT_PAIRS = Object.freeze([
       rooms: 1,
       departureDate: '2027-03-04',
       returnDate: '2027-03-14',
+      month: '2027-03',
       flexible: true,
-      pool: '1'
+      pool: '1',
+      poolShow: '3'
     }
   },
   {
@@ -103,15 +127,17 @@ const DEFAULT_PAIRS = Object.freeze([
     query: {
       origin: 'YYZ',
       currency: 'CAD',
-      budget: 2600,
+      budget: 3200,
       adults: 1,
       children: 0,
       rooms: 1,
       departureDate: '2027-03-04',
-      returnDate: '2027-03-07',
-      flexible: false,
+      returnDate: '2027-03-14',
+      month: '2027-03',
+      flexible: true,
       preferredDestination: 'SOF',
-      pool: '1'
+      pool: '1',
+      poolShow: '3'
     }
   },
   {
@@ -128,6 +154,7 @@ const ARM_CONFIGS = Object.freeze({
   v55: Object.freeze({
     label: 'V55 stable team control',
     env: Object.freeze({
+      PLANNER_V2: 'on',
       PLANNER_V2_QUALITY_V55: 'on',
       FARE_MAP_BUDGET_HARDENING: 'on',
       FARE_MAP_VERIFICATION_BUDGET: '20',
@@ -136,14 +163,16 @@ const ARM_CONFIGS = Object.freeze({
       EXPERIENCE_PORTFOLIO_FLEX_V56: 'off',
       CATALOGUE_OVERLAY_C2_V56: 'off',
       GATEWAY_DISCOVERY_V56: 'off',
+      REGISTRY_EXPANSION_PROMOTED_V56: 'off',
       SCHEDULE_PRESCREEN: 'off',
       SERPAPI_DISCOVERY: 'off',
       SERPAPI_EXPLORE: 'off'
     })
   }),
   v2: Object.freeze({
-    label: 'V2 integrated treatment (4-option portfolio + C2 overlay + 5,544-route schedule v2)',
+    label: 'V2 integrated treatment (4-option portfolio + C2 overlay + 21 promoted air destinations + 5,544-route schedule v2)',
     env: Object.freeze({
+      PLANNER_V2: 'on',
       PLANNER_V2_QUALITY_V55: 'on',
       FARE_MAP_BUDGET_HARDENING: 'on',
       FARE_MAP_VERIFICATION_BUDGET: '20',
@@ -152,12 +181,41 @@ const ARM_CONFIGS = Object.freeze({
       EXPERIENCE_PORTFOLIO_FLEX_V56: 'off',
       CATALOGUE_OVERLAY_C2_V56: 'on',
       GATEWAY_DISCOVERY_V56: 'on',
+      REGISTRY_EXPANSION_PROMOTED_V56: 'on',
       SCHEDULE_PRESCREEN: 'off',
       SERPAPI_DISCOVERY: 'off',
       SERPAPI_EXPLORE: 'off'
     })
   })
 });
+
+function writeAtomicJson(filePath, data) {
+  const target = path.resolve(filePath);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  const tmp = `${target}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}.tmp`;
+  const fd = fs.openSync(tmp, 'wx');
+  try {
+    fs.writeFileSync(fd, JSON.stringify(data, null, 2) + '\n');
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  try {
+    fs.renameSync(tmp, target);
+  } catch (err) {
+    try { fs.unlinkSync(tmp); } catch (_) {}
+    throw err;
+  }
+}
+
+function loadDefaultLambdaSettings(settingsPath = DEFAULT_LAMBDA_SETTINGS_PATH) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+    return parsed && typeof parsed.settings === 'object' ? { ...parsed.settings } : {};
+  } catch (_) {
+    return {};
+  }
+}
 
 function buildCampaignPlan({
   pairs = DEFAULT_PAIRS,
@@ -232,31 +290,168 @@ function validateCampaignApproval(plan, approval, now = Date.now()) {
   };
 }
 
+function assertPersistentQuotaConfig(env = process.env) {
+  const flag = name => String(env?.[name] || '').trim().toLowerCase();
+  const issues = [];
+  if (flag('IGNAV_QUOTA_KILL') === 'on') issues.push('ignav-quota-killed');
+  if (flag('NUITEE_QUOTA_KILL') === 'on') issues.push('nuitee-quota-killed');
+  if (flag('IGNAV_QUOTA_ENABLED') !== 'on') issues.push('ignav-persistent-quota-disabled');
+  if (flag('NUITEE_QUOTA_ENABLED') !== 'on') issues.push('nuitee-persistent-quota-disabled');
+  const ignavCfg = ignavQuota._internal.config(env);
+  const nuiteeCfg = nuiteeQuota.config(env);
+  if (!ignavCfg) issues.push('ignav-persistent-quota-config-invalid');
+  if (!nuiteeCfg) issues.push('nuitee-persistent-quota-config-invalid');
+  if (issues.length) {
+    throw new Error(`Persistent Ignav and Nuitee DynamoDB quota configuration is required before live campaign execution (${issues.join(', ')})`);
+  }
+  return {
+    ignav: { table: ignavCfg.table, account: ignavCfg.account, fingerprint: ignavCfg.fingerprint },
+    nuitee: { table: nuiteeCfg.table, account: nuiteeCfg.account, fingerprint: nuiteeCfg.fingerprint }
+  };
+}
+
+function normalizeQueryForServing(pair) {
+  const q = pair?.query || {};
+  const origin = q.origin === 'YYZ' ? 'Toronto (YYZ)' : q.origin === 'LHR' ? 'London (LHR)' : q.origin;
+  const base = {
+    origin,
+    currency: String(q.currency || 'CAD').toUpperCase(),
+    budget: Number(q.budget),
+    adults: Number(q.adults || 1),
+    children: Number(q.children || 0),
+    ...(Array.isArray(q.childrenAges) && q.childrenAges.length ? { childrenAges: [...q.childrenAges] } : {}),
+    rooms: Number(q.rooms || 1),
+    pool: String(q.pool || '1'),
+    poolShow: String(q.poolShow || '3')
+  };
+  if (q.flexible === true) {
+    base.month = q.month || String(q.departureDate || '').slice(0, 7);
+    base.flexible = true;
+  } else {
+    if (q.departureDate) base.departureDate = q.departureDate;
+    if (q.returnDate) base.returnDate = q.returnDate;
+  }
+  if (q.preferredDestination) base.preferredDestination = q.preferredDestination;
+  return base;
+}
+
+function tourIsLiveVerified(tour) {
+  if (!tour || typeof tour !== 'object') return false;
+  if (tour.liveVerified === false || tour.verified === false) return false;
+  const stops = Array.isArray(tour.stops) ? tour.stops : [];
+  if (!stops.length) return false;
+  const legs = Array.isArray(tour.legs) ? tour.legs : [];
+  const hasStopHotelObj = stops.some(s => s && typeof s.hotel === 'object' && s.hotel !== null);
+  const hasLegObj = legs.length > 0;
+  if (hasStopHotelObj && !stops.every(s => s?.hotel?.livePriceVerified === true)) return false;
+  if (hasLegObj && !legs.every(l => l?.liveFareVerified === true)) return false;
+  if (!hasStopHotelObj && !hasLegObj && tour.liveVerified !== true) return false;
+  return true;
+}
+
 function evaluateArmPayload(pair, arm, payload) {
   const issues = [];
-  const tours = Array.isArray(payload?.tours) ? payload.tours : [];
-  const budget = Number(pair.query?.budget);
-  const protectedCeiling = Math.floor(budget * 0.9 * 100) / 100;
-  const currency = String(pair.query?.currency || '').toUpperCase();
-  const sends = Number(payload?.sends?.combined ?? ((payload?.sends?.ignav || 0) + (payload?.sends?.nuitee || 0)));
-  const checks = Number(payload?.checks ?? payload?.diagnostics?.poolChecks ?? 0);
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return {
+      arm,
+      ok: false,
+      executed: false,
+      cardCount: 0,
+      distinctRoutes: 0,
+      combinedSends: 0,
+      checks: 0,
+      latencyMs: null,
+      issues: ['missing-or-malformed-payload']
+    };
+  }
+  if (payload.executed !== true) issues.push('arm-not-executed');
+  if (payload.ok !== true) issues.push('arm-execution-failed');
+  if (payload.arm != null && payload.arm !== arm) issues.push('arm-identity-mismatch');
 
-  if (!Number.isFinite(sends) || sends > MAX_SENDS_PER_SEARCH) issues.push('provider-send-cap-exceeded');
-  if (!Number.isFinite(checks) || checks > 8) issues.push('candidate-check-cap-exceeded');
-  if (Number(payload?.sends?.serpapi || 0) > 0) issues.push('unexpected-serpapi-send');
+  const toursValid = Array.isArray(payload.tours);
+  const tours = toursValid ? payload.tours : [];
+  if (!toursValid) issues.push('malformed-tours-array');
+  else if (tours.length === 0) issues.push('empty-recommendations');
+
+  const budget = Number(pair?.query?.budget);
+  const protectedCeiling = Math.floor(budget * 0.9 * 100) / 100;
+  const currency = String(pair?.query?.currency || '').toUpperCase();
+
+  if (!payload.sends || typeof payload.sends !== 'object') {
+    issues.push('missing-send-accounting');
+  }
+  const ignavSends = Number(payload?.sends?.ignav);
+  const nuiteeSends = Number(payload?.sends?.nuitee);
+  const combinedRaw = payload?.sends?.combined;
+  const sends = combinedRaw !== undefined ? Number(combinedRaw) : ignavSends + nuiteeSends;
+  const serpapiSends = Number(payload?.sends?.serpapi ?? 0);
+  const checks = Number(payload?.checks ?? payload?.diagnostics?.poolChecks);
+
+  if (!Number.isSafeInteger(ignavSends) || ignavSends < 0 ||
+      !Number.isSafeInteger(nuiteeSends) || nuiteeSends < 0 ||
+      !Number.isSafeInteger(sends) || sends < 0) {
+    issues.push('invalid-send-accounting');
+  } else {
+    if (sends !== ignavSends + nuiteeSends) issues.push('inconsistent-send-accounting');
+    if (sends > MAX_SENDS_PER_SEARCH) issues.push('provider-send-cap-exceeded');
+  }
+  if (!Number.isSafeInteger(checks) || checks < 0 || checks > MAX_CANDIDATE_CHECKS) {
+    issues.push('candidate-check-cap-exceeded');
+  }
+  if (!Number.isSafeInteger(serpapiSends) || serpapiSends !== 0) {
+    issues.push('unexpected-serpapi-send');
+  }
+  if (!Number.isFinite(payload.latencyMs) || payload.latencyMs < 0) {
+    issues.push('missing-or-invalid-latency');
+  }
+
+  // Strict arm attribution validation so V55 and V2 arms can never silently cross-attribute.
+  const attr = payload.engineAttribution;
+  if (!attr || typeof attr !== 'object') {
+    issues.push('missing-engine-attribution');
+  } else {
+    if (attr.arm !== arm) issues.push('wrong-arm-attribution');
+    if (attr.plannerV2Mode !== 'on') issues.push('planner-v2-not-active');
+    if (arm === 'v55' && attr.portfolioMode !== 'off') issues.push('v55-unexpected-portfolio-mode');
+    if (arm === 'v2' && attr.portfolioMode !== 'on') issues.push('v2-portfolio-not-active');
+    if (arm === 'v55' && attr.promotedDestinationsActive === true) issues.push('v55-unexpected-promoted-destinations');
+  }
+  const diagPortfolioMode = payload.diagnostics?.experiencePortfolio?.mode;
+  if (arm === 'v55' && diagPortfolioMode && diagPortfolioMode !== 'off') {
+    issues.push('v55-unexpected-portfolio-diagnostics');
+  }
+  if (arm === 'v2' && payload.diagnostics?.experiencePortfolio && diagPortfolioMode !== 'on') {
+    issues.push('v2-portfolio-diagnostics-inactive');
+  }
 
   const routeKeys = new Set();
   for (const tour of tours) {
+    if (!tour || typeof tour !== 'object') {
+      issues.push('malformed-tour-entry');
+      continue;
+    }
     const exactTotal = Number(tour?.displayBudget?.lineItems?.exactTotal ?? tour?.displayBudget?.exactTotal);
     const tourCurrency = String(tour?.displayBudget?.currency || tour?.currency || '').toUpperCase();
     if (!Number.isFinite(exactTotal) || exactTotal <= 0 || exactTotal > protectedCeiling + 0.01) {
       issues.push('protected-budget-violation:' + (tour?.portfolioRole || tour?.tourRole || 'unknown'));
     }
-    if (currency && tourCurrency && tourCurrency !== currency) {
-      issues.push('currency-mismatch:' + tourCurrency);
+    if (!tourCurrency || (currency && tourCurrency !== currency)) {
+      issues.push('currency-mismatch:' + (tourCurrency || 'missing'));
     }
-    const route = (tour?.stops || []).map(s => s.cityId).join('>');
-    if (tour?.portfolioRole !== 'comfort-upgrade' && route) {
+    if (!tourIsLiveVerified(tour)) {
+      issues.push('unverified-recommendation:' + (tour?.portfolioRole || tour?.tourRole || 'unknown'));
+    }
+    if (arm === 'v55' && tour.portfolioRole) {
+      issues.push('v55-unexpected-portfolio-role:' + tour.portfolioRole);
+    }
+    if (arm === 'v2' && !VALID_PORTFOLIO_ROLES.has(tour.portfolioRole)) {
+      issues.push('v2-missing-or-invalid-portfolio-role:' + (tour.portfolioRole || 'none'));
+    }
+    const stops = Array.isArray(tour.stops) ? tour.stops : [];
+    const route = stops.map(s => s?.cityId).filter(Boolean).join('>');
+    if (!stops.length || !route) {
+      issues.push('malformed-tour-stops');
+    } else if (tour?.portfolioRole !== 'comfort-upgrade') {
       if (routeKeys.has(route)) issues.push('duplicate-non-comfort-route:' + route);
       routeKeys.add(route);
     }
@@ -267,10 +462,14 @@ function evaluateArmPayload(pair, arm, payload) {
   return {
     arm,
     ok: issues.length === 0,
+    executed: payload.executed === true,
     cardCount: tours.length,
     distinctRoutes: routeKeys.size,
-    combinedSends: sends,
-    checks,
+    ignavSends: Number.isSafeInteger(ignavSends) ? ignavSends : 0,
+    nuiteeSends: Number.isSafeInteger(nuiteeSends) ? nuiteeSends : 0,
+    combinedSends: Number.isSafeInteger(sends) ? sends : 0,
+    serpapiSends: Number.isSafeInteger(serpapiSends) ? serpapiSends : 0,
+    checks: Number.isSafeInteger(checks) ? checks : 0,
     latencyMs: Number.isFinite(payload?.latencyMs) ? payload.latencyMs : null,
     issues
   };
@@ -279,23 +478,310 @@ function evaluateArmPayload(pair, arm, payload) {
 function evaluatePairResult(pair, v55Payload, v2Payload) {
   const control = evaluateArmPayload(pair, 'v55', v55Payload);
   const treatment = evaluateArmPayload(pair, 'v2', v2Payload);
+  const issues = [];
+  if (Array.isArray(pair?.armOrder) && pair.armOrder.length === 2 &&
+      Number.isSafeInteger(v55Payload?.orderIndex) && Number.isSafeInteger(v2Payload?.orderIndex)) {
+    const firstArm = pair.armOrder[0];
+    const firstIdx = firstArm === 'v55' ? v55Payload.orderIndex : v2Payload.orderIndex;
+    const secondIdx = firstArm === 'v55' ? v2Payload.orderIndex : v55Payload.orderIndex;
+    if (firstIdx >= secondIdx) issues.push('arm-execution-order-mismatch');
+  }
+  const combinedPairSends = control.combinedSends + treatment.combinedSends;
+  if (combinedPairSends > MAX_SENDS_PER_SEARCH * 2) issues.push('pair-send-cap-exceeded');
   return {
     pairId: pair.pairId,
     armOrder: pair.armOrder,
-    ok: control.ok && treatment.ok,
+    ok: control.ok && treatment.ok && issues.length === 0,
     control,
     treatment,
-    combinedPairSends: control.combinedSends + treatment.combinedSends
+    combinedPairSends,
+    issues
   };
 }
 
-function main(argv = process.argv.slice(2)) {
+function evaluateCampaignResult(plan, runResult) {
+  const issues = [];
+  if (!plan || !runResult || typeof runResult !== 'object') {
+    return {
+      ok: false,
+      executedSearches: 0,
+      totalIgnavSends: 0,
+      totalNuiteeSends: 0,
+      totalCombinedSends: 0,
+      totalSerpapiSends: 0,
+      pairResults: [],
+      issues: ['missing-or-malformed-run-result']
+    };
+  }
+  if (runResult.executed !== true) issues.push('campaign-not-executed');
+  if (runResult.planHash !== plan.planHash) issues.push('campaign-plan-hash-mismatch');
+  if (runResult.persistentQuotaEnforced !== true) issues.push('persistent-quota-not-enforced');
+
+  const activePairs = (plan.pairs || []).filter(p => p.ready);
+  const pairRuns = Array.isArray(runResult.pairs) ? runResult.pairs : [];
+  if (pairRuns.length !== activePairs.length) {
+    issues.push(`pair-count-mismatch:expected-${activePairs.length}-got-${pairRuns.length}`);
+  }
+
+  const pairResults = [];
+  let executedSearches = 0;
+  let totalIgnavSends = 0;
+  let totalNuiteeSends = 0;
+  let totalCombinedSends = 0;
+  let totalSerpapiSends = 0;
+  let prevLastOrder = -1;
+
+  for (let i = 0; i < activePairs.length; i++) {
+    const pair = activePairs[i];
+    const pr = pairRuns[i];
+    if (!pr || pr.pairId !== pair.pairId) {
+      issues.push(`missing-or-out-of-order-pair:${pair.pairId}`);
+      continue;
+    }
+    const evaluated = evaluatePairResult(pair, pr.arms?.v55, pr.arms?.v2);
+    pairResults.push(evaluated);
+    if (pr.arms?.v55?.executed === true) executedSearches += 1;
+    if (pr.arms?.v2?.executed === true) executedSearches += 1;
+    const minOrder = Math.min(pr.arms?.v55?.orderIndex ?? Infinity, pr.arms?.v2?.orderIndex ?? Infinity);
+    const maxOrder = Math.max(pr.arms?.v55?.orderIndex ?? -1, pr.arms?.v2?.orderIndex ?? -1);
+    if (Number.isFinite(minOrder) && minOrder <= prevLastOrder) {
+      issues.push(`pair-sequence-overlap:${pair.pairId}`);
+    }
+    if (maxOrder > prevLastOrder) prevLastOrder = maxOrder;
+    totalIgnavSends += evaluated.control.ignavSends + evaluated.treatment.ignavSends;
+    totalNuiteeSends += evaluated.control.nuiteeSends + evaluated.treatment.nuiteeSends;
+    totalCombinedSends += evaluated.combinedPairSends;
+    totalSerpapiSends += evaluated.control.serpapiSends + evaluated.treatment.serpapiSends;
+    if (!evaluated.ok) issues.push(`pair-failed:${pair.pairId}`);
+  }
+
+  const expectedSearches = activePairs.length * 2;
+  if (executedSearches !== expectedSearches || executedSearches > MAX_SEARCHES) {
+    issues.push(`search-count-violation:expected-${expectedSearches}-got-${executedSearches}`);
+  }
+  const ceiling = Math.min(MAX_COMBINED_SENDS, plan.limits.maxCombinedSends, Number(runResult.approval?.maxCombinedSends || plan.limits.maxCombinedSends));
+  if (totalCombinedSends > ceiling) issues.push('campaign-combined-send-cap-exceeded');
+  if (totalSerpapiSends !== 0) issues.push('campaign-serpapi-send-violation');
+
+  return {
+    ok: issues.length === 0 && pairResults.length === activePairs.length && pairResults.every(p => p.ok),
+    executedSearches,
+    totalIgnavSends,
+    totalNuiteeSends,
+    totalCombinedSends,
+    totalSerpapiSends,
+    pairResults,
+    issues
+  };
+}
+
+async function executeCampaign({
+  plan = buildCampaignPlan(),
+  approval,
+  env = process.env,
+  ledgerPath = null,
+  outPath = null,
+  now = Date.now(),
+  scheduleStatsPath = null,
+  teamSubHash = 'v55-vs-v2-acceptance-team',
+  getGeneratedTourImpl = null,
+  fareMapOptions = null,
+  applyIgnavLiveFares = null,
+  applyNuiteeLiveStays = null,
+  quotaDynamo = null,
+  quotaClock = null,
+  fetchFn = null,
+  fetch = null,
+  getSecretValue = null,
+  fareCache = undefined
+} = {}) {
+  const verifiedApproval = validateCampaignApproval(plan, approval, now);
+  const lambdaDefaults = loadDefaultLambdaSettings();
+  const baseEnv = {
+    ...lambdaDefaults,
+    ...env,
+    ENABLE_GENERATED_TOUR_651A: 'true',
+    ENABLE_FARE_MAP_OPTIMIZER: 'true',
+    FARE_MAP_VERIFICATION_STAGE1: 'on',
+    PUBLIC_V2_SERVING: 'off',
+    EXPERIENCE_PORTFOLIO_FLEX_V56: 'off',
+    SERPAPI_DISCOVERY: 'off',
+    SERPAPI_EXPLORE: 'off'
+  };
+  const quotaSummary = assertPersistentQuotaConfig(baseEnv);
+
+  const activePairs = (plan.pairs || []).filter(p => p.ready);
+  const scheduledSearches = activePairs.length * 2;
+  if (!activePairs.length || scheduledSearches > MAX_SEARCHES) {
+    throw new Error(`Invalid campaign search count: ${scheduledSearches} (max ${MAX_SEARCHES})`);
+  }
+
+  const maxTotal = Math.min(MAX_COMBINED_SENDS, plan.limits.maxCombinedSends, verifiedApproval.maxCombinedSends);
+  const experimentBudget = createExperimentBudget({
+    experimentId: `v55-vs-v2-${plan.planHash.slice(0, 12)}`,
+    maxIgnav: maxTotal,
+    maxNuitee: maxTotal,
+    maxTotal,
+    minSearchReserveIgnav: 2,
+    minSearchReserveNuitee: 1,
+    ledgerPath
+  });
+  if (ledgerPath && !fs.existsSync(ledgerPath)) {
+    experimentBudget.initializeLedger();
+  }
+
+  const getGeneratedTour = getGeneratedTourImpl || require('../../backend/services/domain/tours/generated-tour').getGeneratedTour;
+  const prevEnable651A = process.env.ENABLE_GENERATED_TOUR_651A;
+  process.env.ENABLE_GENERATED_TOUR_651A = 'true';
+
+  const startedAt = new Date().toISOString();
+  const executionOrder = [];
+  const pairRuns = [];
+  let orderIndex = 0;
+
+  try {
+    for (const pair of activePairs) {
+      const pairArms = {};
+      for (const arm of pair.armOrder) {
+        const armSpec = plan.armConfigs[arm];
+        if (!armSpec) throw new Error(`Unknown campaign arm: ${arm}`);
+        const armEnv = {
+          ...baseEnv,
+          ...armSpec.env,
+          ...(scheduleStatsPath && arm === 'v2' ? { SCHEDULE_INTELLIGENCE_STATS_PATH: path.resolve(scheduleStatsPath) } : {})
+        };
+        const servingQuery = normalizeQueryForServing(pair);
+        const beforeBudget = experimentBudget.summary();
+        const telemetryRecords = [];
+        const t0 = Date.now();
+        const resolvedFareMap = typeof fareMapOptions === 'function'
+          ? fareMapOptions(pair, arm, armEnv)
+          : (fareMapOptions ? { ...fareMapOptions, env: armEnv } : { env: armEnv });
+
+        const searchOptions = {
+          env: armEnv,
+          plannerV2Mode: 'on',
+          plannerV2Team: teamSubHash,
+          liveCheckMaxSends: MAX_SENDS_PER_SEARCH,
+          experimentBudget,
+          experimentSearchTag: `${pair.pairId}:${arm}`,
+          experimentSearchReserve: { expectedIgnav: 2, expectedNuitee: 1 },
+          fareMap: resolvedFareMap,
+          ...(quotaDynamo ? { quotaDynamo, dynamo: quotaDynamo } : {}),
+          ...(quotaClock ? { quotaClock, clock: quotaClock } : {}),
+          ...(fetchFn ? { fetchFn } : {}),
+          ...(fetch ? { fetch } : {}),
+          ...(getSecretValue ? { getSecretValue } : {}),
+          ...(fareCache !== undefined ? { fareCache } : {}),
+          ...(applyIgnavLiveFares ? { applyIgnavLiveFares } : {}),
+          ...(applyNuiteeLiveStays ? { applyNuiteeLiveStays } : {}),
+          onVerification(record) { telemetryRecords.push(record); }
+        };
+
+        let response;
+        let errorMessage = null;
+        try {
+          response = await getGeneratedTour(servingQuery, searchOptions);
+        } catch (err) {
+          errorMessage = err?.message || String(err);
+          response = { ok: false, tours: [], reason: errorMessage, diagnostics: {} };
+        }
+        const latencyMs = Date.now() - t0;
+        const afterBudget = experimentBudget.summary();
+        const lastTelemetry = telemetryRecords.at(-1) || null;
+
+        const budgetIgnavDelta = Math.max(0, (afterBudget.used?.ignav || 0) - (beforeBudget.used?.ignav || 0));
+        const budgetNuiteeDelta = Math.max(0, (afterBudget.used?.nuitee || 0) - (beforeBudget.used?.nuitee || 0));
+        const telemetryIgnav = Number(lastTelemetry?.usage?.ignav?.sends);
+        const telemetryNuitee = Number(lastTelemetry?.usage?.nuitee?.sends);
+        const ignavSends = Math.max(budgetIgnavDelta, Number.isSafeInteger(telemetryIgnav) ? telemetryIgnav : 0);
+        const nuiteeSends = Math.max(budgetNuiteeDelta, Number.isSafeInteger(telemetryNuitee) ? telemetryNuitee : 0);
+        const combinedSends = ignavSends + nuiteeSends;
+        const checks = Number.isSafeInteger(lastTelemetry?.checks)
+          ? lastTelemetry.checks
+          : Number.isSafeInteger(response?.diagnostics?.poolChecks)
+            ? response.diagnostics.poolChecks
+            : (Array.isArray(lastTelemetry?.attempts) ? lastTelemetry.attempts.length : 0);
+
+        const portfolioDiagMode = response?.diagnostics?.experiencePortfolio?.mode
+          || response?.diagnostics?.portfolio?.mode
+          || (arm === 'v2' && Array.isArray(response?.tours) && response.tours.some(t => VALID_PORTFOLIO_ROLES.has(t?.portfolioRole)) ? 'on' : 'off');
+        const plannerV2Mode = response?.diagnostics?.plannerV2?.mode || (response?.ok ? 'on' : 'unknown');
+        const promotedCount = Number(response?.diagnostics?.plannerV2?.promotedDestinations || 0);
+
+        const armRecord = {
+          executed: true,
+          ok: response?.ok === true && !errorMessage,
+          arm,
+          pairId: pair.pairId,
+          orderIndex,
+          latencyMs,
+          reason: response?.reason || errorMessage || null,
+          sends: {
+            ignav: ignavSends,
+            nuitee: nuiteeSends,
+            combined: combinedSends,
+            serpapi: 0
+          },
+          checks,
+          tours: Array.isArray(response?.tours) ? response.tours : [],
+          engineAttribution: {
+            arm,
+            plannerV2Mode,
+            portfolioMode: portfolioDiagMode,
+            promotedDestinationsActive: promotedCount > 0,
+            promotedDestinationsCount: promotedCount
+          },
+          diagnostics: {
+            plannerV2: response?.diagnostics?.plannerV2 || null,
+            experiencePortfolio: response?.diagnostics?.experiencePortfolio || response?.diagnostics?.portfolio || null,
+            verification: response?.diagnostics?.verification || null,
+            experimentBlockedPreDispatch: response?.diagnostics?.experimentBlockedPreDispatch === true
+          }
+        };
+        pairArms[arm] = armRecord;
+        executionOrder.push({ orderIndex, pairId: pair.pairId, arm, ok: armRecord.ok, combinedSends });
+        orderIndex += 1;
+      }
+      pairRuns.push({ pairId: pair.pairId, armOrder: pair.armOrder, arms: pairArms });
+    }
+  } finally {
+    if (prevEnable651A === undefined) delete process.env.ENABLE_GENERATED_TOUR_651A;
+    else process.env.ENABLE_GENERATED_TOUR_651A = prevEnable651A;
+  }
+
+  const runResult = {
+    schema: RUN_SCHEMA,
+    planHash: plan.planHash,
+    executed: true,
+    startedAt,
+    completedAt: new Date().toISOString(),
+    persistentQuotaEnforced: true,
+    quota: quotaSummary,
+    approval: {
+      approvedBy: verifiedApproval.approvedBy,
+      maxCombinedSends: verifiedApproval.maxCombinedSends,
+      maxIgnavUsd: verifiedApproval.maxIgnavUsd
+    },
+    budgetSummary: experimentBudget.summary(),
+    executionOrder,
+    pairs: pairRuns
+  };
+  const evaluation = evaluateCampaignResult(plan, runResult);
+  const fullOutput = { ...runResult, evaluation };
+  if (outPath) writeAtomicJson(outPath, fullOutput);
+  return fullOutput;
+}
+
+async function main(argv = process.argv.slice(2)) {
   const { values } = parseArgs({
     args: argv,
     options: {
       'dry-run': { type: 'boolean', default: true },
       execute: { type: 'boolean', default: false },
       approval: { type: 'string' },
+      ledger: { type: 'string' },
+      'schedule-stats': { type: 'string' },
       out: { type: 'string' }
     }
   });
@@ -305,31 +791,65 @@ function main(argv = process.argv.slice(2)) {
       throw new Error('Refusing --execute without an explicit signed --approval JSON file');
     }
     const approval = JSON.parse(fs.readFileSync(values.approval, 'utf8'));
-    validateCampaignApproval(plan, approval);
-    throw new Error('Live campaign execution requires explicit runtime operator invocation with verified production credentials');
+    const result = await executeCampaign({
+      plan,
+      approval,
+      env: process.env,
+      ledgerPath: values.ledger || null,
+      outPath: values.out || null,
+      scheduleStatsPath: values['schedule-stats'] || null
+    });
+    const summary = {
+      schema: result.schema,
+      planHash: result.planHash,
+      executed: result.executed,
+      startedAt: result.startedAt,
+      completedAt: result.completedAt,
+      persistentQuotaEnforced: result.persistentQuotaEnforced,
+      quota: result.quota,
+      approval: result.approval,
+      budgetSummary: result.budgetSummary,
+      executionOrder: result.executionOrder,
+      evaluation: result.evaluation,
+      ...(values.out ? { outPath: path.resolve(values.out) } : {})
+    };
+    process.stdout.write(JSON.stringify(summary, null, 2) + '\n');
+    if (!result.evaluation?.ok) {
+      process.exitCode = 1;
+    }
+    return result;
   }
   if (values.out) {
-    fs.mkdirSync(path.dirname(path.resolve(values.out)), { recursive: true });
-    fs.writeFileSync(path.resolve(values.out), JSON.stringify(plan, null, 2) + '\n');
+    writeAtomicJson(values.out, plan);
   }
   process.stdout.write(JSON.stringify(plan, null, 2) + '\n');
+  return plan;
 }
 
 if (require.main === module) {
-  try { main(); }
-  catch (err) { process.stderr.write(err.message + '\n'); process.exitCode = 1; }
+  Promise.resolve(main()).catch(err => {
+    process.stderr.write((err?.message || String(err)) + '\n');
+    process.exitCode = 1;
+  });
 }
 
 module.exports = {
   CAMPAIGN_SCHEMA,
   APPROVAL_SCHEMA,
+  RUN_SCHEMA,
   MAX_SEARCHES,
   MAX_SENDS_PER_SEARCH,
   MAX_COMBINED_SENDS,
+  MAX_CANDIDATE_CHECKS,
   DEFAULT_PAIRS,
   ARM_CONFIGS,
   buildCampaignPlan,
   validateCampaignApproval,
+  assertPersistentQuotaConfig,
+  normalizeQueryForServing,
   evaluateArmPayload,
-  evaluatePairResult
+  evaluatePairResult,
+  evaluateCampaignResult,
+  executeCampaign,
+  main
 };

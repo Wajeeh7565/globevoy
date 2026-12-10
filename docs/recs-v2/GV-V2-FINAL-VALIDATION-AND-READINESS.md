@@ -20,18 +20,22 @@ Before executing the full batch, the corrected Nuitée rate parser (`matchesMark
 
 | Provider | Dispatched | Approved Cap | HTTP 200 / Unsettled | Known Incremental Cost | Notes |
 | --- | ---: | ---: | --- | ---: | --- |
-| Ignav (follow-up round-trip fares) | 24 | 24 | 24 / 0 | US$0.048 | 14 new qualifying stay-length fare hits; requires single guarded 24-unit DynamoDB reconciliation (`receiptSha256: 6118019c6ce77408e43332ac65b48740d1391ad04994fa8832dd0fdb2efa06d1`) |
+| Ignav (follow-up round-trip fares) | 24 | 24 | 24 / 0 | US$0.048 | 14 new qualifying stay-length fare hits; 24-unit DynamoDB reconciliation already completed (do not reconcile again) |
 | Nuitée Places | 1 | 10 | 1 / 0 | US$0.010 | Resolved `gvdi-mg-nosy-be` (`ChIJEb_njzK4EyIRcKj9PGdCpgE`); remaining 9 localities disambiguated from retained Places observations (`9` calls / US$0.090 saved) |
 | Nuitée Live Rates (`POST /v3.0/hotels/rates`) | 39 | 46 | 39 / 0 | Conditional live-rate risk | `2` parser smoke + `37` remaining flight-qualified markets; `7` under cap; zero Price Index, prebook, or retries |
 | AeroDataBox | 0 | 0 | — | US$0.000 | Complete (`5,544` directional routes retained) |
 | SerpApi | 0 | 0 | — | US$0.000 | Private Explore remains gated off for public serving |
 | **Total Known Incremental** | **64** | **80** | **64 / 0** | **US$0.058** | Below US$0.148 max known incremental ceiling |
 
-### Air-Compatible Additions Outcome (46 Total)
-All 85 proposed additions remain dormant (`bookable: false`, `activationAllowed: false`) in `backend/data/gv-registry-expansion-02.json` pending separate registry promotion approval:
+### Air-Compatible Additions Outcome & Runtime Promotion (`21` Promoted)
+All 85 proposed additions remain dormant (`bookable: false`, `activationAllowed: false`) in `backend/data/gv-registry-expansion-02.json`. Eligibility-checked runtime promotion is delivered via `backend/data/gv-registry-expansion-02-promoted.json` (`gv-registry-expansion-promoted-v1`), loaded by `backend/services/domain/schedules/registry-expansion.js` (`loadPromotedDestinations`) and consumed by `backend/services/domain/planner-v2/city-catalogue.js` when `REGISTRY_EXPANSION_PROMOTED_V56=on` (default `off`):
 
-- **30 Fully Validated Air Candidates** (Ignav physical airport + live dated round-trip fare meeting `minimumRecommendedNights` + exact Nuitée locality + fee-accounted live property rate in USD):
-  `gvdi-uz-samarkand`, `gvdi-uz-tashkent`, `gvdi-cn-xiamen`, `gvdi-jp-hakodate`, `gvdi-jp-naha`, `gvdi-id-labuan-bajo`, `gvdi-ph-panglao`, `gvdi-in-agra`, `gvdi-in-jodhpur`, `gvdi-in-udaipur`, `gvdi-in-varanasi`, `gvdi-bh-manama`, `gvdi-tr-gaziantep`, `gvdi-bg-plovdiv`, `gvdi-bg-sofia`, `gvdi-ro-cluj-napoca`, `gvdi-ro-sibiu`, `gvdi-fi-rovaniemi`, `gvdi-no-alesund`, `gvdi-gr-heraklion`, `gvdi-mg-nosy-be`, `gvdi-mu-port-louis`, `gvdi-zm-livingstone`, `gvdi-st-sao-tome`, `gvdi-nz-nelson`, `gvdi-vu-port-vila`, `gvdi-pf-papeete`, `gvdi-aw-oranjestad`, `gvdi-cw-willemstad`, `gvdi-gt-flores`.
+- **21 Clean, Conflict-Free, Non-Quarantined Promoted Air Destinations** (zero overlap with the 1,000 canonical registry IDs, display-name+country keys, or airports; tagged `expansionCandidate: true` so `nuitee-live-stays.js` and `generated-tour.js` enforce live arrival dates, `matchesMarket` locality, occupancy, and mandatory fee verification):
+  `gvdi-uz-samarkand` (`SKD`), `gvdi-uz-tashkent` (`TAS`), `gvdi-cn-xiamen` (`XMN`), `gvdi-jp-hakodate` (`HKD`), `gvdi-id-labuan-bajo` (`LBJ`), `gvdi-ph-panglao` (`TAG`), `gvdi-in-agra` (`AGR`), `gvdi-in-jodhpur` (`JDH`), `gvdi-tr-gaziantep` (`GZT`), `gvdi-bg-plovdiv` (`PDV`), `gvdi-bg-sofia` (`SOF`), `gvdi-ro-sibiu` (`SBZ`), `gvdi-fi-rovaniemi` (`RVN`), `gvdi-gr-heraklion` (`HER`), `gvdi-mg-nosy-be` (`NOS`), `gvdi-zm-livingstone` (`LVI`), `gvdi-st-sao-tome` (`TMS`), `gvdi-nz-nelson` (`NSN`), `gvdi-vu-port-vila` (`VLI`), `gvdi-pf-papeete` (`PPT`), `gvdi-gt-flores` (`FRS`).
+- **9 Validated Air Candidates Intentionally Excluded From Promotion (Safeguards Preserved):**
+  - **2 Identity Holds Preserved (`c2Quarantine: true`):** `gvdi-in-udaipur` (`UDR`), `gvdi-in-varanasi` (`VNS`).
+  - **7 Canonical Duplicate / Shared-Airport Conflicts Excluded:** `gvdi-jp-naha` (`okinawa-jp`/`OKA`), `gvdi-bh-manama` (`bahrain-bh`/`BAH`), `gvdi-ro-cluj-napoca` (`cluj-ro`/`CLJ`), `gvdi-no-alesund` (`aalesund-no`/`AES`), `gvdi-mu-port-louis` (`mauritius-mu`/`MRU`), `gvdi-aw-oranjestad` (`aruba-aw`/`AUA`), `gvdi-cw-willemstad` (`curacao-cw`/`CUR`).
+- **55 Unsupported Additions Kept Dormant (`39` surface-dependent + `16` unvalidated air):**
 - **7 Live Inventory with Supplier Locality-Label Alias** (returned live hotel inventory within market area, held by strict `matchesMarket` city-name equality):
   - `gvdi-kw-kuwait-city` (`Kuwait|KW`)
   - `gvdi-bg-varna` (`Varna City|BG`)
@@ -53,10 +57,20 @@ All 85 proposed additions remain dormant (`bookable: false`, `activationAllowed:
 
 ## 4. Matched V55 vs V2 Live Acceptance Campaign & Production Readiness
 
-- **Harness & Manifest:** `ops/global-expansion/v55-vs-v2-acceptance.cjs` (dry-run default, fail-closed `--execute --approval <file>` gate).
-- **Pre-Registered Pairs:** 5 active matched pairs (10 searches, `200` max combined Ignav/Nuitée sends, US$0.40 max Ignav, `0` SerpApi sends, `PUBLIC_V2_SERVING=off`, `EXPERIENCE_PORTFOLIO_FLEX_V56=off`), including Pair 5 (`gvdi-bg-sofia`, `YYZ->SOF`) from our live-validated air cohort. Pair 6 (surface-transfer market) is explicitly deferred until contracted two-way live transfer quotes exist (`240`-send / 12-search ceiling preserved if Pair 6 is added later).
-- **Ignav Ledger Headroom:** Production DynamoDB showed `104/670` daily and `3,126/4,750` monthly before our 24 follow-up Ignav calls; after reconciling the 24 follow-up calls, effective December usage is `3,150/4,750` (`1,600` monthly remaining; `542` daily remaining on 2026-12-10 UTC).
-- **Lambda 4 KB Env Budget Remediation:** Live `globevoy-recommendations` env is `2,919` compact JSON bytes (`1,177` headroom). Omitting default-off switches (`EXPERIENCE_PORTFOLIO_FLEX_V56`, `SCHEDULE_PRESCREEN`, `SERPAPI_*`) and disabled SerpApi quota vars (and relying on `PUBLIC_V2_ADMISSION_TABLE` defaulting to `IGNAV_CONTROL_TABLE`) keeps the merged public V2 activation map at `~3,460` compact JSON bytes (`~636` bytes below AWS's 4,096-byte ceiling).
+- **Harness, Metered Execution Path & Strict Evaluator:** `ops/global-expansion/v55-vs-v2-acceptance.cjs` implements:
+  - `--dry-run` (default, zero network/AWS calls) to generate the SHA-256-pinned campaign plan (`planHash`).
+  - `--execute --approval <file> [--ledger <file>] [--out <file>] [--schedule-stats <file>]` executing all 5 active matched pairs sequentially in alternating arm order through real `getGeneratedTour` serving, file-backed atomic `createExperimentBudget`, and fail-closed persistent DynamoDB Ignav + Nuitée quota enforcement (`assertPersistentQuotaConfig` + transactional `ignav-quota` / `nuitee-quota`).
+  - Hardened `evaluateArmPayload`, `evaluatePairResult`, and `evaluateCampaignResult` rejecting empty (`tours: []`), missing, malformed, unexecuted, unverified, out-of-order, cap-exceeding, or misattributed responses.
+- **Pre-Registered Pairs:** 5 active matched pairs (10 searches, `200` max combined Ignav/Nuitée sends, US$0.40 max Ignav, `0` SerpApi sends, `PUBLIC_V2_SERVING=off`, `EXPERIENCE_PORTFOLIO_FLEX_V56=off`), including Pair 5 (`gvdi-bg-sofia`, `YYZ->SOF`) exercising `REGISTRY_EXPANSION_PROMOTED_V56=on` on the V2 arm vs `off` on V55. Pair 6 (surface-transfer market) remains explicitly deferred until contracted two-way live transfer quotes exist (`240`-send / 12-search ceiling preserved if Pair 6 is added later).
+- **Executable Verification & Acceptance Commands (for Codex / Operator):**
+  - Offline end-to-end regression proof (mocked Ignav, Nuitée, and transactional DynamoDB quotas — 0 paid calls):
+    - `node --test tests/backend/promoted-destinations-v2.test.cjs tests/backend/v55-vs-v2-acceptance.test.cjs`
+  - Dry-run plan generation (0 paid calls):
+    - `node ops/global-expansion/v55-vs-v2-acceptance.cjs --dry-run --out <plan.json>`
+  - Owner-approved live campaign execution (requires signed approval matching `planHash` + live AWS DynamoDB quota env for both Ignav and Nuitée):
+    - `node ops/global-expansion/v55-vs-v2-acceptance.cjs --execute --approval <signed-approval.json> --ledger <campaign-ledger.json> --out <campaign-results.json> --schedule-stats <GV-schedule-intelligence-live-v2.json>`
+- **Ignav Ledger Headroom:** Production DynamoDB already reflects the reconciled 24 follow-up Ignav calls (`3,150/4,750` monthly; `1,600` monthly remaining; do not reconcile again).
+- **Lambda 4 KB Env Budget Remediation:** Live `globevoy-recommendations` env is `2,919` compact JSON bytes (`1,177` headroom). Omitting default-off switches (`EXPERIENCE_PORTFOLIO_FLEX_V56`, `SCHEDULE_PRESCREEN`, `SERPAPI_*`) and disabled SerpApi quota vars (and relying on `PUBLIC_V2_ADMISSION_TABLE` defaulting to `IGNAV_CONTROL_TABLE`) keeps the merged public V2 activation map at `~3,500` compact JSON bytes (`~596` bytes below AWS's 4,096-byte ceiling even with `REGISTRY_EXPANSION_PROMOTED_V56=on`).
 - **Production Rollback Artifacts Verified:**
   - Lambda rollback ZIP (`v55-1-r2-rc.zip`): SHA-256 Base64 `P9LwJTEKfRieieKYrqowGEsIIGiO97zybF+UUYbeoK4=` (matches live revision `cd74b203-f31c-4aa7-a3c6-80de18ac3294`).
   - Frontend rollback ZIP (`v55-1-r2-frontend.zip`): SHA-256 `bee480b517f4ecbce50fdb4d46f946661a6034ba197225247ed540294d379fa1` (matches `main` `903bdcf`).

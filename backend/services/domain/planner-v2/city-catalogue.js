@@ -10,6 +10,7 @@
 //                 favoured in their hemisphere's warm months and discounted in its cold months (x0.88-1.08);
 //                 tropical and other cities are neutral.
 const opt = require('../fare-map/fare-map-optimizer');
+const { loadPromotedDestinations, promotedExpansionMode } = require('../schedules/registry-expansion');
 const I = opt._internal;
 const THEMES = ['nature', 'food', 'culture', 'beach', 'nightlife', 'relaxation', 'adventure', 'shopping', 'history', 'family'];
 let intel = null;
@@ -46,12 +47,23 @@ function cityFromRow(row, { wanted = [] } = {}) {
 }
 
 // All eligible destinations, or those whose code is in `codes`; never the origin itself.
-function catalogue({ codes = null, exclude = [], wanted = [] } = {}) {
+// When REGISTRY_EXPANSION_PROMOTED_V56=on (or includePromoted=true), appends eligibility-checked
+// promoted air destinations without ever overriding an existing canonical airport code.
+function catalogue({ codes = null, exclude = [], wanted = [], env = process.env, includePromoted = null, promotedRows = null } = {}) {
   const skip = new Set(exclude), want = codes ? new Set(codes) : null, seen = new Set(), out = [];
   for (const row of I.rows().filter(I.eligible)) {
     const c = I.code(row);
     if (!c || seen.has(c) || skip.has(c) || (want && !want.has(c))) continue;
     seen.add(c); out.push(cityFromRow(row, { wanted }));
+  }
+  const shouldPromote = includePromoted === true || (includePromoted !== false && promotedExpansionMode(env) === 'on');
+  if (shouldPromote) {
+    const extra = Array.isArray(promotedRows) ? promotedRows : loadPromotedDestinations({ env, force: true }).rows;
+    for (const row of extra) {
+      const c = I.code(row);
+      if (!c || seen.has(c) || skip.has(c) || (want && !want.has(c))) continue;
+      seen.add(c); out.push(cityFromRow(row, { wanted }));
+    }
   }
   return out;
 }
