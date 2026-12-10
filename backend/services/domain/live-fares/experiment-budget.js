@@ -178,6 +178,26 @@ function createExperimentBudget({
     if (!verification || typeof verification.beginSend !== 'function') return verification;
     return {
       ...verification,
+      ...(typeof verification.reserveSend === 'function' ? {
+        reserveSend(provider) {
+          const permit = verification.reserveSend(provider);
+          if (permit.blocked) return permit;
+          let check;
+          try { check = reserveSend(provider, searchTag); }
+          catch (error) { permit.release(); throw error; }
+          if (!check.ok) { permit.release(); return { blocked: check.reason }; }
+          return {
+            release() {
+              if (permit.release()) refundSend(provider, searchTag);
+            },
+            dispatch() {
+              const send = permit.dispatch();
+              if (send.blocked === 'verification-deadline') refundSend(provider, searchTag);
+              return send;
+            }
+          };
+        }
+      } : {}),
       beginSend(provider) {
         const stopped = verification.stopReason?.();
         if (verification.signal?.aborted || stopped) return { blocked: stopped || 'verification-deadline' };

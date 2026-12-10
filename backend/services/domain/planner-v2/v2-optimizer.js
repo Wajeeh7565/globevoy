@@ -164,7 +164,8 @@ async function runV2(query, options = {}) {
   const homeCodes = new Set([originCode, origin.airportCode, ...(originRow?.unifiedRegistry?.origin?.airportCodes || [])].filter(Boolean));
   const pq = plannerQuery(query, { nowMs, env });
   const { budgetHardeningOn, torontoPolicy } = require('../live-fares/verification-session');
-  const boundedThird = budgetHardeningOn(env, options.plannerV2Team) && torontoPolicy(query, origin, env, true);
+  const boundedThird = budgetHardeningOn(env, options.plannerV2Team || (options.publicV2 && !options.nuiteeV1Cohort)) &&
+    torontoPolicy(query, origin, env, true);
   if (boundedThird) pq.opts.thirdCityWidth = 4;
   const cat = catalogue({ exclude: [...homeCodes], wanted: wantedThemes(query) });
   const cities = new Map(cat.map(c => [c.code, c]));
