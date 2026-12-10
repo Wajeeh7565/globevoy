@@ -561,36 +561,19 @@ exports.handler = async function handler(event, context = {}) {
           ? 'Sign in again to search with your account.' : 'Trip search is temporarily unavailable.');
       const team = admission?.team || (contract && query.gvTeamOptIn !== '1' ? {}
         : await require('./services/domain/planner-v2/team-access').teamModeFor(event));
-      if (admission) {
-        canary683K.query.pool = '1';
-        canary683K.query.poolShow = admission.audience === 'member' ? '3' : '1';
-      }
+      // Public V2: the same request, evidence and result steps the metered acceptance campaign runs
+      // (public-serving.serveAdmitted).
+      const publicV2 = admission ? publicServing.publicRequest({ ...admission, team }, contract) : null;
+      if (publicV2) Object.assign(canary683K.query, publicV2.query);
       const result = await getGeneratedTour(generatedTourQuery687BP1(canary683K.query, event.headers || {}), {
         ...require('./services/domain/tours/verified-alternative-headers').options(event.headers),
         onVerification: context[CAPTURE_VERIFICATION], getRemainingTimeInMillis: context.getRemainingTimeInMillis?.bind(context),
         ...(team.mode ? { plannerV2Mode: team.mode, plannerV2Team: team.subHash } : {}),
         ...(team.nuiteeV1Cohort === true ? { nuiteeV1Cohort: true } : {}),
-        ...(admission ? {
-          publicV2: { audience: admission.audience, portfolio: contract },
-          plannerV2Mode: team.nuiteeV1Cohort ? 'off' : 'on',
-          liveCheckMaxSends: admission.budget.sends
-        } : {})
+        ...(publicV2 ? publicV2.options : {})
       });
-      if (result.poolMode) for (const tour of new Set([result.tour, ...(result.tours || [])])) {
-        const token = bookingEvidence.issue(tour);
-        if (token) tour.bookingEvidence = token;
-      }
-      if (admission) {
-        const verified = (result.tours || []).filter(tour => tour.bookingEvidence);
-        const hasBalanced = verified.some(tour => tour.portfolioRole === 'balanced-experience');
-        result.tours = verified.filter(tour => hasBalanced || !['comfort-upgrade', 'maximum-adventure'].includes(tour.portfolioRole));
-        result.tour = result.tours[0] || null;
-        if (!result.tour && !result.noTrip) result.noTrip = {
-          title: 'We could not confirm live prices just now',
-          message: 'Please try again in a few minutes or pick another month.', retry: true
-        };
-        result.publicV2 = { audience: admission.audience, portfolio: contract };
-      }
+      publicServing.issueBookingEvidence(result, tour => bookingEvidence.issue(tour));
+      if (admission) publicServing.finishPublicResult(result, admission, contract);
       return { statusCode: 200, headers: (admission||result.verifiedAlternativeToken||result.diagnostics?.verifiedAlternativeReused)?{...corsHeaders(),'Cache-Control':'private, no-store'}:corsHeaders(), body: JSON.stringify(result) };
     } catch (error) {
       if (isMultiCityValidationError(error)) {

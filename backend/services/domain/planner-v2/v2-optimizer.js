@@ -364,7 +364,8 @@ async function runV2(query, options = {}) {
   return { ok: true, ms: Date.now() - t0, timings: { loadMs: tLoad, searchMs: tSearch, fallbackMs: tFallback }, ranked, order, verification, feasibility: feas.enabled ? { ...feas.stats } : { enabled: false }, scope: archive?.candidate?.scope || result.scope, shapes, onwardCities: onward, limitUsd: result.limitUsd, fallback: fb, reads, coverage, fareBook: book.stats, cities, originCode,
     ...(promotedDestinations ? { promotedDestinations } : {}),
     ...(archive ? { archive: archive.diagnostics } : {}),
-    ...(intelligence ? { destinationIntelligence: { c2: intelligence.c2Applied, gatewaySchedule: intelligence.scheduleLoaded } } : {}),
+    ...(intelligence ? { destinationIntelligence: { c2: intelligence.c2Applied, gatewaySchedule: intelligence.scheduleLoaded,
+      scheduleRoutes: received?.scheduleIndex?.routes?.size || 0, usage: { ...intelligence.stats } } } : {}),
     ...(schedulePrescreen ? { schedulePrescreen } : {}),
     ...(typeof hotelPrior?.stats === 'function' ? { hotelEvidence: hotelPrior.stats() } : {}),
     calibration: calibration ? (calibration.kind === 'setting' ? { kind: 'setting', sources: calibration.sources } : { kind: 'fitted' }) : null };

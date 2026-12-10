@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('node:fs');
+const crypto = require('node:crypto');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
@@ -11,6 +12,8 @@ const acceptance = require('../../ops/global-expansion/v55-vs-v2-acceptance.cjs'
 const gateway = require('../../backend/services/domain/schedules/gateway-connectivity-interface');
 const ignavQuota = require('../../backend/services/providers/flights/ignav/ignav-quota');
 const nuiteeQuota = require('../../backend/services/providers/stays/nuitee/nuitee-quota');
+const scheduleIntelligence = require('../../backend/services/domain/schedules/schedule-intelligence');
+const publicServing = require('../../backend/services/domain/planner-v2/public-serving');
 
 const QUOTA_NOW = Date.parse('2027-02-02T09:00:00Z');
 const QUOTA_ENV = Object.freeze({
@@ -96,6 +99,48 @@ function createTransactionalQuotaDynamo(env = QUOTA_ENV, { exhaustedDaily = fals
     }
   };
   return db;
+}
+
+// A schema-v2 schedule aggregate with exactly 5,544 routes (the retained dataset's size): real March 2027 service for
+// the campaign markets, padded with well-formed routes to unknown airports. Written to a file and loaded through
+// SCHEDULE_STATS_PATH, exactly as the runtime loads the packaged aggregate.
+function writeScheduleFixture(dir) {
+  const days = ['2027-03-01', '2027-03-02', '2027-03-03', '2027-03-04', '2027-03-05', '2027-03-06', '2027-03-07',
+    '2027-03-08', '2027-03-09', '2027-03-10', '2027-03-11', '2027-03-12', '2027-03-13', '2027-03-14'];
+  const legs = [['YYZ', 'CUN'], ['YYZ', 'FLL'], ['YYZ', 'LIS'], ['YYZ', 'MAD'], ['YYZ', 'SOF'], ['YYZ', 'BUD'],
+    ['LHR', 'LIS'], ['LHR', 'MAD'], ['LIS', 'MAD'], ['SOF', 'BUD'], ['MAD', 'LIS'], ['CUN', 'YYZ'], ['FLL', 'YYZ'],
+    ['LIS', 'YYZ'], ['MAD', 'YYZ'], ['BUD', 'YYZ'], ['LIS', 'LHR'], ['MAD', 'LHR']];
+  const airports = [...new Set(legs.flat())];
+  const windows = airports.flatMap(airport => days.map(localDate => ({ airport, localDate, status: 'ok' })));
+  const operations = [];
+  for (const d of days) {
+    for (const [from, to] of legs) {
+      operations.push({ from, to, departureLocal: `${d}T10:00`, arrivalLocal: `${d}T14:00`, durationMin: 240, operator: 'AC', operatorResolved: true });
+      operations.push({ from, to, departureLocal: `${d}T18:00`, arrivalLocal: `${d}T22:00`, durationMin: 240, operator: 'TP', operatorResolved: true });
+    }
+  }
+  const derived = scheduleIntelligence.deriveRouteStats({
+    operations, windows,
+    provenance: { provider: 'aerodatabox', collectedFrom: days[0], collectedTo: days.at(-1), observedAt: '2026-12-09T06:00:00Z' },
+    derivedAt: '2026-12-09T06:05:00Z', expiryDays: 90
+  });
+  const template = derived.routes.find(r => r.from === 'YYZ');
+  const keys = new Set(derived.routes.map(r => r.from + '>' + r.to));
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  for (let i = 0; derived.routes.length < acceptance.RETAINED_SCHEDULE.routes; i++) {
+    if (i >= 26 ** 3) throw new Error('schedule fixture ran out of airport codes');
+    const to = letters[Math.floor(i / 676) % 26] + letters[Math.floor(i / 26) % 26] + letters[i % 26];
+    const from = airports[i % airports.length];
+    if (keys.has(from + '>' + to) || airports.includes(to)) continue;
+    keys.add(from + '>' + to);
+    derived.routes.push({ ...structuredClone(derived.routes.find(r => r.from === from) || template), from, to });
+  }
+  const migration = scheduleIntelligence.migrateDerivedDatasetToV2(derived, { now: Date.parse('2026-12-09T07:00:00Z'), migratedAt: derived.derivedAt });
+  assert.equal(migration.ok, true, JSON.stringify(migration.errors || migration.reason));
+  const file = path.join(dir, 'globevoy-derived-schedules-v2.json');
+  const bytes = JSON.stringify(migration.dataset);
+  fs.writeFileSync(file, bytes);
+  return { file, sha256: crypto.createHash('sha256').update(bytes).digest('hex'), routes: migration.dataset.routes.length };
 }
 
 function makeOfflineRoutesForPair(pair) {
@@ -298,6 +343,9 @@ function makeMockNuiteeFetch(httpCounts) {
   };
 }
 
+const t_cleanup = [];
+test.after(() => { for (const dir of t_cleanup) fs.rmSync(dir, { recursive: true, force: true }); });
+
 function makeApprovalFor(plan, overrides = {}) {
   return {
     schema: acceptance.APPROVAL_SCHEMA,
@@ -355,6 +403,20 @@ test('matched V55 vs V2 acceptance campaign enforces alternating pairs, spend ce
   assert.equal(plan.armConfigs.v2.env.GATEWAY_DISCOVERY_V56, 'on');
   assert.equal(plan.armConfigs.v2.env.REGISTRY_EXPANSION_PROMOTED_V56, 'on');
 
+  // The V2 arm is the public serving lane with guest and member audiences; V55 stays the team control
+  assert.equal(plan.armConfigs.v55.lane, 'team-v55');
+  assert.equal(plan.armConfigs.v2.lane, 'public-v2');
+  assert.equal(plan.v2ServingLane, 'public-v2');
+  assert.equal(plan.stopOnCriticalFailure, true);
+  assert.equal(plan.promotedDestinations, 21);
+  assert.deepEqual(plan.pairs.filter(p => p.ready).map(p => [p.audience, p.query.poolShow]),
+    [['guest', '1'], ['member', '3'], ['member', '3'], ['guest', '1'], ['member', '3']]);
+  // The retained schedule aggregate is pinned in the signed plan and loaded through SCHEDULE_STATS_PATH
+  assert.deepEqual(plan.scheduleDataset, { routes: 5544, sha256: acceptance.RETAINED_SCHEDULE.sha256, setting: 'SCHEDULE_STATS_PATH' });
+  const otherSchedule = acceptance.buildCampaignPlan({ scheduleSha256: 'a'.repeat(64) });
+  assert.notEqual(otherSchedule.planHash, plan.planHash, 'another schedule file needs its own approval');
+  assert.throws(() => acceptance.buildCampaignPlan({ scheduleSha256: 'not-a-hash' }));
+
   const now = Date.parse('2026-12-10T15:00:00Z');
   const validApproval = makeApprovalFor(plan);
   assert.equal(acceptance.validateCampaignApproval(plan, validApproval, now).maxCombinedSends, 200);
@@ -380,7 +442,9 @@ test('strict evaluator rejects empty, missing, malformed, unexecuted, unverified
     sends: { ignav: 11, nuitee: 8, combined: 19, serpapi: 0 },
     checks: 4,
     latencyMs: 12000,
-    engineAttribution: { arm: 'v55', plannerV2Mode: 'on', portfolioMode: 'off', promotedDestinationsActive: false },
+    lane: 'team-v55',
+    engineAttribution: { arm: 'v55', plannerV2Mode: 'on', portfolioMode: 'absent', promotedDestinationsActive: false },
+    diagnostics: { plannerV2: { mode: 'on', team: true } },
     tours: [
       { tourRole: 'best-balance', liveVerified: true, currency: 'CAD', displayBudget: { lineItems: { exactTotal: 3800 }, currency: 'CAD' }, stops: [{ cityId: 'madrid-es' }] }
     ]
@@ -393,12 +457,16 @@ test('strict evaluator rejects empty, missing, malformed, unexecuted, unverified
     sends: { ignav: 11, nuitee: 8, combined: 19, serpapi: 0 },
     checks: 4,
     latencyMs: 11500,
-    engineAttribution: { arm: 'v2', plannerV2Mode: 'on', portfolioMode: 'on', promotedDestinationsActive: true },
+    lane: 'public-v2',
+    publicV2: { audience: 'member', portfolio: true },
+    engineAttribution: { arm: 'v2', plannerV2Mode: 'on', portfolioMode: 'on', promotedDestinationsActive: true, promotedDestinationsCount: 21 },
+    diagnostics: { plannerV2: { mode: 'on', promotedDestinations: 21, destinationIntelligence: {
+      c2: true, gatewaySchedule: true, scheduleRoutes: 5544, usage: { scored: 6, gatewayAdjusted: 2, onwardAdjusted: 0, c2Adjusted: 3 } } } },
     tours: [
-      { portfolioRole: 'balanced-experience', liveVerified: true, currency: 'CAD', displayBudget: { lineItems: { exactTotal: 2200 }, currency: 'CAD' }, stops: [{ cityId: 'lisbon-pt' }] },
-      { portfolioRole: 'maximum-savings', liveVerified: true, currency: 'CAD', displayBudget: { lineItems: { exactTotal: 1500 }, currency: 'CAD' }, stops: [{ cityId: 'chicago-us' }] },
-      { portfolioRole: 'comfort-upgrade', liveVerified: true, originalVerifiedBaseline: { exactTotalDisplay: 2200 }, currency: 'CAD', displayBudget: { lineItems: { exactTotal: 2550 }, currency: 'CAD' }, stops: [{ cityId: 'lisbon-pt' }] },
-      { portfolioRole: 'maximum-adventure', liveVerified: true, currency: 'CAD', displayBudget: { lineItems: { exactTotal: 3900 }, currency: 'CAD' }, stops: [{ cityId: 'lisbon-pt' }, { cityId: 'madrid-es' }] }
+      { portfolioRole: 'balanced-experience', bookingEvidence: 'signed', liveVerified: true, currency: 'CAD', displayBudget: { lineItems: { exactTotal: 2200 }, currency: 'CAD' }, stops: [{ cityId: 'lisbon-pt' }] },
+      { portfolioRole: 'maximum-savings', bookingEvidence: 'signed', liveVerified: true, currency: 'CAD', displayBudget: { lineItems: { exactTotal: 1500 }, currency: 'CAD' }, stops: [{ cityId: 'chicago-us' }] },
+      { portfolioRole: 'comfort-upgrade', bookingEvidence: 'signed', liveVerified: true, originalVerifiedBaseline: { exactTotalDisplay: 2200 }, currency: 'CAD', displayBudget: { lineItems: { exactTotal: 2550 }, currency: 'CAD' }, stops: [{ cityId: 'lisbon-pt' }] },
+      { portfolioRole: 'maximum-adventure', bookingEvidence: 'signed', liveVerified: true, currency: 'CAD', displayBudget: { lineItems: { exactTotal: 3900 }, currency: 'CAD' }, stops: [{ cityId: 'lisbon-pt' }, { cityId: 'madrid-es' }] }
     ]
   };
   const okPair = acceptance.evaluatePairResult(pair, goodV55, goodV2);
@@ -450,7 +518,34 @@ test('strict evaluator rejects empty, missing, malformed, unexecuted, unverified
   assert.ok(badRes.treatment.issues.includes('protected-budget-violation:maximum-adventure'));
   assert.ok(badRes.treatment.issues.includes('comfort-upgrade-missing-baseline'));
 
-  // 8. Campaign-level evaluator rejects unexecuted / incomplete / missing-quota runs
+  // 7b. Public lane evidence comes from the served result, never from flags: each gap is its own failure
+  const issuesFor = (arm, mutate) => {
+    const payload = structuredClone(arm === 'v2' ? goodV2 : goodV55);
+    mutate(payload);
+    return acceptance.evaluateArmPayload(pair, arm, payload).issues;
+  };
+  assert.ok(issuesFor('v2', p => { p.lane = 'team-v55'; }).includes('wrong-serving-lane'));
+  assert.ok(issuesFor('v2', p => { delete p.publicV2; }).includes('public-v2-lane-not-served'));
+  assert.ok(issuesFor('v2', p => { p.publicV2.audience = 'guest'; }).includes('public-v2-lane-not-served'));
+  assert.ok(issuesFor('v2', p => { p.diagnostics.plannerV2.destinationIntelligence.c2 = false; }).includes('c2-overlay-not-applied'));
+  assert.ok(issuesFor('v2', p => { p.diagnostics.plannerV2.destinationIntelligence.gatewaySchedule = false; }).includes('gateway-schedule-not-loaded'));
+  assert.ok(issuesFor('v2', p => { p.diagnostics.plannerV2.destinationIntelligence.scheduleRoutes = 120; }).includes('retained-schedule-not-loaded'));
+  assert.ok(issuesFor('v2', p => { p.diagnostics.plannerV2.destinationIntelligence.usage.scored = 0; }).includes('gateway-ranking-not-consulted'));
+  assert.ok(issuesFor('v2', p => { delete p.diagnostics.plannerV2.destinationIntelligence; }).includes('retained-schedule-not-loaded'));
+  assert.ok(issuesFor('v2', p => { p.engineAttribution.promotedDestinationsCount = 0; }).includes('promoted-destinations-missing'));
+  assert.ok(issuesFor('v2', p => { delete p.tours[1].bookingEvidence; }).includes('missing-booking-evidence:maximum-savings'));
+  assert.ok(issuesFor('v2', p => { p.engineAttribution.portfolioMode = 'absent'; }).includes('v2-portfolio-not-active'));
+  assert.ok(issuesFor('v2', p => { p.engineAttribution.plannerV2Mode = 'absent'; }).includes('planner-v2-not-active'));
+  assert.ok(issuesFor('v55', p => { p.publicV2 = { audience: 'member', portfolio: true }; }).includes('v55-unexpected-public-v2'));
+  assert.ok(issuesFor('v55', p => { p.diagnostics.plannerV2.destinationIntelligence = { c2: true }; }).includes('v55-unexpected-destination-intelligence'));
+
+  // 8. Campaign-level evaluator rejects unexecuted / incomplete / missing-quota / stopped runs
+  const stopped = acceptance.evaluateCampaignResult(plan, {
+    executed: true, planHash: plan.planHash, persistentQuotaEnforced: true,
+    stoppedEarly: { pairId: 'tor-1500-solo', arm: 'v55', issues: ['empty-recommendations'] }, pairs: []
+  });
+  assert.equal(stopped.ok, false);
+  assert.ok(stopped.issues.includes('campaign-stopped:tor-1500-solo:v55'));
   const incompleteCampaign = acceptance.evaluateCampaignResult(plan, {
     executed: false,
     planHash: plan.planHash,
@@ -462,12 +557,14 @@ test('strict evaluator rejects empty, missing, malformed, unexecuted, unverified
   assert.ok(incompleteCampaign.issues.includes('persistent-quota-not-enforced'));
 });
 
-test('executeCampaign runs all 5 active pairs (10 searches) end-to-end through real V55/V2 serving, alternating order, <=200 sends, and transactional persistent quotas', async () => {
-  const plan = acceptance.buildCampaignPlan();
+test('executeCampaign runs all 5 active pairs (10 searches) end-to-end: V55 team control vs the public V2 serving lane (guest + member), retained schedule via SCHEDULE_STATS_PATH, <=200 sends, transactional persistent quotas', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gv-v55-v2-exec-'));
+  const schedule = writeScheduleFixture(tmpDir);
+  assert.equal(schedule.routes, 5544);
+  const plan = acceptance.buildCampaignPlan({ scheduleSha256: schedule.sha256 });
   const approval = makeApprovalFor(plan);
   const quotaDb = createTransactionalQuotaDynamo(QUOTA_ENV);
   const httpCounts = { ignav: 0, nuitee: 0 };
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gv-v55-v2-exec-'));
   const ledgerPath = path.join(tmpDir, 'campaign-ledger.json');
   const outPath = path.join(tmpDir, 'campaign-run.json');
 
@@ -479,6 +576,7 @@ test('executeCampaign runs all 5 active pairs (10 searches) end-to-end through r
       ledgerPath,
       outPath,
       now: QUOTA_NOW,
+      scheduleStatsPath: schedule.file,
       quotaDynamo: quotaDb,
       quotaClock: () => QUOTA_NOW,
       fareMapOptions: (pair, _arm, armEnv) => ({ env: armEnv, readRoutes: makeOfflineRoutesForPair(pair) }),
@@ -507,10 +605,31 @@ test('executeCampaign runs all 5 active pairs (10 searches) end-to-end through r
       ]
     );
 
-    // Arm attribution integrity across every pair
+    // The retained-size aggregate was loaded through SCHEDULE_STATS_PATH before any send ...
+    assert.equal(result.completed, true);
+    assert.equal(result.stoppedEarly, undefined);
+    assert.deepEqual({ routes: result.schedule.routes, sha256: result.schedule.sha256 }, { routes: 5544, sha256: schedule.sha256 });
+    // ... and changed the public V2 order (gateway/onward bonuses counted by the runtime ranker).
+    assert.ok(result.evaluation.gatewayAdjusted > 0, 'retained schedule must adjust the V2 ranking');
+
+    // Arm attribution integrity across every pair: V55 is the team lane, V2 is the public serving lane
     for (const pairRun of result.pairs) {
+      const pair = plan.pairs.find(p => p.pairId === pairRun.pairId);
+      assert.equal(pairRun.arms.v55.lane, 'team-v55');
+      assert.equal(pairRun.arms.v55.publicV2, undefined);
+      assert.equal(pairRun.arms.v55.diagnostics.plannerV2.team, true);
+      assert.equal(pairRun.arms.v55.diagnostics.plannerV2.destinationIntelligence, undefined);
+      assert.equal(pairRun.arms.v2.lane, 'public-v2');
+      assert.deepEqual(pairRun.arms.v2.publicV2, { audience: pair.audience, portfolio: true });
+      assert.equal(pairRun.arms.v2.diagnostics.plannerV2.team, undefined, 'public lane must not use team access');
+      const intel = pairRun.arms.v2.diagnostics.plannerV2.destinationIntelligence;
+      assert.equal(intel.c2, true);
+      assert.equal(intel.gatewaySchedule, true);
+      assert.equal(intel.scheduleRoutes, 5544);
+      assert.ok(intel.usage.scored > 0);
+      assert.ok(pairRun.arms.v2.tours.every(t => typeof t.bookingEvidence === 'string' && t.bookingEvidence.length > 0));
       assert.equal(pairRun.arms.v55.engineAttribution.arm, 'v55');
-      assert.equal(pairRun.arms.v55.engineAttribution.portfolioMode, 'off');
+      assert.ok(['off', 'absent'].includes(pairRun.arms.v55.engineAttribution.portfolioMode));
       assert.equal(pairRun.arms.v55.engineAttribution.promotedDestinationsActive, false);
       assert.equal(pairRun.arms.v55.tours.some(t => Boolean(t.portfolioRole)), false);
 
@@ -541,13 +660,17 @@ test('executeCampaign runs all 5 active pairs (10 searches) end-to-end through r
     const ledger = JSON.parse(fs.readFileSync(ledgerPath, 'utf8'));
     assert.equal(ledger.used.total, result.evaluation.totalCombinedSends);
     assert.equal(ledger.searches.length, 10);
+    assert.deepEqual([...new Set(result.pairs.map(p => p.arms.v2.publicV2.audience))].sort(), ['guest', 'member']);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 
 test('executeCampaign fails closed on missing persistent quota config and blocks sends when persistent DynamoDB quota is exhausted', async () => {
-  const plan = acceptance.buildCampaignPlan();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gv-v55-v2-quota-'));
+  t_cleanup.push(tmpDir);
+  const schedule = writeScheduleFixture(tmpDir);
+  const plan = acceptance.buildCampaignPlan({ scheduleSha256: schedule.sha256 });
   const approval = makeApprovalFor(plan);
 
   // 1. Missing/disabled persistent quota config MUST reject before any search dispatch
@@ -569,6 +692,7 @@ test('executeCampaign fails closed on missing persistent quota config and blocks
     approval,
     env: QUOTA_ENV,
     now: QUOTA_NOW,
+    scheduleStatsPath: schedule.file,
     quotaDynamo: exhaustedDb,
     quotaClock: () => QUOTA_NOW,
     fareMapOptions: (pair, _arm, armEnv) => ({ env: armEnv, readRoutes: makeOfflineRoutesForPair(pair) }),
@@ -580,12 +704,18 @@ test('executeCampaign fails closed on missing persistent quota config and blocks
   assert.equal(httpCounts.ignav, 0, 'exhausted persistent Ignav quota must block all Ignav HTTP sends');
   assert.equal(httpCounts.nuitee, 0, 'exhausted persistent Nuitee quota must block all Nuitee HTTP sends');
   assert.equal(exhaustedRes.evaluation.ok, false, 'exhausted campaign with zero verified trips MUST fail evaluation');
+  // The first failed gate stops the campaign: no further searches are attempted.
+  assert.equal(exhaustedRes.completed, false);
+  assert.equal(exhaustedRes.executionOrder.length, 1);
+  assert.equal(exhaustedRes.stoppedEarly.pairId, 'tor-1500-solo');
+  assert.equal(exhaustedRes.stoppedEarly.arm, 'v55');
 });
 
 test('CLI --execute validates approval, enters the real metered execution path (no stub throw), and executes cleanly with mocked providers', () => {
-  const plan = acceptance.buildCampaignPlan();
-  const approval = makeApprovalFor(plan);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gv-v55-v2-cli-'));
+  const schedule = writeScheduleFixture(tmpDir);
+  const plan = acceptance.buildCampaignPlan({ scheduleSha256: schedule.sha256 });
+  const approval = makeApprovalFor(plan);
   const approvalPath = path.join(tmpDir, 'approval.json');
   const ledgerPath = path.join(tmpDir, 'ledger.json');
   const outPath = path.join(tmpDir, 'out.json');
@@ -597,7 +727,8 @@ test('CLI --execute validates approval, enters the real metered execution path (
     let stderr = '';
     let exitStatus = 0;
     try {
-      execFileSync(process.execPath, [cliPath, '--execute', '--approval', approvalPath], {
+      execFileSync(process.execPath, [cliPath, '--execute', '--approval', approvalPath,
+        '--schedule-stats', schedule.file, '--schedule-sha256', schedule.sha256], {
         env: { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT },
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe']
@@ -709,7 +840,8 @@ test('CLI --execute validates approval, enters the real metered execution path (
 
     const stdout = execFileSync(process.execPath, [
       '-r', preloadPath,
-      cliPath, '--execute', '--approval', approvalPath, '--ledger', ledgerPath, '--out', outPath
+      cliPath, '--execute', '--approval', approvalPath, '--ledger', ledgerPath, '--out', outPath,
+      '--schedule-stats', schedule.file, '--schedule-sha256', schedule.sha256
     ], {
       env: { ...QUOTA_ENV, PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT },
       encoding: 'utf8',
@@ -722,9 +854,134 @@ test('CLI --execute validates approval, enters the real metered execution path (
     assert.equal(parsed.evaluation.executedSearches, 10);
     assert.ok(parsed.evaluation.totalCombinedSends > 0 && parsed.evaluation.totalCombinedSends <= 200);
     assert.ok(stdout.includes('"executed": true'));
+    assert.equal(parsed.schedule.routes, 5544);
+    assert.ok(parsed.pairs.every(p => p.arms.v2.lane === 'public-v2' && p.arms.v2.publicV2.audience === p.audience));
+
+    // 3. The default plan pins the retained aggregate: the fixture file is refused before any search (exit != 0)
+    const defaultApprovalPath = path.join(tmpDir, 'default-approval.json');
+    fs.writeFileSync(defaultApprovalPath, JSON.stringify(makeApprovalFor(acceptance.buildCampaignPlan())));
+    let refusal = '';
+    try {
+      execFileSync(process.execPath, [cliPath, '--execute', '--approval', defaultApprovalPath, '--schedule-stats', schedule.file], {
+        env: { ...QUOTA_ENV, PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT },
+        encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']
+      });
+    } catch (err) { refusal = String(err.stderr || ''); }
+    assert.match(refusal, /Schedule aggregate is not the retained dataset/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('a critical acceptance failure stops the campaign at once and preserves accounting and partial results', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gv-v55-v2-stop-'));
+  t_cleanup.push(tmpDir);
+  const schedule = writeScheduleFixture(tmpDir);
+  const plan = acceptance.buildCampaignPlan({ scheduleSha256: schedule.sha256 });
+  const quotaDb = createTransactionalQuotaDynamo(QUOTA_ENV);
+  const httpCounts = { ignav: 0, nuitee: 0 };
+  const ledgerPath = path.join(tmpDir, 'ledger.json');
+  const outPath = path.join(tmpDir, 'run.json');
+  const searched = [];
+  // Pair 2 (tor-5000-solo, V2 arm first) finds no inventory: a real empty result from the real serving path.
+  const result = await acceptance.executeCampaign({
+    plan, approval: makeApprovalFor(plan), env: QUOTA_ENV, ledgerPath, outPath, now: QUOTA_NOW,
+    scheduleStatsPath: schedule.file, quotaDynamo: quotaDb, quotaClock: () => QUOTA_NOW,
+    fareMapOptions: (pair, arm, armEnv) => {
+      searched.push(`${pair.pairId}:${arm}`);
+      return { env: armEnv, readRoutes: pair.pairId === 'tor-5000-solo' ? async () => [] : makeOfflineRoutesForPair(pair) };
+    },
+    fetchFn: makeMockIgnavFetch(httpCounts),
+    fetch: makeMockNuiteeFetch(httpCounts),
+    getSecretValue: async () => JSON.stringify({ apiKey: 'prod_offline_test_key' }),
+    fareCache: false
+  });
+
+  // Stopped immediately: the failing arm is the last search; no later arm or pair was started.
+  assert.deepEqual(searched, ['tor-1500-solo:v55', 'tor-1500-solo:v2', 'tor-5000-solo:v2']);
+  assert.deepEqual(result.executionOrder.map(x => `${x.pairId}:${x.arm}`), searched);
+  assert.equal(result.completed, false);
+  assert.equal(result.stoppedEarly.pairId, 'tor-5000-solo');
+  assert.equal(result.stoppedEarly.arm, 'v2');
+  assert.ok(result.stoppedEarly.issues.includes('empty-recommendations'), JSON.stringify(result.stoppedEarly));
+  assert.equal(result.evaluation.ok, false);
+  assert.ok(result.evaluation.issues.includes('campaign-stopped:tor-5000-solo:v2'));
+
+  // Partial results: the completed pair is intact and still passes; the failed arm is recorded.
+  assert.equal(result.pairs.length, 2);
+  assert.equal(result.evaluation.pairResults[0].ok, true, JSON.stringify(result.evaluation.pairResults[0]));
+  assert.equal(result.pairs[1].arms.v2.executed, true);
+  assert.equal(result.pairs[1].arms.v55, undefined);
+
+  // Accounting: every provider HTTP send is in the persistent quota, the file ledger and the run output.
+  const sent = httpCounts.ignav + httpCounts.nuitee;
+  assert.ok(sent > 0);
+  assert.equal(quotaDb.usedFor('IGNAV#', 'daily#') + quotaDb.usedFor('NUITEE#', 'daily#'), sent);
+  assert.equal(result.evaluation.totalCombinedSends, sent);
+  assert.equal(JSON.parse(fs.readFileSync(ledgerPath, 'utf8')).used.total, sent);
+  const written = JSON.parse(fs.readFileSync(outPath, 'utf8'));
+  assert.deepEqual(written.stoppedEarly, result.stoppedEarly);
+  assert.equal(written.budgetSummary.used.total, sent);
+  assert.deepEqual(written.executionOrder, result.executionOrder);
+});
+
+test('a runner error mid-search stops the campaign and still writes the partial run', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gv-v55-v2-crash-'));
+  t_cleanup.push(tmpDir);
+  const schedule = writeScheduleFixture(tmpDir);
+  const plan = acceptance.buildCampaignPlan({ scheduleSha256: schedule.sha256 });
+  const outPath = path.join(tmpDir, 'run.json');
+  let calls = 0;
+  let searches = 0;
+  const result = await acceptance.executeCampaign({
+    plan, approval: makeApprovalFor(plan), env: QUOTA_ENV, outPath, now: QUOTA_NOW, scheduleStatsPath: schedule.file,
+    // The runner itself fails while preparing the first search (outside the provider call).
+    fareMapOptions: () => { calls++; throw new Error('fare map unavailable'); },
+    getGeneratedTourImpl: async () => { searches++; return {}; }
+  });
+  assert.equal(calls, 1, 'nothing runs after the error');
+  assert.equal(searches, 0);
+  assert.equal(result.completed, false);
+  assert.equal(result.executionOrder.length, 0);
+  assert.deepEqual(result.stoppedEarly.issues, ['runner-error:fare map unavailable']);
+  const written = JSON.parse(fs.readFileSync(outPath, 'utf8'));
+  assert.deepEqual(written.stoppedEarly, result.stoppedEarly);
+  assert.equal(written.budgetSummary.used.total, 0);
+  assert.equal(written.evaluation.ok, false);
+});
+
+test('the runtime reads the schedule aggregate from SCHEDULE_STATS_PATH only; the runner refuses anything but the pinned dataset before sending', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gv-v55-v2-sched-'));
+  t_cleanup.push(tmpDir);
+  const schedule = writeScheduleFixture(tmpDir);
+  const now = Date.parse('2026-12-10T12:00:00Z');
+  // The setting the previous runner used is not read by the runtime at all.
+  assert.equal(scheduleIntelligence.loadScheduleIndex({ SCHEDULE_INTELLIGENCE_STATS_PATH: schedule.file }, { now }), null);
+  assert.equal(scheduleIntelligence.loadScheduleIndex({ SCHEDULE_STATS_PATH: schedule.file }, { now }).routes.size, 5544);
+  // Gateway evidence (what the public V2 ranking receives) follows the same setting.
+  const evidence = env => gateway.receiveRecommendationEvidence({ env: { GATEWAY_DISCOVERY_V56: 'on', ...env }, now, includeSchedule: true });
+  assert.equal(evidence({ SCHEDULE_INTELLIGENCE_STATS_PATH: schedule.file }).scheduleIndex, null);
+  assert.equal(evidence({ SCHEDULE_STATS_PATH: schedule.file }).scheduleIndex.routes.size, 5544);
+
+  const pin = { routes: 5544, sha256: schedule.sha256 };
+  assert.equal(acceptance.verifyScheduleDataset(schedule.file, pin, now).routes, 5544);
+  assert.throws(() => acceptance.verifyScheduleDataset(null, pin, now), /--schedule-stats is required/);
+  assert.throws(() => acceptance.verifyScheduleDataset(schedule.file, acceptance.RETAINED_SCHEDULE, now), /not the retained dataset/);
+  // Right bytes but the wrong size (or an expired/invalid file) is refused too.
+  assert.throws(() => acceptance.verifyScheduleDataset(schedule.file, { ...pin, routes: 5543 }, now), /5543 routes/);
+  const short = JSON.parse(fs.readFileSync(schedule.file, 'utf8'));
+  short.routes = short.routes.slice(0, 100);
+  const shortFile = path.join(tmpDir, 'short.json');
+  fs.writeFileSync(shortFile, JSON.stringify(short));
+  const shortPin = { routes: 5544, sha256: crypto.createHash('sha256').update(fs.readFileSync(shortFile)).digest('hex') };
+  assert.throws(() => acceptance.verifyScheduleDataset(shortFile, shortPin, now), /got 100/);
+
+  // executeCampaign refuses before any search when the path is missing.
+  const plan = acceptance.buildCampaignPlan({ scheduleSha256: schedule.sha256 });
+  let searched = 0;
+  await assert.rejects(() => acceptance.executeCampaign({ plan, approval: makeApprovalFor(plan), env: QUOTA_ENV, now: QUOTA_NOW,
+    getGeneratedTourImpl: async () => { searched++; return {}; } }), /--schedule-stats is required/);
+  assert.equal(searched, 0);
 });
 
 test('gateway-connectivity parseSeasonRange accepts both ASCII hyphen and Unicode en-dash', () => {

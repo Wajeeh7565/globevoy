@@ -201,3 +201,54 @@ test('Function URL handler honors server admission, ignores spoofed pool size an
   assert.equal((await handler(invocation)).statusCode, 429);
   assert.equal(calls.length, 2);
 });
+
+test('acceptance runner and Function URL share one public serving function: identical query, options and filtering', async t => {
+  const current = process.env.PUBLIC_V2_SERVING;
+  process.env.PUBLIC_V2_SERVING = 'on';
+  t.after(() => {
+    if (current === undefined) delete process.env.PUBLIC_V2_SERVING;
+    else process.env.PUBLIC_V2_SERVING = current;
+  });
+  const served = () => {
+    const balancedless = { offer: true, portfolioRole: 'maximum-savings' };
+    return { poolMode: true, tour: balancedless, tours: [balancedless, { offer: true, portfolioRole: 'comfort-upgrade' },
+      { portfolioRole: 'maximum-adventure' }], diagnostics: { plannerV2: { mode: 'on' } } };
+  };
+  const issue = tour => tour?.offer ? 'offline-proof' : null;
+  t.mock.method(serving, 'admit', async () => ({ status: 200, audience: 'member', team: {}, budget: { sends: 20 } }));
+  t.mock.method(require('../../backend/services/domain/pricing/booking-evidence'), 'issue', issue);
+  const search = require('../../backend/services/domain/tours/generated-tour');
+  const viaLambda = [];
+  t.mock.method(search, 'getGeneratedTour', async (query, options) => { viaLambda.push({ query, options }); return served(); });
+  // lambda.js binds getGeneratedTour when it loads: load it fresh so it serves this test's search.
+  delete require.cache[require.resolve('../../backend/lambda')];
+  const { handler } = require('../../backend/lambda');
+  const response = await handler({ ...event('192.0.2.31'), rawPath: '/api/generated-tour',
+    queryStringParameters: { origin: 'Toronto', budget: '2600', poolShow: '4', recommendationContract: 'v56' } });
+  const lambdaResult = JSON.parse(response.body);
+
+  const viaRunner = [];
+  const runnerResult = await serving.serveAdmitted({
+    query: { origin: 'Toronto', budget: '2600', poolShow: '4', recommendationContract: 'v56' },
+    admission: { audience: 'member', budget: { sends: 20 }, team: {} }, contract: true,
+    getGeneratedTour: async (query, options) => { viaRunner.push({ query, options }); return served(); },
+    issueEvidence: issue
+  });
+  // Without a balanced option the comfort/adventure roles are withheld; unsigned offers never appear.
+  assert.deepEqual(lambdaResult.tours.map(x => x.portfolioRole), ['maximum-savings']);
+  assert.deepEqual(runnerResult.tours, lambdaResult.tours);
+  assert.deepEqual(runnerResult.publicV2, lambdaResult.publicV2);
+  for (const key of ['pool', 'poolShow']) assert.equal(viaRunner[0].query[key], viaLambda[0].query[key]);
+  for (const key of ['publicV2', 'plannerV2Mode', 'liveCheckMaxSends', 'plannerV2Team']) {
+    assert.deepEqual(viaRunner[0].options[key], viaLambda[0].options[key], key);
+  }
+});
+
+test('servingPolicy is the admission policy without the admission counters', () => {
+  assert.ok(serving.servingPolicy(env));
+  const { PUBLIC_V2_REQUESTS_PER_DAY, ...withoutDaily } = env;
+  assert.ok(serving.servingPolicy(withoutDaily));
+  assert.equal(serving.policy(withoutDaily), null);
+  for (const bad of [{ FARE_MAP_VERIFICATION_BUDGET: '21' }, { NUITEE_QUOTA_ENABLED: '' }, { IGNAV_QUOTA_ENABLED: '' },
+    { BOOKING_EVIDENCE_SIGNING_KEY: '' }]) assert.equal(serving.servingPolicy({ ...env, ...bad }), null);
+});

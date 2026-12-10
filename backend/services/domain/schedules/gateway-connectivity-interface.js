@@ -941,6 +941,8 @@ function recommendationIntelligence({ env, originCode, interests = [], scheduleD
   const scheduleIndex = gatewaysOn ? receivedIndex : null;
   const months = new Map();
   const destinationScores = new Map();
+  // Runtime evidence that the loaded data changed the order (counted per scored trip, no route details).
+  const stats = { scored: 0, gatewayAdjusted: 0, onwardAdjusted: 0, c2Adjusted: 0 };
   function gatewaysFor(month) {
     if (!months.has(month)) {
       const direct = classifyGroup1Gateways({ originCode, travelMonth: month, scheduleIndex, catalogueAdapter, now, maxResults: 12 });
@@ -971,9 +973,13 @@ function recommendationIntelligence({ env, originCode, interests = [], scheduleD
       }
       return sum + destinationScores.get(key);
     }, 0) / Math.max(1, stays.length) : 0;
+    stats.scored++;
+    if (gatewayBonus > 0) stats.gatewayAdjusted++;
+    if (onwardBonus > 0) stats.onwardAdjusted++;
+    if (destinationBonus !== 0) stats.c2Adjusted++;
     return gatewayBonus + onwardBonus + destinationBonus;
   }
-  return { score, c2Applied: c2 && catalogueAdapter.c2OverlayStatus.applied, scheduleLoaded: !!scheduleIndex };
+  return { score, stats, c2Applied: c2 && catalogueAdapter.c2OverlayStatus.applied, scheduleLoaded: !!scheduleIndex };
 }
 
 module.exports = {

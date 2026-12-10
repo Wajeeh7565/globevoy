@@ -17,10 +17,26 @@ const { parseArgs } = require('node:util');
 const { createExperimentBudget } = require('../../backend/services/domain/live-fares/experiment-budget');
 const ignavQuota = require('../../backend/services/providers/flights/ignav/ignav-quota');
 const nuiteeQuota = require('../../backend/services/providers/stays/nuitee/nuitee-quota');
+const publicServing = require('../../backend/services/domain/planner-v2/public-serving');
+const bookingEvidence = require('../../backend/services/domain/pricing/booking-evidence');
+const scheduleIntelligence = require('../../backend/services/domain/schedules/schedule-intelligence');
 
-const CAMPAIGN_SCHEMA = 'gv-v55-vs-v2-acceptance-campaign-v1';
+// v2: the V2 arm runs the public V2 serving lane (publicServing.serveAdmitted, as the Function URL route does after
+// admission) with guest and member audiences; the schedule aggregate is loaded through SCHEDULE_STATS_PATH and
+// pinned; the campaign stops at the first failed acceptance gate.
+const CAMPAIGN_SCHEMA = 'gv-v55-vs-v2-acceptance-campaign-v2';
 const APPROVAL_SCHEMA = 'gv-v55-vs-v2-acceptance-approval-v1';
-const RUN_SCHEMA = 'gv-v55-vs-v2-acceptance-run-v1';
+const RUN_SCHEMA = 'gv-v55-vs-v2-acceptance-run-v2';
+// The retained 5,544-route aggregate as packaged for release (data/globevoy-derived-schedules-v2.json,
+// launch manifest scheduleStats.sha256 of the 307de12 candidate).
+const RETAINED_SCHEDULE = Object.freeze({
+  routes: 5544,
+  sha256: '3eaa09a74cea03fef8cf7ac583396c3af661245895aa49d331560571a93dae88'
+});
+const PROMOTED_DESTINATIONS = 21;
+// The production site origin the Function URL sees from browsers (route-diversity-687b production marker).
+const PRODUCTION_REQUEST_ORIGIN = 'https://globevoy.com';
+const ARM_LANES = Object.freeze({ v55: 'team-v55', v2: 'public-v2' });
 const MAX_SEARCHES = 12;
 const MAX_SENDS_PER_SEARCH = 20;
 const MAX_COMBINED_SENDS = 240;
@@ -42,6 +58,8 @@ const DEFAULT_PAIRS = Object.freeze([
     label: 'Toronto solo C$1,500',
     armOrder: ['v55', 'v2'],
     ready: true,
+    // Public V2 audience for the V2 arm; the V55 control shows the same number of cards.
+    audience: 'guest',
     query: {
       origin: 'YYZ',
       currency: 'CAD',
@@ -54,7 +72,7 @@ const DEFAULT_PAIRS = Object.freeze([
       month: '2027-03',
       flexible: true,
       pool: '1',
-      poolShow: '3'
+      poolShow: '1'
     }
   },
   {
@@ -62,6 +80,8 @@ const DEFAULT_PAIRS = Object.freeze([
     label: 'Toronto solo C$5,000',
     armOrder: ['v2', 'v55'],
     ready: true,
+    // Public V2 audience for the V2 arm; the V55 control shows the same number of cards.
+    audience: 'member',
     query: {
       origin: 'YYZ',
       currency: 'CAD',
@@ -82,6 +102,8 @@ const DEFAULT_PAIRS = Object.freeze([
     label: 'Toronto family C$2,500',
     armOrder: ['v55', 'v2'],
     ready: true,
+    // Public V2 audience for the V2 arm; the V55 control shows the same number of cards.
+    audience: 'member',
     query: {
       origin: 'YYZ',
       currency: 'CAD',
@@ -103,6 +125,8 @@ const DEFAULT_PAIRS = Object.freeze([
     label: 'London couple £4,000',
     armOrder: ['v2', 'v55'],
     ready: true,
+    // Public V2 audience for the V2 arm; the V55 control shows the same number of cards.
+    audience: 'guest',
     query: {
       origin: 'LHR',
       currency: 'GBP',
@@ -115,7 +139,7 @@ const DEFAULT_PAIRS = Object.freeze([
       month: '2027-03',
       flexible: true,
       pool: '1',
-      poolShow: '3'
+      poolShow: '1'
     }
   },
   {
@@ -123,6 +147,8 @@ const DEFAULT_PAIRS = Object.freeze([
     label: 'Validated new air market (Sofia, BG — YYZ->SOF)',
     armOrder: ['v55', 'v2'],
     ready: true,
+    // Public V2 audience for the V2 arm; the V55 control shows the same number of cards.
+    audience: 'member',
     validatedExpansionCityId: 'gvdi-bg-sofia',
     query: {
       origin: 'YYZ',
@@ -153,6 +179,7 @@ const DEFAULT_PAIRS = Object.freeze([
 const ARM_CONFIGS = Object.freeze({
   v55: Object.freeze({
     label: 'V55 stable team control',
+    lane: ARM_LANES.v55,
     env: Object.freeze({
       PLANNER_V2: 'on',
       PLANNER_V2_QUALITY_V55: 'on',
@@ -170,7 +197,8 @@ const ARM_CONFIGS = Object.freeze({
     })
   }),
   v2: Object.freeze({
-    label: 'V2 integrated treatment (4-option portfolio + C2 overlay + 21 promoted air destinations + 5,544-route schedule v2)',
+    label: 'V2 public serving lane (guest/member admission outcome, 4-option portfolio + C2 overlay + gateway ranking on the 5,544-route schedule v2 + 21 promoted air destinations)',
+    lane: ARM_LANES.v2,
     env: Object.freeze({
       PLANNER_V2: 'on',
       PLANNER_V2_QUALITY_V55: 'on',
@@ -222,8 +250,11 @@ function buildCampaignPlan({
   validatedAirCityId = 'gvdi-bg-sofia',
   validatedAirDestination = 'SOF',
   validatedAirLabel = 'Validated new air market (Sofia, BG — YYZ->SOF)',
-  includeDeferred = true
+  includeDeferred = true,
+  // The schedule aggregate is part of the signed plan: another file changes planHash and needs its own approval.
+  scheduleSha256 = RETAINED_SCHEDULE.sha256
 } = {}) {
+  if (!/^[0-9a-f]{64}$/.test(String(scheduleSha256))) throw new Error('scheduleSha256 must be a sha256 hex digest');
   const configured = pairs.map(pair => {
     if (pair.pairId !== 'validated-air-market') return structuredClone(pair);
     return {
@@ -242,6 +273,12 @@ function buildCampaignPlan({
     approved: false,
     executed: false,
     publicServingDisabledDuringRun: true,
+    // The V2 arm calls the public serving function in this process; the deployed PUBLIC_V2_SERVING stays off.
+    v2ServingLane: ARM_LANES.v2,
+    requestOrigin: PRODUCTION_REQUEST_ORIGIN,
+    scheduleDataset: { routes: RETAINED_SCHEDULE.routes, sha256: scheduleSha256, setting: 'SCHEDULE_STATS_PATH' },
+    promotedDestinations: PROMOTED_DESTINATIONS,
+    stopOnCriticalFailure: true,
     budgetFlexDisabled: true,
     serpapiSendsAuthorized: 0,
     totalRegisteredPairs: configured.length,
@@ -264,6 +301,11 @@ function buildCampaignPlan({
   const planHash = crypto.createHash('sha256').update(JSON.stringify({
     schema: payload.schema,
     limits: payload.limits,
+    v2ServingLane: payload.v2ServingLane,
+    requestOrigin: payload.requestOrigin,
+    scheduleDataset: payload.scheduleDataset,
+    promotedDestinations: payload.promotedDestinations,
+    stopOnCriticalFailure: payload.stopOnCriticalFailure,
     armConfigs: payload.armConfigs,
     pairs: payload.pairs
   })).digest('hex');
@@ -412,9 +454,24 @@ function evaluateArmPayload(pair, arm, payload) {
   } else {
     if (attr.arm !== arm) issues.push('wrong-arm-attribution');
     if (attr.plannerV2Mode !== 'on') issues.push('planner-v2-not-active');
-    if (arm === 'v55' && attr.portfolioMode !== 'off') issues.push('v55-unexpected-portfolio-mode');
+    if (arm === 'v55' && !['off', 'absent'].includes(attr.portfolioMode)) issues.push('v55-unexpected-portfolio-mode');
     if (arm === 'v2' && attr.portfolioMode !== 'on') issues.push('v2-portfolio-not-active');
     if (arm === 'v55' && attr.promotedDestinationsActive === true) issues.push('v55-unexpected-promoted-destinations');
+  }
+  // Runtime evidence only: the serving lane, audience and destination intelligence come from the served result.
+  if (payload.lane !== ARM_LANES[arm]) issues.push('wrong-serving-lane');
+  const intel = payload.diagnostics?.plannerV2?.destinationIntelligence || null;
+  if (arm === 'v2') {
+    const served = payload.publicV2;
+    if (!served || served.audience !== pair?.audience || served.portfolio !== true) issues.push('public-v2-lane-not-served');
+    if (intel?.c2 !== true) issues.push('c2-overlay-not-applied');
+    if (intel?.gatewaySchedule !== true) issues.push('gateway-schedule-not-loaded');
+    if (intel?.scheduleRoutes !== RETAINED_SCHEDULE.routes) issues.push('retained-schedule-not-loaded');
+    if (!(intel?.usage?.scored > 0)) issues.push('gateway-ranking-not-consulted');
+    if (attr?.promotedDestinationsCount !== PROMOTED_DESTINATIONS) issues.push('promoted-destinations-missing');
+  } else {
+    if (payload.publicV2) issues.push('v55-unexpected-public-v2');
+    if (intel) issues.push('v55-unexpected-destination-intelligence');
   }
   const diagPortfolioMode = payload.diagnostics?.experiencePortfolio?.mode;
   if (arm === 'v55' && diagPortfolioMode && diagPortfolioMode !== 'off') {
@@ -446,6 +503,9 @@ function evaluateArmPayload(pair, arm, payload) {
     }
     if (arm === 'v2' && !VALID_PORTFOLIO_ROLES.has(tour.portfolioRole)) {
       issues.push('v2-missing-or-invalid-portfolio-role:' + (tour.portfolioRole || 'none'));
+    }
+    if (arm === 'v2' && !tour.bookingEvidence) {
+      issues.push('missing-booking-evidence:' + (tour.portfolioRole || 'unknown'));
     }
     const stops = Array.isArray(tour.stops) ? tour.stops : [];
     const route = stops.map(s => s?.cityId).filter(Boolean).join('>');
@@ -516,6 +576,9 @@ function evaluateCampaignResult(plan, runResult) {
   if (runResult.executed !== true) issues.push('campaign-not-executed');
   if (runResult.planHash !== plan.planHash) issues.push('campaign-plan-hash-mismatch');
   if (runResult.persistentQuotaEnforced !== true) issues.push('persistent-quota-not-enforced');
+  if (runResult.stoppedEarly) {
+    issues.push(`campaign-stopped:${runResult.stoppedEarly.pairId}:${runResult.stoppedEarly.arm || 'pair'}`);
+  }
 
   const activePairs = (plan.pairs || []).filter(p => p.ready);
   const pairRuns = Array.isArray(runResult.pairs) ? runResult.pairs : [];
@@ -555,6 +618,20 @@ function evaluateCampaignResult(plan, runResult) {
     if (!evaluated.ok) issues.push(`pair-failed:${pair.pairId}`);
   }
 
+  // The retained schedule must change the V2 order somewhere in the campaign, and both public audiences must be served.
+  const v2Arms = pairRuns.map(pr => pr?.arms?.v2).filter(a => a?.executed === true);
+  const gatewayAdjusted = v2Arms.reduce((sum, a) => {
+    const usage = a.diagnostics?.plannerV2?.destinationIntelligence?.usage;
+    return sum + (Number(usage?.gatewayAdjusted) || 0) + (Number(usage?.onwardAdjusted) || 0);
+  }, 0);
+  if (!runResult.stoppedEarly) {
+    if (gatewayAdjusted < 1) issues.push('retained-schedule-not-used-in-ranking');
+    const audiences = new Set(v2Arms.map(a => a.publicV2?.audience));
+    for (const audience of new Set(activePairs.map(p => p.audience))) {
+      if (!audiences.has(audience)) issues.push('public-audience-not-served:' + audience);
+    }
+  }
+
   const expectedSearches = activePairs.length * 2;
   if (executedSearches !== expectedSearches || executedSearches > MAX_SEARCHES) {
     issues.push(`search-count-violation:expected-${expectedSearches}-got-${executedSearches}`);
@@ -570,9 +647,41 @@ function evaluateCampaignResult(plan, runResult) {
     totalNuiteeSends,
     totalCombinedSends,
     totalSerpapiSends,
+    gatewayAdjusted,
     pairResults,
     issues
   };
+}
+
+// Loads the schedule aggregate exactly as the runtime does (SCHEDULE_STATS_PATH via loadScheduleIndex) and refuses
+// anything but the pinned retained dataset. Runs before any paid send.
+function verifyScheduleDataset(filePath, expected = RETAINED_SCHEDULE, now = Date.now()) {
+  if (!filePath) throw new Error('--schedule-stats is required: the V2 arm needs the retained schedule aggregate');
+  const resolved = path.resolve(filePath);
+  const bytes = fs.readFileSync(resolved);
+  const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+  if (sha256 !== expected.sha256) throw new Error(`Schedule aggregate is not the retained dataset (sha256 ${sha256})`);
+  const index = scheduleIntelligence.loadScheduleIndex({ SCHEDULE_STATS_PATH: resolved }, { now });
+  const routes = index?.routes?.size || 0;
+  if (routes !== expected.routes) {
+    throw new Error(`Schedule aggregate did not load through SCHEDULE_STATS_PATH with ${expected.routes} routes (got ${routes})`);
+  }
+  return { path: resolved, sha256, routes, expiresAt: index.expiresAt };
+}
+
+// Both lanes must be able to serve before anything is sent (public lane: budget, signing, durable quotas).
+function assertPublicServingReady(env) {
+  const serving = publicServing.servingPolicy(env);
+  if (!serving || serving.budget.sends > MAX_SENDS_PER_SEARCH) {
+    throw new Error('Public V2 serving policy is not satisfied (verification budget, booking-evidence signing, durable quotas)');
+  }
+  return serving;
+}
+
+// Critical failures stop the campaign: any arm or pair that fails its acceptance gate.
+function criticalFailure(pair, arm, armRecord) {
+  const evaluated = evaluateArmPayload(pair, arm, armRecord);
+  return evaluated.ok ? null : { pairId: pair.pairId, arm, issues: evaluated.issues };
 }
 
 async function executeCampaign({
@@ -609,12 +718,19 @@ async function executeCampaign({
     SERPAPI_EXPLORE: 'off'
   };
   const quotaSummary = assertPersistentQuotaConfig(baseEnv);
+  const schedule = verifyScheduleDataset(scheduleStatsPath, plan.scheduleDataset, now);
+  baseEnv.SCHEDULE_STATS_PATH = schedule.path;
 
   const activePairs = (plan.pairs || []).filter(p => p.ready);
   const scheduledSearches = activePairs.length * 2;
   if (!activePairs.length || scheduledSearches > MAX_SEARCHES) {
     throw new Error(`Invalid campaign search count: ${scheduledSearches} (max ${MAX_SEARCHES})`);
   }
+  for (const pair of activePairs) {
+    if (!['guest', 'member'].includes(pair.audience)) throw new Error(`Pair ${pair.pairId} has no public audience`);
+  }
+  const v2Env = { ...baseEnv, ...plan.armConfigs.v2.env };
+  const serving = assertPublicServingReady(v2Env);
 
   const maxTotal = Math.min(MAX_COMBINED_SENDS, plan.limits.maxCombinedSends, verifiedApproval.maxCombinedSends);
   const experimentBudget = createExperimentBudget({
@@ -638,19 +754,45 @@ async function executeCampaign({
   const executionOrder = [];
   const pairRuns = [];
   let orderIndex = 0;
+  let stoppedEarly = null;
+
+  const snapshot = (completed) => {
+    const runResult = {
+      schema: RUN_SCHEMA,
+      planHash: plan.planHash,
+      executed: true,
+      completed,
+      startedAt,
+      completedAt: new Date().toISOString(),
+      persistentQuotaEnforced: true,
+      quota: quotaSummary,
+      schedule,
+      approval: {
+        approvedBy: verifiedApproval.approvedBy,
+        maxCombinedSends: verifiedApproval.maxCombinedSends,
+        maxIgnavUsd: verifiedApproval.maxIgnavUsd
+      },
+      budgetSummary: experimentBudget.summary(),
+      executionOrder,
+      ...(stoppedEarly ? { stoppedEarly } : {}),
+      pairs: pairRuns
+    };
+    const output = { ...runResult, evaluation: evaluateCampaignResult(plan, runResult) };
+    if (outPath) writeAtomicJson(outPath, output);
+    return output;
+  };
 
   try {
     for (const pair of activePairs) {
       const pairArms = {};
+      const pairRun = { pairId: pair.pairId, armOrder: pair.armOrder, audience: pair.audience, arms: pairArms };
+      pairRuns.push(pairRun);
       for (const arm of pair.armOrder) {
         const armSpec = plan.armConfigs[arm];
         if (!armSpec) throw new Error(`Unknown campaign arm: ${arm}`);
-        const armEnv = {
-          ...baseEnv,
-          ...armSpec.env,
-          ...(scheduleStatsPath && arm === 'v2' ? { SCHEDULE_INTELLIGENCE_STATS_PATH: path.resolve(scheduleStatsPath) } : {})
-        };
-        const servingQuery = normalizeQueryForServing(pair);
+        const armEnv = { ...baseEnv, ...armSpec.env };
+        const servingQuery = { ...normalizeQueryForServing(pair), recommendationContract: 'v56',
+          __gvRequestOrigin687B: PRODUCTION_REQUEST_ORIGIN };
         const beforeBudget = experimentBudget.summary();
         const telemetryRecords = [];
         const t0 = Date.now();
@@ -658,11 +800,8 @@ async function executeCampaign({
           ? fareMapOptions(pair, arm, armEnv)
           : (fareMapOptions ? { ...fareMapOptions, env: armEnv } : { env: armEnv });
 
-        const searchOptions = {
+        const sharedOptions = {
           env: armEnv,
-          plannerV2Mode: 'on',
-          plannerV2Team: teamSubHash,
-          liveCheckMaxSends: MAX_SENDS_PER_SEARCH,
           experimentBudget,
           experimentSearchTag: `${pair.pairId}:${arm}`,
           experimentSearchReserve: { expectedIgnav: 2, expectedNuitee: 1 },
@@ -681,7 +820,18 @@ async function executeCampaign({
         let response;
         let errorMessage = null;
         try {
-          response = await getGeneratedTour(servingQuery, searchOptions);
+          response = armSpec.lane === ARM_LANES.v2
+            // The public lane exactly as the Function URL route serves an admitted guest or member (no team access).
+            ? await publicServing.serveAdmitted({
+              query: servingQuery,
+              admission: { audience: pair.audience, budget: serving.budget, team: {} },
+              contract: true,
+              getGeneratedTour,
+              options: sharedOptions,
+              issueEvidence: tour => bookingEvidence.issue(tour, armEnv)
+            })
+            : await getGeneratedTour(servingQuery, { ...sharedOptions, plannerV2Mode: 'on', plannerV2Team: teamSubHash,
+              liveCheckMaxSends: MAX_SENDS_PER_SEARCH });
         } catch (err) {
           errorMessage = err?.message || String(err);
           response = { ok: false, tours: [], reason: errorMessage, diagnostics: {} };
@@ -703,16 +853,16 @@ async function executeCampaign({
             ? response.diagnostics.poolChecks
             : (Array.isArray(lastTelemetry?.attempts) ? lastTelemetry.attempts.length : 0);
 
-        const portfolioDiagMode = response?.diagnostics?.experiencePortfolio?.mode
-          || response?.diagnostics?.portfolio?.mode
-          || (arm === 'v2' && Array.isArray(response?.tours) && response.tours.some(t => VALID_PORTFOLIO_ROLES.has(t?.portfolioRole)) ? 'on' : 'off');
-        const plannerV2Mode = response?.diagnostics?.plannerV2?.mode || (response?.ok ? 'on' : 'unknown');
+        // Attribution comes only from what the runtime reported; nothing is inferred from success or card shape.
+        const portfolioDiagMode = response?.diagnostics?.experiencePortfolio?.mode || 'absent';
+        const plannerV2Mode = response?.diagnostics?.plannerV2?.mode || 'absent';
         const promotedCount = Number(response?.diagnostics?.plannerV2?.promotedDestinations || 0);
 
         const armRecord = {
           executed: true,
           ok: response?.ok === true && !errorMessage,
           arm,
+          lane: armSpec.lane,
           pairId: pair.pairId,
           orderIndex,
           latencyMs,
@@ -725,6 +875,8 @@ async function executeCampaign({
           },
           checks,
           tours: Array.isArray(response?.tours) ? response.tours : [],
+          ...(response?.publicV2 ? { publicV2: response.publicV2 } : {}),
+          ...(response?.noTrip ? { noTrip: response.noTrip } : {}),
           engineAttribution: {
             arm,
             plannerV2Mode,
@@ -734,7 +886,7 @@ async function executeCampaign({
           },
           diagnostics: {
             plannerV2: response?.diagnostics?.plannerV2 || null,
-            experiencePortfolio: response?.diagnostics?.experiencePortfolio || response?.diagnostics?.portfolio || null,
+            experiencePortfolio: response?.diagnostics?.experiencePortfolio || null,
             verification: response?.diagnostics?.verification || null,
             experimentBlockedPreDispatch: response?.diagnostics?.experimentBlockedPreDispatch === true
           }
@@ -742,35 +894,24 @@ async function executeCampaign({
         pairArms[arm] = armRecord;
         executionOrder.push({ orderIndex, pairId: pair.pairId, arm, ok: armRecord.ok, combinedSends });
         orderIndex += 1;
+        stoppedEarly = criticalFailure(pair, arm, armRecord);
+        if (stoppedEarly) break;
+        snapshot(false);
       }
-      pairRuns.push({ pairId: pair.pairId, armOrder: pair.armOrder, arms: pairArms });
+      if (!stoppedEarly) {
+        const pairEvaluation = evaluatePairResult(pair, pairArms.v55, pairArms.v2);
+        if (!pairEvaluation.ok) stoppedEarly = { pairId: pair.pairId, arm: null, issues: pairEvaluation.issues };
+      }
+      if (stoppedEarly) break;
     }
+  } catch (error) {
+    stoppedEarly = { pairId: pairRuns.at(-1)?.pairId || null, arm: null, issues: ['runner-error:' + (error?.message || String(error))] };
   } finally {
     if (prevEnable651A === undefined) delete process.env.ENABLE_GENERATED_TOUR_651A;
     else process.env.ENABLE_GENERATED_TOUR_651A = prevEnable651A;
   }
 
-  const runResult = {
-    schema: RUN_SCHEMA,
-    planHash: plan.planHash,
-    executed: true,
-    startedAt,
-    completedAt: new Date().toISOString(),
-    persistentQuotaEnforced: true,
-    quota: quotaSummary,
-    approval: {
-      approvedBy: verifiedApproval.approvedBy,
-      maxCombinedSends: verifiedApproval.maxCombinedSends,
-      maxIgnavUsd: verifiedApproval.maxIgnavUsd
-    },
-    budgetSummary: experimentBudget.summary(),
-    executionOrder,
-    pairs: pairRuns
-  };
-  const evaluation = evaluateCampaignResult(plan, runResult);
-  const fullOutput = { ...runResult, evaluation };
-  if (outPath) writeAtomicJson(outPath, fullOutput);
-  return fullOutput;
+  return snapshot(!stoppedEarly);
 }
 
 async function main(argv = process.argv.slice(2)) {
@@ -782,10 +923,11 @@ async function main(argv = process.argv.slice(2)) {
       approval: { type: 'string' },
       ledger: { type: 'string' },
       'schedule-stats': { type: 'string' },
+      'schedule-sha256': { type: 'string' },
       out: { type: 'string' }
     }
   });
-  const plan = buildCampaignPlan();
+  const plan = buildCampaignPlan(values['schedule-sha256'] ? { scheduleSha256: values['schedule-sha256'] } : {});
   if (values.execute) {
     if (!values.approval || !fs.existsSync(values.approval)) {
       throw new Error('Refusing --execute without an explicit signed --approval JSON file');
@@ -809,6 +951,9 @@ async function main(argv = process.argv.slice(2)) {
       quota: result.quota,
       approval: result.approval,
       budgetSummary: result.budgetSummary,
+      schedule: result.schedule,
+      completed: result.completed,
+      ...(result.stoppedEarly ? { stoppedEarly: result.stoppedEarly } : {}),
       executionOrder: result.executionOrder,
       evaluation: result.evaluation,
       ...(values.out ? { outPath: path.resolve(values.out) } : {})
@@ -841,6 +986,10 @@ module.exports = {
   MAX_SENDS_PER_SEARCH,
   MAX_COMBINED_SENDS,
   MAX_CANDIDATE_CHECKS,
+  RETAINED_SCHEDULE,
+  PROMOTED_DESTINATIONS,
+  PRODUCTION_REQUEST_ORIGIN,
+  ARM_LANES,
   DEFAULT_PAIRS,
   ARM_CONFIGS,
   buildCampaignPlan,
@@ -850,6 +999,7 @@ module.exports = {
   evaluateArmPayload,
   evaluatePairResult,
   evaluateCampaignResult,
+  verifyScheduleDataset,
   executeCampaign,
   main
 };

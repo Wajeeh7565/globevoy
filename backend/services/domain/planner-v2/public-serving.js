@@ -16,16 +16,67 @@ const digest = value => createHash('sha256').update(value).digest('hex');
 const on = value => String(value || '').trim().toLowerCase() === 'on';
 const enabled = (env = process.env) => on(env.PUBLIC_V2_SERVING);
 
-function policy(env) {
+// What a public search needs to run (verification budget, booking-evidence signing, durable provider quotas),
+// apart from the admission counters. Offline acceptance uses this to serve without public admission.
+function servingPolicy(env) {
   const budget = verificationBudget(env);
-  const table = String(env.PUBLIC_V2_ADMISSION_TABLE || env.IGNAV_CONTROL_TABLE || '');
-  const daily = Number(env.PUBLIC_V2_REQUESTS_PER_DAY);
-  if (!budget || budget.sends > MAX_SENDS || !/^[a-zA-Z0-9_.-]{3,255}$/.test(table) ||
-      !/^\d{1,5}$/.test(String(env.PUBLIC_V2_REQUESTS_PER_DAY ?? '')) || daily < 1 ||
+  if (!budget || budget.sends > MAX_SENDS ||
       !(env.BOOKING_EVIDENCE_SIGNING_KEY || env.IGNAV_API_KEY) ||
       env.IGNAV_QUOTA_ENABLED !== 'on' || !ignav._internal.config(env) ||
       env.NUITEE_QUOTA_ENABLED !== 'on' || !nuitee.config(env)) return null;
-  return { budget, table, daily };
+  return { budget };
+}
+
+function policy(env) {
+  const serving = servingPolicy(env);
+  const table = String(env.PUBLIC_V2_ADMISSION_TABLE || env.IGNAV_CONTROL_TABLE || '');
+  const daily = Number(env.PUBLIC_V2_REQUESTS_PER_DAY);
+  if (!serving || !/^[a-zA-Z0-9_.-]{3,255}$/.test(table) ||
+      !/^\d{1,5}$/.test(String(env.PUBLIC_V2_REQUESTS_PER_DAY ?? '')) || daily < 1) return null;
+  return { budget: serving.budget, table, daily };
+}
+
+// Booking evidence for every pooled tour (all lanes). Unchanged from the Lambda route.
+function issueBookingEvidence(result, issue) {
+  if (result?.poolMode) for (const tour of new Set([result.tour, ...(result.tours || [])])) {
+    const token = issue(tour);
+    if (token) tour.bookingEvidence = token;
+  }
+  return result;
+}
+
+// The public V2 serving lane after admission, in three steps the Function URL route and the acceptance campaign
+// share: the search request, booking evidence, and the public result filter. `admission` is
+// { audience: 'guest' | 'member', budget, team? }.
+function publicRequest(admission, contract) {
+  const team = admission.team || {};
+  return {
+    query: { pool: '1', poolShow: admission.audience === 'member' ? '3' : '1' },
+    options: {
+      publicV2: { audience: admission.audience, portfolio: contract },
+      plannerV2Mode: team.nuiteeV1Cohort ? 'off' : 'on',
+      liveCheckMaxSends: admission.budget.sends
+    }
+  };
+}
+
+function finishPublicResult(result, admission, contract) {
+  const verified = (result.tours || []).filter(tour => tour.bookingEvidence);
+  const hasBalanced = verified.some(tour => tour.portfolioRole === 'balanced-experience');
+  result.tours = verified.filter(tour => hasBalanced || !['comfort-upgrade', 'maximum-adventure'].includes(tour.portfolioRole));
+  result.tour = result.tours[0] || null;
+  if (!result.tour && !result.noTrip) result.noTrip = {
+    title: 'We could not confirm live prices just now',
+    message: 'Please try again in a few minutes or pick another month.', retry: true
+  };
+  result.publicV2 = { audience: admission.audience, portfolio: contract };
+  return result;
+}
+
+async function serveAdmitted({ query, admission, contract, getGeneratedTour, options = {}, issueEvidence }) {
+  const request = publicRequest(admission, contract);
+  const result = await getGeneratedTour({ ...query, ...request.query }, { ...options, ...request.options });
+  return finishPublicResult(issueBookingEvidence(result, issueEvidence), admission, contract);
 }
 
 function networkAddress(sourceIp) {
@@ -92,4 +143,4 @@ async function admit(event, { env = process.env, dynamo, verify = verifyAccessTo
   return { status, team, budget: config.budget, audience: principal ? 'member' : 'guest' };
 }
 
-module.exports = { MAX_SENDS, enabled, admit, policy };
+module.exports = { MAX_SENDS, enabled, admit, policy, servingPolicy, publicRequest, issueBookingEvidence, finishPublicResult, serveAdmitted };
