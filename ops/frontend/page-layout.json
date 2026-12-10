@@ -536,6 +536,48 @@
       "date": "2026-12-02",
       "reason": "Place the trip total and Book bar just above the footer on desktop so the browser link preview cannot cover the total; mobile keeps the fixed bar (PR #224)",
       "approvedBy": "Repository owner in chat, 2026-12-02 (PR #224 itinerary layout correction)"
+    },
+    {
+      "page": "frontend/pages/booking.html",
+      "sha256": "f2af5156447f5bb0c24118b0635a9dedf9616bed5f149baf306a54d3bc04cab1",
+      "date": "2026-12-09",
+      "reason": "Load the V56.1 portfolio-aware booking and trip handoff scripts",
+      "approvedBy": "Repository owner in chat (GV-V56.1 frontend implementation request)"
+    },
+    {
+      "page": "frontend/pages/multi-city-trip.html",
+      "sha256": "4de5912c8bbfeef74368993f2f909f3e214dc12753f78c667b4a0548ad373f7e",
+      "date": "2026-12-09",
+      "reason": "Load the V56.1 portfolio-aware itinerary and trip handoff scripts",
+      "approvedBy": "Repository owner in chat (GV-V56.1 frontend implementation request)"
+    },
+    {
+      "page": "frontend/pages/results.html",
+      "sha256": "fe5c675e15b46ea13e7b2dc86e67272d37006b1642be74132a114e8ac221b4e8",
+      "date": "2026-12-09",
+      "reason": "Load the V56.1 portfolio-aware results scripts and add the conditional browser save control",
+      "approvedBy": "Repository owner in chat (GV-V56.1 frontend implementation request)"
+    },
+    {
+      "page": "frontend/pages/booking.html",
+      "sha256": "04ab35292cb3332c7a8d63526377371318a7076e065e5faaebd1a973ddfefe68",
+      "date": "2026-12-09",
+      "reason": "Load the public V2 portfolio frontend contract",
+      "approvedBy": "Repository owner in chat (GlobeVoy Final Public Serving Implementation)"
+    },
+    {
+      "page": "frontend/pages/multi-city-trip.html",
+      "sha256": "b3d4c65d16d62b0f4c02d06bc2c3fc3847f0649dd768ebd85d30ada0d81a5537",
+      "date": "2026-12-09",
+      "reason": "Load the public V2 portfolio frontend contract",
+      "approvedBy": "Repository owner in chat (GlobeVoy Final Public Serving Implementation)"
+    },
+    {
+      "page": "frontend/pages/results.html",
+      "sha256": "3d4074cf3189585fffdcd0810a45100ee0a244754e453feb6fc8c891ed859d67",
+      "date": "2026-12-09",
+      "reason": "Load the public V2 portfolio frontend contract",
+      "approvedBy": "Repository owner in chat (GlobeVoy Final Public Serving Implementation)"
     }
   ]
 }

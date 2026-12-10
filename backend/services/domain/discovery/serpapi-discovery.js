@@ -13,6 +13,10 @@ const { toPartyTotal } = require('../pricing/price-basis');
 const { createSearchSpend } = require('../../providers/shared/provider-quota');
 
 const on = (env, k) => String(env[k] || '').trim().toLowerCase() === 'on';
+function teamPilotEnabled(env, options = {}) {
+  return !options.publicV2 && Boolean(options.plannerV2Team) && options.plannerV2Mode === 'on' &&
+    on(env, 'SERPAPI_DISCOVERY') && on(env, 'SERPAPI_EXPLORE_PILOT') && on(env, 'SERPAPI_EXPLORE');
+}
 function enabled(env = process.env) { return on(env, 'SERPAPI_DISCOVERY') && (on(env, 'SERPAPI_EXPLORE') || on(env, 'SERPAPI_DEALS')); }
 
 // A round-trip discovery row becomes two one-way optimizer rows (out and home), each half the per-passenger
@@ -137,4 +141,4 @@ async function forQuery(query = {}, deps = {}) {
 
 const secondPassOn = (env = process.env) => on(env, 'SERPAPI_DISCOVERY_SECOND_PASS');
 
-module.exports = { enabled, secondPassOn, collect, forQuery, toOptimizerRows, rankSurprise, _internal: { airportOf } };
+module.exports = { enabled, teamPilotEnabled, secondPassOn, collect, forQuery, toOptimizerRows, rankSurprise, _internal: { airportOf } };

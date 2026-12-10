@@ -7,6 +7,7 @@
   'use strict';
   const SNAPSHOT_PREFIX = 'globevoy.generated.snapshot.v1.';
   const SESSION_KEY = 'globevoy.multi.selected.v1';
+  const PORTFOLIO_SESSION_ID = 'globevoy.multi.selected.portfolio-id.v1';
   const WINDOW_PREFIX = 'globevoy.trip.handoff.v1:';
 
   const params = () => new URLSearchParams(root.location?.search || '');
@@ -33,7 +34,20 @@
 
   function readTour(q = params()) {
     const id = String(q.get('snapshot') || '').trim();
-    return fromWindow(id) || fromSnapshot(id) || fromSession();
+    const search = root.GlobevoyTripSearch;
+    if (search?.isPortfolioSnapshot(id)) {
+      const exact = fromWindow(id) || fromSnapshot(id);
+      if (exact) return search.portfolioSnapshotId(exact) === id ? exact : null;
+      try {
+        if (root.sessionStorage.getItem(PORTFOLIO_SESSION_ID) === id) {
+          const selected = fromSession();
+          return search.portfolioSnapshotId(selected) === id ? selected : null;
+        }
+      } catch (_) { /* storage unavailable */ }
+      return null;
+    }
+    const tour = fromWindow(id) || fromSnapshot(id) || fromSession();
+    return search?.hasPortfolio(tour) ? null : tour;
   }
 
   async function restoreTour(q = params()) {
@@ -51,7 +65,7 @@
     const payload = await api.getGeneratedTourControl(p);
     if (!payload || payload.supported === false) return null;
     const tour = payload.tour || (Array.isArray(payload.tours) ? payload.tours[0] : null);
-    return hasCities(tour) ? tour : null;
+    return hasCities(tour) && !root.GlobevoyTripSearch?.hasPortfolio(tour) ? tour : null;
   }
 
   function remember(tour) {
@@ -60,6 +74,7 @@
 
   async function load(q = params()) {
     let tour = readTour(q);
+    if (root.GlobevoyTripSearch?.isPortfolioSnapshot(q.get('snapshot'))) return tour;
     if (!tour) { try { tour = await restoreTour(q); } catch (_) { tour = null; } }
     if (tour) remember(tour);
     return tour;

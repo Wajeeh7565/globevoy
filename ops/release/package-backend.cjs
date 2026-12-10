@@ -9,7 +9,7 @@
 // this script with `/` separators.
 //
 // Usage:
-//   node ops/release/package-backend.cjs --output <name> --enable-production-accounts [--activity-config <file>]
+//   node ops/release/package-backend.cjs --output <name> --enable-production-accounts [--activity-config <file>] [--schedule-stats <file>]
 //   node ops/release/package-backend.cjs --output <name> --accounts-disabled-for-testing
 // Production packages MUST use --enable-production-accounts (production runs
 // with accounts on). Building with accounts off needs the explicit testing flag.
@@ -53,13 +53,17 @@ function capture(cmd, args, opts = {}) {
 }
 
 function parseArgs(argv) {
-  const out = { output: 'globevoy-launch-first-backend', enable: false, disabledForTesting: false, activity: null, allowDirty: false };
+  const out = { output: 'globevoy-launch-first-backend', enable: false, disabledForTesting: false, activity: null, scheduleStats: null, allowDirty: false };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--output') out.output = argv[++i];
     else if (a === '--enable-production-accounts') out.enable = true;
     else if (a === '--accounts-disabled-for-testing') out.disabledForTesting = true;
     else if (a === '--activity-config') out.activity = argv[++i];
+    else if (a === '--schedule-stats') {
+      out.scheduleStats = argv[++i];
+      if (!out.scheduleStats || out.scheduleStats.startsWith('--')) fail('--schedule-stats needs a retained derived JSON file.');
+    }
     else fail(`Unknown argument: ${a}`);
   }
   return out;
@@ -138,6 +142,20 @@ function main() {
   fs.mkdirSync(stage, { recursive: true });
   for (const name of ['lambda.js', 'production-account-lambda.js']) fs.copyFileSync(path.join(source, name), path.join(stage, name));
   for (const folder of ['services', 'data', 'config']) if (fs.existsSync(path.join(source, folder))) fs.cpSync(path.join(source, folder), path.join(stage, folder), { recursive: true });
+  let scheduleStats = null;
+  if (args.scheduleStats) {
+    const retained = fs.readFileSync(path.resolve(args.scheduleStats));
+    const schedules = require(path.join(source, 'services/domain/schedules/schedule-intelligence.js'));
+    const derived = JSON.parse(retained);
+    const migration = schedules.migrateDerivedDatasetToV2(derived, { migratedAt: derived.derivedAt });
+    if (!migration.ok) fail('Retained schedule aggregate failed period and expiry validation.');
+    const name = 'data/globevoy-derived-schedules-v2.json';
+    const bytes = JSON.stringify(migration.dataset);
+    fs.writeFileSync(path.join(stage, name), bytes);
+    const sha = value => crypto.createHash('sha256').update(value).digest('hex');
+    scheduleStats = { path: name, sourceSha256: sha(retained), sha256: sha(bytes),
+      schemaVersion: migration.dataset.schemaVersion, expiresAt: migration.dataset.expiresAt };
+  }
 
   if (args.enable) {
     const configFile = path.join(__dirname, 'production-account-config.json');
@@ -192,6 +210,7 @@ function main() {
     createdAtUtc: new Date().toISOString(),
     productionAccountsIncluded: args.enable,
     activityConfigIncluded: Boolean(args.activity),
+    ...(scheduleStats ? { scheduleStats } : {}),
     additionalEnvironmentBytes: 0,
     awsResourcesModified: false,
     outputMode: 'local-zip-only'

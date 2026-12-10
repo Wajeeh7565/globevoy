@@ -52,7 +52,8 @@
   }
   function money(amount, cur) {
     const n = num(amount);
-    return n == null ? '—' : `${cur.symbol}${Math.round(n).toLocaleString('en-CA')}`;
+    return n == null ? '—' : cur.exact ? root.GlobevoyTripSearch.exactMoney(n, cur.code) :
+      `${cur.symbol}${Math.round(n).toLocaleString('en-CA')}`;
   }
 
   function legsOf(tour) {
@@ -207,21 +208,23 @@
     return { items, cur };
   }
 
-  function summaryOf(tour, items, cur) {
+  function summaryOf(tour, items, cur, selected = tour) {
     const d = tour?.displayBudget || {};
-    const flights = num(d.flightEstimate) ?? items.filter(x => x.kind !== 'hotel').reduce((s, x) => s + (x.price || 0), 0);
+    const search = root.GlobevoyTripSearch;
+    const portfolio = search?.portfolioOption(selected), costs = search?.portfolioCosts(selected, portfolio);
+    const flights = costs?.flights ?? num(d.flightEstimate) ?? items.filter(x => x.kind !== 'hotel').reduce((s, x) => s + (x.price || 0), 0);
     // The trip total the rest of the site shows also includes airport-access /
     // transfer estimates and other extras; show those as their own line so the
     // two pages agree.
-    const payAtHotel = items.filter(x => x.kind === 'hotel').reduce((s, x) => s + (x.payAtHotel || 0), 0);
-    const siteTotal = num(d.tripEstimate);
+    const payAtHotel = costs?.fees ?? items.filter(x => x.kind === 'hotel').reduce((s, x) => s + (x.payAtHotel || 0), 0);
+    const siteTotal = portfolio?.total ?? num(d.tripEstimate);
     const accommodation = num(d.accommodationEstimate);
-    const hotels = accommodation != null ? accommodation - payAtHotel :
-      items.filter(x => x.kind === 'hotel').reduce((s, x) => s + (x.price || 0), 0);
-    const extras = siteTotal != null && siteTotal - (flights + hotels + payAtHotel) > 1 ? siteTotal - (flights + hotels + payAtHotel) : 0;
+    const hotels = costs?.hotels ?? (accommodation != null ? accommodation - payAtHotel :
+      items.filter(x => x.kind === 'hotel').reduce((s, x) => s + (x.price || 0), 0));
+    const extras = !portfolio && siteTotal != null && siteTotal - (flights + hotels + payAtHotel) > 1 ? siteTotal - (flights + hotels + payAtHotel) : 0;
     const total = siteTotal ?? flights + hotels + payAtHotel + extras;
-    const budget = num(d.totalBudget) ?? num(tour?.budget?.total?.amount);
-    const reserve = num(d.reserveAmount) || 0;
+    const budget = portfolio?.entered ?? num(d.totalBudget) ?? num(tour?.budget?.total?.amount);
+    const reserve = portfolio?.reserve ?? (num(d.reserveAmount) || 0);
     const cities = (Array.isArray(tour?.cities) ? tour.cities : []).map(cityName).filter(Boolean);
     const origin = cityName(tour?.origin) || cityName(legsOf(tour)[0]?.from);
     const legs = legsOf(tour);
@@ -232,11 +235,11 @@
       dates: [start && end ? `${dateLabel(start)} – ${dateLabel(end)}, ${end.slice(0, 4)}` : '', nights ? `${nights} nights` : '',
         `${tour?.passengerPricing?.travellers || 1} traveller${(tour?.passengerPricing?.travellers || 1) === 1 ? '' : 's'}`].filter(Boolean).join(' · '),
       flights, hotels, payAtHotel, extras, total, budget, reserve,
-      left: num(d.amountLeft) ?? (budget != null ? budget - reserve - total : null),
+      left: portfolio?.allowanceLeft ?? num(d.amountLeft) ?? (budget != null ? budget - reserve - total : null),
       flightCount: items.filter(x => x.kind !== 'hotel').length,
       hotelCount: items.filter(x => x.kind === 'hotel').length,
       liveCount: items.filter(x => x.live).length,
-      cur
+      cur, portfolio, costs
     };
   }
 
@@ -336,7 +339,19 @@
           mainUrl: '', compareUrl: '', altUrl: '', mainLabel: 'Revalidation required', locked: true });
       }
     }
-    const s = summaryOf(tour, items, cur);
+    const s = summaryOf(tour, items, cur, opts?.selected || tour);
+    if (s.portfolio) cur.exact = true;
+    if (s.costs) {
+      if (s.flightCount === s.costs.flightPrices.length) {
+        items.filter(it => it.kind !== 'hotel').forEach((it, i) => { it.price = s.costs.flightPrices[i]; });
+      }
+      if (s.hotelCount === s.costs.hotelPrices.length) {
+        items.filter(it => it.kind === 'hotel').forEach((it, i) => {
+          it.price = s.costs.hotelPrices[i];
+          it.payAtHotel = s.costs.hotelFees[i];
+        });
+      }
+    }
     const key = storageKey(tour);
     const state = { booked: loadBooked(key), guiding: false };
     const kindLabel = it => (it.kind === 'hotel' ? 'Stay' : it.kind === 'ground' ? 'Transport' : 'Flight');
@@ -409,9 +424,10 @@
         el(doc, 'div', { class: 'page-heading' }, [
           el(doc, 'h1', { class: 'gvb2-title', text: 'Booking options' }),
           el(doc, 'p', { class: 'route-title', text: s.route }),
-          el(doc, 'p', { class: 'quiet', text: s.dates })
+          el(doc, 'p', { class: 'quiet', text: [s.portfolio?.label, s.dates].filter(Boolean).join(' · ') })
         ]),
-        el(doc, 'p', { text: 'Flights and stays, in travel order.' })
+        el(doc, 'p', { text: s.portfolio ? (root.GlobevoyTripSearch.portfolioNotes(s.portfolio).join(' · ') ||
+          'Flights and stays, in travel order.') : 'Flights and stays, in travel order.' })
       ]);
       const mobile = el(doc, 'div', { class: 'mobile-total' }, [
         el(doc, 'a', { href: '#trip-summary' }, [el(doc, 'strong', { text: money(s.total, cur) }), el(doc, 'span', { class: 'quiet', text: `${cur.code} · trip total` })]),
@@ -449,8 +465,8 @@
         el(doc, 'div', { class: 'grand gvb2-total' }, [el(doc, 'strong', { text: money(s.total, cur) })]),
         el(doc, 'details', { class: 'cost-details', open: true }, [el(doc, 'summary', { text: 'Cost breakdown' }), bar,
           el(doc, 'dl', {}, [
-            line(`Flights (${s.flightCount})`, money(s.flights, cur)),
-            line(`Hotels (${s.hotelCount})`, money(s.hotels, cur)),
+            line(`Flights (${s.flightCount})`, (s.portfolio && !s.costs ? 'About ' : '') + money(s.flights, cur)),
+            line(`Hotels (${s.hotelCount})`, (s.portfolio && !s.costs ? 'About ' : '') + money(s.hotels, cur)),
             s.payAtHotel ? line('Local taxes paid at hotels', money(s.payAtHotel, cur)) : null,
             s.extras ? line('Airport transfers & extras (estimate)', money(s.extras, cur)) : null,
             s.reserve ? line('Spending money', money(s.reserve, cur)) : null,
@@ -501,9 +517,9 @@
       void readVerifiedQuote(tour).then(evidence => {
         if (!evidence || root.GlobevoyBooking673FR1?.tour !== tour) return;
         tour.displayBudget = evidence.quote.displayBudget;
-        render(doc, evidence.quote);
+        render(doc, evidence.quote, { selected: tour });
         root.setTimeout(() => {
-          if (root.GlobevoyBooking673FR1?.tour === tour) render(doc, evidence.quote, { historical: true });
+          if (root.GlobevoyBooking673FR1?.tour === tour) render(doc, evidence.quote, { historical: true, selected: tour });
         }, Math.max(0, evidence.expiresAt - Date.now()));
       });
       return true;

@@ -9,7 +9,7 @@ const { makePlan } = require('../../ops/global-expansion/schedule-plan.cjs');
 const { collectCampaign, deriveCampaign, validateApproval } = require('../../ops/global-expansion/collect.cjs');
 const { run: validation } = require('../../ops/global-expansion/provider-validation.cjs');
 const { loadExpansion, connectVisitorBase, migrateRegistry } = require('../../backend/services/domain/schedules/registry-expansion');
-const { createDestinationCatalogueAdapter, classifyGroup1Gateways } = require('../../backend/services/domain/schedules/gateway-connectivity-interface');
+const { createDestinationCatalogueAdapter, classifyGroup1Gateways, receiveRecommendationEvidence, gatewayDiscoveryShadow, recommendationIntelligence } = require('../../backend/services/domain/schedules/gateway-connectivity-interface');
 const { screenLeg, indexStats } = require('../../backend/services/domain/schedules/schedule-intelligence');
 const { apiMarketAdapter } = require('../../backend/services/providers/schedules/aerodatabox/aerodatabox-fids');
 const { createFareBook } = require('../../backend/services/domain/planner-v2/fare-book');
@@ -245,6 +245,36 @@ test('the canonical registry, shared airports and quarantines are preserved in t
   assert.equal(preview.listExpansionCandidates().length, 85);
   assert.equal(preview.getByCityId('gvdi-uz-khiva'), null);
   assert.deepEqual(preview.getAllByAirport('UGC'), legacy.getAllByAirport('UGC'));
+});
+
+test('serving and shadow share canonical intake, reject invalid schedules and isolate the dormant preview', () => {
+  const env = { GATEWAY_DISCOVERY_V56: 'on', CATALOGUE_OVERLAY_C2_V56: 'on', REGISTRY_EXPANSION_PREVIEW_V56: 'on' };
+  const opts = { env, now, scheduleDataset: { schema: 'raw' }, includeSchedule: true };
+  const received = receiveRecommendationEvidence(opts);
+  assert.equal(received.catalogueAdapter.size, 1000);
+  assert.equal(received.catalogueAdapter.c2OverlayStatus.applied, true);
+  assert.equal(received.catalogueAdapter.listExpansionCandidates().length, 0);
+  assert.equal(received.scheduleIndex, null);
+  const advisory = recommendationIntelligence({ ...opts, originCode: 'YYZ', evidence: received });
+  assert.equal(advisory.score({ legs: [{ from: 'YYZ', to: 'LIS', date: '2027-01-10' }] }, new Map()), 0);
+  const shadow = gatewayDiscoveryShadow({ ...opts, env: { ...env, GATEWAY_DISCOVERY_V56: 'shadow' },
+    originCode: 'YYZ', travelMonth: '2027-01', interests: [] });
+  assert.equal(shadow.c2Applied, true);
+  assert.equal(shadow.evidenceStatus, 'unknown');
+  const preview = receiveRecommendationEvidence({ ...opts, allowExpansionPreview: true });
+  assert.equal(preview.catalogueAdapter.listExpansionCandidates().length, 85);
+  assert.equal(preview.catalogueAdapter.getByCityId('gvdi-uz-khiva'), null);
+});
+
+test('SerpApi serving admission requires the explicitly selected private Explore pilot', () => {
+  const env = { SERPAPI_DISCOVERY: 'on', SERPAPI_EXPLORE: 'on', SERPAPI_EXPLORE_PILOT: 'on' };
+  const team = { plannerV2Mode: 'on', plannerV2Team: 'verified-team' };
+  assert.equal(discovery.teamPilotEnabled(env, team), true);
+  assert.equal(discovery.teamPilotEnabled(env, { ...team, publicV2: { audience: 'guest' } }), false);
+  assert.equal(discovery.teamPilotEnabled(env, { ...team, publicV2: { audience: 'member' } }), false);
+  assert.equal(discovery.teamPilotEnabled(env, { ...team, plannerV2Mode: 'shadow' }), false);
+  assert.equal(discovery.teamPilotEnabled(env, { plannerV2Mode: 'on' }), false);
+  assert.equal(discovery.teamPilotEnabled({ ...env, SERPAPI_EXPLORE_PILOT: 'off' }, team), false);
 });
 
 test('visitor-base quote requires the actual property and two independently priced dated transfers', () => {

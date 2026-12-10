@@ -344,6 +344,12 @@ async function postJson(url, body, apiKey, options = {}) {
     sendBody = { ...body, timeout: plan.providerS };
   }
   const requestBody = JSON.stringify(sendBody);
+  const quotaEnv = options.env || process.env;
+  if (quotaEnv.NUITEE_QUOTA_ENABLED === 'on' || quotaEnv.NUITEE_QUOTA_KILL === 'on') {
+    const reservation = await require('./nuitee-quota').reserve(options);
+    if (!reservation.ok) throw Object.assign(new Error(reservation.reason), { code: reservation.reason });
+    if (options.verification?.signal.aborted) throw Object.assign(new Error('verification-deadline'), { code: 'verification-deadline' });
+  }
   const send = options.verification?.beginSend('nuitee');
   if (send?.blocked) throw Object.assign(new Error(send.blocked), { code: send.blocked });
   const controller = new AbortController();

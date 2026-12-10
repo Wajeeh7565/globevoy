@@ -33,7 +33,8 @@
   const ICON_BED = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V7m18 12v-6a2 2 0 0 0-2-2H3m0 5h18M7 11V8h5a2 2 0 0 1 2 2v1"/></svg>';
 
   let tour = null, view = null, verifiedUntil = 0;
-  const money = v => (SYMBOL[view.cur] || '') + Math.round(num(v, 0)).toLocaleString('en-CA');
+  const money = v => view.portfolio ? S.exactMoney(num(v, 0), view.cur) :
+    (SYMBOL[view.cur] || '') + Math.round(num(v, 0)).toLocaleString('en-CA');
   const live = () => verifiedUntil > Date.now();
 
   // ---------- view model ----------
@@ -46,6 +47,7 @@
     const legs = Array.isArray(t.legs) && t.legs.length ? t.legs : (Array.isArray(t.backendLegs) ? t.backendLegs : []);
     const b = t.displayBudget || {};
     const cur = String(b.currency || t.budget?.total?.currency || q.get('currency') || 'CAD').toUpperCase();
+    const portfolio = S?.portfolioOption(t), costs = S?.portfolioCosts(t, portfolio);
     const rate = num(b.exchangeRateFromUsd, 1);
     const o = t.origin || legs[0]?.from || {};
     const requested = String(q.get('origin') || '').replace(/\s*\([A-Za-z]{3}\)\s*$/, '').split(',')[0].trim();
@@ -60,13 +62,14 @@
     });
     const stays = cities.map(c => {
       const line = b.lineItems?.stays?.[c.index];
-      const price = line ? num(line.room, 0) + num(line.mandatoryFees, 0) : num(c.hotel.totalStayUsd ?? c.hotel.estimatedStayUsd) * rate;
-      const fee = line ? num(line.mandatoryFees, 0) : num(c.hotel.payAtHotel?.usd, 0) * rate;
+      const price = costs ? costs.hotelPrices[c.index] + costs.hotelFees[c.index] :
+        (line ? num(line.room, 0) + num(line.mandatoryFees, 0) : num(c.hotel.totalStayUsd ?? c.hotel.estimatedStayUsd) * rate);
+      const fee = costs?.hotelFees[c.index] ?? (line ? num(line.mandatoryFees, 0) : num(c.hotel.payAtHotel?.usd, 0) * rate);
       return { city: c, price, fee };
     });
     const flights = legs.map((leg, i) => {
       const f = leg.cheapestOneWay || leg.providerDateEvidence || {};
-      let price = num(b.lineItems?.flights?.[i]);
+      let price = costs?.flightPrices[i] ?? num(b.lineItems?.flights?.[i]);
       if (!Number.isFinite(price)) price = cur === String(f.displayCurrency || f.currency || '').toUpperCase() && Number.isFinite(num(f.partyTotalAmountDisplay ?? f.displayPrice)) ?
         num(f.partyTotalAmountDisplay ?? f.displayPrice) : num(leg.amountUsd ?? f.partyTotalAmountUsd) * rate;
       return { leg, price, carrier: f.carrier || leg.airline || leg.operator || '', stops: f.stops, minutes: f.durationMinutes,
@@ -76,7 +79,7 @@
     const end = t.itineraryDatePlan?.canonicalReturnDate || flights[flights.length - 1]?.date;
     const nights = num(t.totalNights ?? t.tripDurationNights, 0) || cities.reduce((s, c) => s + c.nights, 0);
     const travellers = num(t.passengerPricing?.travellers, 0) || num(q.get('adults') || q.get('passengers'), 1);
-    return { cur, origin, cities, flights, stays, start, end, nights, travellers, b,
+    return { cur, origin, cities, flights, stays, start, end, nights, travellers, b, portfolio, costs,
       route: [origin, ...cities, origin] };
   }
 
@@ -137,7 +140,7 @@
     document.title = names.join(' → ') + ' | GlobeVoy';
     $('#gv-mtd-title').textContent = `${v.origin.name} to ${names[names.length - 1] || v.origin.name}, and home.`;
     $('#gv-mtd-route').innerHTML = v.route.map(s => `<span>${esc(s.name)}</span>`).join('<span aria-hidden="true"> → </span>');
-    $('#gv-mtd-meta').innerHTML = [dateRange(v.start, v.end), plural(v.nights, 'night', 'nights'), plural(v.travellers, 'traveller', 'travellers')]
+    $('#gv-mtd-meta').innerHTML = [v.portfolio?.label, dateRange(v.start, v.end), plural(v.nights, 'night', 'nights'), plural(v.travellers, 'traveller', 'travellers')]
       .filter(Boolean).map(x => `<span>${esc(x)}</span>`).join('');
     $('#gv-mtd-hero').outerHTML = photoFigure(v.origin, 'hero').replace('<figure', '<figure id="gv-mtd-hero"');
     $('#gv-mtd-nav').innerHTML = v.route.map((s, i) => `<a href="#stop-${i}" data-stop-link="${i}"${i === 0 ? ' aria-current="location"' : ''}><span>${esc(i === 0 ? 'Departure' : i === last ? 'Return' : dateRange(s.arrive, s.leave).replace(/, \d{4}$/, ''))}</span><strong>${esc(s.name)}</strong></a>`).join('');
@@ -153,14 +156,15 @@
   }
   function renderPrices() {
     const v = view, b = v.b;
-    const flights = num(b.flightEstimate, v.flights.reduce((s, f) => s + (num(f.price, 0)), 0));
-    const stays = num(b.accommodationEstimate, v.stays.reduce((s, x) => s + num(x.price, 0), 0));
-    const total = num(b.tripEstimate, flights + stays);
-    const budget = num(b.totalBudget ?? tour.budget?.total?.amount ?? q.get('budget'), 0);
-    const reserve = num(b.reserveAmount ?? tour.budget?.personalReserve?.amount, 0);
-    const left = num(b.amountLeft, budget - reserve - total);
-    $('#gv-mtd-flights').textContent = money(flights);
-    $('#gv-mtd-stays').textContent = money(stays);
+    const { portfolio, costs } = v;
+    const flights = costs?.flights ?? num(b.flightEstimate, v.flights.reduce((s, f) => s + (num(f.price, 0)), 0));
+    const stays = costs ? costs.hotels + costs.fees : num(b.accommodationEstimate, v.stays.reduce((s, x) => s + num(x.price, 0), 0));
+    const total = portfolio?.total ?? num(b.tripEstimate, flights + stays);
+    const budget = portfolio?.entered ?? num(b.totalBudget ?? tour.budget?.total?.amount ?? q.get('budget'), 0);
+    const reserve = portfolio?.reserve ?? num(b.reserveAmount ?? tour.budget?.personalReserve?.amount, 0);
+    const left = portfolio?.allowanceLeft ?? num(b.amountLeft, budget - reserve - total);
+    $('#gv-mtd-flights').textContent = (portfolio && !costs ? 'About ' : '') + money(flights);
+    $('#gv-mtd-stays').textContent = (portfolio && !costs ? 'About ' : '') + money(stays);
     $('#gv-mtd-reserve').textContent = money(reserve);
     $('#gv-mtd-budget-total').textContent = money(budget);
     $('#gv-mtd-remaining-label').textContent = left < 0 ? 'Over budget' : 'Left over';
@@ -169,7 +173,8 @@
     $('#gv-mtd-total-label').textContent = `${v.cur} · ${live() ? 'Live trip total' : 'Trip total'}`;
     const times = v.flights.map(f => Date.parse(f.observedAt || '')).filter(Number.isFinite);
     const note = $('#gv-mtd-live');
-    note.textContent = live() ? 'Live prices, ' + checkedAgo(times.length ? new Date(Math.min(...times)).toISOString() : '') : 'Previous prices · verification required';
+    const status = live() ? 'Live prices, ' + checkedAgo(times.length ? new Date(Math.min(...times)).toISOString() : '') : 'Previous prices · verification required';
+    note.textContent = [status, ...(portfolio ? S.portfolioNotes(portfolio) : [])].join(' · ');
     note.classList.toggle('is-live', live());
   }
   // Prices are labelled live only while the signed quote is valid.

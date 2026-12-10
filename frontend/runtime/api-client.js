@@ -81,7 +81,8 @@
     if (!isConfigured()) throw new Error('Live API is not configured.');
     // Trip searches price flights and hotels live and can take 20-50 s; the general
     // API timeout (20 s) cut them off and the page showed no trips.
-    const headers=teamHeaders()||{};
+    const team = teamHeaders();
+    const headers = team || memberSearchHeaders() || {};
     // Verified spare reuse: requires an anonymous browser session (no login/registration).
     // Only sent when verifiedAlternatives is enabled in frontend config (after backend CORS rollout).
     // Never sends a token without a session.
@@ -90,12 +91,14 @@
       if(alternatives.token)headers['X-GV-Alternative-Token']=alternatives.token;
     }
     const timeoutMs = Number(config().generatedTourTimeoutMs || 55000);
-    return fetchJson(buildUrl('/api/generated-tour', withFarePreview(params)), timeoutMs, headers);
+    return fetchJson(buildUrl('/api/generated-tour', withFarePreview({
+      ...params, recommendationContract: 'v56', ...(team ? { gvTeamOptIn: '1' } : {})
+    })), timeoutMs, headers);
   }
 
   // GV-REC-V2 team testing: a team member who opted in on this browser (?gvteam=v2; ?gvteam=off undoes it) sends their
-  // sign-in token with trip searches. The backend verifies the token and its own allowlist before anything changes;
-  // the opt-in alone does nothing, and other visitors send no token (and so no extra CORS preflight).
+  // sign-in token with trip searches. The backend verifies its signature and applies its own allowlist.
+  // Public member searches use the full account session, independently of the team opt-in.
   const TEAM_KEY = 'globevoy.v2team', AUTH_KEY = 'globevoy.auth.session.705b-r3';
   try {
     const flag = new URLSearchParams(window.location.search).get('gvteam');
@@ -105,8 +108,14 @@
   function teamHeaders() {
     try {
       if (window.localStorage.getItem(TEAM_KEY) !== '1') return null;
+      return memberSearchHeaders({ legacyTeam: true });
+    } catch (_) { return null; }
+  }
+  function memberSearchHeaders({ legacyTeam = false } = {}) {
+    try {
       const s = JSON.parse(window.sessionStorage.getItem(AUTH_KEY) || 'null');
-      if (!s || !s.accessToken || !(Number(s.expiresAt) > Date.now() + 30000)) return null;
+      if (!s?.accessToken || !(Number(s.expiresAt) > Date.now() + 30000)) return null;
+      if (!legacyTeam && (s.version !== 'GV-ACCOUNT-705B-R3' || !s.user?.sub)) return null;
       return { Authorization: 'Bearer ' + s.accessToken };
     } catch (_) { return null; }
   }
@@ -348,7 +357,10 @@
       });
       if (!response.ok) return null;
       const data = await response.json();
+      const portfolio = root.GlobevoyTripSearch?.portfolioOption(tour);
       return data.ok && Number(data.expiresAt) > Date.now() &&
+        (!portfolio || (data.quote?.displayBudget?.currency === portfolio.currency &&
+          data.quote.displayBudget.lineItems?.exactTotal === portfolio.total)) &&
         selectionKey(data.quote) === selectionKey(tour) ? data : null;
     } catch (_) {
       return null;

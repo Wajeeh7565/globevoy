@@ -8,6 +8,8 @@
     { id: 'lowest-cost', label: 'Lowest cost', line: 'More trip, less spend.' },
     { id: 'most-memorable', label: 'Something different', line: 'Somewhere new entirely.' }
   ];
+  const PORTFOLIO_ROLES = new Set(['balanced-experience', 'maximum-savings', 'comfort-upgrade', 'maximum-adventure']);
+  const PORTFOLIO_SNAPSHOT_PREFIX = 'gv2-p-';
   const CURRENCIES = ['CAD', 'USD', 'EUR', 'GBP', 'AUD'];
   const PACES = { relaxed: 'Relaxed', balanced: 'Balanced', 'see-more': 'See more' };
   const CACHE_MS = 10 * 60 * 1000;
@@ -141,15 +143,16 @@
     return p;
   }
 
-  function isMember() {
+  function memberId() {
     try {
       const s = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null');
-      return !!(s && s.version === 'GV-ACCOUNT-705B-R3' && s.accessToken && s.user && s.user.sub &&
-        Number(s.expiresAt) > Date.now() + 30000);
+      return s?.version === 'GV-ACCOUNT-705B-R3' && s.accessToken && s.user?.sub &&
+        Number(s.expiresAt) > Date.now() + 30000 ? s.user.sub : null;
     } catch (_) {
-      return false;
+      return null;
     }
   }
+  function isMember() { return !!memberId(); }
 
   // GV-WEB-4: every Sign In opens the GlobeVoy sign-in page, which hands over to Cognito.
   function signIn(returnTo) {
@@ -170,7 +173,7 @@
     if (!legs.length) return false;
     if (tour.ignavLiveFares && tour.ignavLiveFares.partial === true) return false;
     if (!legs.every(leg => leg && leg.liveFareVerified === true)) return false;
-    return tour.cities.every(city => !city.hotel || city.hotel.livePriceVerified === true);
+    return tour.cities.every(city => city && (!city.hotel || city.hotel.livePriceVerified === true));
   }
 
   function routeKey(tour) {
@@ -186,7 +189,129 @@
       : role;
   }
 
+  const hasPortfolio = tour => !!tour && ('portfolioRole' in Object(tour) || 'portfolioOption' in Object(tour));
+  function cents(amount) {
+    if (typeof amount !== 'number' || !Number.isFinite(amount)) return null;
+    const rounded = Math.round(amount * 100);
+    return Number.isSafeInteger(rounded) && Math.abs(amount * 100 - rounded) < 1e-6 ? rounded : null;
+  }
+  const moneyFromCents = value => value / 100;
+
+  function portfolioOption(tour) {
+    const option = tour?.portfolioOption;
+    const currency = tour?.displayBudget?.currency;
+    if (!option || !PORTFOLIO_ROLES.has(option.role) || tour.portfolioRole !== option.role ||
+        tour.tourRole !== option.role || !CURRENCIES.includes(currency) ||
+        typeof option.label !== 'string' || !option.label.trim() || option.label.length > 65 ||
+        option.budgetStatus !== 'within-budget' || option.requiresBudgetFlexConsent !== false ||
+        option.aboveProtectedBudgetDisplay !== 0 || option.aboveEnteredBudgetDisplay !== 0 ||
+        option.spendingReserveUsedDisplay !== 0 || option.approvedAdditionalSpendingDisplay !== 0) return null;
+    const total = cents(option.exactTotalDisplay), entered = cents(option.enteredBudgetDisplay);
+    const protectedBudget = cents(option.protectedBudgetDisplay);
+    if (total == null || total <= 0 || entered == null || protectedBudget == null ||
+        total > protectedBudget || protectedBudget > entered ||
+        total !== cents(tour.displayBudget.lineItems?.exactTotal) ||
+        cents(option.plannedSpendingReserveDisplay) !== entered - protectedBudget ||
+        cents(option.remainingSpendingReserveDisplay) !== entered - protectedBudget ||
+        cents(option.additionalUnspentTripAllowanceDisplay) !== protectedBudget - total ||
+        cents(option.totalMoneyRemainingDisplay) !== entered - total) return null;
+
+    const proof = option.proof;
+    const improvements = [];
+    const quantity = (count, singular, plural) => {
+      if (Number.isInteger(count) && count > 0 && count <= 60) improvements.push(count + ' ' + (count === 1 ? singular : plural));
+    };
+    if (option.role === 'comfort-upgrade') {
+      const gain = proof?.improvements;
+      const rating = gain?.ratingDelta;
+      if (typeof rating === 'number' && rating >= 0.5 && rating <= 10) improvements.push('Hotel rating +' + rating.toLocaleString('en-CA', { maximumFractionDigits: 2 }) + '/10');
+      quantity(gain?.gainedBreakfastStays, 'stay adds breakfast', 'stays add breakfast');
+      quantity(gain?.gainedRefundableStays, 'stay adds refundable rates', 'stays add refundable rates');
+    }
+    if (option.role === 'maximum-adventure') {
+      quantity(proof?.expansion?.extraCities, 'additional destination', 'additional destinations');
+      quantity(proof?.expansion?.extraCountries, 'additional country', 'additional countries');
+      quantity(proof?.expansion?.extraUsefulNights, 'additional usable night', 'additional usable nights');
+    }
+    let delta = null;
+    if (option.role === 'comfort-upgrade' || option.role === 'maximum-adventure') {
+      delta = cents(proof?.priceDeltaDisplay);
+      if (proof?.ok !== true || !improvements.length || delta == null || total - delta <= 0) return null;
+      if (option.role === 'comfort-upgrade' && (delta < 0 ||
+          proof.originalVerifiedBaseline?.currency !== currency ||
+          cents(proof.originalVerifiedBaseline?.exactTotal) !== total - delta)) return null;
+    }
+    const label = tour.verifiedBudgetFallback === true && tour.tourRoleLabel === 'Verified trip within budget'
+      ? tour.tourRoleLabel : option.label;
+    return { role: option.role, label,
+      currency, total: moneyFromCents(total), entered: moneyFromCents(entered), reserve: option.remainingSpendingReserveDisplay,
+      allowanceLeft: option.additionalUnspentTripAllowanceDisplay, remaining: option.totalMoneyRemainingDisplay,
+      improvements, delta: delta == null ? null : moneyFromCents(delta) };
+  }
+
+  function portfolioEntry(tour) {
+    const option = portfolioOption(tour);
+    if (!option || !isFullyLive(tour) || !tour.cities.every(city => city?.hotel?.livePriceVerified === true)) return null;
+    return { tour, role: option.role, meta: { id: option.role, label: option.label } };
+  }
+
+  function portfolioMatchesSearch(tour, search) {
+    const option = portfolioOption(tour);
+    return option && option.currency === search.currency && cents(option.entered) === cents(search.budget);
+  }
+
+  function portfolioOfferKey(tour, option) {
+    return JSON.stringify([option.role, tour.tourId || tour.routeId, option.currency, option.total,
+      (tour.legs || []).map(leg => [leg.from?.airportCode || leg.from?.code, leg.to?.airportCode || leg.to?.code,
+        leg.departureDate, leg.providerDateEvidence?.ignavId]),
+      (tour.cities || []).map(city => [city.id || city.cityId || city.city, city.hotel?.nuiteeHotelId,
+        city.hotel?.nuiteeLiveRate?.checkin || city.hotel?.checkIn, city.hotel?.nuiteeLiveRate?.checkout || city.hotel?.checkOut,
+        city.hotel?.nuiteeLiveRate?.roomName, city.hotel?.nuiteeWhitelabel?.checkoutUrl])]);
+  }
+
+  function isPortfolioSnapshot(id) { return typeof id === 'string' && id.startsWith(PORTFOLIO_SNAPSHOT_PREFIX); }
+
+  function portfolioSnapshotId(tour) {
+    const option = portfolioOption(tour);
+    const owner = option && (tour.publicGuestPortfolio === true
+      ? (!memberId() && 'guest:' + GUEST_ID) : memberId());
+    return owner ? PORTFOLIO_SNAPSHOT_PREFIX + option.role + '-' +
+      (hash(JSON.stringify([owner, portfolioOfferKey(tour, option)])) >>> 0).toString(36) : null;
+  }
+
+  function exactMoney(amount, currency) {
+    const symbol = { CAD: 'C$', USD: 'US$', EUR: '€', GBP: '£', AUD: 'A$' }[currency] || '';
+    return symbol + amount.toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function portfolioNotes(option) {
+    if (!option) return [];
+    const notes = [...option.improvements];
+    if (option.delta != null) {
+      const difference = exactMoney(Math.abs(option.delta), option.currency);
+      notes.push(option.delta === 0 ? 'Same price as Balanced Experience' :
+        difference + (option.delta > 0 ? ' more than Balanced Experience' : ' less than Balanced Experience'));
+    }
+    return notes;
+  }
+
+  // Component prices are quoted in customer currency. The legacy display rounds its lines.
+  function portfolioCosts(tour, option) {
+    if (!option) return null;
+    const money = values => values.map(cents).reduce((sum, amount) => sum == null || amount == null || amount < 0 ? null : sum + amount, 0);
+    const flightPrices = (tour.legs || []).map(leg => leg.providerDateEvidence?.providerCurrency === option.currency
+      ? leg.providerDateEvidence.providerPartyTotalAmount : null);
+    const rates = (tour.cities || []).map(city => city.hotel?.nuiteeLiveRate);
+    const hotelPrices = rates.map(rate => rate?.currency === option.currency ? rate.amount : null);
+    const hotelFees = rates.map(rate => rate?.currency === option.currency ? rate.payAtHotelAmount : null);
+    const flights = money(flightPrices), hotels = money(hotelPrices), fees = money(hotelFees);
+    if (flights == null || hotels == null || fees == null || flights + hotels + fees !== cents(option.total)) return null;
+    return { flights: moneyFromCents(flights), hotels: moneyFromCents(hotels), fees: moneyFromCents(fees), flightPrices, hotelPrices, hotelFees };
+  }
+
   function tripTotal(tour) {
+    const option = portfolioOption(tour);
+    if (option) return option.total;
     const n = Number(tour?.displayBudget?.tripEstimate);
     return Number.isFinite(n) ? n : Number(tour?.estimatedTotalUsd) || 0;
   }
@@ -199,10 +324,16 @@
   function cacheKey(search, member) {
     return 'globevoy.results.v2:' + scoped([search, member]);
   }
-  function savedResults(key) {
+  function savedResults(key, owner, search) {
     try {
       const saved = JSON.parse(sessionStorage.getItem(key) || 'null');
-      if (saved?.trips?.some(trip => isFullyLive(trip.tour))) return saved;
+      if (saved?.trips?.some(trip => isFullyLive(trip.tour))) {
+        if (!saved.trips.some(trip => hasPortfolio(trip.tour))) return saved;
+        const trips = saved.portfolioOwner === (owner || 'guest:' + GUEST_ID) ? saved.trips
+          .filter(trip => portfolioMatchesSearch(trip.tour, search))
+          .map(trip => portfolioEntry(trip.tour)).filter(Boolean) : [];
+        if (trips.length) return { ...saved, trips };
+      }
     } catch (_) {}
     return null;
   }
@@ -245,7 +376,7 @@
   }
   const inFlightSearches = new Map();
 
-  // One request returns up to three live trips from the search's pool. options.refresh
+  // One request returns live trips from the search's pool. options.refresh
   // skips the saved result and the trips already shown, retaining the prior card
   // if the pool is used up. An older API without pool mode falls back to one request
   // per option.
@@ -254,16 +385,17 @@
     const refresh = !!(options && options.refresh);
     const force = !!options?.force;
     const key = cacheKey(search, member);
-    const flightKey = key + ':' + (refresh ? 'r' : force ? 'f' : 'n');
+    const owner = member ? memberId() : null;
+    const flightKey = JSON.stringify([key, owner, refresh ? 'r' : force ? 'f' : 'n']);
     if (inFlightSearches.has(flightKey)) return inFlightSearches.get(flightKey);
-    const promise = findTripsCore(search, options, { member, refresh, force, key });
+    const promise = findTripsCore(search, options, { member, owner, refresh, force, key });
     inFlightSearches.set(flightKey, promise);
     try { return await promise; } finally { inFlightSearches.delete(flightKey); }
   }
 
-  async function findTripsCore(search, options, { member, refresh, force, key }) {
+  async function findTripsCore(search, options, { member, owner, refresh, force, key }) {
     if (member) identify(search);
-    const saved = savedResults(key);
+    const saved = savedResults(key, owner, search);
     let parentSid;
     try { if (refresh) parentSid = sessionStorage.getItem(shuffleParentKey(search, member)); } catch (_) {}
     const lineage = refresh ? { shuffle: '1', ...(parentSid && parentSid !== PAGE_SID ? { parentSid } : {}) } : {};
@@ -347,15 +479,36 @@
     if (refresh && payload?.noTrip && !payload.poolMode && !payload.tour && !payload.tours?.length) {
       return complete({ at: Date.now(), trips: [], noTrip: payload.noTrip, poolRemaining: 0 }, 'empty');
     }
-    if (payload && payload.poolMode) {
+    if (payload && (payload.poolMode || hasPortfolio(payload.tour) ||
+        (Array.isArray(payload.tours) && payload.tours.some(hasPortfolio)))) {
       const tours = [payload.tour].concat(Array.isArray(payload.tours) ? payload.tours : []).filter(Boolean);
       const unique = [];
       const keys = new Set(seen.map(unorderedRoute));
-      tours.filter(isFullyLive).forEach(t => {
+      const publicGuest = !member && !memberId() && payload.publicV2?.audience === 'guest' &&
+        payload.publicV2.portfolio === true;
+      const portfolio = (publicGuest || (owner && owner === memberId())) && tours.some(hasPortfolio);
+      const offerRoles = new Set();
+      const balanced = portfolio && tours.find(t => t.portfolioRole === 'balanced-experience' &&
+        portfolioEntry(t) && portfolioMatchesSearch(t, search));
+      const balancedTotal = balanced ? portfolioOption(balanced).total : null;
+      const portfolioTrips = [];
+      tours.forEach(t => {
+        if (hasPortfolio(t)) {
+          if (!portfolio) return;
+          const entry = portfolioEntry({ ...t, publicGuestPortfolio: publicGuest });
+          const option = entry && portfolioOption(t);
+          if (!entry || !portfolioMatchesSearch(t, search) ||
+              (refresh && keys.has(unorderedRoute(routeKey(t)))) || offerRoles.has(entry.role) ||
+              (balancedTotal != null && option.delta != null && cents(option.total) - cents(balancedTotal) !== cents(option.delta))) return;
+          offerRoles.add(entry.role);
+          portfolioTrips.push(entry);
+          return;
+        }
+        if (!isFullyLive(t)) return;
         const k = refresh ? unorderedRoute(routeKey(t)) : routeKey(t);
         if (!keys.has(k)) { keys.add(k); unique.push(t); }
       });
-      const labelled = unique.slice(0, member ? 3 : 1).map(tour => {
+      const labelled = portfolio ? portfolioTrips : unique.slice(0, member ? 3 : 1).map(tour => {
         const role = ROLES.find(r => r.id === (tour.tourRole || tour.fareMapRole)) || ROLES[0];
         return { tour, role: role.id, meta: displayRole(tour, role) };
       });
@@ -375,7 +528,7 @@
         poolSize: Number(payload.poolSize) || 0, poolRemaining: Number(payload.poolRemaining) || 0,
         multiCityHint: labelled.length && payload.multiCityHint ? payload.multiCityHint : null };
       if (labelled.length) {
-        try { sessionStorage.setItem(key, JSON.stringify(result)); } catch (_) { /* storage full */ }
+        try { sessionStorage.setItem(key, JSON.stringify(portfolio ? { ...result, portfolioOwner: owner || 'guest:' + GUEST_ID } : result)); } catch (_) { /* storage full */ }
       }
       return complete(result, labelled.length ? 'results' : 'empty');
     }
@@ -403,7 +556,7 @@
       if (payload.noTrip && !noTrip) noTrip = payload.noTrip;
       const list = [payload.tour].concat(Array.isArray(payload.tours) ? payload.tours : []);
       list.forEach((tour, n) => {
-        if (!isFullyLive(tour)) return;
+        if (hasPortfolio(tour) || !isFullyLive(tour)) return;
         const k = routeKey(tour);
         if (n === 0 && !byRole[roles[i].id]) byRole[roles[i].id] = tour;
         if (seen.has(k)) return;
@@ -453,10 +606,16 @@
 
   // Hand a trip to the existing trip-details and booking pages.
   function tripDetailsUrl(tour, search) {
-    const id = 'gv2-' + Math.abs(hash(routeKey(tour) + '|' + (tour.itineraryDatePlan?.canonicalDepartureDate || '') + '|' + search.budget)).toString(36);
+    const portfolioId = portfolioSnapshotId(tour);
+    const id = portfolioId || 'gv2-' + Math.abs(hash(routeKey(tour) + '|' +
+      (tour.itineraryDatePlan?.canonicalDepartureDate || '') + '|' + search.budget)).toString(36);
     const clone = JSON.parse(JSON.stringify(tour));
     try { localStorage.setItem('globevoy.generated.snapshot.v1.' + id, JSON.stringify({ version: 'GV-WEB-2', savedAt: new Date().toISOString(), tour: clone })); } catch (_) { /* private mode */ }
-    try { sessionStorage.setItem('globevoy.multi.selected.v1', JSON.stringify(clone)); } catch (_) { /* private mode */ }
+    try {
+      sessionStorage.setItem('globevoy.multi.selected.v1', JSON.stringify(clone));
+      if (portfolioId) sessionStorage.setItem('globevoy.multi.selected.portfolio-id.v1', id);
+      else sessionStorage.removeItem('globevoy.multi.selected.portfolio-id.v1');
+    } catch (_) { /* private mode */ }
     try { window.name = 'globevoy.trip.handoff.v1:' + JSON.stringify({ id, tour: clone }); } catch (_) { /* too large */ }
     const p = new URLSearchParams();
     p.set('generated', 'true');
@@ -479,14 +638,18 @@
     return 'multi-city-trip.html?' + p.toString();
   }
 
-  // Save on the results page: keep the trip in this browser and put its snapshot in
-  // the address, where the saved-trips runtime (saved-trips-705c.js) picks it up for
-  // signed-in travellers and My Trips reopens it later.
+  // Keep the trip in this browser and put its snapshot in the address.
   function saveInBrowser(tour, search) {
+    if (hasPortfolio(tour) && (!memberId() || !portfolioSnapshotId(tour))) return null;
     const details = new URL(tripDetailsUrl(tour, search), location.href);
     const p = details.searchParams;
     p.set('pace', search.pace);
     p.delete('handoff');
+    if (isPortfolioSnapshot(p.get('snapshot'))) {
+      try {
+        if (!localStorage.getItem('globevoy.generated.snapshot.v1.' + p.get('snapshot'))) return null;
+      } catch (_) { return null; }
+    }
     try { history.replaceState(null, '', 'results.html?' + p.toString()); } catch (_) { /* sandboxed */ }
     return p.get('snapshot');
   }
@@ -495,13 +658,14 @@
     const q = query || new URLSearchParams(location.search);
     if (q.get('saved') !== 'true') return null;
     const id = q.get('snapshot');
+    if (isPortfolioSnapshot(id)) return window.GlobevoyTripHandoff?.readTour(q) || null;
     try {
       const env = id ? JSON.parse(localStorage.getItem('globevoy.generated.snapshot.v1.' + id) || 'null') : null;
-      if (env?.tour?.cities?.length) return env.tour;
+      if (env?.tour?.cities?.length && !hasPortfolio(env.tour)) return env.tour;
     } catch (_) { /* fall through */ }
     try {
       const tour = JSON.parse(sessionStorage.getItem('globevoy.multi.selected.v1') || 'null');
-      if (tour?.cities?.length) return tour;
+      if (tour?.cities?.length && !hasPortfolio(tour)) return tour;
     } catch (_) { /* none */ }
     return null;
   }
@@ -515,6 +679,8 @@
   window.GlobevoyTripSearch = Object.freeze({
     pageSid: PAGE_SID,
     guestId: GUEST_ID,
-    ROLES, CURRENCIES, PACES, resultsUrl, readSearch, apiParams, isMember, signIn, isFullyLive, findTrips, rememberShuffleParent, tripDetailsUrl, tripTotal, saveInBrowser, savedTrip
+    ROLES, CURRENCIES, PACES, resultsUrl, readSearch, apiParams, isMember, signIn, isFullyLive, findTrips, rememberShuffleParent,
+    tripDetailsUrl, tripTotal, saveInBrowser, savedTrip, hasPortfolio, portfolioOption, portfolioEntry, portfolioNotes,
+    portfolioCosts, exactMoney, isPortfolioSnapshot, portfolioSnapshotId
   });
 })();

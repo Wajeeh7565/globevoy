@@ -7,6 +7,7 @@ const vm = require('node:vm');
 
 const FIX = JSON.parse(fs.readFileSync('tests/frontend/fixtures/generated-tour-sample.json', 'utf8'));
 const clone = x => JSON.parse(JSON.stringify(x));
+const { portfolioFixture } = require('./portfolio-fixture.cjs');
 
 function load({ responses, member = false, search = '', shared } = {}) {
   const store = () => { const m = new Map(); return { getItem: k => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) }; };
@@ -18,9 +19,12 @@ function load({ responses, member = false, search = '', shared } = {}) {
       getGeneratedTour: async params => { calls.push(params); const r = responses[params.routeRole]; if (r instanceof Error) throw r; return clone(r); }
     }
   };
-  const context = vm.createContext({ window, location: { search, pathname: '/results.html', hash: '' }, sessionStorage: shared?.sessionStorage || store(), localStorage: shared?.localStorage || store(), URLSearchParams, Date, JSON, Math, Number, String, Array, Object, Promise, Set });
+  const context = vm.createContext({ window, location: { search, pathname: '/results.html', hash: '' }, sessionStorage: shared?.sessionStorage || store(), localStorage: shared?.localStorage || store(), URL, URLSearchParams, Date, JSON, Math, Number, String, Array, Object, Promise, Set });
   if (member) context.sessionStorage.setItem('globevoy.auth.session.705b-r3', JSON.stringify({ version: 'GV-ACCOUNT-705B-R3', accessToken: 't', user: { sub: 'u' }, expiresAt: Date.now() + 3600e3 }));
+  context.location.href = 'https://globevoy.com/results.html' + search;
+  Object.assign(window, { location: context.location, localStorage: context.localStorage, sessionStorage: context.sessionStorage });
   vm.runInContext(fs.readFileSync('frontend/scripts/trip-search.js', 'utf8'), context);
+  vm.runInContext(fs.readFileSync('frontend/scripts/trip-handoff.js', 'utf8'), context);
   return { S: window.GlobevoyTripSearch, calls, outcomes, context };
 }
 const okResponses = () => ({ 'best-balance': FIX['best-balance'], 'lowest-cost': FIX['lowest-cost'], 'most-memorable': FIX['most-memorable'] });
@@ -35,6 +39,83 @@ test('trips with any estimated flight or hotel price are never shown', () => {
   assert.equal(S.isFullyLive(flight), false, 'flight without a live fare');
   const partial = clone(FIX['best-balance'].tour); partial.ignavLiveFares.partial = true;
   assert.equal(S.isFullyLive(partial), false, 'partially live flights');
+});
+
+const makePortfolio = () => portfolioFixture([FIX['best-balance'].tour, FIX['lowest-cost'].tour, FIX['most-memorable'].tour]);
+const PORTFOLIO_SEARCH = { ...SEARCH, budget: 2600 };
+
+test('V56.1 shows the four server roles without deduplicating the same-route upgrade or rounding its price', async () => {
+  const portfolio = makePortfolio();
+  const { S, calls } = load({ responses: { 'best-balance': portfolio }, member: true });
+  const result = await S.findTrips(PORTFOLIO_SEARCH, { member: true });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].poolShow, '3');
+  assert.deepEqual(clone(result.trips.map(t => t.meta.label)), ['Balanced Experience', 'Maximum Savings', 'Comfort Upgrade', 'Maximum Adventure']);
+  const [balanced, , comfort] = result.trips;
+  assert.equal(balanced.tour.routeId, comfort.tour.routeId);
+  assert.equal(S.tripTotal(balanced.tour), 1450.17);
+  assert.equal(S.tripTotal(comfort.tour), 1630.62);
+  const option = S.portfolioOption(comfort.tour);
+  assert.equal(option.reserve, 260);
+  assert.equal(option.allowanceLeft, 709.38);
+  assert.deepEqual(clone(S.portfolioNotes(option)), ['Hotel rating +1.2/10', '1 stay adds breakfast',
+    '1 stay adds refundable rates', 'C$180.45 more than Balanced Experience']);
+  const costs = S.portfolioCosts(comfort.tour, option);
+  assert.equal(Math.round((costs.flights + costs.hotels + costs.fees) * 100), 163062);
+});
+
+test('V56.1 omits malformed and above-reserve options without filling empty roles', async () => {
+  const payload = makePortfolio();
+  payload.tours[0].verifiedBudgetFallback = true;
+  payload.tours[0].tourRoleLabel = 'Verified trip within budget';
+  payload.tours[1].portfolioOption.exactTotalDisplay -= 0.01;
+  payload.tours[2].portfolioOption.proof.priceDeltaDisplay = 180;
+  payload.tours[3].portfolioOption.requiresBudgetFlexConsent = true;
+  const { S, calls } = load({ responses: { 'best-balance': payload }, member: true });
+  const result = await S.findTrips(PORTFOLIO_SEARCH, { member: true });
+  assert.deepEqual(clone(result.trips.map(t => t.meta.label)), ['Verified trip within budget']);
+  assert.equal(calls.length, 1);
+  const allMalformed = makePortfolio();
+  allMalformed.tours.forEach(t => { t.portfolioRole = 'invented-option'; });
+  const other = load({ responses: { 'best-balance': allMalformed }, member: true });
+  assert.equal((await other.S.findTrips(PORTFOLIO_SEARCH, { member: true })).trips.length, 0);
+  assert.equal(other.calls.length, 1);
+  const differentBudget = load({ responses: { 'best-balance': makePortfolio() }, member: true });
+  assert.equal((await differentBudget.S.findTrips(SEARCH, { member: true })).trips.length, 0);
+});
+
+test('V56.1 excludes portfolio-marked payloads on the public and unauthenticated paths', async () => {
+  for (const member of [false, true]) {
+    const { S, calls } = load({ responses: { 'best-balance': makePortfolio() } });
+    assert.equal((await S.findTrips(PORTFOLIO_SEARCH, { member })).trips.length, 0);
+    assert.equal(calls.length, 1);
+  }
+});
+
+test('V56.1 persists and restores the selected offer and rejects a different session option when its snapshot is missing', async () => {
+  const [balanced, , comfort] = makePortfolio().tours;
+  const { S, context } = load({ responses: {}, member: true });
+  const H = context.window.GlobevoyTripHandoff;
+  const balancedId = S.saveInBrowser(balanced, PORTFOLIO_SEARCH), comfortId = S.saveInBrowser(comfort, PORTFOLIO_SEARCH);
+  assert.notEqual(balancedId, comfortId);
+  const query = id => new URLSearchParams({ saved: 'true', snapshot: id, savedStops: 'LIS' });
+  assert.equal(S.savedTrip(query(balancedId)).portfolioRole, 'balanced-experience');
+  assert.equal(S.savedTrip(query(comfortId)).portfolioRole, 'comfort-upgrade');
+  assert.equal((await H.load(query(comfortId))).cities[0].hotel.name, 'Comfort House');
+  context.localStorage.removeItem(H.SNAPSHOT_PREFIX + balancedId);
+  assert.equal(await H.load(query(balancedId)), null);
+  context.localStorage.removeItem(H.SNAPSHOT_PREFIX + comfortId);
+  assert.equal((await H.load(query(comfortId))).portfolioRole, 'comfort-upgrade');
+  const authKey = 'globevoy.auth.session.705b-r3';
+  const originalSession = context.sessionStorage.getItem(authKey);
+  const otherSession = JSON.parse(originalSession);
+  otherSession.user.sub = 'different-member';
+  context.sessionStorage.setItem(authKey, JSON.stringify(otherSession));
+  assert.equal(await H.load(query(comfortId)), null);
+  context.sessionStorage.setItem(authKey, originalSession);
+  assert.equal((await H.load(query(comfortId))).portfolioRole, 'comfort-upgrade');
+  context.sessionStorage.removeItem(authKey);
+  assert.equal(await H.load(query(comfortId)), null);
 });
 
 test('guests get one live trip from a single request', async () => {

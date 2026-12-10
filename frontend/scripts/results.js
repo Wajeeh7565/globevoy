@@ -146,9 +146,9 @@
       return `<button class="option-tab" role="tab" id="option-${i}" aria-selected="${i === active}" tabindex="${i === active ? 0 : -1}" data-option="${i}">
         <span class="option-role">${esc(t.meta.label)}</span>
         <strong>${esc(v.cities.map(c => c.name).join(' → '))}</strong>
-        <span class="option-meta"><span>${plural(v.nights, 'night', 'nights')}</span><span>${money(t.tour.displayBudget?.tripEstimate, v.cur)}</span></span>
+        <span class="option-meta"><span>${plural(v.nights, 'night', 'nights')}</span><span>${t.portfolio ? S.exactMoney(t.portfolio.total, v.cur) : money(t.tour.displayBudget?.tripEstimate, v.cur)}</span></span>
       </button>`;
-    }).join('') + (!member && !savedView ? S.ROLES.slice(1).map(r => `<button class="option-tab is-locked" type="button" data-unlock>
+    }).join('') + (!member && !savedView && !trips.some(t => t.portfolio) ? S.ROLES.slice(1).map(r => `<button class="option-tab is-locked" type="button" data-unlock>
         <span class="option-role">${esc(r.label)}</span>
         <strong class="ghost" aria-hidden="true"><i></i><i></i></strong>
         <span class="option-meta"><svg class="lock" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span>Sign in to see this trip</span></span>
@@ -164,7 +164,7 @@
       });
     });
     $$('[data-unlock]').forEach(b => b.addEventListener('click', () => S.signIn()));
-    $('#options-note').textContent = member
+    $('#options-note').textContent = savedView && trips[0]?.portfolio ? 'Saved in this browser' : member
       ? (trips.length > 1 ? '' : 'One trip passed every live price check')
       : '';
   }
@@ -195,29 +195,51 @@
   // ---------- trip details ----------
   function renderTrip(t) {
     const v = t.view, tour = t.tour, b = tour.displayBudget || {};
+    const portfolio = t.portfolio;
+    const costs = S.portfolioCosts(tour, portfolio);
     $('#trip-title').innerHTML = v.cities.map(c => `<span class="title-stop">${flag(c.cc)}${esc(c.name)}</span>`).join(' → ');
     $('#trip-meta').innerHTML = [plural(v.nights, 'night', 'nights'), dateRange(v.start, v.end), plural(search.adults, 'traveller', 'travellers')]
       .map(x => `<span>${esc(x)}</span>`).join('');
     const verified = t.verifiedUntil > Date.now();
     $('#live-note').textContent = verified ? 'Live prices, checked ' + checkedAgo(tour) : 'Previous prices · verification required';
-    const parts = [['Flights', b.flightEstimate, 'f'], ['Hotels', b.accommodationEstimate, 'h'], ['Spending money', b.reserveAmount, 'r'], ['Left over', b.amountLeft, 'l']];
-    const total = Number(b.totalBudget) || parts.reduce((n, x) => n + (Number(x[1]) || 0), 0) || 1;
+    const parts = [['Flights', costs?.flights ?? b.flightEstimate, 'f'], ['Hotels', costs ? costs.hotels + costs.fees : b.accommodationEstimate, 'h'],
+      ['Spending money', portfolio?.reserve ?? b.reserveAmount, 'r'], ['Left over', portfolio?.allowanceLeft ?? b.amountLeft, 'l']];
+    const total = portfolio?.entered || Number(b.totalBudget) || parts.reduce((n, x) => n + (Number(x[1]) || 0), 0) || 1;
     $('#budget-bar').innerHTML = parts.map(([k, val, c]) => `<span class="seg seg-${c}" style="width:${Math.max(0, Number(val) || 0) / total * 100}%"></span>`).join('');
-    $('#budget-bar').setAttribute('aria-label', parts.map(([k, val]) => `${k} ${money(val, v.cur)}`).join(', ') + ' of ' + money(total, v.cur));
+    $('#budget-bar').setAttribute('aria-label', parts.map(([k, val]) =>
+      `${k} ${portfolio && (costs || k === 'Spending money' || k === 'Left over') ? S.exactMoney(val, v.cur) : money(val, v.cur)}`).join(', ') +
+      ' of ' + (portfolio ? S.exactMoney(total, v.cur) : money(total, v.cur)));
     $('#summary-currency').textContent = v.cur + ' · ' + (search.adults === 1 ? 'for 1 traveller' : 'for ' + search.adults + ' travellers');
-    $('#summary-total').innerHTML = money(b.tripEstimate, v.cur) + ' <small>flights and hotels</small>';
-    $('#summary-line').textContent = 'of your ' + money(b.totalBudget || search.budget, v.cur) + ' budget';
+    $('#summary-total').innerHTML = (portfolio ? S.exactMoney(portfolio.total, v.cur) : money(b.tripEstimate, v.cur)) + ' <small>flights and hotels</small>';
+    $('#summary-line').textContent = 'of your ' + (portfolio ? S.exactMoney(portfolio.entered, v.cur) : money(b.totalBudget || search.budget, v.cur)) + ' budget';
     $('#summary-list').innerHTML = [
-      ['Flights', money(b.flightEstimate, v.cur), 'f', verified ? 'Live' : 'Estimate'],
-      ['Hotels, ' + plural(v.nights, 'night', 'nights'), money(b.accommodationEstimate, v.cur), 'h', verified ? 'Live' : 'Estimate'],
-      ['Spending money', money(b.reserveAmount, v.cur), 'r'],
-      ['Left over', money(b.amountLeft, v.cur), 'l']
+      ['Flights', costs ? S.exactMoney(costs.flights, v.cur) : money(b.flightEstimate, v.cur), 'f', verified && (!portfolio || costs) ? 'Live' : 'Estimate'],
+      ['Hotels, ' + plural(v.nights, 'night', 'nights'), costs ? S.exactMoney(costs.hotels + costs.fees, v.cur) : money(b.accommodationEstimate, v.cur), 'h', verified && (!portfolio || costs) ? 'Live' : 'Estimate'],
+      ['Spending money', portfolio ? S.exactMoney(portfolio.reserve, v.cur) : money(b.reserveAmount, v.cur), 'r'],
+      ['Left over', portfolio ? S.exactMoney(portfolio.allowanceLeft, v.cur) : money(b.amountLeft, v.cur), 'l']
     ].map(([k, val, c, tag]) => `<div><dt><i class="key seg-${c}"></i>${esc(k)}${tag ? ` <em class="tag">${tag}</em>` : ''}</dt><dd>${esc(val)}</dd></div>`).join('');
-    $('#summary-budget').textContent = money(b.totalBudget || search.budget, v.cur) + ' ' + v.cur;
-    $('#summary-note').textContent = 'You confirm the final price when you book with the airline and hotel.';
+    $('#summary-budget').textContent = (portfolio ? S.exactMoney(portfolio.entered, v.cur) : money(b.totalBudget || search.budget, v.cur)) + ' ' + v.cur;
+    const notes = S.portfolioNotes(portfolio);
+    $('#summary-note').textContent = [...notes, 'You confirm the final price when you book with the airline and hotel.'].join(' · ');
     $('#summary-origin').textContent = [v.origin.name, v.origin.country].filter(Boolean).join(', ');
     $('#book').href = S.tripDetailsUrl(tour, search);
     $('#book').onclick = () => feedback('book_click');
+    const save = $('#save-portfolio-option');
+    save.hidden = !member || !portfolio || savedView;
+    save.textContent = 'Save in this browser';
+    const saveSelected = () => {
+      if (S.saveInBrowser(tour, search)) {
+        $('#portfolio-save-status').textContent = portfolio.label + ' saved in this browser.';
+        save.textContent = 'Saved in this browser';
+        const mobileSave = $('.mobile-breakdown [data-save-portfolio]');
+        if (mobileSave) mobileSave.textContent = save.textContent;
+        feedback('save', active);
+      } else {
+        $('#portfolio-save-status').textContent = 'This browser could not save the option.';
+      }
+    };
+    $('#portfolio-save-status').textContent = '';
+    save.onclick = member && portfolio && !savedView ? saveSelected : null;
     window.__gvGeneratedTour = tour;
 
     renderJourneyCards(v);
@@ -228,6 +250,15 @@
     const d = document.createElement('details');
     d.className = 'mobile-breakdown';
     d.innerHTML = '<summary>Price breakdown</summary>' + $('#summary-list').outerHTML.replace('id="summary-list"', '') + `<p>Budget ${esc($('#summary-budget').textContent)}. ${esc($('#summary-note').textContent)}</p><a class="btn primary" href="${esc($('#book').href)}">View trip &amp; book</a>`;
+    if (member && portfolio && !savedView) {
+      const mobileSave = document.createElement('button');
+      mobileSave.type = 'button';
+      mobileSave.className = 'btn';
+      mobileSave.dataset.savePortfolio = '';
+      mobileSave.textContent = save.textContent;
+      mobileSave.addEventListener('click', saveSelected);
+      d.appendChild(mobileSave);
+    }
     $('.dest-section').before(d);
   }
   const VIBES = { beach: 'beaches', relaxation: 'slow days', culture: 'culture', nightlife: 'nightlife', food: 'food', nature: 'nature', history: 'history', architecture: 'architecture', adventure: 'adventure', shopping: 'shopping', family: 'family time', romance: 'romance', art: 'art', music: 'music' };
@@ -666,7 +697,15 @@
       savedView = true;
       document.body.classList.add('is-saved-view');
       const role = S.ROLES.find(r => r.id === (saved.tourRole || saved.fareMapRole)) || S.ROLES[0];
-      await showTrips([{ tour: saved, role: role.id, meta: role }], 'Saved trip. Prices may have changed since you saved it.');
+      const portfolio = S.portfolioOption(saved);
+      const trip = portfolio ? { tour: saved, role: portfolio.role, meta: { label: portfolio.label } } : { tour: saved, role: role.id, meta: role };
+      await showTrips([trip], 'Saved trip. Prices may have changed since you saved it.');
+      return;
+    }
+    if (S.isPortfolioSnapshot(new URLSearchParams(location.search).get('snapshot'))) {
+      showState('error', { kicker: 'Saved trip', title: 'Saved option unavailable',
+        copy: 'Open this option in its original browser and account, or start a new search.',
+        primaryText: 'New search', primaryHref: homeUrl() });
       return;
     }
     startLoading();
@@ -755,7 +794,7 @@
     trips = await Promise.all(list.map(async t => {
       const evidence = await window.GlobevoyJourneyQuote?.readVerifiedQuote(t.tour);
       const tour = evidence ? { ...t.tour, displayBudget: evidence.quote.displayBudget } : t.tour;
-      const entry = { ...t, tour, view: buildView(tour), verifiedUntil: Number(evidence?.expiresAt) || 0 };
+      const entry = { ...t, tour, portfolio: S.portfolioOption(tour), view: buildView(tour), verifiedUntil: Number(evidence?.expiresAt) || 0 };
       if (entry.verifiedUntil) setTimeout(() => {
         if (trips[active] !== entry) return;
         $('#live-note').textContent = 'Previous prices · verification required';
@@ -774,7 +813,7 @@
     if (!keptPrevious) trips.forEach((t, i) => {
       const verified = t.verifiedUntil > Date.now();
       const b = verified ? t.tour?.displayBudget : null;
-      feedback('impression', i, { live: verified ? 'live' : 'estimate', value: b && Number(b.tripEstimate) > 0 ? Number(b.tripEstimate) : undefined, currency: b ? b.currency : undefined });
+      feedback('impression', i, { live: verified ? 'live' : 'estimate', value: b && S.tripTotal(t.tour) > 0 ? S.tripTotal(t.tour) : undefined, currency: b ? b.currency : undefined });
     });
     await initMap();
     drawRoute();

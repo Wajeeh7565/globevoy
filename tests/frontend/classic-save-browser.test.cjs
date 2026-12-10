@@ -5,6 +5,7 @@ const path = require('node:path');
 const { frontendSourcePath } = require('../../ops/frontend/source-layout.cjs');
 const { chromium } = require('../../web/node_modules/playwright');
 const { generatedTours } = require('./generated-tour-fixtures.cjs');
+const { portfolioFixture, verifyFixtureQuote } = require('./portfolio-fixture.cjs');
 const saved = require('../../backend/services/accounts/saved-trips/staging-saved-trips-705c');
 const origin = 'https://globevoy.com';
 const artifactRoot=process.env.GLOBEVOY_TEST_FRONTEND_ROOT ? path.resolve(process.env.GLOBEVOY_TEST_FRONTEND_ROOT) : null;
@@ -24,7 +25,7 @@ test.after(async()=>{ await browser?.close(); });
 // GV-WEB-2: the results page shows only trips whose flights and hotels were priced
 // live. These fixtures come from the offline planner, so mark them live for the UI.
 function liveCopy(tour){const t=structuredClone(tour);for(const leg of t.legs||[])leg.liveFareVerified=true;for(const leg of t.backendLegs||[])leg.liveFareVerified=true;for(const c of t.cities||[])if(c.hotel)c.hotel.livePriceVerified=true;if(t.ignavLiveFares)t.ignavLiveFares.partial=false;return t;}
-async function site(tour, signedIn=true, {estimate=false}={}) {
+async function site(tour, signedIn=true, {estimate=false, portfolioResponse=null}={}) {
   const context = await browser.newContext({serviceWorkers:'block'});
   const rows = new Map(), postBodies = [], statuses = [], missing = [], livePosts=[];let liveOptions={};
   let failure = '', gate;
@@ -46,7 +47,11 @@ async function site(tour, signedIn=true, {estimate=false}={}) {
       let status=200,data;
       try{
         if(method==='OPTIONS')return route.fulfill({status:204,headers});
-        if(u.pathname==='/api/generated-tour'){const shown=estimate?tour:liveCopy(tour);data={ok:true,supported:true,tour:shown,tours:[shown]};}
+        if(u.pathname==='/api/generated-tour'){const shown=estimate?tour:liveCopy(tour);data=portfolioResponse || {ok:true,supported:true,tour:shown,tours:[shown]};}
+        else if(u.pathname==='/api/booking-evidence' && portfolioResponse){
+          const quote=verifyFixtureQuote(JSON.parse(request.postData()).token);
+          status=quote?200:400;data=quote?{ok:true,...quote}:{ok:false};
+        }
         else if(u.pathname==='/api/account/session')data={ok:true,authenticated:true,user:{sub:'synthetic-offline-owner'},capabilities:{bookingRevalidation:liveOptions.supported===true}};
         else if(u.pathname==='/api/saved-trips'){
           assert.equal(request.headers().authorization,'Bearer offline-browser-test-token');
@@ -91,7 +96,7 @@ async function site(tour, signedIn=true, {estimate=false}={}) {
   });
   const page=await context.newPage();
   // The new results page (results.html) replaced multicity-visualizer.html in GV-WEB-2.
-  async function visualizer({ready=true}={}){const query=new URLSearchParams({origin:tour.origin.airportCode||tour.origin.code,budget:String(tour.budget.total.amount),currency:tour.budget.total.currency,month:tour.itineraryDatePlan.scanStartMonth,adults:String(tour.passengerPricing?.travellers||1)});await page.goto(origin+'/results.html?'+query);if(!ready)return;await page.locator('#results:visible').waitFor();}
+  async function visualizer({ready=true}={}){const query=new URLSearchParams({origin:tour.origin.airportCode||tour.origin.code,budget:String(portfolioResponse?.tour?.portfolioOption?.enteredBudgetDisplay ?? tour.budget.total.amount),currency:portfolioResponse?.tour?.displayBudget.currency || tour.budget.total.currency,month:tour.itineraryDatePlan.scanStartMonth,adults:String(tour.passengerPricing?.travellers||1)});await page.goto(origin+'/results.html?'+query);if(!ready)return;await page.locator('#results:visible').waitFor();}
   return {context,page,rows,postBodies,statuses,missing,visualizer,livePosts,live:v=>{liveOptions=v},fail:v=>{failure=v},hold:p=>{gate=p}};
 }
 
@@ -115,6 +120,70 @@ test('booking hotel links use validated current context instead of the stale pro
       assert.notEqual(url.searchParams.get('checkin'),'2020-01-01');
     }finally{await s.context.close()}
   }
+});
+
+test('V56.1 renders four roles and carries the same-route Comfort option to saved results, itinerary and booking', async () => {
+  const sample = JSON.parse(fs.readFileSync('tests/frontend/fixtures/generated-tour-sample.json', 'utf8'));
+  const payload = portfolioFixture([sample['best-balance'].tour, sample['lowest-cost'].tour, sample['most-memorable'].tour]);
+  const s = await site(tours[0], true, { portfolioResponse: payload });
+  const screenshots = process.env.GV_PORTFOLIO_SCREENSHOT_DIR;
+  try {
+    await s.page.setViewportSize({ width: 1440, height: 1100 });
+    await s.page.emulateMedia({ reducedMotion: 'reduce' });
+    await s.visualizer();
+    const labels = await s.page.locator('#option-tabs .option-role').allTextContents();
+    assert.deepEqual(labels, ['Balanced Experience', 'Maximum Savings', 'Comfort Upgrade', 'Maximum Adventure']);
+    const balanced = await s.page.locator('#book').getAttribute('href');
+    await s.page.getByRole('tab', { name: /Comfort Upgrade/ }).click();
+    await s.page.locator('#summary-total').getByText('C$1,630.62', { exact: false }).waitFor();
+    assert.match(await s.page.locator('#summary-note').textContent(), /C\$180\.45 more than Balanced Experience/);
+    assert.match(await s.page.locator('#summary-list').innerText(), /C\$709\.38/);
+    const comfort = await s.page.locator('#book').getAttribute('href');
+    assert.notEqual(new URL(balanced, origin).searchParams.get('snapshot'), new URL(comfort, origin).searchParams.get('snapshot'));
+    if (screenshots) await s.page.screenshot({ path: path.join(screenshots, 'portfolio-desktop.png'), animations: 'disabled' });
+    await s.page.locator('#save-portfolio-option').click();
+    await s.page.reload();
+    await s.page.getByRole('tab', { name: /Comfort Upgrade/ }).waitFor();
+    assert.equal(await s.page.getByRole('tab').count(), 1);
+    await s.page.setViewportSize({ width: 390, height: 844 });
+    await s.page.evaluate(() => window.scrollTo(0, 0));
+    assert.equal(await s.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2), true);
+    if (screenshots) await s.page.screenshot({ path: path.join(screenshots, 'portfolio-mobile-restored.png'), animations: 'disabled' });
+    await s.page.locator('#book').click();
+    await s.page.getByText('Comfort Upgrade', { exact: true }).waitFor();
+    assert.equal(await s.page.locator('#gv-mtd-total').innerText(), 'C$1,630.62');
+    await s.page.getByText('Comfort House', { exact: false }).first().waitFor();
+    if (screenshots) await s.page.screenshot({ path: path.join(screenshots, 'portfolio-itinerary.png'), animations: 'disabled' });
+    await s.page.locator('#gv-mtd-booking').click();
+    await s.page.locator('#trip-summary').getByText('C$1,630.62', { exact: true }).waitFor();
+    assert.match(await s.page.locator('#gv-booking-v2').innerText(), /Comfort Upgrade/);
+    assert.doesNotMatch(await s.page.locator('#gv-booking-v2').innerText(), /Book this room/);
+    assert.equal(s.statuses.filter(x => x.path === '/api/generated-tour' && x.method === 'GET').length, 1);
+    assert.equal(s.postBodies.length + s.livePosts.length, 0);
+  } finally {
+    await s.context.close();
+  }
+});
+
+test('public guests can open portfolio itinerary and booking without gaining account save', async () => {
+  const sample = JSON.parse(fs.readFileSync('tests/frontend/fixtures/generated-tour-sample.json', 'utf8'));
+  const payload = portfolioFixture([sample['best-balance'].tour, sample['lowest-cost'].tour, sample['most-memorable'].tour]);
+  payload.publicV2 = { audience: 'guest', portfolio: true };
+  const s = await site(tours[0], false, { portfolioResponse: payload });
+  try {
+    await s.page.setViewportSize({ width: 390, height: 844 });
+    await s.visualizer();
+    assert.equal(await s.page.getByRole('tab').count(), 4);
+    assert.equal(await s.page.locator('.option-tab.is-locked').count(), 0);
+    assert.equal(await s.page.getByRole('button', { name: 'Save in this browser' }).count(), 0);
+    await s.page.getByRole('tab', { name: /Comfort Upgrade/ }).click();
+    await s.page.locator('#book').click();
+    await s.page.locator('#gv-mtd-total').getByText('C$1,630.62', { exact: true }).waitFor();
+    await s.page.locator('#gv-mtd-booking').click();
+    await s.page.locator('#trip-summary').getByText('C$1,630.62', { exact: true }).waitFor();
+    assert.equal(s.statuses.filter(x => x.path === '/api/generated-tour' && x.method === 'GET').length, 1);
+    assert.equal(s.postBodies.length, 0);
+  } finally { await s.context.close(); }
 });
 
 // GV-WEB-4: saved trips were removed; sign-in and account lifecycle tests are in account-lifecycle-browser.test.cjs.
