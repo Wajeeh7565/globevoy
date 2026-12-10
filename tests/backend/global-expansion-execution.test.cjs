@@ -102,3 +102,10 @@ test('transfer pricing binds independent live quotes to the verified property, f
   assert.equal(evaluate(trip, [incoming, { ...returning, totalMinor: 0, source: 'estimate' }]), null);
   assert.equal(evaluate({ ...trip, air: { ...trip.air, arrivalAirport: 'TAS' } }, [incoming, returning]), null);
 });
+
+test('Lima schedule uses the airport ICAO code and excludes the Lima FIR code', () => {
+  const { checkedManifest } = require('../../ops/global-expansion/schedule-plan.cjs');
+  const manifest = checkedManifest();
+  assert.equal(manifest.get('LIM').icao, 'SPJC');
+  assert.ok(![...manifest.values()].some(airport => airport.icao === 'SPIM'));
+});

@@ -10,7 +10,7 @@ The December 10 pilot used nine free searches. Three returned usable responses, 
 
 ## Schedule and registry evidence
 
-The Stage 1 compatibility artifact contains 321 directional routes and departure evidence for YYZ and LIS from January through May 2027. It is for internal review and expires March 9, 2027. The live free-tier feed preflight confirmed all six pilot airports. It reported 3,932 subscription units left, and Lima was absent from the global schedule feed. RapidAPI's separate bandwidth allowance needs authoritative balance evidence before the collection can meet a zero-overage commitment.
+The Stage 1 compatibility artifact contains 321 directional routes and departure evidence for YYZ and LIS from January through May 2027. It is for internal review and expires March 9, 2027. The live free-tier feed preflight confirmed all six pilot airports. It reported 3,932 subscription units left. The live feed lists Lima as SPJC. The manifest now uses SPJC for the airport, following [CORPAC's aviation bulletin](https://www.gob.pe/institucion/corpac/informes-publicaciones/6844720-suplemento-aip-15-2025-actualizacion-datos-aeropuerto-internacional-jorge-chavez-spjc). The old SPIM entry denotes the Lima flight information region. RapidAPI's separate bandwidth allowance needs authoritative balance evidence before the collection can meet a zero-overage commitment.
 
 The Travelpayouts reference verified 33 exact static airport/market matches among 46 air-compatible candidates. It establishes identity evidence. Live flight, availability, and property evidence remain the activation gates. Fourteen disputed flight markets and 40 lodging quarantines retain their evidence holds.
 
