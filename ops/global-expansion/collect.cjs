@@ -12,6 +12,9 @@ const intelligence = require('../../backend/services/domain/schedules/schedule-i
 const { _internal: disk } = require('../schedules/collect-schedules.cjs');
 
 const DAY = 86_400_000;
+const COLLECTION_CEILING = { requests: 1882, units: 4000 };
+const FIDS_RETRIES = 1;
+const routeKey = ({ icao, routeDate }) => ['route', icao, routeDate].join('|');
 const ROOT = path.resolve(__dirname, '../../.cache/gv-global-expansion-02');
 const codec = new Map([...checkedManifest().values()].map(a => [a.iata, a]));
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -34,16 +37,17 @@ function channel(account, env) {
   throw new Error('Approved channel credentials or supported window size unavailable');
 }
 
-function validateApproval(plan, approval, now) {
+function validateAuthorization(plan, approval, now) {
   const account = approval?.account;
   const scope = approval?.mode;
   const days = [...plan.pilotWindows, ...(scope === 'pilot-and-full' ? plan.fullWindows : [])].map(w => w.localDate).sort();
   const validFrom = datePart(account?.minLocalDate), validUntil = datePart(account?.maxLocalDate);
   const checkedAt = Date.parse(account?.checkedAt);
   const cycleEnd = Date.parse(account?.cycleEndsAt);
+  const expiresAt = approval?.expiresAt == null ? cycleEnd : Date.parse(approval.expiresAt);
   const needsFull = scope === 'pilot-and-full';
-  const requestCeiling = needsFull ? plan.summary.maxRequests : plan.summary.pilotFidsRequests + 2 + plan.pilotWindows.length;
-  const unitCeiling = needsFull ? plan.summary.maxUnits : plan.summary.pilotFidsUnits + plan.pilotWindows.length * UNIT.fids;
+  const requestCeiling = needsFull ? Math.min(plan.summary.maxRequests, COLLECTION_CEILING.requests) : plan.summary.pilotFidsRequests + 2 + plan.pilotWindows.length;
+  const unitCeiling = needsFull ? Math.min(plan.summary.maxUnits, COLLECTION_CEILING.units) : plan.summary.pilotFidsUnits + plan.pilotWindows.length * UNIT.fids;
   const expectedRequests = needsFull ? plan.summary.expectedRequests : plan.summary.pilotFidsRequests + 2;
   const expectedUnits = needsFull ? plan.summary.expectedUnits : plan.summary.pilotFidsUnits;
   const requests = approval?.caps?.maxRequests ?? requestCeiling;
@@ -51,14 +55,14 @@ function validateApproval(plan, approval, now) {
   if (approval?.schema !== 'gv-schedule-approval-v1' || approval.planHash !== plan.hash || !['pilot','pilot-and-full'].includes(scope) ||
       typeof approval.approvedBy !== 'string' || !approval.approvedBy.trim() ||
       !account || typeof account.entitlementReference !== 'string' || !account.entitlementReference.trim() ||
-      !(checkedAt <= now && checkedAt >= now - DAY && cycleEnd > now) ||
+      !(checkedAt <= now && checkedAt >= now - DAY && cycleEnd > now && expiresAt > now) ||
       account.windowHours !== plan.summary.windowHours || account.planUnits !== plan.summary.units ||
-      ![5000, 15000].includes(account.planUnits) || account.windowHours === 24 && account.channel !== 'api.market' ||
-      !Number.isFinite(account.monthlyUsd) || account.monthlyUsd < 0 || account.monthlyUsd > 15 ||
+      account.channel !== 'rapidapi' || account.planUnits !== 5000 || account.windowHours !== 12 ||
+      account.monthlyUsd !== 8 ||
       account.fidsUnits !== UNIT.fids || account.feedUnits !== UNIT.feedStatus ||
       (needsFull && plan.routeJobs.length && (account.routeStatsUnits !== UNIT.routes || account.routeStatsAvailable !== true)) ||
       !amounts(units, expectedUnits) || units > unitCeiling || !amounts(requests, expectedRequests) || requests > requestCeiling ||
-      account.overageDisabled !== true || !amounts(account.remainingUnits, units) || !amounts(account.remainingHttp, requests) ||
+      account.overageDisabled !== true || !amounts(account.remainingUnits, 0) || !amounts(account.remainingHttp, 0) ||
       !amounts(account.minIntervalMs, plan.summary.minRequestSpacingMs) ||
       !validFrom || !validUntil || days[0] < validFrom || days.at(-1) > validUntil ||
       approval.rights?.internalRaw !== true || approval.rights?.internalDerived !== true ||
@@ -68,7 +72,74 @@ function validateApproval(plan, approval, now) {
   if (needsFull && plan.routeJobs.length && plan.routeJobs[0].routeDate >= new Date(now).toISOString().slice(0, 10)) {
     throw new Error('Route-statistics lookback date must precede collection day');
   }
-  return { requests, units, cycleEnd };
+  return { requests, units, cycleEnd, expiresAt, checkedAt };
+}
+
+function pendingObligations(plan, mode, ledger, meta = {}) {
+  const full = mode === 'pilot-and-full';
+  const supported = Array.isArray(meta.feedAirports) ? new Set(meta.feedAirports) : null;
+  const windows = full ? [...plan.pilotWindows, ...plan.fullWindows] : plan.pilotWindows;
+  const fidsCount = windows.filter(w => {
+    const row = ledger?.window(w.key);
+    return (!supported || supported.has(codec.get(w.airport).icao)) &&
+      !covered(row?.status) && !row?.terminal && (row?.attempts || 0) <= FIDS_RETRIES;
+  }).length;
+  const routeCount = full ? plan.routeJobs.filter(job =>
+    (!supported || supported.has(job.icao)) && !ledger?.window(routeKey(job))).length : 0;
+  const feedCount = ['feedStatus', 'feedAirports'].filter(key => !meta[key]).length;
+  return { requests: fidsCount + routeCount + feedCount, units: fidsCount * UNIT.fids + routeCount * UNIT.routes };
+}
+
+function remainingBudget(authorization, obligations, available, spent) {
+  const requests = Math.min(authorization.requests, spent.requests + available.requests);
+  const units = Math.min(authorization.units, spent.units + available.units);
+  if (!amounts(requests - spent.requests, obligations.requests) || !amounts(units - spent.units, obligations.units)) {
+    throw new Error('Verified remaining balance or approval ceiling cannot cover outstanding campaign obligations');
+  }
+  return { ...authorization, requests, units };
+}
+
+function validateApproval(plan, approval, now) {
+  const authorization = validateAuthorization(plan, approval, now);
+  return remainingBudget(authorization, pendingObligations(plan, approval.mode), {
+    requests: approval.account.remainingHttp, units: approval.account.remainingUnits
+  }, { requests: 0, units: 0 });
+}
+
+function campaignReceipt(saved, approval, authorization, ledger) {
+  const { channel, cycleEndsAt, entitlementReference, remainingHttp, remainingUnits } = approval.account;
+  const spent = ledger.campaignTotals();
+  if ((!saved && spent.requests) || (saved && (saved.channel !== channel || saved.cycleEndsAt !== cycleEndsAt ||
+      saved.entitlementReference !== entitlementReference))) throw new Error('Existing campaign is bound to a different account or cycle');
+  if (spent.unitsUnknown || spent.usd || !amounts(spent.requests, 0) || !amounts(spent.units, 0)) {
+    throw new Error('Campaign ledger contains unpriced or invalid spending');
+  }
+  const approvals = { ...saved?.approvals };
+  const original = approvals[approval.mode];
+  const ceiling = { requests: authorization.requests, units: authorization.units, expiresAt: authorization.expiresAt };
+  if (original && (ceiling.requests > original.requests || ceiling.units > original.units || ceiling.expiresAt > original.expiresAt)) {
+    throw new Error('Original campaign approval ceilings and expiry cannot be increased');
+  }
+  approvals[approval.mode] = original || ceiling;
+  const prior = saved?.snapshot;
+  const lastSend = Math.max(-Infinity, ...Object.values(ledger.state.windows).map(row => Date.parse(row.reservedAt) || -Infinity));
+  const checkedAt = authorization.checkedAt;
+  if ((prior && checkedAt < prior.checkedAt) || (!prior && spent.requests && checkedAt <= lastSend) ||
+      (prior && checkedAt > prior.checkedAt && checkedAt < lastSend)) {
+    throw new Error('Refresh the account balance after the last campaign send');
+  }
+  if (prior && checkedAt === prior.checkedAt &&
+      (prior.remainingHttp !== remainingHttp || prior.remainingUnits !== remainingUnits ||
+        prior.spent.requests > spent.requests || prior.spent.units > spent.units)) {
+    throw new Error('Account snapshot or campaign spending changed without a refreshed balance');
+  }
+  const snapshot = prior && checkedAt === prior.checkedAt ? prior :
+    { checkedAt, remainingHttp, remainingUnits, spent: { requests: spent.requests, units: spent.units } };
+  const available = {
+    requests: snapshot.remainingHttp - (spent.requests - snapshot.spent.requests),
+    units: snapshot.remainingUnits - (spent.units - snapshot.spent.units)
+  };
+  return { available, receipt: { channel, cycleEndsAt, entitlementReference, approvals, snapshot } };
 }
 
 function metadataUrl(base, key) {
@@ -78,7 +149,7 @@ function metadataUrl(base, key) {
 
 async function collectCampaign(plan, approval, { env = process.env, fetch = globalThis.fetch, now = Date.now, root = ROOT, limiter: providedLimiter } = {}) {
   if (!on(env, 'SCHEDULE_COLLECT') || on(env, 'SCHEDULE_COLLECT_KILL')) throw new Error('Collection is disabled');
-  const budget = validateApproval(plan, approval, now());
+  const authorization = validateAuthorization(plan, approval, now());
   const auth = channel(approval.account, env);
   const host = new URL(auth.base).hostname;
   const commitment = path.join(root, plan.hash);
@@ -86,59 +157,80 @@ async function collectCampaign(plan, approval, { env = process.env, fetch = glob
   try {
     const ledger = collector.createLedger(disk.fileStore(path.join(commitment, 'ledger.json')));
     const totals = ledger.campaignTotals;
-    const caps = { maxRequests: budget.requests, maxUnits: budget.units, maxUsd: 0 };
     const limiter = providedLimiter || collector.createRateLimiter({ now, minIntervalMs: approval.account.minIntervalMs });
     const gate = () => on(env, 'SCHEDULE_COLLECT_KILL') || !on(env, 'SCHEDULE_COLLECT') ? 'kill-switch' :
-      now() >= budget.cycleEnd ? 'billing-cycle-ended' : null;
+      now() >= authorization.cycleEnd ? 'billing-cycle-ended' :
+        now() >= authorization.expiresAt || now() > authorization.checkedAt + DAY ? 'approval-expired' : null;
     const endpointStore = path.join(commitment, 'metadata.json');
     const meta = fs.existsSync(endpointStore) ? read(endpointStore) : {};
     const captureDir = path.join(commitment, 'captures');
     fs.mkdirSync(captureDir, { recursive: true });
     const receiptFile = path.join(commitment, 'approval.json');
-    if (fs.existsSync(receiptFile)) {
-      const saved = read(receiptFile);
-      if (saved.channel !== approval.account.channel || saved.cycleEndsAt !== approval.account.cycleEndsAt ||
-          saved.entitlementReference !== approval.account.entitlementReference) throw new Error('Existing campaign is bound to a different account or cycle');
-    } else {
-      write(receiptFile, { channel: approval.account.channel, cycleEndsAt: approval.account.cycleEndsAt, entitlementReference: approval.account.entitlementReference });
-    }
     if (Object.values(ledger.state.windows).some(w => w.status === 'reserved')) throw new Error('An earlier request has an unsettled reservation. Reconcile it against the provider account before resuming.');
+    const saved = fs.existsSync(receiptFile) ? read(receiptFile) : null;
+    const { available, receipt } = campaignReceipt(saved, approval, authorization, ledger);
+    const budget = remainingBudget(authorization, pendingObligations(plan, approval.mode, ledger, meta), available, totals());
+    const caps = { maxRequests: budget.requests, maxUnits: budget.units, maxUsd: 0 };
+    write(receiptFile, receipt);
     disk.purgeExpired(captureDir, now());
 
-    async function readOnce(key, url, units, select) {
-      if (meta[key]) return meta[key];
-      if (ledger.window(key)) throw new Error('Metadata requires operator reconciliation: ' + key);
+    async function readOnce(key, url, units, select, { optional = false } = {}) {
+      const previous = ledger.window(key);
+      if (previous?.status === 'ok' && meta[key]) return { row: meta[key] };
+      if (optional && previous?.status === 'failed') return { reason: previous.reason || 'previous-attempt-failed' };
+      if (previous || meta[key]) throw new Error('Metadata requires operator reconciliation: ' + key);
       if (!collector.keyDestinationAllowed(url, [host])) throw new Error('Unexpected metadata host');
       await limiter();
-      const reason = gate() || collector._internal.capCheck(totals(), { units, usd: 0 }, caps);
-      if (reason) throw new Error(reason);
-      ledger.count(now(), { units, usd: 0 });
-      ledger.mark(key, { attempts: 1, status: 'reserved' });
-      ledger.save();
-      try {
-        const response = await fetch(url, { method: 'GET', redirect: 'error', headers: { accept: 'application/json', ...auth.headers }, signal: AbortSignal.timeout(30000) });
-        if (response.status !== 200 && response.status !== 204) throw new Error('http-' + response.status);
-        const row = select(response.status === 204 ? null : await response.json());
-        meta[key] = row;
-        write(endpointStore, meta);
-        ledger.mark(key, { status: 'ok' });
-        ledger.save();
-        return row;
-      } catch (error) {
-        ledger.mark(key, { status: 'failed' });
-        ledger.save();
-        throw new Error('Metadata or route-statistics request failed for ' + key, { cause: error });
+      const at = now();
+      const blocked = gate() || collector._internal.capCheck(totals(), { units, usd: 0 }, caps);
+      if (blocked) {
+        if (optional) return { stoppedBy: blocked };
+        throw new Error(blocked);
       }
+      ledger.count(at, { units, usd: 0 });
+      ledger.mark(key, { attempts: 1, status: 'reserved', reservedAt: new Date(at).toISOString() });
+      ledger.save();
+      let response;
+      try {
+        response = await fetch(url, { method: 'GET', redirect: 'error', headers: { accept: 'application/json', ...auth.headers }, signal: AbortSignal.timeout(30000) });
+      } catch (error) {
+        // A transport failure cannot establish whether the provider received or billed the request.
+        throw new Error('Unsettled request needs provider reconciliation: ' + key, { cause: error });
+      }
+      let row;
+      let reason;
+      if (optional && response.status === 204) {
+        reason = 'http-204';
+      } else if (response.status !== 200 && response.status !== 204) {
+        reason = 'http-' + response.status;
+      } else {
+        try { row = select(response.status === 204 ? null : await response.json()); }
+        catch { reason = 'invalid-response'; }
+      }
+      if (reason) {
+        ledger.mark(key, { status: 'failed', terminal: true, reason });
+        ledger.save();
+        if (!optional) throw new Error('Required feed metadata failed for ' + key + ': ' + reason);
+        const stoppedBy = [401, 403].includes(response.status) ? 'credentials-refused' :
+          response.status === 429 ? 'rate-limited' : null;
+        return { reason, stoppedBy };
+      }
+      meta[key] = row;
+      write(endpointStore, meta);
+      ledger.mark(key, { status: 'ok' });
+      ledger.save();
+      return { row };
     }
 
-    const health = await readOnce('feedStatus', metadataUrl(auth.base, 'feedStatus'), UNIT.feedStatus, body => {
+    const { row: health } = await readOnce('feedStatus', metadataUrl(auth.base, 'feedStatus'), UNIT.feedStatus, body => {
       if (body?.service !== 'FlightSchedules' || !['OK', 'OKPartial'].includes(body?.status)) throw new Error('Schedule feed unavailable');
       return { status: body.status, from: datePart(body.minAvailableLocalDate), through: datePart(body.maxAvailableLocalDate) };
     });
-    const supported = new Set(await readOnce('feedAirports', metadataUrl(auth.base, 'feedAirports'), UNIT.feedAirports, body => {
+    const { row: supportedIcao } = await readOnce('feedAirports', metadataUrl(auth.base, 'feedAirports'), UNIT.feedAirports, body => {
       if (!Array.isArray(body?.items) || !body.items.length || !body.items.every(icao => /^[A-Z]{4}$/.test(icao))) throw new Error('Missing schedule-airport evidence');
       return [...new Set(body.items)];
-    }));
+    });
+    const supported = new Set(supportedIcao);
     const dated = w => (!health.from || w.localDate >= health.from) && (!health.through || w.localDate <= health.through);
     const supportedWindow = w => dated(w) && supported.has(codec.get(w.airport).icao);
     if (!plan.pilotWindows.every(supportedWindow)) return { decision: 'pilot-preflight-coverage-hold', totals: totals(), health };
@@ -147,7 +239,7 @@ async function collectCampaign(plan, approval, { env = process.env, fetch = glob
 
     const collect = windows => collector.collect({ windows, adapter: auth.adapter, baseUrl: auth.base, keyHeaders: auth.headers,
       allowedHosts: [host], fetch, env, now, ledger, approved: true, use: { units: UNIT.fids, usd: 0 },
-      campaignCaps: caps, concurrency: plan.summary.maxConcurrent, maxRetries: 1, cumulativeRetries: true,
+      campaignCaps: caps, concurrency: plan.summary.maxConcurrent, maxRetries: FIDS_RETRIES, cumulativeRetries: true,
       limiter, checkSend: gate,
       async saveCapture({ window, response, fetchedAt }) {
         const retainUntil = new Date(Date.parse(fetchedAt) + approval.rights.rawDays * DAY).toISOString();
@@ -161,18 +253,30 @@ async function collectCampaign(plan, approval, { env = process.env, fetch = glob
       decision: pilotValidation.ok ? 'pilot-validated' : 'pilot-validation-hold', totals: totals(), pilot, pilotValidation
     };
     const full = await collect(plan.fullWindows.filter(supportedWindow));
-    // Route history is a separate advisory evidence class, with no timing, fare or month inference.
+    // Keep route coverage separate from dated FIDS evidence.
+    let routeStop;
     if (!full.stoppedBy && !full.unresolvedReservations.length) {
       for (const job of plan.routeJobs.filter(j => supported.has(j.icao))) {
-        const key = ['route', job.icao, job.routeDate].join('|');
         const url = auth.base + '/airports/icao/' + job.icao + '/stats/routes/daily/' + job.routeDate;
-        await readOnce(key, url, UNIT.routes, body => historicalRoutes(body, job, supported));
+        const result = await readOnce(routeKey(job), url, UNIT.routes, body => historicalRoutes(body, job, supported), { optional: true });
+        if (result.stoppedBy) { routeStop = result.stoppedBy; break; }
+      }
+    }
+    const routeCoverage = { planned: plan.routeJobs.length, complete: 0, missing: [] };
+    for (const job of plan.routeJobs) {
+      const checkpoint = ledger.window(routeKey(job));
+      if (checkpoint?.status === 'ok' && meta[routeKey(job)]) {
+        routeCoverage.complete++;
+      } else {
+        const reason = checkpoint?.reason || (checkpoint?.status === 'failed' ? 'previous-attempt-failed' :
+          !supported.has(job.icao) ? 'feed-airport-unavailable' : 'not-collected');
+        routeCoverage.missing.push({ ...job, reason });
       }
     }
     const completeWindows = all.filter(w => covered(ledger.window(w.key)?.status));
-    return { decision: full.stoppedBy || full.unresolvedReservations.length ? 'collection-held' :
-      completeWindows.length < all.length ? 'collection-ended-with-gaps' : 'collection-ended',
-    totals: totals(), pilotValidation, full, coverage: collector.coverage(all, ledger),
+    return { decision: full.stoppedBy || routeStop || full.unresolvedReservations.length ? 'collection-held' :
+      completeWindows.length < all.length || routeCoverage.missing.length ? 'collection-ended-with-gaps' : 'collection-ended',
+    totals: totals(), pilotValidation, full, routeStop: routeStop || null, routeCoverage, coverage: collector.coverage(all, ledger),
     supportedAirports: new Set(all.filter(supportedWindow).map(w => w.airport)).size };
   } finally { release(); }
 }

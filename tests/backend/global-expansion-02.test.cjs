@@ -59,7 +59,7 @@ test('paid execution fails before I/O on bad account horizon, unsigned scope and
   const partialAllowance = approval(fiveMonths, { remainingUnits: 4200 });
   const caps = { maxRequests: fiveMonths.summary.expectedRequests + 50, maxUnits: 4000 };
   assert.equal(validateApproval(fiveMonths, { ...partialAllowance, caps }, now).units, 4000);
-  assert.throws(() => validateApproval(fiveMonths, partialAllowance, now), /budget/);
+  assert.equal(validateApproval(fiveMonths, partialAllowance, now).units, 4000);
   assert.throws(() => validateApproval(fiveMonths, { ...partialAllowance, caps: { ...caps, maxUnits: 1 } }, now), /budget/);
   const direct = fixture(40000);
   assert.throws(() => validateApproval(direct, approval(direct, { planUnits: 40000, monthlyUsd: 19 }), now), /budget/);
@@ -68,17 +68,17 @@ test('paid execution fails before I/O on bad account horizon, unsigned scope and
   assert.equal(sent, 0);
 });
 
-test('approved six-continent pilot validates, continues and resumes against exact durable counts', async t => {
-  const plan = makePlan({ start, count: 1 });
-  const approved = approval(plan);
+function campaignFixture(t, { routeStats = false, routeResponse = () => ({ status: 200, json: async () => ({ routes: [] }) }) } = {}) {
+  const plan = makePlan({ start, count: 1, ...(routeStats ? { routeDate } : {}) });
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gv-expansion-test-'));
   t.after(() => fs.rmSync(root, { force: true, recursive: true }));
   const all = [...plan.pilotWindows, ...plan.fullWindows];
   const airports = require('../../ops/global-expansion/airports-657.json');
   const sa = new Map(airports.map(row => [row.iata, row]));
-  let calls = 0;
+  const calls = [];
+  let at = now;
   const fetch = async (request, options) => {
-    calls++;
+    calls.push(new URL(request).pathname);
     assert.equal(options.redirect, 'error');
     assert.equal(options.headers['X-RapidAPI-Key'], 'offline');
     const url = new URL(request);
@@ -88,6 +88,7 @@ test('approved six-continent pilot validates, continues and resumes against exac
     if (url.pathname.endsWith('airports')) {
       return { status: 200, json: async () => ({ items: airports.map(row => row.icao) }) };
     }
+    if (url.pathname.includes('/stats/routes/')) return routeResponse(url.pathname);
     const [from, startLocal] = url.pathname.split('/').slice(4, 6);
     const w = all.find(row => row.airport === from && row.fromLocal === startLocal);
     assert.ok(w);
@@ -102,18 +103,24 @@ test('approved six-continent pilot validates, continues and resumes against exac
     ] };
     return { status: 200, text: async () => JSON.stringify(body) };
   };
-  const deps = { env: { SCHEDULE_COLLECT: 'on', ADB_API_KEY: 'offline' }, fetch, now: () => now, root, limiter: async () => {} };
+  const deps = { env: { SCHEDULE_COLLECT: 'on', ADB_API_KEY: 'offline' }, fetch, now: () => at, root, limiter: async () => {} };
+  return { plan, root, calls, deps, setTime: value => { at = value; } };
+}
+
+test('approved six-continent pilot validates, continues and resumes against exact durable counts', async t => {
+  const { plan, root, calls, deps } = campaignFixture(t);
+  const approved = approval(plan);
   const pilotOnly = await collectCampaign(plan, { ...approved, mode: 'pilot' }, deps);
   assert.equal(pilotOnly.decision, 'pilot-validated');
   assert.ok(pilotOnly.pilotValidation.capturedBytes > 0);
   assert.deepEqual(pilotOnly.totals, { requests: 86, units: 168, usd: 0, unitsUnknown: 0 });
   const result = await collectCampaign(plan, approved, deps);
   assert.equal(result.decision, 'collection-ended');
-  assert.equal(calls, plan.summary.expectedRequests);
+  assert.equal(calls.length, plan.summary.expectedRequests);
   assert.equal(result.totals.units, plan.summary.expectedUnits);
   assert.equal(result.coverage.complete, 24 * 7);
   await collectCampaign(plan, approved, deps);
-  assert.equal(calls, plan.summary.expectedRequests);
+  assert.equal(calls.length, plan.summary.expectedRequests);
   const stage1 = deriveCampaign(plan, { root, now });
   const dataset = deriveCampaign(plan, { root, now, stage1 });
   const yyz = dataset.routes.find(route => route.from === 'YYZ' && route.to === 'LIS');
@@ -124,6 +131,90 @@ test('approved six-continent pilot validates, continues and resumes against exac
   const gateways = classifyGroup1Gateways({ originCode: 'YYZ', travelMonth: '2027-01', returnMonth: '2027-02', scheduleIndex: index, now });
   assert.equal(gateways.gateways[0].returnEvidence, 'unknown');
   assert.equal(gateways.gateways[0].impliesLowPrice, false);
+});
+
+test('partial collection resumes using refreshed remaining budget, with original ceilings and expiry bound to the campaign', async t => {
+  const { plan, calls, deps, setTime } = campaignFixture(t);
+  const expiry = new Date(now + 15 * 3600000).toISOString();
+  const base = { ...approval(plan), expiresAt: expiry, caps: { maxRequests: 380, maxUnits: 750 } };
+  const normalFetch = deps.fetch;
+  deps.fetch = async (...args) => {
+    if (calls.length === 92) deps.env.SCHEDULE_COLLECT_KILL = 'on';
+    return normalFetch(...args);
+  };
+  const partial = await collectCampaign(plan, base, deps);
+  assert.equal(partial.decision, 'collection-held');
+  assert.equal(partial.totals.requests, 93);
+  const seen = calls.slice();
+  deps.env.SCHEDULE_COLLECT_KILL = 'off';
+  const later = now + 3600000;
+  setTime(later);
+  const balance = {
+    checkedAt: new Date(later).toISOString(),
+    remainingHttp: plan.summary.expectedRequests - 93,
+    remainingUnits: plan.summary.expectedUnits - partial.totals.units
+  };
+  const refresh = { ...base, account: { ...base.account, ...balance } };
+  await assert.rejects(collectCampaign(plan, { ...refresh, account: { ...refresh.account, remainingUnits: balance.remainingUnits - 1 } }, deps), /outstanding/);
+  await assert.rejects(collectCampaign(plan, { ...refresh, account: { ...refresh.account, remainingHttp: balance.remainingHttp - 1 } }, deps), /outstanding/);
+  await assert.rejects(collectCampaign(plan, { ...refresh, caps: { ...base.caps, maxUnits: 760 } }, deps), /cannot be increased/);
+  await assert.rejects(collectCampaign(plan, { ...refresh, account: { ...refresh.account, entitlementReference: 'different' } }, deps), /different account or cycle/);
+  await assert.rejects(collectCampaign(plan, { ...refresh, account: { ...refresh.account, cycleEndsAt: '2027-01-04T00:00:00Z' } }, deps), /different account or cycle/);
+  await assert.rejects(collectCampaign(plan, { ...refresh, expiresAt: new Date(later).toISOString() }, deps), /Approval/);
+  assert.equal(calls.length, 93);
+  const completed = await collectCampaign(plan, refresh, deps);
+  assert.equal(completed.decision, 'collection-ended');
+  assert.equal(completed.totals.requests, plan.summary.expectedRequests);
+  assert.equal(completed.totals.units, plan.summary.expectedUnits);
+  assert.ok(calls.slice(93).every(url => !seen.includes(url)));
+  const repeated = await collectCampaign(plan, refresh, deps);
+  assert.deepEqual(repeated.totals, completed.totals);
+});
+
+test('HTTP 502 from an optional historical route is a paid terminal gap and does not block resume', async t => {
+  let count = 0;
+  const fixture = campaignFixture(t, { routeStats: true, routeResponse: () => {
+    if (++count === 1) {
+      fixture.deps.env.SCHEDULE_COLLECT_KILL = 'on';
+      return { status: 502 };
+    }
+    return { status: 200, json: async () => ({ routes: [] }) };
+  } });
+  const { plan, calls, deps, setTime } = fixture;
+  const approved = approval(plan);
+  const first = await collectCampaign(plan, approved, deps);
+  assert.equal(first.decision, 'collection-held');
+  assert.equal(first.routeStop, 'kill-switch');
+  assert.equal(first.routeCoverage.missing.find(row => row.reason === 'http-502').icao, plan.routeJobs[0].icao);
+  const failed = calls.at(-1);
+  deps.env.SCHEDULE_COLLECT_KILL = 'off';
+  setTime(now + 60_000);
+  const remaining = { ...approved, account: { ...approved.account, checkedAt: new Date(now + 60_000).toISOString(),
+    remainingHttp: plan.routeJobs.length - 1, remainingUnits: (plan.routeJobs.length - 1) * 6 } };
+  const final = await collectCampaign(plan, remaining, deps);
+  assert.equal(final.decision, 'collection-ended-with-gaps');
+  assert.equal(final.routeCoverage.complete, plan.routeJobs.length - 1);
+  assert.deepEqual(final.routeCoverage.missing, [{ ...plan.routeJobs[0], reason: 'http-502' }]);
+  assert.equal(final.totals.requests, plan.summary.expectedRequests);
+  assert.equal(final.totals.units, plan.summary.expectedUnits);
+  assert.equal(calls.filter(url => url === failed).length, 1);
+});
+
+test('an interrupted optional send keeps its charged reservation and blocks further network activity', async t => {
+  const { plan, calls, deps, root } = campaignFixture(t, { routeStats: true, routeResponse: () => {
+    throw new Error('response lost');
+  } });
+  const approved = approval(plan);
+  await assert.rejects(collectCampaign(plan, approved, deps), /Unsettled request/);
+  const file = path.join(root, plan.hash, 'ledger.json');
+  const bytes = fs.readFileSync(file, 'utf8');
+  const state = JSON.parse(bytes);
+  assert.equal(state.windows['route|' + plan.routeJobs[0].icao + '|' + routeDate].status, 'reserved');
+  assert.equal(state.months['2026-12'].units, plan.summary.fidsRequests * 2 + 6);
+  const sent = calls.length;
+  await assert.rejects(collectCampaign(plan, approved, deps), /unsettled reservation/);
+  assert.equal(calls.length, sent);
+  assert.equal(fs.readFileSync(file, 'utf8'), bytes);
 });
 
 test('API.Market uses an exact ICAO URL, a separate credential header and 24h windows', () => {
