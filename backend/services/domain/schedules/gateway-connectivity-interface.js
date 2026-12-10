@@ -13,7 +13,7 @@
 //   - Missing, expired, or out-of-period schedule evidence is strictly 'unknown' (neutral, never
 //     treated as unavailable).
 //   - High flight frequency NEVER implies low price (impliesLowPrice: false everywhere). Live Ignav +
-//     NuitÃƒÂ©e verification and calibrated priors always govern affordability.
+//     Nuitée verification and calibrated priors always govern affordability.
 
 const { validateDerivedDataset, indexStats, loadScheduleIndex } = require('./schedule-intelligence');
 const {
@@ -61,7 +61,7 @@ function parseSeasonRange(seasonStr) {
   const out = {};
   const text = String(seasonStr || '').trim().toLowerCase();
   if (!text) return out;
-  const m = text.match(/^([a-z]{3})\s*[-Ã¢â‚¬â€œ]\s*([a-z]{3})$/);
+  const m = text.match(/^([a-z]{3})\s*[-\u2013]\s*([a-z]{3})$/);
   if (!m) return out;
   const start = MONTH_NAME_TO_NUM[m[1]];
   const end = MONTH_NAME_TO_NUM[m[2]];
