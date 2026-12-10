@@ -417,6 +417,8 @@ function createDestinationCatalogueAdapter(source = null, {
     getExpansionByCityId: cityId => structuredClone(cityInExpansion(cityId)),
     visitorBaseAccess: (cityId, itinerary, transferOffers, timing) =>
       expansion ? expansion.connectVisitorBase(cityInExpansion(cityId), itinerary, transferOffers, timing) : null,
+    priceExpansionVisitorBase: (cityId, itinerary, transferOffers, timing) =>
+      expansion ? require('./visitor-base-transfer').priceVisitorBase(cityInExpansion(cityId), itinerary, transferOffers, timing) : null,
     c2OverlayStatus,
     list: () => records,
     getByCityId: cityId => byCityId.get(String(cityId || '').trim().toLowerCase()) || null,

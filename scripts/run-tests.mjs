@@ -38,6 +38,7 @@ const groups = {
     ['node', '--test', 'tests/backend/schedule-collector.test.cjs'],
     ['node', '--test', 'tests/backend/global-expansion-offline.test.cjs'],
     ['node', '--test', 'tests/backend/global-expansion-02.test.cjs'],
+    ['node', '--test', 'tests/backend/global-expansion-execution.test.cjs'],
     ['node', '--test', 'tests/backend/schedule-intelligence.test.cjs'],
     ['node', '--test', 'tests/backend/v54-hybrid-quality-and-schedules.test.cjs'],
     ['node', '--test', 'tests/backend/schedule-collector-safety.test.cjs'],
