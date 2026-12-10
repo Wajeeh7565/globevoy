@@ -102,6 +102,69 @@ test('Nuitée production transport obeys the persistent guard and combined reque
   } finally { session.close(); }
 });
 
+test('Nuitée reserves the shared slot before DynamoDB and releases it on quota failure', async () => {
+  let debits = 0, sends = 0, unblock;
+  let finishQuota;
+  const entered = new Promise(resolve => { unblock = resolve; });
+  const wait = new Promise(resolve => { finishQuota = resolve; });
+  const db = { async send(command) {
+    if (!command.input.TransactItems) return {};
+    debits++;
+    if (debits === 1) { unblock(); await wait; throw new Error('offline store failure'); }
+    return {};
+  } };
+  const session = createVerificationSession({ deadlineMs: 2500, maxSends: 1 });
+  const request = verification => nuitee.postJson('https://example.invalid/mock', {}, 'offline', {
+    quotaDynamo: db, quotaClock: () => now, env, verification,
+    fetch: async () => { sends++; return { status: 200, text: async () => '{}' }; }
+  });
+  try {
+    await session.verify({ legs: [], stops: [] }, {
+      verifyFlights: async (_, verification) => {
+        const first = assert.rejects(request(verification), /nuitee-quota-unavailable/);
+        await entered;
+        await assert.rejects(request(verification), /verification-provider-budget/);
+        assert.equal(debits, 1);
+        assert.equal(sends, 0);
+        finishQuota();
+        await first;
+        assert.equal(session.remainingSends(), 1);
+        await request(verification);
+        await assert.rejects(request(verification), /verification-provider-budget/);
+        return { reason: 'fixture-finished' };
+      }
+    });
+    assert.equal(debits, 2);
+    assert.equal(sends, 1);
+    assert.equal(session.snapshot(1, 0).usage.nuitee.sends, 1);
+  } finally { finishQuota(); session.close(); }
+});
+
+test('Nuitée cancellation while the durable reservation is pending blocks HTTP and records zero sends', async () => {
+  let entered, unlock, sends = 0;
+  const pending = new Promise(resolve => { entered = resolve; });
+  const quota = new Promise(resolve => { unlock = resolve; });
+  const session = createVerificationSession({ deadlineMs: 2500, maxSends: 1 });
+  try {
+    await session.verify({ legs: [], stops: [] }, {
+      verifyFlights: async (_, verification) => {
+        const req = nuitee.postJson('https://example.invalid/mock', {}, 'offline', {
+          quotaDynamo: { async send(command) { if (command.input.TransactItems) { entered(); await quota; } return {}; } },
+          quotaClock: () => now, env, verification, fetch: async () => { sends++; }
+        });
+        const rejected = assert.rejects(req, /verification-deadline/);
+        await pending;
+        session.close();
+        unlock();
+        await rejected;
+        return { reason: 'fixture-finished' };
+      }
+    });
+    assert.equal(sends, 0);
+    assert.equal(session.snapshot(1, 0).usage.nuitee.sends, 0);
+  } finally { unlock(); session.close(); }
+});
+
 test('Function URL handler honors server admission, ignores spoofed pool size and keeps unsigned offers out', async t => {
   const current = process.env.PUBLIC_V2_SERVING;
   process.env.PUBLIC_V2_SERVING = 'on';

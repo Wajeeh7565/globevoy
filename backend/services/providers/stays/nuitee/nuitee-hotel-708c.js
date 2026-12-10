@@ -345,12 +345,24 @@ async function postJson(url, body, apiKey, options = {}) {
   }
   const requestBody = JSON.stringify(sendBody);
   const quotaEnv = options.env || process.env;
+  let send;
   if (quotaEnv.NUITEE_QUOTA_ENABLED === 'on' || quotaEnv.NUITEE_QUOTA_KILL === 'on') {
-    const reservation = await require('./nuitee-quota').reserve(options);
-    if (!reservation.ok) throw Object.assign(new Error(reservation.reason), { code: reservation.reason });
-    if (options.verification?.signal.aborted) throw Object.assign(new Error('verification-deadline'), { code: 'verification-deadline' });
+    const verification = options.verification;
+    const permit = verification?.reserveSend?.('nuitee');
+    const blocked = permit?.blocked || (verification && !permit ? 'verification-admission-unavailable' : null);
+    if (blocked) throw Object.assign(new Error(blocked), { code: blocked });
+    try {
+      // The reservation owns a search slot, so a full session can still commit this admitted send.
+      const quotaVerification = permit ? { signal: verification.signal, remainingMs: verification.remainingMs } : verification;
+      const reservation = await require('./nuitee-quota').reserve({ ...options, verification: quotaVerification });
+      if (!reservation.ok) throw Object.assign(new Error(reservation.reason), { code: reservation.reason });
+      send = permit?.dispatch();
+    } finally {
+      permit?.release();
+    }
+  } else {
+    send = options.verification?.beginSend('nuitee');
   }
-  const send = options.verification?.beginSend('nuitee');
   if (send?.blocked) throw Object.assign(new Error(send.blocked), { code: send.blocked });
   const controller = new AbortController();
   const signal = options.verification ? AbortSignal.any([controller.signal, options.verification.signal]) : controller.signal;

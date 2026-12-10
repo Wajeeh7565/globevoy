@@ -157,9 +157,10 @@ function createVerificationSession({ deadlineMs = DEFAULT_DEADLINE_MS, maxSends 
   const controller = new AbortController();
   const attempts = [];
   const requests = [];
+  let pendingSends = 0;
   const cacheEvents = [];
   const remainingMs = () => Math.max(0, deadline - Date.now());
-  const remainingSends = () => maxSends - requests.length;
+  const remainingSends = () => maxSends - requests.length - pendingSends;
   const stopReason = () => !remainingMs() || controller.signal.aborted ? 'verification-deadline' :
     remainingSends() <= 0 ? 'verification-provider-budget' : null;
   function finish(request, outcome, rateFailure) {
@@ -197,25 +198,47 @@ function createVerificationSession({ deadlineMs = DEFAULT_DEADLINE_MS, maxSends 
       planned: plannedCosts(tour), live: {}, stage: 'flights', reason: null, shown: false,
       timing: { startedMs: Date.now() - started } };
     attempts.push(attempt);
-    let sends = 0;
-    return {
+    let sends = 0, pending = 0;
+    const verification = {
       attempt,
       signal: controller.signal,
       remainingMs,
       stopReason,
       cache(provider, layer) { cacheEvents.push({ attempt: attempt.attempt, provider, layer }); },
       beginSend(provider) {
-        const blocked = stopReason() || (remainingSends() <= reservedSends || sends >= maxCandidateSends ? 'verification-provider-budget' : null);
+        const permit = verification.reserveSend(provider);
+        return permit.blocked ? permit : permit.dispatch();
+      },
+      reserveSend(provider) {
+        const blocked = stopReason() || (remainingSends() <= reservedSends || sends + pending >= maxCandidateSends ? 'verification-provider-budget' : null);
         if (blocked) return { blocked };
-        const request = { attempt: attempt.attempt, provider, status: null, started: Date.now(), outcome: null };
-        requests.push(request);
-        sends++;
+        pendingSends++;
+        pending++;
+        let active = true;
+        function release() {
+          if (!active) return false;
+          active = false;
+          pendingSends--;
+          pending--;
+          return true;
+        }
         return {
-          headers(status) { if (!request.outcome && Number.isInteger(status)) request.status = status; },
-          finish(outcome, rateFailure) { finish(request, outcome, rateFailure); }
+          release,
+          dispatch() {
+            if (!release()) return { blocked: 'verification-provider-budget' };
+            if (!remainingMs() || controller.signal.aborted) return { blocked: 'verification-deadline' };
+            const request = { attempt: attempt.attempt, provider, status: null, started: Date.now(), outcome: null };
+            requests.push(request);
+            sends++;
+            return {
+              headers(status) { if (!request.outcome && Number.isInteger(status)) request.status = status; },
+              finish(outcome, rateFailure) { finish(request, outcome, rateFailure); }
+            };
+          }
         };
       }
     };
+    return verification;
   }
 
   async function run(work) {

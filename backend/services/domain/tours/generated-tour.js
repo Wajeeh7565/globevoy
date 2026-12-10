@@ -1209,7 +1209,7 @@ function primaryAirportForDisplay(node = {}) {
   const code = String(node.code || '').trim().toUpperCase();
   const airportCode = String(node.airportCode || '').trim().toUpperCase();
   const airports = Array.isArray(node.airportCodes) ? node.airportCodes.map(item => String(item || '').toUpperCase()) : [];
-  if ((city === 'montreal' || city === 'montrÃ©al' || code === 'YMQ') && (airportCode === 'YUL' || airports.includes('YUL') || code === 'YMQ')) return 'YUL';
+  if ((city === 'montreal' || city === 'montréal' || code === 'YMQ') && (airportCode === 'YUL' || airports.includes('YUL') || code === 'YMQ')) return 'YUL';
   if ((city === 'new york' || city === 'new york city' || code === 'NYC') && (airportCode === 'JFK' || airports.includes('JFK') || code === 'NYC')) return 'JFK';
   if ((city === 'london' || code === 'LON') && (airportCode === 'LHR' || airports.includes('LHR') || code === 'LON')) return 'LHR';
   if ((city === 'paris' || code === 'PAR') && (airportCode === 'CDG' || airports.includes('CDG') || code === 'PAR' || airportCode === 'BVA')) return airportCode === 'ORY' ? 'ORY' : 'CDG';
@@ -3800,7 +3800,9 @@ async function getFareMapGeneratedTourCore(query,options) {
   if(hybridTeam&&result&&typeof result==='object')result.diagnostics={...(result.diagnostics||{}),plannerV2Hybrid:{serpapi:serpTeamPilot,calendar:!!(calendarMatrix||calendarLoaderFor(inputEnv))}};
   if(discoveryInfo&&result&&typeof result==='object'){result.diagnostics={...(result.diagnostics||{}),serpapiDiscovery:{plan:discoveryInfo.plan,stats:discoveryInfo.stats}};}
   const searchEnv=options.env||process.env;
-  const hardened=budgetHardeningOn(searchEnv,options.plannerV2Team)&&!!torontoPolicy(query,result.requested?.origin,searchEnv,true);
+  const publicServing=!!options.publicV2&&!options.nuiteeV1Cohort;
+  const qualityEligible=Boolean(options.plannerV2Team)||publicServing;
+  const hardened=budgetHardeningOn(searchEnv,qualityEligible)&&!!torontoPolicy(query,result.requested?.origin,searchEnv,true);
   const pilot=(stage1||hardened)&&torontoPolicy(query,result.requested?.origin,searchEnv,hardened);
   const poolRequested=/^(1|true|yes)$/i.test(String(query.pool||''));
   // GV-AVAILABILITY-001 (FARE_MAP_FALLBACK_TIERS=on): the optimizer's lower-tier backups
@@ -3824,11 +3826,11 @@ async function getFareMapGeneratedTourCore(query,options) {
     const total=tour?.displayBudget?.lineItems?.exactTotal;
     return Number.isFinite(total)&&Math.round(total*100)<=pilot.protectedMinor&&!overWithProtectedDisplayBudget(tour);
   };
-  const verifiedStays=(tour, source, strictEvidence=hardened)=>{
+  const verifiedStays=(tour, source, strictEvidence=hardened||publicServing)=>{
     const stops=tour?.stops||[];
     return stops.length>0&&stops.every(st=>{
       const rate=st.hotel?.nuiteeLiveRate;
-      return rate&&(!pilot||rate.privateRoom===true)&&
+      return rate&&(!(pilot||options.publicV2)||rate.privateRoom===true)&&
         (!needsExpansionVerification(source)||rate.marketVerified===true)&&
         (!strictEvidence||(st.hotel.livePriceVerified===true&&rate.sourceType==='LIVE'&&rate.feesVerified===true&&
           rate.checkin===st.arrivalDate&&rate.checkout===st.departureDate&&rate.currency===String(query.currency).toUpperCase()&&
@@ -3860,8 +3862,8 @@ async function getFareMapGeneratedTourCore(query,options) {
   let selected=result.tours[0],arrivalVerified=false;
   const diagnostics={...result.diagnostics};
   const {record:recordIgnav}=require('../../providers/flights/ignav/ignav-usage');
-  const want=Math.min(3,Math.max(1,Math.trunc(Number(query.poolShow)||3)));
-  const audience=options.publicV2?.audience||(poolRequested?(want===1?'guest':'member'):'single');
+  const legacyWant=Math.min(3,Math.max(1,Math.trunc(Number(query.poolShow)||3)));
+  const audience=options.publicV2?.audience||(poolRequested?(legacyWant===1?'guest':'member'):'single');
   const usageOptions={...options,ignavAudience:audience};
   // Shared verification budget (FARE_MAP_VERIFICATION_BUDGET, unset by default): the Stage 1
   // send meter and deadline for pool pages outside the Toronto pilot too, and the cap of the
@@ -3872,7 +3874,7 @@ async function getFareMapGeneratedTourCore(query,options) {
   const portfolioEligible=options.publicV2
     ? options.publicV2.portfolio&&!options.nuiteeV1Cohort
     : Boolean(options.plannerV2Team)||options.portfolioAllowOfflineTest===true;
-  const v56PortfolioRequested=portfolioEligible&&poolRequested&&(options.publicV2||want>1)?portfolioContract.portfolioMode(v56Env):'off';
+  const v56PortfolioRequested=portfolioEligible&&poolRequested&&(options.publicV2||legacyWant>1)?portfolioContract.portfolioMode(v56Env):'off';
   // GV-V56.1-R1: Mandatory provider budget enforcement for every V56 execution path.
   // Fails closed to the unchanged V55 path whenever FARE_MAP_VERIFICATION_BUDGET is missing (non-pilot),
   // disabled, invalid, or exceeds the maximum 20 combined Ignav + Nuitee send cap.
@@ -3913,6 +3915,7 @@ async function getFareMapGeneratedTourCore(query,options) {
   if(v56PortfolioRequested!=='off'&&v56PortfolioMode==='off'){
     diagnostics.experiencePortfolioFallback={requestedMode:v56PortfolioRequested,reason:v56MeteringGate.ok?'missing-verification-session':v56MeteringGate.reason};
   }
+  const want=v56PortfolioMode==='on'?4:legacyWant;
   const verificationSummaries=[];
   const reliabilityArm={earlyStays:0,earlyStaysUsed:0};// GV-V54: logged with the verification record
   let verificationChecks=0;
@@ -4081,7 +4084,7 @@ async function getFareMapGeneratedTourCore(query,options) {
       // Legacy: up to 97% of the spendable budget: the rest absorbs price changes before booking.
       // Role policy (HOTEL_UPGRADE_POLICY=roles, GV-HOTEL-UPGRADE-002): pool trips are priced
       // without upgrades here; roles are given on those real prices and upgrades follow.
-      const legacyBudget=!pilot&&!rolePolicy&&(useBudget||candidateTour?.poolUpgrade===true);
+      const legacyBudget=!options.publicV2&&v56PortfolioMode!=='on'&&!pilot&&!rolePolicy&&(useBudget||candidateTour?.poolUpgrade===true);
       const policy=rolePolicy&&!poolMode&&Number(tour.estimatedTotalUsd)/Math.max(1,Number(tour.usableTripBudgetUsd))<UPGRADE_USE_BELOW?upgradePolicyFor(role):null;
       const hotelBudgetUsd=(legacyBudget||policy)&&Number(tour.usableTripBudgetUsd)>0&&Number(tour.estimatedTotalUsd)>0?upgradeRoom(tour,hotelUsd,legacyBudget?.97:1):null;
       const pricingOptions={...options,rateCache,verification,requirePrivateRoom,
@@ -4385,10 +4388,10 @@ async function getFareMapGeneratedTourCore(query,options) {
   // and fallback rules apply to every other slot. Budget protection, the send cap and the deadline are unchanged.
   const engineOf=t=>t?.selectionSource==='planner-v2'?'planner-v2':'current';
   const isV2=t=>engineOf(t)==='planner-v2';
-  const v55QualityOn=Boolean(options.plannerV2Team)&&(String(env.PLANNER_V2_QUALITY_V55||'').trim().toLowerCase()==='on'||options.v55Quality===true);
+  const v55QualityOn=qualityEligible&&(String(env.PLANNER_V2_QUALITY_V55||'').trim().toLowerCase()==='on'||options.v55Quality===true);
   const v2Slots=v2Team?(()=>{const e=options.env||process.env;const raw=(want===1&&e.PLANNER_V2_GUEST_LIVE_SLOTS!==undefined&&e.PLANNER_V2_GUEST_LIVE_SLOTS!=='')?e.PLANNER_V2_GUEST_LIVE_SLOTS:e.PLANNER_V2_LIVE_SLOTS;const n=raw===undefined||raw===''?2:Math.trunc(Number(raw));return Number.isFinite(n)?Math.max(0,Math.min(3,n)):2;})():0;
   // GV-V55.1: scope FARE_MAP_DEADLINE_SCHEDULER strictly to the authenticated team lane (never alters public V1 traffic).
-  const deadlineSchedulerOn=Boolean(options.plannerV2Team)&&(String(env.FARE_MAP_DEADLINE_SCHEDULER||'').trim().toLowerCase()==='on'||options.deadlineScheduler===true);
+  const deadlineSchedulerOn=qualityEligible&&(String(env.FARE_MAP_DEADLINE_SCHEDULER||'').trim().toLowerCase()==='on'||options.deadlineScheduler===true);
   const adaptiveUpgradeOn=Boolean(options.plannerV2Team)&&String(env.FARE_MAP_ADAPTIVE_UPGRADE||'').trim().toLowerCase()==='on';
   const minRequiredMsFor=t=>{
     const baseMin=Math.max(2000,Number(env.FARE_MAP_MIN_CHECK_MS)||6000);
@@ -4556,7 +4559,7 @@ async function getFareMapGeneratedTourCore(query,options) {
     // Member fill: the pool can hold the same route twice (same cities and dates, e.g. a single-city trip that is
     // also the Lowest Cost slot); a member page checks and shows each route once.
     // GV-REC-WEEK1 (FARE_MAP_DEDUPE_ROUTES=on, off by default): the same for every page, guests included.
-    const dedupeRoutes=memberWide||memberRefill||String(env.FARE_MAP_DEDUPE_ROUTES||'').trim().toLowerCase()==='on';
+    const dedupeRoutes=v56PortfolioMode==='on'||memberWide||memberRefill||String(env.FARE_MAP_DEDUPE_ROUTES||'').trim().toLowerCase()==='on';
     if(dedupeRoutes){const seen=new Set();for(let i=0;i<queue.length;){const k=tripKey(queue[i]);if(seen.has(k)){queue.splice(i,1);diagnostics.routeDuplicatesRemoved=(diagnostics.routeDuplicatesRemoved||0)+1;}else{seen.add(k);i++;}}}
     const intelligence=env.FARE_MAP_DESTINATION_DISCOVERY==='on';
     if(intelligence&&excluded.size){
@@ -4570,7 +4573,7 @@ async function getFareMapGeneratedTourCore(query,options) {
     // check the next of the following three viable trips is the one planned to use the most of
     // the budget (pool score within 0.1 and no more live-check risk than the next one). Only the
     // order changes: the guest page still stops at the first trip that passes (no extra checks).
-    const guestOrder=(pilot||want===1)&&String(env.FARE_MAP_GUEST_ORDER||'').trim().toLowerCase()==='on';
+    const guestOrder=v56PortfolioMode!=='on'&&(pilot||want===1)&&String(env.FARE_MAP_GUEST_ORDER||'').trim().toLowerCase()==='on';
     if(guestOrder){const i=queue.findIndex(t=>t.lowestCostSlot);if(i>=0&&i<queue.length-1){queue.push(...queue.splice(i,1));diagnostics.guestLowestSlotLast=true;}}
     // GV-V54 Phase 3 (SCHEDULE_PRESCREEN=off|shadow|on, default off): advisory AeroDataBox schedule screen on the
     // verification queue. Scoped strictly to the authenticated team lane (options.plannerV2Team) so public V1/guest
@@ -4579,7 +4582,9 @@ async function getFareMapGeneratedTourCore(query,options) {
     const schedEligible=!!options.plannerV2Team||options.scheduleAllowOfflineTest===true;
     const schedMode=schedEligible?schedIntel.prescreenMode(env):'off';
     if(schedMode!=='off'){
-      const schedIdx=options.scheduleIndex||schedIntel.loadScheduleIndex(env,{dataset:options.scheduleDataset,now:options.now||Date.now()});
+      const {scheduleIndex:schedIdx}=require('../schedules/gateway-connectivity-interface').receiveRecommendationEvidence({
+        env,now:options.now||Date.now(),scheduleIndex:options.scheduleIndex,scheduleDataset:options.scheduleDataset,includeSchedule:true
+      });
       const summary={mode:schedMode,loaded:!!schedIdx,screened:queue.length,practical:0,caution:0,impractical:0,unknown:0,demoted:0,multiCarrierLegs:0,overnightLegs:0};
       if(schedIdx&&queue.length){
         const impracticalSet=new Set();
@@ -4619,8 +4624,7 @@ async function getFareMapGeneratedTourCore(query,options) {
     // is held here; checking continues on higher tiers only (time and sends permitting), and it is
     // shown only if none of them passes. International multi-city stays the preferred result.
     let provisional=null,provisionalLowCost=false,adaptiveUpgradeTried=false;const triedTiers=new Set();
-    const portfolioTargetWant=v56PortfolioMode==='on'?4:want;
-    while(shown.length<portfolioTargetWant&&queue.length&&checks<8){
+    while(shown.length<want&&queue.length&&checks<8){
       if(provisional&&!shown.length){
         const better=provisionalLowCost
           ?queue.filter(t=>tierOf(t)<tierOf(provisional.source)||(t.stops?.length||0)>(provisional.source?.stops?.length||0)||Number(t.poolScore||0)>Number(provisional.source?.poolScore||0)+0.03)
@@ -4736,7 +4740,7 @@ async function getFareMapGeneratedTourCore(query,options) {
       }
       // V2 lane: the V2 trips still needed go to the front in V2's order; in the first round the current engine's
       // lead trip (the head its own rules chose) is checked alongside them as the fallback.
-      // GV-V55.1: cross-engine destination diversity â€” when V55 quality is active on multi-card pages, prefer a
+      // GV-V55.1: cross-engine destination diversity — when V55 quality is active on multi-card pages, prefer a
       // non-overlapping V1 lead within the top same-tier V1 candidates (score within 0.12) instead of duplicating
       // a city already in V2's lead slots (e.g. Lisbon + Lisbon-Malaga), falling back when inventory is limited.
       if(v2Slots&&!provisional){
@@ -4759,7 +4763,7 @@ async function getFareMapGeneratedTourCore(query,options) {
         }
       }
       const parallelFallback=planned>1;
-      const need=lead?planned:portfolioTargetWant-shown.length,spare=lead?0:poolSpareCount(strategy,want,need,queue);
+      const need=lead?planned:want-shown.length,spare=lead?0:poolSpareCount(strategy,want,need,queue);
       // Shared budget only (FARE_MAP_VERIFICATION_BUDGET): admit a check only when the sends left
       // cover all its flight legs and stays, so no check buys flights and is then cut off before
       // its hotels; candidates that fit move forward, the rest wait for a later page. Off: as before.
@@ -4858,7 +4862,7 @@ async function getFareMapGeneratedTourCore(query,options) {
       const liveUse=r=>Number(r?.tour?.estimatedTotalUsd)/Math.max(1,Number(r?.tour?.usableTripBudgetUsd))||0;
       const ordered0=tiersOn?results.slice().sort((x,y)=>(x.source?tierOf(x.source):9)-(y.source?tierOf(y.source):9)||(availOn?liveUse(y)-liveUse(x):0)):results;
       const orderedBase=v2Slots?[...ordered0.filter(r=>isV2(r.source)).sort((x,y)=>byV2(x.source,y.source)).slice(0,Math.max(0,v2Slots-shown.filter(r=>isV2(r.source)).length)),...ordered0].filter((r,k,a)=>a.indexOf(r)===k):ordered0;
-      // GV-V55.1: cross-engine destination diversity on multi-card pages â€” pick non-overlapping verified winners first
+      // GV-V55.1: cross-engine destination diversity on multi-card pages — pick non-overlapping verified winners first
       // when equally strong alternatives passed in the same batch, while preserving overlapping winners if inventory is limited.
       const ordered=(()=>{
         if(!v55QualityOn||want<=1)return orderedBase;
@@ -4881,8 +4885,8 @@ async function getFareMapGeneratedTourCore(query,options) {
         if(r.guardReasons)options.onFareMapRejection?.(r);
         liveAttempts.push(r.reason||'ok');
         if(r.reason||!r.tour)continue;
-        if(hardened&&want>1&&shown.some(existing=>tripKey(existing.source)===tripKey(r.source)))continue;
-        if(shown.length>=portfolioTargetWant){spareOk++;if(alternativeStore&&want===1)retainedSpares.push(r);continue;}
+        if((hardened||v56PortfolioMode==='on')&&want>1&&shown.some(existing=>tripKey(existing.source)===tripKey(r.source)))continue;
+        if(shown.length>=want){spareOk++;if(alternativeStore&&want===1)retainedSpares.push(r);continue;}
         if(tiersOn&&want===1&&!shown.length&&r.source&&queue.some(t=>tierOf(t)<tierOf(r.source))&&
           !results.some(x=>x!==r&&!x.reason&&x.tour&&x.source&&tierOf(x.source)<tierOf(r.source))){
           if(!provisional||tierOf(r.source)<tierOf(provisional.source)){if(provisional)spareOk++;provisional=r;provisionalLowCost=false;diagnostics.fallbackProvisional=(diagnostics.fallbackProvisional||0)+1;}else spareOk++;
@@ -4935,7 +4939,7 @@ async function getFareMapGeneratedTourCore(query,options) {
         if(pick&&pick!==head){queue.splice(queue.indexOf(pick),1);queue.unshift(pick);diagnostics.guestReordered=(diagnostics.guestReordered||0)+1;}
       }
     }
-    if(provisional&&shown.length<portfolioTargetWant){
+    if(provisional&&shown.length<want){
       let pick=provisional;
       if(!shown.length&&v56PortfolioMode!=='on'){pick={...provisional,role:'best-balance'};if(topUpOn)pick=await optionalUpgrade(topUpBestUse,pick);if(rolePolicy)pick=await optionalUpgrade(upgradeForRole,pick);}
       shown.push(pick);diagnostics.fallbackProvisionalShown=true;
@@ -5314,7 +5318,7 @@ function noTripMessage(result = {}, query = {}) {
   if (over && askedMinor > 0 && over.currency === qc) {
     const total = over.liveTotalMinor / 100, protectedAmount = askedMinor * 0.9 / 100, overBy = Math.ceil(total - protectedAmount);
     const suggested = Math.ceil(total / 0.9 / 50) * 50, where = over.cities.join(' + ') || 'one trip', fmt = n => qc + ' ' + Math.round(n).toLocaleString('en-US');
-    return { title: overBy <= protectedAmount * 0.15 ? 'Todayâ€™s live prices came in just over your budget' : 'Todayâ€™s live prices came in over your budget',
+    return { title: overBy <= protectedAmount * 0.15 ? 'Today’s live prices came in just over your budget' : 'Today’s live prices came in over your budget',
       message: 'The closest trip we priced live, ' + where + (over.nights ? ' (' + over.nights + ' nights)' : '') + ', costs ' + fmt(total) + ' with flights and hotels, ' + fmt(overBy) +
         ' more than the 90% of your budget we keep for the trip. Search with ' + fmt(suggested) + ' to see trips like it, or try another month.',
       suggestedBudget: suggested, currency: qc, liveOverBudget: { cities: over.cities, nights: over.nights, liveTotal: Math.round(total * 100) / 100, overBy, currency: qc } };

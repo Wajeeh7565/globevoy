@@ -948,6 +948,7 @@ function recommendationIntelligence({ env, originCode, interests = [], scheduleD
   }
   function score(trip, cities) {
     const legs = trip.legs || [];
+    const stays = trip.stays || [];
     const first = legs[0];
     const gateway = first && scheduleIndex && gatewaysFor(String(first.date).slice(0, 7)).get(first.to);
     const next = legs[1];
@@ -956,7 +957,7 @@ function recommendationIntelligence({ env, originCode, interests = [], scheduleD
     const gatewayBonus = gateway ? 0.04 * gateway.gatewayScore : 0;
     const onwardBonus = onward && onward.monthSummary.daysWithService > 0 ? 0.025 : 0;
     const enriched = c2 && catalogueAdapter.c2OverlayStatus.applied;
-    const destinationBonus = enriched ? (trip.stays || []).reduce((sum, stay, index) => {
+    const destinationBonus = enriched ? stays.reduce((sum, stay, index) => {
       const record = catalogueAdapter.getByCityId(cities.get(stay.city)?.cityId);
       if (!record?.experienceIntelligence) return sum;
       const month = String(legs[index]?.date || trip.start).slice(0, 7);
@@ -967,7 +968,7 @@ function recommendationIntelligence({ env, originCode, interests = [], scheduleD
         destinationScores.set(key, (match ? 0.06 * (match.score - 0.5) : 0) + (season.known ? 0.03 * (season.score - 0.5) : 0));
       }
       return sum + destinationScores.get(key);
-    }, 0) / Math.max(1, trip.stays.length) : 0;
+    }, 0) / Math.max(1, stays.length) : 0;
     return gatewayBonus + onwardBonus + destinationBonus;
   }
   return { score, c2Applied: c2 && catalogueAdapter.c2OverlayStatus.applied, scheduleLoaded: !!scheduleIndex };

@@ -231,10 +231,12 @@ test('public guest and member verification share the guarded pool and never hono
   const { ARMS, buildCases, runArm } = require('../performance/v55-quality-benchmark.cjs');
   const { getGeneratedTour } = require('../../backend/services/domain/tours/generated-tour');
   const sample = buildCases().find(c => c.id === 'LHR|4000|GBP|couple');
+  const portfolios = [];
   for (const audience of ['guest', 'member']) {
     let result, verification;
     const arm = { ...ARMS[3], plannerV2Team: false, env: { ...ARMS[3].env,
-      FARE_MAP_VERIFICATION_BUDGET: '20', EXPERIENCE_PORTFOLIO_V56: 'on', EXPERIENCE_PORTFOLIO_FLEX_V56: 'on'
+      FARE_MAP_VERIFICATION_BUDGET: '20', EXPERIENCE_PORTFOLIO_V56: 'on', EXPERIENCE_PORTFOLIO_FLEX_V56: 'on',
+      PLANNER_V2_GUEST_LIVE_SLOTS: '0'
     } };
     const { rows: [row] } = await runArm(arm, [sample], 4, async (query, options) => {
       result = await getGeneratedTour({ ...query, budgetFlexOptIn: true, budgetFlexAmount: 100 }, {
@@ -245,14 +247,88 @@ test('public guest and member verification share the guarded pool and never hono
     });
     assert.equal(result.poolMode, true);
     assert.equal(result.diagnostics.experiencePortfolio?.mode, 'on');
-    assert.ok(result.tours.length >= 1 && result.tours.length <= 4);
+    assert.equal(result.tours.length, 4);
     assert.ok(verification.attempts.length <= 8);
     assert.ok(row.ignavHttpCalls + row.nuiteeHttpCalls <= 20);
+    assert.notEqual(result.diagnostics.guestLowestSlotLast, true);
     for (const tour of result.tours) {
       assert.ok(tour.displayBudget.lineItems.exactTotal <= 3600);
       assert.notEqual(tour.portfolioOption?.requiresBudgetFlexConsent, true);
+      assert.ok(tour.stops.every(stop => stop.hotel.nuiteeLiveRate.privateRoom === true &&
+        stop.hotel.nuiteeLiveRate.feesVerified === true));
     }
+    portfolios.push(result.tours.map(tour => [tour.portfolioRole, tour.displayBudget.lineItems.exactTotal]));
   }
+  assert.deepEqual(portfolios[0], portfolios[1]);
+});
+
+test('non-Toronto public V2 shows no shared-room or over-budget substitute when all live hotels fail', async () => {
+  const { ARMS, buildCases, runArm } = require('../performance/v55-quality-benchmark.cjs');
+  const { getGeneratedTour } = require('../../backend/services/domain/tours/generated-tour');
+  const sample = buildCases().find(c => c.id === 'LHR|4000|GBP|couple');
+  const arm = { ...ARMS[3], plannerV2Team: false, env: { ...ARMS[3].env,
+    FARE_MAP_VERIFICATION_BUDGET: '20', EXPERIENCE_PORTFOLIO_V56: 'on' } };
+  for (const fault of ['shared room', 'over budget']) {
+    let result;
+    const { rows: [row] } = await runArm(arm, [sample], 4, async (query, options) => {
+      result = await getGeneratedTour(query, { ...options, liveCheckMaxSends: 20, publicV2: { audience: 'guest', portfolio: true },
+        async fetch(...args) {
+          const reply = await options.fetch(...args);
+          const body = JSON.parse(await reply.text());
+          for (const hotel of body?.data || []) for (const room of hotel.roomTypes || []) {
+            if (fault === 'over budget') room.offerRetailRate.amount *= 20;
+            for (const rate of room.rates || []) {
+              if (fault === 'shared room') rate.name = 'Shared Dormitory Bed';
+              else rate.retailRate.total[0].amount *= 20;
+            }
+          }
+          return { ...reply, text: async () => JSON.stringify(body) };
+        }
+      });
+      return result;
+    });
+    assert.equal(result.tours.length, 0, fault);
+    assert.ok(row.nuiteeHttpCalls > 0 && row.ignavHttpCalls + row.nuiteeHttpCalls <= 20, fault);
+    assert.ok(result.diagnostics.poolChecks <= 8, fault);
+  }
+});
+
+test('Toronto C$5,000 portfolio preserves unupgraded Savings and the same-route cache-only Comfort in all lanes', async () => {
+  const { ARMS, buildCases, runArm } = require('../performance/v55-quality-benchmark.cjs');
+  const { getGeneratedTour } = require('../../backend/services/domain/tours/generated-tour');
+  const sample = buildCases().find(c => c.id === 'YYZ|5000|CAD|solo');
+  const optionsEnv = { ...ARMS[3].env, FARE_MAP_BUDGET_HARDENING: 'on', FARE_MAP_VERIFICATION_BUDGET: '20',
+    EXPERIENCE_PORTFOLIO_V56: 'on', PLANNER_V2_GUEST_LIVE_SLOTS: '0' };
+  const rows = [];
+  for (const lane of ['team', 'guest', 'member']) {
+    let result, verification;
+    const { rows: [row] } = await runArm({ ...ARMS[3], plannerV2Team: lane === 'team', env: optionsEnv }, [sample], 4,
+      async (query, options) => {
+        result = await getGeneratedTour(query, {
+          ...options, ...(lane === 'team' ? {} : { publicV2: { audience: lane, portfolio: true }, liveCheckMaxSends: 20 }),
+          onVerification: value => { verification = value; options.onVerification(value); }
+        });
+        return result;
+      });
+    rows.push({ lane, result, verification, row });
+  }
+  for (const { lane, result, verification, row } of rows) {
+    const offers = Object.fromEntries(result.tours.map(t => [t.portfolioRole, t]));
+    const cards = result.tours.map(t => [t.portfolioRole, t.displayBudget.lineItems.exactTotal]);
+    console.log(JSON.stringify({ lane, cards, ignav: row.ignavHttpCalls, nuitee: row.nuiteeHttpCalls, checks: verification.attempts.length }));
+    assert.ok(result.diagnostics.budgetHardening?.active, lane);
+    assert.equal(Object.keys(offers).length, 4, lane);
+    assert.ok(offers['maximum-savings'].stops.every(stop => !stop.hotel.budgetUpgrade), lane);
+    const balanced = offers['balanced-experience'], comfort = offers['comfort-upgrade'];
+    assert.deepEqual(balanced.stops.map(stop => stop.cityId), comfort.stops.map(stop => stop.cityId), lane);
+    assert.equal(result.diagnostics.experiencePortfolio.zeroExtraSendComfortBuilt, true, lane);
+    assert.ok(verification.attempts.length <= 8 && row.ignavHttpCalls + row.nuiteeHttpCalls <= 20, lane);
+    assert.equal(new Set(verification.attempts.map(attempt => attempt.cities.join('>'))).size, verification.attempts.length, lane);
+    assert.ok(result.tours.every(t => t.displayBudget.lineItems.exactTotal <= 4500), lane);
+  }
+  const cardPrices = result => Object.fromEntries(result.tours.map(t => [t.portfolioRole, t.displayBudget.lineItems.exactTotal]));
+  assert.deepEqual(cardPrices(rows[1].result), cardPrices(rows[2].result));
+  assert.equal(cardPrices(rows[1].result)['maximum-savings'], cardPrices(rows[0].result)['maximum-savings']);
 });
 
 test('parseBudgetFlexConsent is strictly fail-closed without flag and explicit customer opt-in', () => {
