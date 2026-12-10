@@ -14,7 +14,18 @@ const MINUTE = 60_000;
 const DAY = 86_400_000;
 const digest = value => createHash('sha256').update(value).digest('hex');
 const on = value => String(value || '').trim().toLowerCase() === 'on';
-const enabled = (env = process.env) => on(env.PUBLIC_V2_SERVING);
+const MAX_ALLOCATION_MS = 7 * DAY;
+
+// The public V2 allocation is time-boxed: PUBLIC_V2_ALLOCATION_EXPIRES_AT must be a valid UTC time at most seven days
+// ahead. Missing, invalid, too distant or past: public V2 is off and every search is served by V55, as before
+// activation. Renewal is a new owner-approved expiry.
+function allocationExpiry(env, now) {
+  const raw = String(env.PUBLIC_V2_ALLOCATION_EXPIRES_AT || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?Z$/.test(raw)) return null;
+  const at = Date.parse(raw);
+  return Number.isFinite(at) && at > now && at - now <= MAX_ALLOCATION_MS ? at : null;
+}
+const enabled = (env = process.env, now = Date.now()) => on(env.PUBLIC_V2_SERVING) && allocationExpiry(env, now) != null;
 
 // What a public search needs to run (verification budget, booking-evidence signing, durable provider quotas),
 // apart from the admission counters. Offline acceptance uses this to serve without public admission.
@@ -27,8 +38,9 @@ function servingPolicy(env) {
   return { budget };
 }
 
-function policy(env) {
+function policy(env, now = Date.now()) {
   const serving = servingPolicy(env);
+  if (allocationExpiry(env, now) == null) return null;
   const table = String(env.PUBLIC_V2_ADMISSION_TABLE || env.IGNAV_CONTROL_TABLE || '');
   const daily = Number(env.PUBLIC_V2_REQUESTS_PER_DAY);
   if (!serving || !/^[a-zA-Z0-9_.-]{3,255}$/.test(table) ||
@@ -105,42 +117,57 @@ function update(TableName, key, start, end, limit) {
   } };
 }
 
-async function reserveAdmission({ config, network, subject, dynamo, clock }) {
-  const now = clock();
-  const minute = Math.floor(now / MINUTE) * MINUTE;
-  const day = Math.floor(now / DAY) * DAY;
-  const rows = subject ? [update(config.table, 'account#' + digest(subject), minute, minute + MINUTE, 4)] : [
-    update(config.table, 'daily', day, day + DAY, config.daily),
-    update(config.table, 'network#' + digest(network), minute, minute + MINUTE, 6)
-  ];
+// One conditional transaction over the given counter rows: 200 when all had room, 429 when one was full,
+// 503 when the store failed (fail closed).
+async function reserve(rows, { dynamo, clock, deadline }) {
   try {
     await client({ dynamo }).send(cmd('TransactWriteItemsCommand', { ClientRequestToken: randomUUID(), TransactItems: rows }),
       { abortSignal: AbortSignal.timeout(1500) });
-    return clock() < minute + MINUTE ? 200 : 429;
+    return deadline == null || clock() < deadline ? 200 : 429;
   } catch (error) {
     return error?.CancellationReasons?.some(reason => reason.Code === 'ConditionalCheckFailed') ? 429 : 503;
   }
 }
 
+// Abuse protection for every search while public V2 is enabled, including V55 fallback: six a minute per IPv4
+// address or IPv6 /64, and four a minute per verified account.
+function rateLimit({ config, network, subject, dynamo, clock }) {
+  const minute = Math.floor(clock() / MINUTE) * MINUTE;
+  const row = subject ? update(config.table, 'account#' + digest(subject), minute, minute + MINUTE, 4)
+    : update(config.table, 'network#' + digest(network), minute, minute + MINUTE, 6);
+  return reserve([row], { dynamo, clock, deadline: minute + MINUTE });
+}
+
+// The public V2 daily allocation (UTC day). It is taken last, only by a search that passed every other check, so a
+// rejected request never uses it. When it is full the search falls back to V55; it is not rejected.
+function allocate({ config, dynamo, clock }) {
+  const day = Math.floor(clock() / DAY) * DAY;
+  return reserve([update(config.table, 'daily', day, day + DAY, config.daily)], { dynamo, clock });
+}
+
 async function admit(event, { env = process.env, dynamo, verify = verifyAccessToken, clock = Date.now } = {}) {
-  const config = policy(env);
+  const config = policy(env, clock());
   if (!config) return { status: 503 };
   // Use the AWS Function URL context. Client headers and browser IDs do not control admission identity.
   const network = networkAddress(event.requestContext?.http?.sourceIp);
   if (!network) return { status: 503 };
   const authorization = Object.entries(event.headers || {}).find(([key]) => key.toLowerCase() === 'authorization')?.[1];
-  const status = await reserveAdmission({ config, network, dynamo, clock });
+  const status = await rateLimit({ config, network, dynamo, clock });
   if (status !== 200) return { status };
   let principal = null;
   if (authorization != null) {
     if (typeof authorization !== 'string' || !/^Bearer [^ ,]{1,8192}$/i.test(authorization)) return { status: 401 };
     try { principal = await verify(event); } catch (_) { return { status: 401 }; }
     if (!principal?.sub || typeof principal.sub !== 'string') return { status: 401 };
-    const accountStatus = await reserveAdmission({ config, subject: principal.sub, dynamo, clock });
+    const accountStatus = await rateLimit({ config, subject: principal.sub, dynamo, clock });
     if (accountStatus !== 200) return { status: accountStatus };
   }
   const team = await teamModeFor(event, { env, verify: async () => principal });
-  return { status, team, budget: config.budget, audience: principal ? 'member' : 'guest' };
+  const audience = principal ? 'member' : 'guest';
+  const allocation = await allocate({ config, dynamo, clock });
+  if (allocation === 503) return { status: 503 };
+  if (allocation === 429) return { status: 200, fallback: 'v55', reason: 'public-v2-daily-allocation-exhausted', team, audience };
+  return { status, team, budget: config.budget, audience };
 }
 
-module.exports = { MAX_SENDS, enabled, admit, policy, servingPolicy, publicRequest, issueBookingEvidence, finishPublicResult, serveAdmitted };
+module.exports = { MAX_SENDS, MAX_ALLOCATION_MS, allocationExpiry, enabled, admit, policy, servingPolicy, publicRequest, issueBookingEvidence, finishPublicResult, serveAdmitted };

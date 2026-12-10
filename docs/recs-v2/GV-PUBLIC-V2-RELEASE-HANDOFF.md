@@ -12,6 +12,12 @@ The accepted baseline is `13627ff4bf84118f2e2e9ddc5538627a05892cfd`. PR #311 rem
 
 ## Required activation configuration
 
+**Admission (correction, 2026-12-10).** With public V2 on, every `/api/generated-tour` search first passes the network
+limit (six a minute per IPv4 address or IPv6 /64) and, when signed in, token verification and the account limit (four a
+minute). Only then does it take one unit of the V2 daily allocation (`PUBLIC_V2_REQUESTS_PER_DAY`, UTC day). When the
+allocation is full the search is served by V55 (response field `publicV2Fallback`), not rejected. Rate-limit denials
+remain 429, invalid sign-in remains 401, and admission storage failures remain 503. Provider quotas apply to both lanes.
+
 Preserve `PLANNER_V2_QUALITY_V55=on`, `FARE_MAP_BUDGET_HARDENING=on`, two member slots, existing layover and stop settings, and the existing Ignav limits of 670 daily and 4,750 monthly. Published version 56 has the same rollback code as the prior production observation. Its different settings are expected. Capture and restore effective live `$LATEST` settings.
 
 | Setting | Initial deployment | Approved public activation |
@@ -22,6 +28,7 @@ Preserve `PLANNER_V2_QUALITY_V55=on`, `FARE_MAP_BUDGET_HARDENING=on`, two member
 | `EXPERIENCE_PORTFOLIO_FLEX_V56`, `SCHEDULE_PRESCREEN` | off | off |
 | `FARE_MAP_VERIFICATION_BUDGET` | Preserve `20` | `20` |
 | `PUBLIC_V2_REQUESTS_PER_DAY` | Leave unset | Owner-approved volume |
+| `PUBLIC_V2_ALLOCATION_EXPIRES_AT` | Leave unset | Owner-approved UTC expiry, at most seven days ahead (for example `2026-12-17T19:00:00Z`). Missing, invalid, too distant or past: public V2 is off and V55 serves every search. Renew with a new approved expiry. |
 | `PUBLIC_V2_ADMISSION_TABLE` | Leave unset | Defaults to `IGNAV_CONTROL_TABLE`. Confirm the key schema, atomic update permissions and TTL. |
 | `NUITEE_CONTROL_TABLE`, `NUITEE_QUOTA_*` | Leave disabled | Approve existing supplier limits and bootstrap the matching quota control row and IAM access. |
 | `SCHEDULE_STATS_PATH` | Leave unset | `/var/task/data/globevoy-derived-schedules-v2.json` for the approved aggregate package. |

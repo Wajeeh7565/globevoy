@@ -559,11 +559,13 @@ exports.handler = async function handler(event, context = {}) {
       if (admission && admission.status !== 200) return rejection(admission.status, admission.status === 429
         ? 'Too many trip searches. Try again in a minute.' : admission.status === 401
           ? 'Sign in again to search with your account.' : 'Trip search is temporarily unavailable.');
+      // A full public V2 daily allocation falls back to V55 after the same rate limits and sign-in checks.
+      const publicAdmission = admission && !admission.fallback ? admission : null;
       const team = admission?.team || (contract && query.gvTeamOptIn !== '1' ? {}
         : await require('./services/domain/planner-v2/team-access').teamModeFor(event));
       // Public V2: the same request, evidence and result steps the metered acceptance campaign runs
       // (public-serving.serveAdmitted).
-      const publicV2 = admission ? publicServing.publicRequest({ ...admission, team }, contract) : null;
+      const publicV2 = publicAdmission ? publicServing.publicRequest({ ...publicAdmission, team }, contract) : null;
       if (publicV2) Object.assign(canary683K.query, publicV2.query);
       const result = await getGeneratedTour(generatedTourQuery687BP1(canary683K.query, event.headers || {}), {
         ...require('./services/domain/tours/verified-alternative-headers').options(event.headers),
@@ -573,7 +575,8 @@ exports.handler = async function handler(event, context = {}) {
         ...(publicV2 ? publicV2.options : {})
       });
       publicServing.issueBookingEvidence(result, tour => bookingEvidence.issue(tour));
-      if (admission) publicServing.finishPublicResult(result, admission, contract);
+      if (publicAdmission) publicServing.finishPublicResult(result, publicAdmission, contract);
+      else if (admission?.fallback) result.publicV2Fallback = { lane: admission.fallback, reason: admission.reason };
       return { statusCode: 200, headers: (admission||result.verifiedAlternativeToken||result.diagnostics?.verifiedAlternativeReused)?{...corsHeaders(),'Cache-Control':'private, no-store'}:corsHeaders(), body: JSON.stringify(result) };
     } catch (error) {
       if (isMultiCityValidationError(error)) {
