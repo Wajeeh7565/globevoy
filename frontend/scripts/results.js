@@ -6,7 +6,9 @@
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
   const constrained = () => reduce.matches || Boolean(navigator.connection?.saveData);
   const search = S.readSearch();
-  const member = S.isMember();
+  const owner = S.memberId();
+  const member = !!owner;
+  const handoff = window.GlobevoyTripHandoff;
 
   // ---------- formatting ----------
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -222,8 +224,20 @@
     const notes = S.portfolioNotes(portfolio);
     $('#summary-note').textContent = [...notes, 'You confirm the final price when you book with the airline and hotel.'].join(' · ');
     $('#summary-origin').textContent = [v.origin.name, v.origin.country].filter(Boolean).join(', ');
-    $('#book').href = S.tripDetailsUrl(tour, search);
-    $('#book').onclick = () => feedback('book_click');
+    const book = $('#book');
+    if (t.selection) {
+      book.href = S.detailsUrl(tour, search, t.selection.id);
+      handoff.backup(t.selection);
+    } else book.removeAttribute('href');
+    book.onclick = event => {
+      if (!t.selection || S.memberId() !== owner) {
+        event.preventDefault();
+        $('#portfolio-save-status').textContent = 'Please reopen your trips in the original session.';
+        return;
+      }
+      feedback('book_click');
+      handoff.forward(event, t.selection);
+    };
     const save = $('#save-portfolio-option');
     save.hidden = !member || !portfolio || savedView;
     save.textContent = 'Save in this browser';
@@ -692,7 +706,8 @@
       showState('input', { kicker: 'Almost there', title: 'Tell us your budget first', copy: 'GlobeVoy plans the whole trip around one number: your total budget for flights and hotels.', primaryText: 'Enter a budget', primaryHref: homeUrl() });
       return;
     }
-    const saved = S.savedTrip();
+    const snapshot = new URLSearchParams(location.search).get('snapshot');
+    const saved = handoff.isSelection(snapshot) ? await handoff.load() : S.savedTrip();
     if (saved) {
       savedView = true;
       document.body.classList.add('is-saved-view');
@@ -702,7 +717,7 @@
       await showTrips([trip], 'Saved trip. Prices may have changed since you saved it.');
       return;
     }
-    if (S.isPortfolioSnapshot(new URLSearchParams(location.search).get('snapshot'))) {
+    if (handoff.isSelection(snapshot) || S.isPortfolioSnapshot(snapshot)) {
       showState('error', { kicker: 'Saved trip', title: 'Saved option unavailable',
         copy: 'Open this option in its original browser and account, or start a new search.',
         primaryText: 'New search', primaryHref: homeUrl() });
@@ -794,7 +809,8 @@
     trips = await Promise.all(list.map(async t => {
       const evidence = await window.GlobevoyJourneyQuote?.readVerifiedQuote(t.tour);
       const tour = evidence ? { ...t.tour, displayBudget: evidence.quote.displayBudget } : t.tour;
-      const entry = { ...t, tour, portfolio: S.portfolioOption(tour), view: buildView(tour), verifiedUntil: Number(evidence?.expiresAt) || 0 };
+      const selection = await handoff.prepare(tour, owner);
+      const entry = { ...t, tour, selection, portfolio: S.portfolioOption(tour), view: buildView(tour), verifiedUntil: Number(evidence?.expiresAt) || 0 };
       if (entry.verifiedUntil) setTimeout(() => {
         if (trips[active] !== entry) return;
         $('#live-note').textContent = 'Previous prices · verification required';

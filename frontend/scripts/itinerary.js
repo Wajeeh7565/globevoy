@@ -315,6 +315,8 @@
     $('#new-search').href = homeUrl();
     $('#gv-mtd-adjust').href = homeUrl();
     $('#gv-mtd-booking').href = bookingUrl();
+    H.carry($('#gv-mtd-booking'));
+    H.carry($('#gv-mtd-back'));
   }
 
   function showError(message) {
@@ -335,7 +337,7 @@
         verifiedUntil = Number(verified.expiresAt) || 0;
         setTimeout(() => { if (view) refreshLabels(); }, Math.max(0, verifiedUntil - Date.now()));
       }
-      H.remember(tour);
+      if (!H.isSelection(q.get('snapshot'))) H.remember(tour);
       render();
       bindActions();
     } catch (error) {

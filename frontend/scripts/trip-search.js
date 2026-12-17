@@ -328,7 +328,9 @@
     try {
       const saved = JSON.parse(sessionStorage.getItem(key) || 'null');
       if (saved?.trips?.some(trip => isFullyLive(trip.tour))) {
-        if (!saved.trips.some(trip => hasPortfolio(trip.tour))) return saved;
+        if (!saved.trips.some(trip => hasPortfolio(trip.tour))) {
+          return (saved.resultOwner || null) === owner ? saved : null;
+        }
         const trips = saved.portfolioOwner === (owner || 'guest:' + GUEST_ID) ? saved.trips
           .filter(trip => portfolioMatchesSearch(trip.tour, search))
           .map(trip => portfolioEntry(trip.tour)).filter(Boolean) : [];
@@ -528,17 +530,17 @@
         poolSize: Number(payload.poolSize) || 0, poolRemaining: Number(payload.poolRemaining) || 0,
         multiCityHint: labelled.length && payload.multiCityHint ? payload.multiCityHint : null };
       if (labelled.length) {
-        try { sessionStorage.setItem(key, JSON.stringify(portfolio ? { ...result, portfolioOwner: owner || 'guest:' + GUEST_ID } : result)); } catch (_) { /* storage full */ }
+        try { sessionStorage.setItem(key, JSON.stringify(portfolio ? { ...result, portfolioOwner: owner || 'guest:' + GUEST_ID } : { ...result, resultOwner: owner })); } catch (_) { /* storage full */ }
       }
       return complete(result, labelled.length ? 'results' : 'empty');
     }
     // Older API: its answer to this request is the main option's answer; reuse it.
-    const result = await findTripsByRole(search, member, key, payload || undefined, lineage, failed);
+    const result = await findTripsByRole(search, member, key, payload || undefined, lineage, failed, owner);
     return complete(result, result.trips.length ? 'results' : result.failed ? (result.timedOut ? 'timeout' : 'api_error') : 'empty');
   }
 
   // Older API: one request per option (kept so the page works with either backend).
-  async function findTripsByRole(search, member, key, prefetched, lineage, failedRoutes) {
+  async function findTripsByRole(search, member, key, prefetched, lineage, failedRoutes, owner) {
     const api = window.GlobevoyApi;
     const roles = member ? ROLES : ROLES.slice(0, 1);
     const settled = await Promise.allSettled(roles.map((role, i) => (i === 0 && prefetched ? Promise.resolve(prefetched) :
@@ -599,12 +601,12 @@
     const result = { at: Date.now(), trips: labelled, noTrip: labelled.length ? null : noTrip, failed: !labelled.length && failures === roles.length,
       timedOut: settled.some(row => row.status === 'rejected' && row.reason?.code === 'timeout') };
     if (labelled.length) {
-      try { sessionStorage.setItem(key, JSON.stringify(result)); } catch (_) { /* storage full */ }
+      try { sessionStorage.setItem(key, JSON.stringify({ ...result, resultOwner: owner })); } catch (_) { /* storage full */ }
     }
     return result;
   }
 
-  // Hand a trip to the existing trip-details and booking pages.
+  // Only explicit browser saves use the historical long-lived snapshot format.
   function tripDetailsUrl(tour, search) {
     const portfolioId = portfolioSnapshotId(tour);
     const id = portfolioId || 'gv2-' + Math.abs(hash(routeKey(tour) + '|' +
@@ -616,7 +618,10 @@
       if (portfolioId) sessionStorage.setItem('globevoy.multi.selected.portfolio-id.v1', id);
       else sessionStorage.removeItem('globevoy.multi.selected.portfolio-id.v1');
     } catch (_) { /* private mode */ }
-    try { window.name = 'globevoy.trip.handoff.v1:' + JSON.stringify({ id, tour: clone }); } catch (_) { /* too large */ }
+    return detailsUrl(tour, search, id);
+  }
+
+  function detailsUrl(tour, search, id) {
     const p = new URLSearchParams();
     p.set('generated', 'true');
     p.set('saved', 'true');
@@ -625,12 +630,13 @@
     p.set('origin', search.origin);
     p.set('budget', String(search.budget));
     p.set('currency', search.currency);
-    p.set('passengers', String(search.adults));
-    p.set('adults', String(search.adults));
-    p.set('children', '0');
+    const party = tour.passengerPricing;
+    p.set('passengers', String(party?.travellers ?? search.adults));
+    p.set('adults', String(party?.adults ?? search.adults));
+    p.set('children', String(party?.children ?? 0));
     p.set('tripLength', 'auto');
     p.set('dateMode', 'flexible');
-    p.set('savedStops', (tour.cities || []).map(c => c.id || c.cityId || c.code).join(','));
+    if (!window.GlobevoyTripHandoff?.isSelection(id)) p.set('savedStops', (tour.cities || []).map(c => c.id || c.cityId || c.code).join(','));
     const departure = tour.itineraryDatePlan?.canonicalDepartureDate;
     if (departure) { p.set('savedDepartureDate', departure); p.set('departureDate', departure); }
     if (search.month) p.set('month', search.month);
@@ -663,6 +669,7 @@
       const env = id ? JSON.parse(localStorage.getItem('globevoy.generated.snapshot.v1.' + id) || 'null') : null;
       if (env?.tour?.cities?.length && !hasPortfolio(env.tour)) return env.tour;
     } catch (_) { /* fall through */ }
+    if (id) return null;
     try {
       const tour = JSON.parse(sessionStorage.getItem('globevoy.multi.selected.v1') || 'null');
       if (tour?.cities?.length && !hasPortfolio(tour)) return tour;
@@ -680,7 +687,7 @@
     pageSid: PAGE_SID,
     guestId: GUEST_ID,
     ROLES, CURRENCIES, PACES, resultsUrl, readSearch, apiParams, isMember, signIn, isFullyLive, findTrips, rememberShuffleParent,
-    tripDetailsUrl, tripTotal, saveInBrowser, savedTrip, hasPortfolio, portfolioOption, portfolioEntry, portfolioNotes,
+    memberId, detailsUrl, tripDetailsUrl, tripTotal, saveInBrowser, savedTrip, hasPortfolio, portfolioOption, portfolioEntry, portfolioNotes,
     portfolioCosts, exactMoney, isPortfolioSnapshot, portfolioSnapshotId
   });
 })();
