@@ -61,3 +61,21 @@ test('an Explore failure cannot swap the selected itinerary or check another can
  assert.equal(count,0);
  assert.equal((await mod.verifyOne([tour],mod.shape(tour),check)).ok,false);assert.equal(count,1);
 });
+
+test('selected discovery awaits both adapters before closing its metered session',async()=>{
+ const {ARMS,runArm,buildCases}=require('../../performance/v55-quality-benchmark.cjs');
+ const {getGeneratedTour}=require(d+'tours/generated-tour.js');
+ const sample=buildCases().find(x=>x.id==='LHR|4000|GBP|couple');
+ await runArm(ARMS[0],[sample],3,async(q,o)=>{
+   let pool;
+   const main=await getGeneratedTour(q,{...o,discoverySnapshot:x=>{pool=x.slice()}});
+   assert.ok(main.tour);
+   const key=mod.shape(main.tour);
+   assert.ok(pool.some(x=>mod.shape(x)===key));
+   const checked=await getGeneratedTour(q,{...o,selectedDiscovery:key});
+   assert.ok(checked.ok);
+   assert.equal(mod.shape(checked.tour),key);
+   assert.ok(checked.tour.displayBudget.lineItems.exactTotal>0);
+   return main;
+ });
+});

@@ -4570,7 +4570,8 @@ async function getFareMapGeneratedTourCore(query,options) {
     // Only a server-authenticated Explore selection enters this branch.
     if (options.selectedDiscovery) {
       if (!session || options.publicV2 || v2Team) return {ok:false};
-      return require('../discovery/selective').verifyOne(queue, options.selectedDiscovery, async source => {
+      // Await here so the enclosing finally does not close the supplier session mid-check.
+      return await require('../discovery/selective').verifyOne(queue, options.selectedDiscovery, async source => {
         const checked = await shareVerification(source);
         if (!checked.tour || !verifiedStays(checked.tour, source) ||
             (pilot ? !withinPilotBudget(checked.tour) : overWithProtectedDisplayBudget(checked.tour))) return {reason:'ineligible'};
