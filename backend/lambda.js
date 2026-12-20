@@ -529,6 +529,9 @@ exports.handler = async function handler(event, context = {}) {
     }
   }
 
+  if (path === '/api/stay-selection' || path === '/api/explore-selection') {
+    return require('./services/domain/discovery/selective').handle(event,context,corsHeaders(),getGeneratedTour);
+  }
   if (path === '/api/booking-evidence') {
     const response = (statusCode, payload) => ({ statusCode, headers: { ...corsHeaders(), 'Cache-Control': 'no-store' }, body: JSON.stringify(payload) });
     if (method !== 'POST') return response(405, { ok: false });
@@ -568,6 +571,8 @@ exports.handler = async function handler(event, context = {}) {
       const publicV2 = publicAdmission ? publicServing.publicRequest({ ...publicAdmission, team }, contract) : null;
       if (publicV2) Object.assign(canary683K.query, publicV2.query);
       const result = await getGeneratedTour(generatedTourQuery687BP1(canary683K.query, event.headers || {}), {
+        includeChoices: true,
+        anonymousWeb: !headerValue683K(event.headers || {},'authorization'),
         ...require('./services/domain/tours/verified-alternative-headers').options(event.headers),
         onVerification: context[CAPTURE_VERIFICATION], getRemainingTimeInMillis: context.getRemainingTimeInMillis?.bind(context),
         ...(team.mode ? { plannerV2Mode: team.mode, plannerV2Team: team.subHash } : {}),
@@ -577,7 +582,7 @@ exports.handler = async function handler(event, context = {}) {
       publicServing.issueBookingEvidence(result, tour => bookingEvidence.issue(tour));
       if (publicAdmission) publicServing.finishPublicResult(result, publicAdmission, contract);
       else if (admission?.fallback) result.publicV2Fallback = { lane: admission.fallback, reason: admission.reason };
-      return { statusCode: 200, headers: (admission||result.verifiedAlternativeToken||result.diagnostics?.verifiedAlternativeReused)?{...corsHeaders(),'Cache-Control':'private, no-store'}:corsHeaders(), body: JSON.stringify(result) };
+      return { statusCode: 200, headers: (admission||result.supplement||result.verifiedAlternativeToken||result.diagnostics?.verifiedAlternativeReused)?{...corsHeaders(),'Cache-Control':'private, no-store'}:corsHeaders(), body: JSON.stringify(result) };
     } catch (error) {
       if (isMultiCityValidationError(error)) {
         return { statusCode: 400, headers: corsHeaders(), body: JSON.stringify(buildMultiCityValidationErrorResponse(error)) };

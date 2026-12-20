@@ -1,0 +1,63 @@
+'use strict';
+const {test}=require('node:test'), assert=require('node:assert/strict');
+const d='../../../backend/services/domain/';
+const mod=require(d+'discovery/selective'),evidence=require(d+'pricing/booking-evidence');
+const {attachTourPresentation}=require(d+'pricing/budget-presentation');
+process.env.AWS_LAMBDA_FUNCTION_NAME='globevoy-recommendations';
+process.env.BOOKING_EVIDENCE_SIGNING_KEY=require('node:crypto').randomUUID();
+const origin='https://globevoy.com',query={pool:'1',__gvRequestOrigin687B:origin,currency:'CAD',budget:'2500'};
+const observedAt=new Date().toISOString();
+const leg=(from,to,departureDate)=>({from:{code:from},to:{code:to},departureDate,providerDateEvidence:{sourceType:'LIVE',
+  observedAt,departureDate,exactDateMatch:true,productionEligible:true,providerPartyTotalAmount:250,providerCurrency:'CAD'}});
+function hotel(id,n){
+ return {name:id,nuiteeHotelId:id,checkIn:'2027-03-22',checkOut:'2027-03-25',estimatedStayUsd:n,
+  nuiteeLiveRate:{sourceType:'LIVE',amount:n,totalUsd:n,currency:'CAD',observedAt,checkin:'2027-03-22',checkout:'2027-03-25',payAtHotelAmount:10},
+  nuiteeWhitelabel:{url:'https://example.org/hotels/'+id,checkoutUrl:'https://example.org/booking?offerId='+id}};
+}
+const stop={city:'Lisbon',cityId:'lis',nights:3,arrivalDate:'2027-03-22',departureDate:'2027-03-25',hotel:hotel('original',700)};
+const tour=attachTourPresentation({tourId:'id',fareMap:{arrivalDatesVerified:true},origin:{code:'YYZ'},totalBudgetUsd:1800,
+ usableTripBudgetUsd:1620,reserveAmountUsd:180,totalHotelEstimateUsd:700,estimatedTotalUsd:1100,
+ legs:[leg('YYZ','LIS','2027-03-21'),leg('LIS','YYZ','2027-03-25')],stops:[stop],cities:[stop]},query);
+const pool=[500,900,2200].map(n=>({hotelName:'stay'+n,hotelId:String(n),offerId:'offer'+n,currency:'CAD',portfolioVerified:true,n}));
+const post=(token,choice,host=origin)=>mod.handle({rawPath:'/api/stay-selection',headers:{origin:host,'content-type':'application/json'},
+ requestContext:{http:{method:'POST'}},body:JSON.stringify({token,choice})});
+async function run(){
+ const main=structuredClone(tour);
+ const r=await mod.run(query,async(q,opts)=>{
+  assert.equal(q,query);
+  mod.capture(pool,()=>pool);mod.observe(stop.hotel,{pool},o=>hotel(o.hotelId,o.n));
+  opts.discoverySnapshot([tour,{...tour,stops:[{...stop,cityId:'new'}]}]);
+  return {tour:main,tours:[main]};
+ },{});
+ assert.deepEqual(r.tour,tour);
+ assert.equal(r.supplement.explore.ideas.length,1);
+ return r.supplement.hotels[0];
+}
+test('only the signed same-stay pool can change a trip, without extra supplier requests',async()=>{
+ const h=await run();
+ for(const i of [1,2,0]){
+  const response=await post(h.token,[i]); assert.equal(response.statusCode,200);
+  const t=JSON.parse(response.body).tour;
+  const proof=evidence.verify(t.bookingEvidence);
+  assert.deepEqual(t.legs,tour.legs);
+  assert.equal(proof.quote.cities[0].hotel.name,h.rows[0][i].name);
+  assert.equal(t.displayBudget.reserveAmount,250);
+  assert.equal(t.displayBudget.amountLeft,2250-500-h.rows[0][i].amount/100);
+ }
+});
+test('overspend, missing stops, modified selections, unrelated origins and expired alternatives fail closed',async()=>{
+ const h=await run();
+ for(const indexes of [[],[3],[999],['1'],[1,0]])assert.equal((await post(h.token,indexes)).statusCode,409);
+ assert.equal((await post('x'+h.token,[1])).statusCode,409);
+ assert.equal((await post(h.token,[1],'https://example.org')).statusCode,403);
+ const now=Date.now;
+ try{Date.now=()=>h.until+1;assert.equal((await post(h.token,[1])).statusCode,409)}finally{Date.now=now}
+});
+test('an Explore failure cannot swap the selected itinerary or check another candidate',async()=>{
+ let count=0;
+ const wrong={...tour,stops:[{...stop,cityId:'other'}]};
+ const check=async()=>{count++;return {arrivalVerified:true,tour:wrong}};
+ assert.equal((await mod.verifyOne([tour],mod.shape(wrong),check)).ok,false);
+ assert.equal(count,0);
+ assert.equal((await mod.verifyOne([tour],mod.shape(tour),check)).ok,false);assert.equal(count,1);
+});

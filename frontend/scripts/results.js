@@ -31,28 +31,13 @@
   const originName = () => String(search.origin).replace(/\s*\([A-Z]{3}\)\s*$/, '');
 
   // ---------- loading screen ----------
-  const loadingStarted = performance.now();
-  let loadingTimer = null;
   function startLoading() {
     $('#loading-budget').textContent = search.budget ? money(search.budget, search.currency) : 'your budget';
     $('#loading-origin').textContent = originName();
     $('#loading-party').textContent = plural(search.adults, 'traveller', 'travellers');
     if (search.month) $('#loading-sub').lastChild.textContent = ' · ' + day(search.month + '-15', { month: 'long', year: 'numeric' });
     drawLoadingArcs();
-    const steps = $$('#loading-steps li');
-    const tick = () => {
-      const s = (performance.now() - loadingStarted) / 1000;
-      steps.forEach((li, i) => {
-        const at = Number(li.dataset.at), next = steps[i + 1] ? Number(steps[i + 1].dataset.at) : Infinity;
-        li.classList.toggle('is-done', s >= next);
-        li.classList.toggle('is-active', s >= at && s < next);
-      });
-      // Eases toward 92% over ~40 s; the last stretch completes when results arrive.
-      $('#loading-bar').style.transform = `scaleX(${0.92 * (1 - Math.exp(-s / 16))})`;
-      if (s > 45) $('#loading-hint').textContent = 'Still checking live prices. Busy routes can take up to a minute.';
-    };
-    tick();
-    loadingTimer = setInterval(tick, 250);
+    $('#loading-hint').textContent = 'Finding trips for you…';
   }
   function drawLoadingArcs() {
     // Decorative: arcs from the origin dot to points across the "globe".
@@ -67,14 +52,8 @@
     $('.loading-dots').innerHTML = dots;
   }
   function stopLoading() {
-    clearInterval(loadingTimer);
-    $('#loading-bar').style.transform = 'scaleX(1)';
-    const film = $('.loading-film');
-    const done = () => { $('#loading').hidden = true; film.pause(); film.removeAttribute('src'); film.load(); };
+    $('#loading').hidden = true;
     document.body.classList.remove('is-loading');
-    if (constrained()) { done(); return; }
-    $('#loading').classList.add('is-leaving');
-    setTimeout(done, 650);
   }
 
   // ---------- state pages (no trip / error) ----------
@@ -138,21 +117,42 @@
     };
   }
 
+  // Restore only the selected index on this history entry. No quote, token,
+  // owner or itinerary is persisted here. The production cache validates ownership.
+  let batchAt = 0;
+  function previousCard(at, count) {
+    if (savedView || !Number.isSafeInteger(at) || at <= 0) return 0;
+    try {
+      const saved = history.state?.gvSelectedCard;
+      if (saved?.at === at && Number.isInteger(saved.index) && saved.index >= 0 && saved.index < count)
+        return saved.index;
+    } catch (_) {}
+    return 0;
+  }
+  function rememberCard(index) {
+    if (!batchAt || savedView) return;
+    try {
+      const state = history.state;
+      if (state != null && (typeof state !== 'object' || Array.isArray(state))) return;
+      history.replaceState({ ...state, gvSelectedCard: { at: batchAt, index } }, '');
+    } catch (_) { /* History may be unavailable. The active selection still works. */ }
+  }
+  function cardTitle(t) {
+    if (t.role === 'best-balance' && t.meta.label === 'Best use of your budget') return 'Best Value';
+    return t.meta.label;
+  }
+
   // ---------- option tabs ----------
   function renderTabs() {
     const wrap = $('#option-tabs');
     wrap.innerHTML = trips.map((t, i) => {
       const v = t.view;
       return `<button class="option-tab" role="tab" id="option-${i}" aria-selected="${i === active}" tabindex="${i === active ? 0 : -1}" data-option="${i}">
-        <span class="option-role">${esc(t.meta.label)}</span>
+        <span class="option-role">${esc(cardTitle(t))}</span>
         <strong>${esc(v.cities.map(c => c.name).join(' → '))}</strong>
         <span class="option-meta"><span>${plural(v.nights, 'night', 'nights')}</span><span>${t.portfolio ? S.exactMoney(t.portfolio.total, v.cur) : money(t.tour.displayBudget?.tripEstimate, v.cur)}</span></span>
       </button>`;
-    }).join('') + (!member && !savedView && !trips.some(t => t.portfolio) ? S.ROLES.slice(1).map(r => `<button class="option-tab is-locked" type="button" data-unlock>
-        <span class="option-role">${esc(r.label)}</span>
-        <strong class="ghost" aria-hidden="true"><i></i><i></i></strong>
-        <span class="option-meta"><svg class="lock" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span>Sign in to see this trip</span></span>
-      </button>`).join('') : '');
+    }).join('');
     $$('.option-tab').forEach(b => {
       b.addEventListener('click', () => selectTrip(Number(b.dataset.option)));
       b.addEventListener('keydown', e => {
@@ -163,7 +163,6 @@
         if (to !== null) { e.preventDefault(); selectTrip(to); $('#option-' + to).focus(); }
       });
     });
-    $$('[data-unlock]').forEach(b => b.addEventListener('click', () => S.signIn()));
     $('#options-note').textContent = savedView && trips[0]?.portfolio ? 'Saved in this browser' : member
       ? (trips.length > 1 ? '' : 'One trip passed every live price check')
       : '';
@@ -185,10 +184,12 @@
     if (!trips[i]) return;
     if (byUser && i !== active) feedback('view', i);
     active = i;
+    if (byUser) rememberCard(i);
     $$('.option-tab').forEach((b, n) => { b.setAttribute('aria-selected', String(n === i)); b.tabIndex = n === i ? 0 : -1; });
     view = trips[i].view;
     stopFrame();
     renderTrip(trips[i]);
+    choices?.buttons();
     resetJourney();
   }
 
@@ -686,6 +687,13 @@
     document.addEventListener('visibilitychange', () => { if (document.hidden) { manualPreview = false; stopFrame(); $$('video').forEach(v => { if (!v.classList.contains('loading-film')) v.pause(); }); } });
   }
 
+  const viewer = S.viewer();
+  let choices;
+  const valid = () => viewer === S.viewer();
+  addEventListener('pageshow', e => {
+    if (!valid() || (e.persisted && history.state?.gvBatch && Date.now()-history.state.gvBatch>=600000))
+      location.replace(homeUrl());
+  });
   async function run() {
     bind();
     if (!search.budget) {
@@ -712,7 +720,14 @@
     let result;
     const params = new URLSearchParams(location.search);
     try {
-      result = await S.findTrips(search, { member, refresh: params.has('more'), force: params.has('retry') });
+      const restore = history.state?.gvBatch;
+      if (restore === -1) throw Error('interrupted');
+      try { history.replaceState({...history.state, gvBatch:-1}, ''); } catch (_) {}
+      result = await S.findTrips(search, { member, restore, refresh: params.has('more'), force: params.has('retry') });
+      if (!valid() || result.aborted) throw Error('interrupted');
+      if (result.trips?.length) {
+        try { history.replaceState({...history.state, gvBatch:result.at}, ''); } catch (_) {}
+      }
     } catch (error) {
       showState('error', {
         kicker: 'Connection problem', title: 'We couldn’t reach our trip planner',
@@ -740,7 +755,7 @@
       }
       return;
     }
-    await showTrips(result.trips, null, result.keptPrevious);
+    await showTrips(result.trips, null, result.keptPrevious, result.at);
     offerMore(result);
     if (result.keptPrevious) {
       const note = document.createElement('p');
@@ -748,10 +763,27 @@
       $('#options-note').prepend(note);
     }
     offerMultiCity(result);
+    if (valid() && result.supplement) {
+      try {
+        choices = window.GVChoices({result, search, valid, get:()=>trips[active], all:()=>trips,
+          update(entry, tour, proof) {
+            entry.tour=tour;
+            entry.view=buildView(tour);
+            entry.verifiedUntil=proof.expiresAt;
+            if (entry === trips[active]) {
+              renderTabs();
+              selectTrip(active, false);
+              offerMore(result);
+              offerMultiCity(result);
+            }
+          }});
+        choices.buttons();
+      } catch (_) { /* Optional choices cannot interrupt the itinerary. */ }
+    }
   }
   function freshSearchUrl() {
     const url = new URL(location.href);
-    url.searchParams.set('retry', '1');
+    url.searchParams.set('retry', String(Date.now()));
     return url.toString();
   }
   // A single-city trip shown because no two-city trip fit (from about C$2,000 down): say what a
@@ -790,7 +822,7 @@
     note.appendChild(a);
   }
 
-  async function showTrips(list, note, keptPrevious = false) {
+  async function showTrips(list, note, keptPrevious = false, at = 0) {
     trips = await Promise.all(list.map(async t => {
       const evidence = await window.GlobevoyJourneyQuote?.readVerifiedQuote(t.tour);
       const tour = evidence ? { ...t.tour, displayBudget: evidence.quote.displayBudget } : t.tour;
@@ -804,11 +836,14 @@
       }, Math.max(0, entry.verifiedUntil - Date.now()));
       return entry;
     }));
-    active = 0; view = trips[0].view;
+    if (!valid()) { location.replace(homeUrl()); return; }
+    batchAt = Number.isSafeInteger(at) && at > 0 ? at : 0;
+    active = previousCard(batchAt, trips.length);
+    view = trips[active].view;
     $('#results').hidden = false;
     $('#options-heading').textContent = savedView ? 'Your trip' : `Trips from ${originName()} for ${money(search.budget, search.currency)}`;
     renderTabs();
-    renderTrip(trips[0]);
+    renderTrip(trips[active]);
     // GV-ANALYTICS-V1: one impression per trip shown, with the result of the live price check.
     if (!keptPrevious) trips.forEach((t, i) => {
       const verified = t.verifiedUntil > Date.now();
@@ -819,12 +854,12 @@
     drawRoute();
     controls();
     if (constrained()) setStatus('Motion is off. Select any destination to explore.');
-    document.title = trips[0].view.cities.map(c => c.name).join(' + ') + ' | GlobeVoy';
+    document.title = trips[active].view.cities.map(c => c.name).join(' + ') + ' | GlobeVoy';
     stopLoading();
     map.invalidateSize();
     fitFull(false);
     countriesLoaded?.then(() => map.invalidateSize());
-    if (note && !(trips[0].verifiedUntil > Date.now())) $('#live-note').textContent = note;
+    if (note && !(trips[active].verifiedUntil > Date.now())) $('#live-note').textContent = note;
     const initialView = view;
     if (!constrained()) setTimeout(() => {
       if (view === initialView && !playing && elapsed === 0 && !manualPreview && !document.hidden) start();

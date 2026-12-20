@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="s3-cinema">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -10,12 +10,13 @@
 <link rel="stylesheet" href="./assets/vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="./styles/results.css?v=gv2-1">
 <link rel="stylesheet" href="./styles/account-menu.css?v=gv4-1">
+<link rel="stylesheet" href="./styles/gv-prod-018.css?v=1">
 </head>
 <body class="is-loading gv-mcv-page">
 <a class="skip" href="#main">Skip to content</a>
 
-<section id="loading" class="loading" role="status" aria-live="polite" aria-label="Finding your trips">
-  <video class="loading-film" src="./assets/media/scenes/takeoff.mp4" poster="./assets/media/scenes/takeoff.jpg" muted autoplay loop playsinline aria-hidden="true"></video>
+<section id="loading" class="loading" aria-label="Finding your trips">
+  <video class="loading-film" muted hidden aria-hidden="true"></video>
   <div class="loading-veil" aria-hidden="true"></div>
   <div class="loading-inner">
     <a class="brand" href="./index.html"><img src="./assets/images/globevoy-logo-light.png" alt="GlobeVoy" width="134" height="44"></a>
@@ -31,15 +32,7 @@
       <circle class="loading-origin" cx="110" cy="185" r="7"/>
       <circle class="loading-origin-ring" cx="110" cy="185" r="7"/>
     </svg>
-    <ol class="loading-steps" id="loading-steps">
-      <li data-at="0">Comparing 400+ cities your budget could reach</li>
-      <li data-at="4">Choosing the order and the dates</li>
-      <li data-at="9">Checking live flight prices</li>
-      <li data-at="17">Checking live hotel rates</li>
-      <li data-at="27">Putting your journey together</li>
-    </ol>
-    <div class="loading-bar" aria-hidden="true"><span id="loading-bar"></span></div>
-    <p class="loading-hint" id="loading-hint">Live prices take 15–40 seconds. Worth the wait.</p>
+    <p class="loading-hint" id="loading-hint" role="status">Checking flight and hotel prices…</p>
   </div>
 </section>
 
@@ -149,8 +142,10 @@
 <script src="./scripts/account-menu.js?v=gv4-1"></script>
 <script src="./scripts/city-images-673c.js?v=673f-r2"></script>
 <script src="./assets/vendor/leaflet/leaflet.js"></script>
-<script src="./scripts/trip-search.js?v=gv56-public-1"></script>
+<script src="./scripts/trip-search.js?v=gv018"></script>
 <script src="./scripts/trip-handoff.js?v=gv56-public-1"></script>
-<script src="./scripts/results.js?v=gv56-public-1"></script>
+<script src="./scripts/customer-choices.js?v=gv018"></script>
+<script src="./scripts/results.js?v=gv018-1"></script>
+<script src="./scripts/gv-prod-018-questions.js?v=1"></script>
 </body>
 </html>

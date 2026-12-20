@@ -578,6 +578,20 @@
       "date": "2026-12-09",
       "reason": "Load the public V2 portfolio frontend contract",
       "approvedBy": "Repository owner in chat (GlobeVoy Final Public Serving Implementation)"
+    },
+    {
+      "page": "frontend/pages/index.html",
+      "sha256": "e50ef27e204c30c8949e9f675fa8919f81ed45cf59d0d856994d2a240fa9fe29",
+      "date": "2026-12-20",
+      "reason": "GV-PROD-018 approved visual layer and guest recommendation controls",
+      "approvedBy": "Repository owner in chat (GV-PROD-018 selective production release)"
+    },
+    {
+      "page": "frontend/pages/results.html",
+      "sha256": "dc40ca58faa125ec4ac6a317c2ffc250d01c3c734b4e57541a8d5918a2db2313",
+      "date": "2026-12-20",
+      "reason": "GV-PROD-018 approved visual layer and guest recommendation controls",
+      "approvedBy": "Repository owner in chat (GV-PROD-018 selective production release)"
     }
   ]
 }

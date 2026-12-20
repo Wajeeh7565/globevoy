@@ -321,8 +321,9 @@
   // Without the opt-in every key is exactly as before.
   function engineTag() { try { return localStorage.getItem('globevoy.v2team') === '1' ? 'v2team' : ''; } catch (_) { return ''; } }
   function scoped(parts) { const tag = engineTag(); return JSON.stringify(tag ? parts.concat(tag) : parts); }
+  function viewer() { return memberId() || "guest:" + GUEST_ID; }
   function cacheKey(search, member) {
-    return 'globevoy.results.v2:' + scoped([search, member]);
+    return 'globevoy.results.v3:' + scoped([search, member, viewer()]);
   }
   function savedResults(key, owner, search) {
     try {
@@ -344,7 +345,7 @@
 
   // Trips this tab has already shown for a search, so "Show other trips" rotates
   // through the API's pool instead of repeating them (GV-POOL-001).
-  function seenKey(search, member) { return 'globevoy.results.seen.v1:' + scoped([search, member]); }
+  function seenKey(search, member) { return 'globevoy.results.seen.v1:' + scoped([search, member, viewer()]); }
   function readSeen(search, member) { try { const v = JSON.parse(sessionStorage.getItem(seenKey(search, member)) || '[]'); return Array.isArray(v) ? v.slice(-60) : []; } catch (_) { return []; } }
   function writeSeen(search, member, list) { try { sessionStorage.setItem(seenKey(search, member), JSON.stringify([...new Set(list)].slice(-60))); } catch (_) { /* storage full */ } }
   // Routes whose live check failed for THIS search (any audience), each until its own expiry
@@ -407,6 +408,10 @@
       } catch (_) {}
       return { ...result, ...overrides };
     };
+    if (options?.restore) {
+      if (!saved || saved.at !== options.restore || Date.now()-saved.at >= CACHE_MS) throw Error('interrupted');
+      return saved;
+    }
     if (!refresh && !force && saved) {
       try {
         if (Date.now() - saved.at < CACHE_MS) return report('cache_hit', saved);
@@ -417,8 +422,8 @@
       } catch (_) { /* no cache */ }
     }
     const complete = (result, outcome) => {
-      if (refresh && !result.trips.length && saved) {
-        return report(outcome, result, { trips: saved.trips.filter(trip => isFullyLive(trip.tour)), keptPrevious: true });
+      if (refresh && !result.trips.length && saved && Date.now()-saved.at<CACHE_MS) {
+        return report(outcome, result, { at:saved.at, supplement:saved.supplement, trips: saved.trips.filter(trip => isFullyLive(trip.tour)), keptPrevious: true });
       }
       return report(outcome, result);
     };
@@ -460,7 +465,7 @@
     const exactKey = failedKey(search) + '.exact';
     let failedChecks = [];
     try { failedChecks = (JSON.parse(sessionStorage.getItem(exactKey) || '[]')).filter(x => x.until > Date.now()); } catch (_) {}
-    const ask = list => api.getGeneratedTour({ ...apiParams(search, 'best-balance', 1), ...lineage, pool: '1', poolShow: member ? '3' : '1', seenRoutes: JSON.stringify(list),
+    const ask = list => api.getGeneratedTour({ ...apiParams(search, 'best-balance', 1), ...lineage, pool: '1', poolShow: '3', seenRoutes: JSON.stringify(list),
       ...(failed.length ? { failedRoutes: JSON.stringify(failed) } : {}),
       ...(failedChecks.length ? { failedChecks: JSON.stringify(failedChecks.map(x=>x.check)) } : {}) }, alternative);
     const startHideEpoch = pageHideEpoch;
@@ -476,6 +481,7 @@
       return complete({ at: Date.now(), trips: [], noTrip: null, failed: true, poolSize: 0, poolRemaining: 0 },
         requestError?.code === 'timeout' ? 'timeout' : 'api_error');
     }
+    if (pageHideEpoch !== startHideEpoch || memberId() !== owner) throw Error('interrupted');
     if (refresh && payload?.noTrip && !payload.poolMode && !payload.tour && !payload.tours?.length) {
       return complete({ at: Date.now(), trips: [], noTrip: payload.noTrip, poolRemaining: 0 }, 'empty');
     }
@@ -508,7 +514,7 @@
         const k = refresh ? unorderedRoute(routeKey(t)) : routeKey(t);
         if (!keys.has(k)) { keys.add(k); unique.push(t); }
       });
-      const labelled = portfolio ? portfolioTrips : unique.slice(0, member ? 3 : 1).map(tour => {
+      const labelled = portfolio ? portfolioTrips : unique.slice(0, 3).map(tour => {
         const role = ROLES.find(r => r.id === (tour.tourRole || tour.fareMapRole)) || ROLES[0];
         return { tour, role: role.id, meta: displayRole(tour, role) };
       });
@@ -524,7 +530,7 @@
         const next=failedChecks.filter(x=>!fresh.some(f=>f.check===x.check)).concat(fresh).slice(-40);
         try { sessionStorage.setItem(exactKey, JSON.stringify(next)); } catch (_) {}
       }
-      const result = { at: Date.now(), trips: labelled, noTrip: labelled.length ? null : (payload.noTrip || null),
+      const result = { at: Date.now(), trips: labelled, supplement: payload.supplement, noTrip: labelled.length ? null : (payload.noTrip || null),
         poolSize: Number(payload.poolSize) || 0, poolRemaining: Number(payload.poolRemaining) || 0,
         multiCityHint: labelled.length && payload.multiCityHint ? payload.multiCityHint : null };
       if (labelled.length) {
@@ -540,7 +546,7 @@
   // Older API: one request per option (kept so the page works with either backend).
   async function findTripsByRole(search, member, key, prefetched, lineage, failedRoutes) {
     const api = window.GlobevoyApi;
-    const roles = member ? ROLES : ROLES.slice(0, 1);
+    const roles = ROLES;
     const settled = await Promise.allSettled(roles.map((role, i) => (i === 0 && prefetched ? Promise.resolve(prefetched) :
       api.getGeneratedTour({ ...apiParams(search, role.id, i + 1), ...lineage,
         ...(failedRoutes.length ? { failedRoutes: JSON.stringify(failedRoutes) } : {}) }))));
@@ -678,7 +684,7 @@
 
   window.GlobevoyTripSearch = Object.freeze({
     pageSid: PAGE_SID,
-    guestId: GUEST_ID,
+    guestId: GUEST_ID, viewer, cacheKey,
     ROLES, CURRENCIES, PACES, resultsUrl, readSearch, apiParams, isMember, signIn, isFullyLive, findTrips, rememberShuffleParent,
     tripDetailsUrl, tripTotal, saveInBrowser, savedTrip, hasPortfolio, portfolioOption, portfolioEntry, portfolioNotes,
     portfolioCosts, exactMoney, isPortfolioSnapshot, portfolioSnapshotId

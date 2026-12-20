@@ -3864,7 +3864,7 @@ async function getFareMapGeneratedTourCore(query,options) {
   const {record:recordIgnav}=require('../../providers/flights/ignav/ignav-usage');
   const legacyWant=Math.min(3,Math.max(1,Math.trunc(Number(query.poolShow)||3)));
   const audience=options.publicV2?.audience||(poolRequested?(legacyWant===1?'guest':'member'):'single');
-  const usageOptions={...options,ignavAudience:audience};
+  const usageOptions={...options,ignavAudience:options.anonymousWeb ? 'guest' : audience};
   // Shared verification budget (FARE_MAP_VERIFICATION_BUDGET, unset by default): the Stage 1
   // send meter and deadline for pool pages outside the Toronto pilot too, and the cap of the
   // pilot itself. Only sends and time are limited outside the pilot; its other rules are not.
@@ -4567,6 +4567,18 @@ async function getFareMapGeneratedTourCore(query,options) {
       const visited=new Set([...excluded].map(unordered));
       for(let i=queue.length-1;i>=0;i--)if(visited.has(unordered(tripKey(queue[i])))){shuffle.note('seen',queue[i]);queue.splice(i,1);}
     }
+    // Only a server-authenticated Explore selection enters this branch.
+    if (options.selectedDiscovery) {
+      if (!session || options.publicV2 || v2Team) return {ok:false};
+      return require('../discovery/selective').verifyOne(queue, options.selectedDiscovery, async source => {
+        const checked = await shareVerification(source);
+        if (!checked.tour || !verifiedStays(checked.tour, source) ||
+            (pilot ? !withinPilotBudget(checked.tour) : overWithProtectedDisplayBudget(checked.tour))) return {reason:'ineligible'};
+        return checked;
+      });
+    }
+    if (options.discoverySnapshot && !options.publicV2 && !v2Team)
+      options.discoverySnapshot(queue);
     if((pilot||want===1)&&env.FARE_MAP_GUEST_ARRIVAL_RISK==='on'&&preferSaferGuestStart(queue))diagnostics.guestArrivalRiskReordered=true;
     // GV-RECS-GUEST-002 (FARE_MAP_GUEST_ORDER=on, off by default): a guest sees one trip, labelled
     // Best Use, so the pool's Lowest Cost slot is checked last for guests, and after a failed
@@ -5359,18 +5371,26 @@ function noTripMessage(result = {}, query = {}) {
 }
 
 async function getGeneratedTour(query = {}, options = {}) {
+  if (options.includeChoices) {
+    const {includeChoices, ...ordinary}=options;
+    return require('../discovery/selective').run(query,getGeneratedTour,ordinary);
+  }
   const fareMap=require('../fare-map/fare-map-optimizer');
   const baseEnv=options.env||process.env;
   const preview=!fareMap.enabled(baseEnv)&&fareMapPreviewRequested(query,baseEnv);
   if(fareMapForEveryone(baseEnv))options={...options,fareMapPreview:preview,env:{...baseEnv,ENABLE_FARE_MAP_OPTIMIZER:'true'}};
   let mapEnabled=fareMap.enabled(options.env);
+  if(options.selectedDiscovery) {
+    if(!mapEnabled || options.publicV2 || !verificationBudget(baseEnv)) return {ok:false};
+    return getFareMapGeneratedTour(query,options);
+  }
   if(options.publicV2){
     const max=options.liveCheckMaxSends, budget=verificationBudget(baseEnv);
     if(!mapEnabled||!budget||budget.sends>20||!Number.isInteger(max)||max<1||max>budget.sends){
       return {ok:true,poolMode:true,tour:null,tours:[],reason:'public-search-unavailable',
         noTrip:{title:'Trip search is temporarily unavailable',message:'Please try again in a minute.',retry:true}};
     }
-    const result=await getFareMapGeneratedTour({...query,pool:'1',poolShow:options.publicV2.audience==='member'?'3':'1'},options);
+    const result=await getFareMapGeneratedTour({...query,pool:'1',poolShow:'3'},options);
     return result.tour||result.tours?.length?result:{...result,poolMode:true,noTrip:noTripMessage(result,query)};
   }
   if(options.experimentBudget&&(!mapEnabled||!options.plannerV2Team||

@@ -1,0 +1,249 @@
+// Optional questions and cinematic map. Preferences are local to the tab.
+(function () {
+  'use strict';
+  const S = window.GlobevoyTripSearch;
+  const loading = document.getElementById('loading');
+  if (!S || !loading) return;
+  const q = new URLSearchParams(location.search);
+  if (q.has('snapshot') || q.get('saved') === 'true' || !q.get('budget')) return;
+
+  const KEY = 'globevoy.explore.preferences:' + S.viewer();
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+  const search = S.readSearch();
+  const FIELDS = ['companions', 'experience', 'priority', 'tripStyle'];
+  const read = () => { let raw = {}; try { raw = JSON.parse(sessionStorage.getItem(KEY) || 'null') || {}; } catch (_) {} const out = Object.fromEntries(FIELDS.filter(k => typeof raw[k] === 'string').map(k => [k, raw[k]])); if (Array.isArray(raw.experiences)) out.experiences = raw.experiences.filter(x => typeof x === 'string').slice(0, 6); return out; };
+  const write = p => { try { sessionStorage.setItem(KEY, JSON.stringify({ ...p, updatedAt: Date.now() })); } catch (_) {} document.dispatchEvent(new CustomEvent('globevoy:preferences-changed')); };
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const NS = 'http://www.w3.org/2000/svg';
+  document.body.classList.add('gq-on');
+
+  // ---------- loading backdrop: a faint dotted world map with real routes from the traveller's origin ----------
+  // Same projection as assets/images/world-dots-gvfe002.svg: equirectangular, lon -130..150, lat 72..-50, 600x260.
+  const P = (lon, lat) => [(lon + 130) / 280 * 600, (72 - lat) / 122 * 260];
+  const ORIGINS = { YYZ: [-79.38, 43.65], YTO: [-79.38, 43.65], YUL: [-73.57, 45.5], YVR: [-123.12, 49.28], YYC: [-114.07, 51.05], YOW: [-75.7, 45.42], YEG: [-113.49, 53.55], YWG: [-97.14, 49.9], YHZ: [-63.58, 44.65], YQB: [-71.21, 46.81], JFK: [-73.94, 40.67], NYC: [-73.94, 40.67], ORD: [-87.63, 41.88], CHI: [-87.63, 41.88], LHR: [-0.13, 51.51], LON: [-0.13, 51.51] };
+  const PLACES = [[-9.14, 38.72], [2.35, 48.86], [12.5, 41.9], [-21.94, 64.15], [-99.13, 19.43], [-86.85, 21.16], [-74.07, 4.71], [-43.2, -22.9], [-8, 31.63], [18.42, -33.92], [55.27, 25.2], [139.69, 35.69], [100.5, 13.76], [-66.1, 18.47], [-0.13, 51.51], [-123.12, 49.28]];
+  const code = (search.origin.match(/\(([A-Z]{3})\)/) || [])[1];
+  const svg = loading.querySelector('.loading-globe');
+  if (svg && ORIGINS[code]) {
+    const [ox, oy] = P(...ORIGINS[code]);
+    const map = document.createElementNS(NS, 'image');
+    map.setAttribute('href', './assets/images/world-dots-gvfe002.svg');
+    map.setAttribute('width', '600'); map.setAttribute('height', '260');
+    map.setAttribute('class', 'loading-world');
+    (svg.querySelector('defs') || svg.firstElementChild).after(map);
+    const targets = PLACES.map(p => P(...p)).filter(([x, y]) => Math.hypot(x - ox, y - oy) > 40).slice(0, 12);
+    const arc = ([x, y], i) => { const mx = (ox + x) / 2, my = Math.min(oy, y) - 28 - Math.hypot(x - ox, y - oy) * 0.18 - (i % 3) * 6; return `M${ox.toFixed(1)} ${oy.toFixed(1)} Q${mx.toFixed(1)} ${my.toFixed(1)} ${x.toFixed(1)} ${y.toFixed(1)}`; };
+    // The production arcs are drawn by results.js just before this; redraw them on the real map positions.
+    const draw = () => {
+      const arcs = loading.querySelector('.loading-arcs'), dots = loading.querySelector('.loading-dots');
+      if (!arcs || !dots) return;
+      arcs.innerHTML = targets.map((t, i) => `<path class="arc" style="--i:${i}" d="${arc(t, i)}" pathLength="1"/>`).join('');
+      dots.innerHTML = targets.map(([x, y], i) => `<circle class="dot" style="--i:${i}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3"/>`).join('');
+      loading.querySelectorAll('.loading-origin,.loading-origin-ring').forEach(c => { c.setAttribute('cx', ox.toFixed(1)); c.setAttribute('cy', oy.toFixed(1)); c.style.transformOrigin = `${ox.toFixed(1)}px ${oy.toFixed(1)}px`; });
+    };
+    draw();
+    requestAnimationFrame(draw);
+    svg.classList.add('has-world');
+    if (!reduce.matches) {
+      const far = targets.reduce((a, b) => (Math.hypot(b[0] - ox, b[1] - oy) > Math.hypot(a[0] - ox, a[1] - oy) ? b : a));
+      addPlane(arc(far, 0));
+    }
+  } else if (svg && !reduce.matches) addPlane('M110 185 Q260 40 410 64 Q500 50 560 98');
+  function addPlane(path) {
+    const g = document.createElementNS(NS, 'g');
+    g.setAttribute('class', 'loading-plane');
+    g.innerHTML = `<path d="${path}" fill="none" class="loading-trail" pathLength="1"/>` +
+      '<g class="loading-jet"><circle r="12" class="loading-jet-halo"/><path d="m-9-1 6 1.7 5-6.8 1.7.9-2.6 7.7 4.3 2.6-.9 1.7-6-1.7-3.4 3.4-1.7-.9 1.7-4.3Z" transform="rotate(45)" class="loading-jet-body"/>' +
+      `<animateMotion dur="6.5s" repeatCount="indefinite" rotate="auto" keyPoints="0;1" keyTimes="0;1" calcMode="spline" keySplines=".45 0 .25 1" path="${path}"/></g>`;
+    svg.appendChild(g);
+  }
+
+  // ---------- questions: at most four, one at a time, every one optional ----------
+  const I = {
+    partner: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z"/>',
+    friends: '<circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0M14 14.5a4.5 4.5 0 0 1 6.5 4"/>',
+    family: '<circle cx="8" cy="6.5" r="2.5"/><circle cx="16" cy="6.5" r="2.5"/><circle cx="12" cy="13" r="2"/><path d="M4 20v-4a4 4 0 0 1 8 0M12 20v-2a4 4 0 0 1 8-2v4M10 20v-1.5a2 2 0 0 1 4 0V20"/>',
+    colleagues: '<rect x="3.5" y="7.5" width="17" height="12" rx="2"/><path d="M9 7.5V6a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1.5M3.5 13h17"/>',
+    nature: '<path d="M12 21v-6M7 15h10l-5-11Z"/><path d="M17 21v-3M15 18h4l-2-5"/>',
+    shopping: '<path d="M5 8h14l-1 12H6Z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/>',
+    beach: '<path d="M4 19h16M7 19l5-11M12 8a7 7 0 0 1 8 3H4a7 7 0 0 1 8-3Z"/><path d="M16 19c.5-1.5 2-2 3-1.5"/>',
+    adventure: '<path d="m3 19 6-10 4 6 2-3 6 7Z"/><path d="m8 11 1.5 1.5L11 11"/>',
+    culture: '<path d="M4 20h16M5 9h14M12 4l8 5H4ZM7 9v9M12 9v9M17 9v9"/>',
+    food: '<path d="M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10M17 3c-2 1.5-3 4-3 7h3v11"/>',
+    mix: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18"/>',
+    save: '<circle cx="12" cy="12" r="8.5"/><path d="M14.5 9.2c-.5-.9-1.5-1.4-2.6-1.4-1.6 0-2.7.9-2.7 2.1 0 2.8 5.6 1.6 5.6 4.3 0 1.3-1.2 2.2-2.9 2.2-1.2 0-2.3-.6-2.8-1.6M12 6.2v1.6M12 16.4V18"/>',
+    hotels: '<path d="M3 19V8M3 15h18v4M21 15v-3a3 3 0 0 0-3-3h-7v6"/><path d="m16 3 .9 1.8 2 .3-1.5 1.4.4 2-1.8-1-1.8 1 .4-2-1.5-1.4 2-.3Z"/>',
+    more: '<circle cx="6" cy="17" r="2"/><circle cx="18" cy="7" r="2"/><circle cx="17" cy="18" r="1.6"/><path d="M7.5 15.5 16.5 8.5M8 17.5h7.4"/>',
+    flights: '<circle cx="12" cy="13" r="7.5"/><path d="M12 9v4l2.5 2M9.5 3h5"/>',
+    balanced: '<path d="M12 4v16M7 20h10M4 8h16M6 8l-2.5 6a3 3 0 0 0 5 0ZM18 8l-2.5 6a3 3 0 0 0 5 0Z"/>',
+    one: '<path d="M12 21s-6-5.4-6-11a6 6 0 0 1 12 0c0 5.6-6 11-6 11Z"/><circle cx="12" cy="10" r="2.2"/>',
+    multi: '<circle cx="5.5" cy="18" r="2"/><circle cx="18.5" cy="6" r="2"/><path d="M7.5 18H15a3.5 3.5 0 0 0 0-7H9a3.5 3.5 0 0 1 0-7h7.5"/>',
+    either: '<path d="M4 7h11l-3-3M20 17H9l3 3"/><path d="M15 7l5 0M4 17h5"/>'
+  };
+  const icon = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[k] || ''}</svg>`;
+  const known = read();
+  const ALL = [
+    { id: 'companions', title: 'Who are you travelling with?', skip: () => search.children > 0 || search.adults === 1 || known.companions,
+      options: [['partner', 'My partner'], ['friends', 'Friends'], ['family', 'Family'], ['colleagues', 'Colleagues']] },
+    { id: 'experience', multi: true, title: 'What would you love to experience?', note: 'Choose any that apply. Your main recommendations stay the same.', skip: () => known.experience || known.experiences?.length || search.themes?.length,
+      options: [['adventure', 'Adventure'], ['nature', 'Nature and landscapes'], ['beach', 'Beaches and relaxation'], ['culture', 'Culture and history'], ['food', 'Food and local life'], ['shopping', 'Shopping and city life']] },
+    { id: 'tripStyle', title: 'How would you prefer to travel?', skip: () => known.tripStyle,
+      options: [['one', 'One destination'], ['multi', 'Multiple destinations'], ['either', 'Open to either']] }
+  ];
+  let QUESTIONS = ALL.filter(x => !x.skip()).slice(0, 4);
+  const editable = () => ALL.filter(x => x.id === 'companions' ? !(search.children > 0 || search.adults === 1) : true);
+
+  const panel = document.createElement('section');
+  panel.className = 'gq';
+  panel.id = 'gq-panel';
+  panel.setAttribute('aria-labelledby', 'gq-title');
+  panel.hidden = true;
+  // Its own layer above the loading screen, outside that screen's live region, so answers are not re-announced.
+  document.body.appendChild(panel);
+  let step = 0, advanceTimer = null, docked = false, done = !QUESTIONS.length;
+
+  function body(x, chosen) {
+    if (x.multi) { const on = known.experiences || (known.experience && known.experience !== 'mix' ? [known.experience] : []);
+      return `<div class="gq-cards" role="group" aria-labelledby="gq-title">${x.options.map(([v, l]) => `<button type="button" class="gq-card" data-v="${v}" aria-pressed="${on.includes(v)}"><span class="gq-icon">${icon(v)}</span><span class="gq-label">${esc(l)}</span><span class="gq-tick" aria-hidden="true"></span></button>`).join('')}</div>`; }
+    return `<div class="gq-cards" role="radiogroup" aria-labelledby="gq-title">${x.options.map(([v, l], i) => `<button type="button" role="radio" class="gq-card" data-v="${v}" aria-checked="${chosen === v}" tabindex="${(chosen ? chosen === v : i === 0) ? 0 : -1}"><span class="gq-icon">${icon(v)}</span><span class="gq-label">${esc(l)}</span><span class="gq-tick" aria-hidden="true"></span></button>`).join('')}</div>`;
+  }
+  function render(focusFirst) {
+    const x = QUESTIONS[step], chosen = known[x.id];
+    panel.innerHTML = `<div class="gq-top"><p class="gq-kicker">${docked ? 'Your preferences' : 'While we search'} · optional</p>
+        <ol class="gq-dots" aria-label="Question ${step + 1} of ${QUESTIONS.length}">${QUESTIONS.map((_, i) => `<li class="${i < step ? 'is-done' : i === step ? 'is-on' : ''}"></li>`).join('')}</ol>
+        ${docked ? '<button type="button" class="gq-close" aria-label="Close the questions">×</button>' : ''}</div>
+      <h2 id="gq-title">${esc(x.title)}</h2>${x.note ? `<p class="gq-note">${esc(x.note)}</p>` : ''}
+      ${body(x, chosen)}
+      <div class="gq-actions"><button type="button" class="gq-back"${step === 0 ? ' hidden' : ''}>Back</button><span></span><button type="button" class="gq-skipall">Skip all</button><button type="button" class="gq-skip">${x.multi ? 'Next' : 'Skip'}</button></div>
+      <p class="sr-only" role="status" aria-live="polite"></p>`;
+    position();
+    if (focusFirst) (panel.querySelector('.gq-card[tabindex="0"]') || panel.querySelector('.gq-card') || panel.querySelector('#gq-passport'))?.focus();
+  }
+  const say = t => { const s = panel.querySelector('[role=status]'); if (s) s.textContent = t; };
+  function go(to) {
+    clearTimeout(advanceTimer);
+    if (to >= QUESTIONS.length) return finish(true);
+    step = Math.max(0, to);
+    render(true);
+  }
+  function toggle(v) {
+    const on = new Set(known.experiences || []);
+    on.has(v) ? on.delete(v) : on.add(v);
+    known.experiences = [...on];
+    // The single "experience" hint keeps its old shape for the Explore request; the list sorts Explore in the browser.
+    if (known.experiences.length) known.experience = known.experiences[0]; else delete known.experience;
+    write(known);
+    panel.querySelectorAll('.gq-card').forEach(b => b.setAttribute('aria-pressed', String(on.has(b.dataset.v))));
+    say(known.experiences.length ? known.experiences.length + ' selected.' : 'None selected.');
+  }
+  function choose(v) {
+    const x = QUESTIONS[step];
+    known[x.id] = v;
+    write(known);
+    panel.querySelectorAll('.gq-card').forEach(b => { const on = b.dataset.v === v; b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1; });
+    say('Saved.' + (step + 1 < QUESTIONS.length ? ' Next question coming up.' : ''));
+    clearTimeout(advanceTimer);
+    const at = step;
+    advanceTimer = setTimeout(() => { if (step === at && !done) go(step + 1); }, reduce.matches ? 900 : 650);
+  }
+  function finish(answered) {
+    done = true;
+    clearTimeout(advanceTimer);
+    document.body.classList.remove('gq-on');
+    if (!answered) { hide(); return; }
+    panel.innerHTML = '<p class="gq-thanks" role="status">Thanks. You can edit your preferences any time on this page.</p>';
+    position();
+    setTimeout(() => { if (done) hide(); }, 3200);
+  }
+  function hide() {
+    const restore = docked && panel.contains(document.activeElement);
+    panel.hidden = true;
+    if (restore) document.getElementById('gq-edit')?.focus();
+    document.getElementById('gq-edit')?.setAttribute('aria-expanded', 'false');
+  }
+  function openEdit() {
+    QUESTIONS = editable();
+    if (!QUESTIONS.length) return;
+    step = 0; done = false; docked = true;
+    panel.hidden = false;
+    render(true);
+    document.getElementById('gq-edit')?.setAttribute('aria-expanded', 'true');
+  }
+
+  function mountLauncher() {
+    panel.classList.remove('is-inline', 'is-cinema');
+    panel.classList.add('is-docked');
+    panel.style.top = '';
+    document.body.appendChild(panel);
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.id = 'gq-edit';
+    b.setAttribute('aria-label','Trip preferences');
+    b.title='Trip preferences';
+    b.innerHTML='<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 11a9 9 0 0 1-9 9 10 10 0 0 1-4-1l-5 2 1-5a9 9 0 1 1 17-5Z"/><path d="M7 10h10M7 14h6"/></svg>';
+    b.setAttribute('aria-expanded', 'false');
+    b.setAttribute('aria-controls', panel.id);
+    document.body.appendChild(b);
+    b.addEventListener('click', () => {
+      if (panel.hidden) openEdit();
+      else { finish(false); b.focus(); }
+    });
+  }
+  // During the search the card sits just under the progress bar, so the screen reads as one composition.
+  function position() {
+    if (docked || panel.classList.contains('is-inline')) { panel.style.top = ''; return; }
+    const bar = loading.querySelector('.loading-hint') || loading.querySelector('.loading-bar');
+    if (!bar) return;
+    const below = bar.getBoundingClientRect().bottom + 22, h = panel.offsetHeight || 260;
+    panel.style.top = Math.max(12, Math.min(below, innerHeight - h - 16)) + 'px';
+  }
+  addEventListener('resize', position);
+
+  panel.addEventListener('click', e => {
+    const card = e.target.closest('.gq-card');
+    if (card) { QUESTIONS[step].multi ? toggle(card.dataset.v) : choose(card.dataset.v); return; }
+    if (e.target.closest('.gq-back')) go(step - 1);
+    if (e.target.closest('.gq-skip')) go(step + 1);
+    if (e.target.closest('.gq-skipall') || e.target.closest('.gq-close')) { finish(false); (docked ? document.getElementById('gq-edit') || document.getElementById('main') : loading.querySelector('.brand'))?.focus(); }
+  });
+  panel.addEventListener('keydown', e => {
+    const cards = [...panel.querySelectorAll('.gq-card')], i = cards.indexOf(document.activeElement);
+    if (e.key === 'Escape') { finish(false); if (docked) document.getElementById('gq-edit')?.focus(); return; }
+    if (i < 0 || QUESTIONS[step].multi) return;
+    const to = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? (i + 1) % cards.length : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? (i + cards.length - 1) % cards.length : -1;
+    if (to >= 0) { e.preventDefault(); cards.forEach((c, k) => { c.tabIndex = k === to ? 0 : -1; }); cards[to].focus(); }
+  });
+
+  // Appear once the search is clearly running. When the trips arrive, a card in use docks instead of vanishing.
+  if (!document.body.classList.contains('is-loading')) {
+    docked = true;
+    document.body.classList.remove('gq-on');
+    if (document.getElementById('results')?.hidden) { hide(); return; }
+    mountLauncher();
+    return;
+  }
+  const showTimer = setTimeout(() => {
+    if (!document.body.classList.contains('is-loading') || done) return;
+    // Step 3 results page: the questions sit inside the cinematic loading screen, beneath the map and the progress line,
+    // as part of the same dark composition. They scroll with it and never cover anything.
+    const stage = document.querySelector('html.s3-cinema #loading:not([hidden]) .loading-inner');
+    if (!stage) return;
+    if (stage) { stage.append(panel); panel.classList.add('is-inline', 'is-cinema'); }
+    render(false); panel.hidden = false; position();
+  }, 1200);
+  new MutationObserver((_, obs) => {
+    if (document.body.classList.contains('is-loading')) return;
+    obs.disconnect();
+    clearTimeout(showTimer);
+    document.body.classList.remove('gq-on');
+    const wasOpen = !panel.hidden && !done, hadFocus = panel.contains(document.activeElement);
+
+    docked = true;
+    if (document.getElementById('results')?.hidden) { hide(); return; }
+    mountLauncher();
+    if (!wasOpen || !hadFocus) { done = true; hide(); return; }
+    clearTimeout(advanceTimer);
+    render(true);
+    document.getElementById('gq-edit').setAttribute('aria-expanded', 'true');
+  }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+})();

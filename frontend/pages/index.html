@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="./assets/fonts/archivo/archivo.css">
 <link rel="stylesheet" href="./styles/home.css?v=gv2-1">
 <link rel="stylesheet" href="./styles/account-menu.css?v=gv4-1">
+<link rel="stylesheet" href="./styles/gv-prod-018.css?v=1">
 </head>
 <body>
 <svg class="sr-only" aria-hidden="true"><defs>
@@ -29,7 +30,7 @@
     <div class="field"><label for="budget">Total budget</label><div class="input-row"><span class="prefix" id="budget-prefix" aria-hidden="true">C$</span><input id="budget" type="number" min="100" required step="1" placeholder="2,000" inputmode="numeric"></div></div>
     <div class="field currency"><label for="currency">Currency</label><select id="currency"><option>CAD</option><option>USD</option><option>EUR</option><option>GBP</option><option>AUD</option></select></div>
     <div class="field travelers"><label for="travelers">Travelers <span class="sr-only">· adults, 1 to 12</span></label><div class="traveler-controls"><button id="fewer-travelers" type="button" aria-label="Remove one adult" aria-controls="travelers"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><input id="travelers" type="number" min="1" max="12" step="1" value="1" required inputmode="numeric"><span class="adult-unit" aria-hidden="true">adult</span><button id="more-travelers" type="button" aria-label="Add one adult" aria-controls="travelers"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button></div></div>
-    <button class="primary" type="submit">Show My Trips<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></button>
+    <button class="primary" type="submit">Show my trips<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></button>
    </div>
    <div class="search-tools"><button id="more" type="button" aria-expanded="false" aria-controls="options">More Options <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></button><button id="locate" type="button"><svg class="icon" aria-hidden="true"><use href="#pin"/></svg>Use My Location</button></div>
    <div class="options" id="options" hidden><div class="field"><label for="dates">When</label><select id="dates"><option value="">Flexible · next 6 months</option></select></div><div class="field"><label for="pace">Pace</label><select id="pace"><option value="relaxed">Unhurried</option><option value="balanced" selected>Balanced</option><option value="see-more">See more</option></select></div></div>
