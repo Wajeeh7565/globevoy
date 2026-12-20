@@ -8,11 +8,15 @@
 <link rel="icon" href="./favicon.ico">
 <link rel="stylesheet" href="./assets/fonts/archivo/archivo.css">
 <link rel="stylesheet" href="./assets/vendor/leaflet/leaflet.css">
-<link rel="stylesheet" href="./styles/results.css?v=gv2-1">
-<link rel="stylesheet" href="./styles/account-menu.css?v=gv4-1">
+<link rel="stylesheet" href="./styles/results.css?v=gv019">
+<link rel="stylesheet" href="./styles/account-menu.css?v=gv019">
 <link rel="stylesheet" href="./styles/gv-prod-018.css?v=1">
+<link rel="stylesheet" href="./styles/results-gvfe001.css?v=gv019">
+<link rel="stylesheet" href="./styles/step3-results.css?v=gv019">
+<link rel="stylesheet" href="./styles/social-gvfe003.css?v=gv019">
+<link rel="stylesheet" href="./styles/gv019.css?v=gv019">
 </head>
-<body class="is-loading gv-mcv-page">
+<body class="is-loading gv-mcv-page s3">
 <a class="skip" href="#main">Skip to content</a>
 
 <section id="loading" class="loading" aria-label="Finding your trips">
@@ -77,8 +81,8 @@
       <section class="journey" aria-labelledby="map-heading">
         <div class="map-shell">
           <div id="map" aria-label="Map of your route. Arrow keys pan, plus and minus zoom." tabindex="0"></div>
-          <div class="map-header"><h2 id="map-heading">Your journey, in motion.</h2><button id="fit" class="btn" type="button" aria-label="Show the full route">Full route</button></div>
-          <div class="map-legend"><i></i> Flight route</div>
+          <div class="map-header"><h2 id="map-heading" class="sr-only">Your journey, in motion.</h2><button id="play" class="s3-play" type="button" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m8 5 11 7-11 7Z"/></svg><span class="sr-only">Play journey</span></button><button id="fit" class="s3-fit" type="button" aria-label="Show the full route">Full route</button></div>
+          <div hidden class="map-legend"><i></i> Flight route</div>
           <section id="media-panel" class="media-panel" hidden aria-label="Destination preview">
             <div class="media-image"><img id="media-photo" alt=""><video id="city-video" muted playsinline preload="none" hidden></video>
               <div class="media-title"><span id="media-country"></span><h3 id="media-city"></h3></div>
@@ -88,8 +92,8 @@
           </section>
         </div>
         <div class="transport">
-          <div class="transport-buttons">
-            <button id="play" class="btn primary" type="button" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m8 5 11 7-11 7Z"/></svg><span>Play journey</span></button>
+          <div class="transport-buttons" hidden>
+
             <button id="replay" class="btn" type="button" aria-label="Replay journey">Replay</button>
             <button id="skip" class="btn" type="button">Skip animation</button>
           </div>
@@ -99,38 +103,42 @@
         <ol class="timeline" id="route-rail" aria-label="Your journey, start to finish"></ol>
       </section>
 
-      <aside class="summary" aria-labelledby="summary-heading">
-        <h2 id="summary-heading">Your trip</h2>
-        <span class="currency" id="summary-currency"></span>
-        <div class="total" id="summary-total"></div>
+      <aside class="summary gv-summary" aria-labelledby="summary-heading">
+<h2 id="summary-heading">Your trip</h2>
+      <div class="total" id="summary-total"></div>
+      <p class="s3-sub" id="summary-currency"></p>
+      <dl id="summary-list"></dl><p class="s3-sub" id="gv-transfers"></p>
+      <div class="summary-actions"><a id="book" class="btn primary" href="#">Continue booking</a>
+        <button id="save-portfolio-option" class="btn" type="button" hidden>Save in this browser</button></div>
+      <details class="s3-save" id="s3-save" hidden><summary>Save this trip</summary>
+        <p>Sign in to save trips to your account. You can keep exploring and booking without signing in.</p>
+        <button type="button" class="btn" id="s3-save-signin">Sign in or create an account</button></details>
+      <details class="s3-budget"><summary id="s3-budget-label">How this fits your budget</summary>
+        <dl id="gv-breakdown"></dl><div class="budget-bar" id="budget-bar" role="img"></div>
         <p id="summary-line"></p>
-        <div class="budget-bar" id="budget-bar" role="img"></div>
-        <dl id="summary-list"></dl>
-        <div class="budget"><span>Your budget</span><strong id="summary-budget"></strong></div>
-        <p class="estimate-note" id="summary-note"></p>
-        <div class="summary-actions">
-          <a id="book" class="btn primary" href="#">View trip &amp; book</a>
-          <button id="save-portfolio-option" class="btn" type="button" hidden>Save in this browser</button>
-        </div>
-        <div class="summary-foot"><span>Departure &amp; return</span><strong id="summary-origin"></strong></div>
+        <p class="s3-reserve" id="s3-reserve"></p>
+        <div class="budget" hidden><span>Your budget</span><strong id="summary-budget"></strong></div>
+      </details>
+      <p class="estimate-note" id="summary-note"></p>
+      <div class="summary-foot" hidden><span>Departure &amp; return</span><strong id="summary-origin"></strong></div>
       </aside>
-    </div>
-
     <span id="portfolio-save-status" class="sr-only" role="status"></span>
-    <section class="dest-section" aria-labelledby="dest-heading">
-      <div class="section-heading"><h2 id="dest-heading">Your trip, stop by stop</h2></div>
-      <div class="journey-cards-wrap">
+    <section class="s3-itin" aria-labelledby="dest-heading">
+      <h2 id="dest-heading">Your trip, stop by stop</h2>
+      <div class="s3-row-wrap">
         <button class="cards-nav prev" type="button" aria-label="Previous stop" hidden>‹</button>
         <ol class="journey-cards" id="destinations" aria-labelledby="dest-heading"></ol>
         <button class="cards-nav next" type="button" aria-label="Next stop" hidden>›</button>
       </div>
     </section>
+    <div class="s3-bar"><div><strong id="s3-bar-total"></strong><span id="s3-bar-note"></span></div><button type="button" class="btn primary" id="s3-bar-book"></button></div>
+    </div>
   </div>
 </main>
 
 <footer class="wrap footer">
   <div><img class="footer-logo" src="./assets/images/globevoy-logo-dark.png" alt="GlobeVoy"><span>Every budget has a map. You book directly with the airline and hotel partners.</span></div>
-  <nav aria-label="Footer"><a href="./about.html">About</a><a href="./privacy.html">Privacy</a><a href="./terms.html">Terms</a></nav>
+  <div class="gv-footer-end"><nav aria-label="Footer"><a href="./about.html">About</a><a href="./privacy.html">Privacy</a><a href="./terms.html">Terms</a></nav><ul class="gv-social" aria-label="Follow GlobeVoy"><li><a href="https://www.instagram.com/globevoy" target="_blank" rel="noopener noreferrer" aria-label="GlobeVoy on Instagram (opens in a new tab)"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><rect class="gv-social__line" x="3.5" y="3.5" width="17" height="17" rx="5"/><circle class="gv-social__line" cx="12" cy="12" r="4"/><circle cx="17.2" cy="6.8" r="1.15"/></svg></a></li><li><a href="https://www.tiktok.com/@globevoy" target="_blank" rel="noopener noreferrer" aria-label="GlobeVoy on TikTok (opens in a new tab)"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path d="M16.6 3c.4 2.3 1.9 3.9 4.4 4.1v3.2c-1.6 0-3.1-.5-4.4-1.4v6.4c0 3.6-2.6 6.2-6.1 6.2-3.3 0-6.1-2.6-6.1-5.9 0-3.6 3-6.3 6.9-5.9v3.3c-1.8-.4-3.6.7-3.6 2.6 0 1.6 1.2 2.9 2.8 2.9 1.8 0 3-1.2 3-3.3V3h3.1Z"/></svg></a></li><li><a href="https://www.linkedin.com/company/globevoy/" target="_blank" rel="noopener noreferrer" aria-label="GlobeVoy on LinkedIn (opens in a new tab)"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path d="M6.5 4.8a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM2.7 8.5h3.7V21H2.7V8.5Zm6.1 0h3.6v1.7h.1c.5-.9 1.7-2 3.6-2 3.8 0 4.5 2.5 4.5 5.8V21h-3.7v-6.2c0-1.5 0-3.4-2.1-3.4s-2.4 1.6-2.4 3.3V21H8.8V8.5Z"/></svg></a></li></ul></div>
 </footer>
 
 <script src="./runtime/environment-policy.js?v=main-release-1"></script>
@@ -144,8 +152,9 @@
 <script src="./assets/vendor/leaflet/leaflet.js"></script>
 <script src="./scripts/trip-search.js?v=gv018"></script>
 <script src="./scripts/trip-handoff.js?v=gv56-public-1"></script>
-<script src="./scripts/customer-choices.js?v=gv018"></script>
-<script src="./scripts/results.js?v=gv018-1"></script>
-<script src="./scripts/gv-prod-018-questions.js?v=1"></script>
+<script src="./scripts/customer-choices.js?v=gv019"></script>
+<script src="./scripts/summary-save.js?v=gv019"></script>
+<script src="./scripts/results.js?v=gv019"></script>
+<script src="./scripts/gv-prod-018-questions.js?v=gv019"></script>
 </body>
 </html>

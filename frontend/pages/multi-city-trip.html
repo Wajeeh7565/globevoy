@@ -8,9 +8,11 @@
 <link rel="icon" href="./favicon.ico">
 <link rel="stylesheet" href="./assets/fonts/archivo/archivo.css">
 <link rel="stylesheet" href="./assets/vendor/leaflet/leaflet.css">
-<link rel="stylesheet" href="./styles/site.css?v=gv3-1">
+<link rel="stylesheet" href="./styles/site.css?v=gv019">
 <link rel="stylesheet" href="./styles/itinerary.css?v=gv3-1">
-<link rel="stylesheet" href="./styles/account-menu.css?v=gv4-1">
+<link rel="stylesheet" href="./styles/account-menu.css?v=gv019">
+<link rel="stylesheet" href="./styles/social-gvfe003.css?v=gv019">
+<link rel="stylesheet" href="./styles/gv019.css?v=gv019">
 </head>
 <body class="gv-multi-trip-page gv-itinerary-page">
 <a class="skip" href="#main">Skip to itinerary</a>
@@ -64,21 +66,27 @@
       </aside>
     </div>
 
-    <section id="trip-budget" class="budget-tools" tabindex="-1" aria-labelledby="budget-title">
-      <div class="budget-top">
-        <h2 id="budget-title">Trip budget</h2>
-        <div class="actions gv-mtd-actions">
-          <a id="gv-mtd-adjust" class="button" href="./index.html">Change search</a>
-        </div>
-      </div>
-      <dl class="breakdown">
+    <section id="trip-budget" class="gv-summary" tabindex="-1" aria-labelledby="budget-title">
+      <h2 id="budget-title">Your trip</h2>
+      <div class="total" id="trip-card-total"></div>
+      <p class="s3-sub" id="trip-party"></p>
+      <dl>
         <div><dt>Flights</dt><dd id="gv-mtd-flights">—</dd></div>
-        <div><dt>Hotels</dt><dd id="gv-mtd-stays">—</dd></div>
-        <div><dt>Spending money</dt><dd id="gv-mtd-reserve">—</dd></div>
-        <div><dt>Budget</dt><dd id="gv-mtd-budget-total">—</dd></div>
-        <div><dt id="gv-mtd-remaining-label">Left over</dt><dd id="gv-mtd-remaining">—</dd></div>
+        <div><dt id="trip-stay-label">Hotels</dt><dd id="gv-mtd-stays">—</dd></div>
       </dl>
-      <p class="quiet">You book each flight and hotel directly with the airline and hotel partners. The final price is shown there before you pay.</p>
+      <p class="s3-sub" id="trip-extra"></p>
+      <a class="gv-primary" id="trip-book" href="./booking.html">Continue booking</a>
+      <button type="button" class="gv-save" id="save-itinerary" hidden>Save this trip</button>
+      <span id="portfolio-save-status" role="status"></span>
+      <details class="s3-budget"><summary id="trip-fit">How this fits your budget</summary>
+        <dl>
+          <div><dt>Spending reserve</dt><dd id="gv-mtd-reserve">—</dd></div>
+          <div><dt>Budget</dt><dd id="gv-mtd-budget-total">—</dd></div>
+          <div><dt id="gv-mtd-remaining-label">Left over</dt><dd id="gv-mtd-remaining">—</dd></div>
+        </dl>
+        <a id="gv-mtd-adjust" class="gv-save" href="./index.html">Change search</a>
+      </details>
+      <p class="estimate-note">You book each flight and hotel directly with the airline and hotel partners. The final price is shown there before you pay.</p>
     </section>
   </div>
 </main>
@@ -86,13 +94,13 @@
 <section class="book-bar" id="gv-mtd-bar" aria-label="Trip total and booking" hidden>
   <div class="wrap bar-inner">
     <a href="#trip-budget" class="total-link"><span id="gv-mtd-total-label">Trip total</span><strong id="gv-mtd-total">—</strong></a>
-    <a id="gv-mtd-booking" class="button primary book" href="./booking.html">Book <span aria-hidden="true">→</span></a>
+    <a id="gv-mtd-booking" class="button primary book" href="./booking.html">Continue booking <span aria-hidden="true">→</span></a>
   </div>
 </section>
 
 <footer class="wrap footer">
   <div><img class="footer-logo" src="./assets/images/globevoy-logo-dark.png" alt="GlobeVoy"><span>Every budget has a map. You book directly with the airline and hotel partners.</span></div>
-  <nav aria-label="Footer"><a href="./about.html">About</a><a href="./privacy.html">Privacy</a><a href="./terms.html">Terms</a></nav>
+  <div class="gv-footer-end"><nav aria-label="Footer"><a href="./about.html">About</a><a href="./privacy.html">Privacy</a><a href="./terms.html">Terms</a></nav><ul class="gv-social" aria-label="Follow GlobeVoy"><li><a href="https://www.instagram.com/globevoy" target="_blank" rel="noopener noreferrer" aria-label="GlobeVoy on Instagram (opens in a new tab)"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><rect class="gv-social__line" x="3.5" y="3.5" width="17" height="17" rx="5"/><circle class="gv-social__line" cx="12" cy="12" r="4"/><circle cx="17.2" cy="6.8" r="1.15"/></svg></a></li><li><a href="https://www.tiktok.com/@globevoy" target="_blank" rel="noopener noreferrer" aria-label="GlobeVoy on TikTok (opens in a new tab)"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path d="M16.6 3c.4 2.3 1.9 3.9 4.4 4.1v3.2c-1.6 0-3.1-.5-4.4-1.4v6.4c0 3.6-2.6 6.2-6.1 6.2-3.3 0-6.1-2.6-6.1-5.9 0-3.6 3-6.3 6.9-5.9v3.3c-1.8-.4-3.6.7-3.6 2.6 0 1.6 1.2 2.9 2.8 2.9 1.8 0 3-1.2 3-3.3V3h3.1Z"/></svg></a></li><li><a href="https://www.linkedin.com/company/globevoy/" target="_blank" rel="noopener noreferrer" aria-label="GlobeVoy on LinkedIn (opens in a new tab)"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path d="M6.5 4.8a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM2.7 8.5h3.7V21H2.7V8.5Zm6.1 0h3.6v1.7h.1c.5-.9 1.7-2 3.6-2 3.8 0 4.5 2.5 4.5 5.8V21h-3.7v-6.2c0-1.5 0-3.4-2.1-3.4s-2.4 1.6-2.4 3.3V21H8.8V8.5Z"/></svg></a></li></ul></div>
 </footer>
 
 <script src="./runtime/environment-policy.js?v=main-release-1"></script>
@@ -106,6 +114,7 @@
 <script src="./assets/vendor/leaflet/leaflet.js"></script>
 <script src="./scripts/trip-search.js?v=gv56-public-1"></script>
 <script src="./scripts/trip-handoff.js?v=gv56-public-1"></script>
-<script src="./scripts/itinerary.js?v=gv56-public-1"></script>
+<script src="./scripts/summary-save.js?v=gv019"></script>
+<script src="./scripts/itinerary.js?v=gv019"></script>
 </body>
 </html>

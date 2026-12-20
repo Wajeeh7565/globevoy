@@ -592,6 +592,111 @@
       "date": "2026-12-20",
       "reason": "GV-PROD-018 approved visual layer and guest recommendation controls",
       "approvedBy": "Repository owner in chat (GV-PROD-018 selective production release)"
+    },
+    {
+      "page": "frontend/pages/about.html",
+      "sha256": "3b6a7f94191b30a0e069f62370664791292477da02f5dbab868dcfa4ea7f306b",
+      "date": "2026-12-20",
+      "reason": "Job 131 visual migration preserving production integrations",
+      "approvedBy": "Repository owner in chat (GV-PROD-019)"
+    },
+    {
+      "page": "frontend/pages/account.html",
+      "sha256": "fca0155f1746818d4a6444ec6baaaaf1a1fe4d817cc1e044dd0a6972df7ea956",
+      "date": "2026-12-20",
+      "reason": "Job 131 visual migration preserving production integrations",
+      "approvedBy": "Repository owner in chat (GV-PROD-019)"
+    },
+    {
+      "page": "frontend/pages/affiliate.html",
+      "sha256": "4a6656251815e3b90f5f2143ad9d7e8e144520b7442d476249eedd656c8b4ffe",
+      "date": "2026-12-20",
+      "reason": "Job 131 visual migration preserving production integrations",
+      "approvedBy": "Repository owner in chat (GV-PROD-019)"
+    },
+    {
+      "page": "frontend/pages/booking.html",
+      "sha256": "f77ff97510905ce389d231f11db2ad41d98589f7afbdcd6e65060ebdf820fe8e",
+      "date": "2026-12-20",
+      "reason": "Job 131 visual migration preserving production integrations",
+      "approvedBy": "Repository owner in chat (GV-PROD-019)"
+    },
+    {
+      "page": "frontend/pages/create-account.html",
+      "sha256": "8db55f35e21b72c7d26c621d5ca83d1280e85fa9efd6ef900e4572b27cd5fdde",
+      "date": "2026-12-20",
+      "reason": "Job 131 visual migration preserving production integrations",
+      "approvedBy": "Repository owner in chat (GV-PROD-019)"
+    },
+    {
+      "page": "frontend/pages/how-it-works.html",
+      "sha256": "16dccc930aa577454d77548f099cbcbdd9f8dc1e4f078a647a9e74468dac890d",
+      "date": "2026-12-20",
+      "reason": "Job 131 visual migration preserving production integrations",
+      "approvedBy": "Repository owner in chat (GV-PROD-019)"
+    },
+    {
+      "page": "frontend/pages/index.html",
+      "sha256": "76ea1f1d57dae6deea0c0dc4ad55dea51e852944665880ec53ad6c3c6802828d",
+      "date": "2026-12-20",
+      "reason": "Job 131 visual migration preserving production integrations",
+      "approvedBy": "Repository owner in chat (GV-PROD-019)"
+    },
+    {
+      "page": "frontend/pages/multi-city-trip.html",
+      "sha256": "60d0636b403516902a5a0e45efc2c6dc2cb1ff845a8d63e30e5053d831fa27d0",
+      "date": "2026-12-20",
+      "reason": "Job 131 visual migration preserving production integrations",
+      "approvedBy": "Repository owner in chat (GV-PROD-019)"
+    },
+    {
+      "page": "frontend/pages/privacy.html",
+      "sha256": "c668b56d67a9441a08e6b1a86d01f350c1f7488e75af1a08da840ebeb415f2e3",
+      "date": "2026-12-20",
+      "reason": "Job 131 visual migration preserving production integrations",
+      "approvedBy": "Repository owner in chat (GV-PROD-019)"
+    },
+    {
+      "page": "frontend/pages/results.html",
+      "sha256": "c2ecae38a643d084bc300c60b6bdf7d25a244ea5272e6d74e403b0c67ff25dfd",
+      "date": "2026-12-20",
+      "reason": "Job 131 visual migration preserving production integrations",
+      "approvedBy": "Repository owner in chat (GV-PROD-019)"
+    },
+    {
+      "page": "frontend/pages/sign-in.html",
+      "sha256": "fa2a5a3b9aacd880e04453941ad99685321f0cdd1378fdecb27c14eee790a75c",
+      "date": "2026-12-20",
+      "reason": "Job 131 visual migration preserving production integrations",
+      "approvedBy": "Repository owner in chat (GV-PROD-019)"
+    },
+    {
+      "page": "frontend/pages/stays.html",
+      "sha256": "b7c427a3403fd8090fdfa17d92d153b278c77a576ba3c2700612fb1407ec46ed",
+      "date": "2026-12-20",
+      "reason": "Job 131 visual migration preserving production integrations",
+      "approvedBy": "Repository owner in chat (GV-PROD-019)"
+    },
+    {
+      "page": "frontend/pages/terms.html",
+      "sha256": "181386f23966a03ab1cb0eeb93f641b403c5efc241cf956d7e97c8bc4810933f",
+      "date": "2026-12-20",
+      "reason": "Job 131 visual migration preserving production integrations",
+      "approvedBy": "Repository owner in chat (GV-PROD-019)"
+    },
+    {
+      "page": "frontend/pages/trip.html",
+      "sha256": "837e33b43400f472df12af6869d60901bf39123ee4985d1843614bd504f1650a",
+      "date": "2026-12-20",
+      "reason": "Job 131 visual migration preserving production integrations",
+      "approvedBy": "Repository owner in chat (GV-PROD-019)"
+    },
+    {
+      "page": "frontend/pages/trust.html",
+      "sha256": "e87e14fb7036d1c6ddb144b7f36a91c14145da98cb8780e273a198b04d461cb8",
+      "date": "2026-12-20",
+      "reason": "Job 131 visual migration preserving production integrations",
+      "approvedBy": "Repository owner in chat (GV-PROD-019)"
     }
   ]
 }

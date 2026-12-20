@@ -6,9 +6,13 @@
 <meta name="description" content="Tell GlobeVoy your budget. It picks the cities, the order and the dates, and checks live flight and hotel prices.">
 <link rel="icon" href="./favicon.ico">
 <link rel="stylesheet" href="./assets/fonts/archivo/archivo.css">
-<link rel="stylesheet" href="./styles/home.css?v=gv2-1">
-<link rel="stylesheet" href="./styles/account-menu.css?v=gv4-1">
+<link rel="stylesheet" href="./styles/home.css?v=gv019">
+<link rel="stylesheet" href="./styles/account-menu.css?v=gv019">
 <link rel="stylesheet" href="./styles/gv-prod-018.css?v=1">
+<link rel="stylesheet" href="./styles/traveller-selector-gvfe001.css?v=gv019">
+<link rel="stylesheet" href="./styles/step3-home.css?v=gv019">
+<link rel="stylesheet" href="./styles/social-gvfe003.css?v=gv019">
+<link rel="stylesheet" href="./styles/gv019.css?v=gv019">
 </head>
 <body>
 <svg class="sr-only" aria-hidden="true"><defs>
@@ -27,12 +31,12 @@
   <form class="search" id="search" aria-label="Find trips within your budget">
    <div class="search-main">
     <div class="field from-field"><label for="from">Departure</label><div class="input-row"><svg class="field-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 19h19M3.6 12.6l3 2.7c.5.4 1.1.5 1.7.4l12-3.2c1-.3 1.6-1.3 1.3-2.3-.3-1-1.3-1.6-2.3-1.3l-3.9 1-5.3-4.9-2.2.6 3 5.4-3.6 1-2-1.7-1.6.4Z"/></svg><input id="from" value="Toronto (YYZ)" required maxlength="80" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="from-list"></div><ul class="from-list" id="from-list" role="listbox" aria-label="Starting cities" hidden></ul></div>
-    <div class="field"><label for="budget">Total budget</label><div class="input-row"><span class="prefix" id="budget-prefix" aria-hidden="true">C$</span><input id="budget" type="number" min="100" required step="1" placeholder="2,000" inputmode="numeric"></div></div>
-    <div class="field currency"><label for="currency">Currency</label><select id="currency"><option>CAD</option><option>USD</option><option>EUR</option><option>GBP</option><option>AUD</option></select></div>
-    <div class="field travelers"><label for="travelers">Travelers <span class="sr-only">· adults, 1 to 12</span></label><div class="traveler-controls"><button id="fewer-travelers" type="button" aria-label="Remove one adult" aria-controls="travelers"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><input id="travelers" type="number" min="1" max="12" step="1" value="1" required inputmode="numeric"><span class="adult-unit" aria-hidden="true">adult</span><button id="more-travelers" type="button" aria-label="Add one adult" aria-controls="travelers"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button></div></div>
+    <div class="field"><label for="budget">Total budget (CAD)</label><div class="input-row"><span class="prefix" id="budget-prefix" aria-hidden="true">C$</span><input id="budget" type="number" min="100" required step="1" placeholder="2,000" inputmode="numeric"></div></div>
+    <div class="field currency"><label for="currency">Currency</label><select id="currency"><option>CAD</option></select></div>
+    <div class="field travelers"><label for="travelers">Travellers <span class="sr-only">· adults, 1 to 12</span></label><div class="traveler-controls"><button id="fewer-travelers" type="button" aria-label="Remove one adult" aria-controls="travelers"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><input id="travelers" type="number" min="1" max="12" step="1" value="1" required inputmode="numeric"><span class="adult-unit" aria-hidden="true">adult</span><button id="more-travelers" type="button" aria-label="Add one adult" aria-controls="travelers"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button></div></div>
     <button class="primary" type="submit">Show my trips<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></button>
    </div>
-   <div class="search-tools"><button id="more" type="button" aria-expanded="false" aria-controls="options">More Options <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></button><button id="locate" type="button"><svg class="icon" aria-hidden="true"><use href="#pin"/></svg>Use My Location</button></div>
+   <div class="search-tools"><button id="more" type="button" aria-expanded="false" aria-controls="options">More options <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></button><button id="locate" type="button"><svg class="icon" aria-hidden="true"><use href="#pin"/></svg>Use my location</button></div>
    <div class="options" id="options" hidden><div class="field"><label for="dates">When</label><select id="dates"><option value="">Flexible · next 6 months</option></select></div><div class="field"><label for="pace">Pace</label><select id="pace"><option value="relaxed">Unhurried</option><option value="balanced" selected>Balanced</option><option value="see-more">See more</option></select></div></div>
    <p class="demo-note" id="search-note" role="status"></p>
   </form>
@@ -48,19 +52,19 @@
 <div class="route-track"><div class="timeline-rail" aria-hidden="true"><div class="timeline-fill" id="timeline-fill"></div></div><div class="transport-runway" aria-hidden="true"><div class="transport-position" id="transport-position"><div class="transport-icon"><svg class="icon"><use id="transport-use" href="#plane"/></svg></div></div></div><div class="stops" id="stops"></div></div>
 <div class="sr-only" id="journey-progress" role="progressbar" aria-label="Journey progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div></div></div><p class="sr-only" id="route-announcement" role="status"></p></div></div></section>
 <section class="section" id="ideas" aria-labelledby="ideas-title"><div class="frame">
- <div class="section-head"><h2 id="ideas-title">Single Trip Suggestions</h2><button class="shuffle" id="shuffle"><svg class="icon" aria-hidden="true"><use href="#shuffle-icon"/></svg>Shuffle Ideas</button></div>
+ <div class="section-head"><h2 id="ideas-title">Single-trip suggestions</h2><button class="shuffle" id="shuffle"><svg class="icon" aria-hidden="true"><use href="#shuffle-icon"/></svg>Shuffle ideas</button></div>
  <div class="trips" id="trips"></div>
- <p class="examples">Ideas to start from. Your search checks live flight and hotel prices for your budget.</p>
+ <p class="examples">Ideas to start from. Your search compares flights and hotels for your budget.</p>
  <p class="status" id="ideas-status" role="status"></p>
 </div></section>
 <section class="section how-section" id="how" aria-labelledby="how-title"><div class="frame"><div class="how">
  <div class="film" aria-hidden="true"><div class="scene-deck" id="how-deck"><img src="./assets/media/scenes/takeoff.jpg" alt="" loading="lazy"></div></div>
  
- <h2 id="how-title">How GlobeVoy Works</h2>
+ <h2 id="how-title">How GlobeVoy works</h2>
  <div class="steps"><div class="step"><span>01</span><h3>Set a budget</h3></div><div class="step"><span>02</span><h3>Explore possibilities</h3></div><div class="step"><span>03</span><h3>Plan your trip</h3></div></div>
 </div></div></section>
 </main>
-<footer><div class="frame"><span>© 2026 GlobeVoy · You book directly with airline and hotel partners.</span><nav aria-label="Footer"><a href="./about.html">About</a><a href="./privacy.html">Privacy</a><a href="./terms.html">Terms</a></nav></div></footer>
+<footer><div class="frame"><span>© 2026 GlobeVoy · You book directly with airline and hotel partners.</span><div class="gv-footer-end"><nav aria-label="Footer"><a href="./about.html">About</a><a href="./privacy.html">Privacy</a><a href="./terms.html">Terms</a></nav><ul class="gv-social" aria-label="Follow GlobeVoy"><li><a href="https://www.instagram.com/globevoy" target="_blank" rel="noopener noreferrer" aria-label="GlobeVoy on Instagram (opens in a new tab)"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><rect class="gv-social__line" x="3.5" y="3.5" width="17" height="17" rx="5"/><circle class="gv-social__line" cx="12" cy="12" r="4"/><circle cx="17.2" cy="6.8" r="1.15"/></svg></a></li><li><a href="https://www.tiktok.com/@globevoy" target="_blank" rel="noopener noreferrer" aria-label="GlobeVoy on TikTok (opens in a new tab)"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path d="M16.6 3c.4 2.3 1.9 3.9 4.4 4.1v3.2c-1.6 0-3.1-.5-4.4-1.4v6.4c0 3.6-2.6 6.2-6.1 6.2-3.3 0-6.1-2.6-6.1-5.9 0-3.6 3-6.3 6.9-5.9v3.3c-1.8-.4-3.6.7-3.6 2.6 0 1.6 1.2 2.9 2.8 2.9 1.8 0 3-1.2 3-3.3V3h3.1Z"/></svg></a></li><li><a href="https://www.linkedin.com/company/globevoy/" target="_blank" rel="noopener noreferrer" aria-label="GlobeVoy on LinkedIn (opens in a new tab)"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path d="M6.5 4.8a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM2.7 8.5h3.7V21H2.7V8.5Zm6.1 0h3.6v1.7h.1c.5-.9 1.7-2 3.6-2 3.8 0 4.5 2.5 4.5 5.8V21h-3.7v-6.2c0-1.5 0-3.4-2.1-3.4s-2.4 1.6-2.4 3.3V21H8.8V8.5Z"/></svg></a></li></ul></div></div></footer>
 
 <script src="./runtime/environment-policy.js?v=main-release-1"></script>
 <script src="./runtime/ga4.js?v=ga4-1" defer></script>
@@ -70,5 +74,6 @@
 <script src="./scripts/account-menu.js?v=gv4-1"></script>
 <script src="./scripts/trip-search.js?v=gv2-1"></script>
 <script src="./scripts/home.js?v=gv2-1"></script>
+<script src="./scripts/party-selector.js?v=gv019"></script>
 </body>
 </html>

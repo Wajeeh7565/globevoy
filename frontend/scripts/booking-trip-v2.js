@@ -459,23 +459,34 @@
       const bar = el(doc, 'div', { class: 'allocation', 'aria-hidden': 'true' }, [s.flights, s.hotels + (s.payAtHotel || 0), s.reserve || 0]
         .map(v => el(doc, 'i', { style: `width:${Math.max(0, v) / denominator * 100}%` })));
       const line = (label, value, cls) => el(doc, 'div', { class: `gvb2-line${cls ? ' ' + cls : ''}` }, [el(doc, 'dt', { text: label }), el(doc, 'dd', { text: value })]);
-      const aside = el(doc, 'aside', { class: 'summary gvb2-aside', id: 'trip-summary', 'aria-labelledby': 'summary-title' }, [
-        el(doc, 'h2', { id: 'summary-title', text: 'Booking summary' }),
-        el(doc, 'p', { class: 'quiet', text: `${cur.code} · ${allLive ? 'live prices' : 'some prices are estimates'}` }),
-        el(doc, 'div', { class: 'grand gvb2-total' }, [el(doc, 'strong', { text: money(s.total, cur) })]),
-        el(doc, 'details', { class: 'cost-details', open: true }, [el(doc, 'summary', { text: 'Cost breakdown' }), bar,
+      const travellers = tour?.passengerPricing?.travellers || 1;
+      const approx = s.portfolio && !s.costs ? 'About ' : '';
+      // Use the same display precision as results while leaving checklist rows untouched.
+      const cardMoney = n => n == null || cur.exact || Number.isInteger(n) ? money(n, cur) :
+        cur.symbol + n.toLocaleString('en-CA', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+      const aside = el(doc, 'aside', { class: 'summary gvb2-aside gv-summary', id: 'trip-summary', 'aria-labelledby': 'summary-title' }, [
+        el(doc, 'h2', { id: 'summary-title', text: 'Your trip' }),
+        el(doc, 'div', { class: 'total gvb2-total' }, [el(doc, 'strong', { text: cardMoney(s.total) })]),
+        el(doc, 'p', { class: 's3-sub', text: `${travellers} traveller${travellers===1?'':'s'} · ${cur.code} · ${allLive ? 'live prices' : 'some prices are estimates'}` }),
+        el(doc, 'dl', {}, [
+          line(`Flights (${s.flightCount})`, approx + cardMoney(s.flights)),
+          line(`Hotels (${s.hotelCount})`, approx + cardMoney(s.hotels+s.payAtHotel))
+        ]),
+        el(doc, 'p', {class:'s3-sub',text:[
+          s.payAtHotel ? 'Includes ' + cardMoney(s.payAtHotel) + ' in local taxes paid at hotels.' : '',
+          s.extras ? 'Includes ' + cardMoney(s.extras) + ' in estimated transfers and extras.' : ''
+        ].filter(Boolean).join(' ')}),
+        el(doc, 'button', {type:'button',class:'gv-primary',disabled:count===items.length,onclick:()=>{ state.guiding=true; draw(); doc.querySelector?.('.gvb2-guide')?.scrollIntoView({block:'center'}); }},
+          [count===items.length?'All booked ✓':state.guiding?'Show next step':'Start booking']),
+        el(doc, 'details', { class: 's3-budget' }, [el(doc, 'summary', { text: s.budget != null ? 'How this fits your '+cardMoney(s.budget)+' budget' : 'Cost breakdown' }), bar,
           el(doc, 'dl', {}, [
-            line(`Flights (${s.flightCount})`, (s.portfolio && !s.costs ? 'About ' : '') + money(s.flights, cur)),
-            line(`Hotels (${s.hotelCount})`, (s.portfolio && !s.costs ? 'About ' : '') + money(s.hotels, cur)),
-            s.payAtHotel ? line('Local taxes paid at hotels', money(s.payAtHotel, cur)) : null,
-            s.extras ? line('Airport transfers & extras (estimate)', money(s.extras, cur)) : null,
-            s.reserve ? line('Spending money', money(s.reserve, cur)) : null,
-            s.budget != null ? line('Your budget', money(s.budget, cur)) : null,
-            s.left != null ? line(s.left >= 0 ? 'Left over' : 'Over budget', money(Math.abs(s.left), cur), s.left >= 0 ? 'balance' : 'balance over') : null
+            s.reserve ? line('Spending reserve', cardMoney(s.reserve)) : null,
+            s.budget != null ? line('Your budget', cardMoney(s.budget)) : null,
+            s.left != null ? line(s.left >= 0 ? 'Remaining trip allowance' : 'Over budget', cardMoney(Math.abs(s.left)), s.left >= 0 ? 'balance' : 'balance over') : null
           ].filter(Boolean))]),
-        el(doc, 'p', { class: 'quiet gvb2-note', text: allLive
+        el(doc, 'p', { class: 'estimate-note gvb2-note', text: allLive
           ? `All ${items.length} prices are live. Prices can change until you book.`
-          : `${s.liveCount} of ${items.length} prices are live; the rest are estimates. Partner sites confirm the final price.` })
+          : `${s.liveCount} of ${items.length} prices are live. The rest are estimates. Partner sites confirm the final price.` })
       ]);
       host.append(heading, mobile, el(doc, 'div', { class: 'workspace gvb2-wrap' }, [left, aside]));
     }

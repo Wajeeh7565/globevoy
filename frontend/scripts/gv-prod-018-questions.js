@@ -17,6 +17,7 @@
   const NS = 'http://www.w3.org/2000/svg';
   document.body.classList.add('gq-on');
 
+
   // ---------- loading backdrop: a faint dotted world map with real routes from the traveller's origin ----------
   // Same projection as assets/images/world-dots-gvfe002.svg: equirectangular, lon -130..150, lat 72..-50, 600x260.
   const P = (lon, lat) => [(lon + 130) / 280 * 600, (72 - lat) / 122 * 260];
@@ -85,12 +86,18 @@
   const ALL = [
     { id: 'companions', title: 'Who are you travelling with?', skip: () => search.children > 0 || search.adults === 1 || known.companions,
       options: [['partner', 'My partner'], ['friends', 'Friends'], ['family', 'Family'], ['colleagues', 'Colleagues']] },
-    { id: 'experience', multi: true, title: 'What would you love to experience?', note: 'Choose any that apply. Your main recommendations stay the same.', skip: () => known.experience || known.experiences?.length || search.themes?.length,
+    { id: 'experience', multi: true, title: 'What would you love to experience?', note: 'Choose any that apply. Your answers reorder Explore more destinations.', skip: () => known.experience || known.experiences?.length || search.themes?.length,
       options: [['adventure', 'Adventure'], ['nature', 'Nature and landscapes'], ['beach', 'Beaches and relaxation'], ['culture', 'Culture and history'], ['food', 'Food and local life'], ['shopping', 'Shopping and city life']] },
     { id: 'tripStyle', title: 'How would you prefer to travel?', skip: () => known.tripStyle,
       options: [['one', 'One destination'], ['multi', 'Multiple destinations'], ['either', 'Open to either']] }
   ];
-  let QUESTIONS = ALL.filter(x => !x.skip()).slice(0, 4);
+  const progressKey=KEY+'.assistant';
+  const state=()=>{try{return JSON.parse(sessionStorage.getItem(progressKey))||{}}catch{return {}}};
+  const remember=data=>{try{sessionStorage.setItem(progressKey,JSON.stringify(data))}catch{}};
+  window.addEventListener('gv-logout',()=>{try{sessionStorage.removeItem(progressKey);sessionStorage.removeItem(KEY)}catch{}});
+  const previous=state(), skipped=new Set(previous.skipped||[]);
+  let QUESTIONS=ALL.filter(x=>!skipped.has(x.id)&&(!x.skip()||previous.draft===x.id));
+  if(previous.closed)QUESTIONS=[];
   const editable = () => ALL.filter(x => x.id === 'companions' ? !(search.children > 0 || search.adults === 1) : true);
 
   const panel = document.createElement('section');
@@ -100,7 +107,7 @@
   panel.hidden = true;
   // Its own layer above the loading screen, outside that screen's live region, so answers are not re-announced.
   document.body.appendChild(panel);
-  let step = 0, advanceTimer = null, docked = false, done = !QUESTIONS.length;
+  let step = Math.max(0,QUESTIONS.findIndex(q=>q.id===previous.draft)), advanceTimer = null, docked = false, done = !QUESTIONS.length;
 
   function body(x, chosen) {
     if (x.multi) { const on = known.experiences || (known.experience && known.experience !== 'mix' ? [known.experience] : []);
@@ -108,7 +115,8 @@
     return `<div class="gq-cards" role="radiogroup" aria-labelledby="gq-title">${x.options.map(([v, l], i) => `<button type="button" role="radio" class="gq-card" data-v="${v}" aria-checked="${chosen === v}" tabindex="${(chosen ? chosen === v : i === 0) ? 0 : -1}"><span class="gq-icon">${icon(v)}</span><span class="gq-label">${esc(l)}</span><span class="gq-tick" aria-hidden="true"></span></button>`).join('')}</div>`;
   }
   function render(focusFirst) {
-    const x = QUESTIONS[step], chosen = known[x.id];
+    const userMoving=panel.contains(document.activeElement);
+    const x = QUESTIONS[step], chosen = known[x.id];remember({...state(),draft:x.id,skipped:[...skipped]});
     panel.innerHTML = `<div class="gq-top"><p class="gq-kicker">${docked ? 'Your preferences' : 'While we search'} · optional</p>
         <ol class="gq-dots" aria-label="Question ${step + 1} of ${QUESTIONS.length}">${QUESTIONS.map((_, i) => `<li class="${i < step ? 'is-done' : i === step ? 'is-on' : ''}"></li>`).join('')}</ol>
         ${docked ? '<button type="button" class="gq-close" aria-label="Close the questions">×</button>' : ''}</div>
@@ -117,16 +125,19 @@
       <div class="gq-actions"><button type="button" class="gq-back"${step === 0 ? ' hidden' : ''}>Back</button><span></span><button type="button" class="gq-skipall">Skip all</button><button type="button" class="gq-skip">${x.multi ? 'Next' : 'Skip'}</button></div>
       <p class="sr-only" role="status" aria-live="polite"></p>`;
     position();
-    if (focusFirst) (panel.querySelector('.gq-card[tabindex="0"]') || panel.querySelector('.gq-card') || panel.querySelector('#gq-passport'))?.focus();
+    if (docked) decorate();
+    if (focusFirst && (panel.contains(document.activeElement)||userMoving)) (panel.querySelector('.gq-card[tabindex="0"]') || panel.querySelector('.gq-card'))?.focus();
   }
   const say = t => { const s = panel.querySelector('[role=status]'); if (s) s.textContent = t; };
   function go(to) {
     clearTimeout(advanceTimer);
     if (to >= QUESTIONS.length) return finish(true);
     step = Math.max(0, to);
+    remember({skipped:[...skipped]});
     render(true);
   }
   function toggle(v) {
+    remember({draft:'experience',skipped:[...skipped]});
     const on = new Set(known.experiences || []);
     on.has(v) ? on.delete(v) : on.add(v);
     known.experiences = [...on];
@@ -150,43 +161,75 @@
     done = true;
     clearTimeout(advanceTimer);
     document.body.classList.remove('gq-on');
-    if (!answered) { hide(); return; }
-    panel.innerHTML = '<p class="gq-thanks" role="status">Thanks. You can edit your preferences any time on this page.</p>';
+    remember({closed:true});launcher.hidden=!docked;if(docked)positionLauncher();
+    if (!answered || docked) { hide(); return; }
+    panel.innerHTML = `<p class="gq-thanks" role="status">Thanks. Your answers sort the ideas in Explore more destinations. They don’t change the trips already found.</p>`;
     position();
     setTimeout(() => { if (done) hide(); }, 3200);
   }
-  function hide() {
-    const restore = docked && panel.contains(document.activeElement);
-    panel.hidden = true;
-    if (restore) document.getElementById('gq-edit')?.focus();
-    document.getElementById('gq-edit')?.setAttribute('aria-expanded', 'false');
+  // Keep the same controls mounted through first paint. Never start a search here.
+  const launcher=document.createElement('button');
+  launcher.type='button'; launcher.id='gv-personalize'; launcher.hidden=true;
+  launcher.textContent='Preferences';launcher.classList.add('float');
+  launcher.setAttribute('aria-controls',panel.id);
+  function expanded(on) {
+    for(const btn of [launcher])btn?.setAttribute('aria-expanded',String(on));
   }
-  function openEdit() {
-    QUESTIONS = editable();
-    if (!QUESTIONS.length) return;
-    step = 0; done = false; docked = true;
-    panel.hidden = false;
-    render(true);
-    document.getElementById('gq-edit')?.setAttribute('aria-expanded', 'true');
+  function hide(){panel.hidden=true; expanded(false)}
+  function decorate(){
+    const top=panel.querySelector('.gq-top');
+    if(!top)return;
+    top.querySelector('.gq-kicker').textContent='Make your trip more personal';
+    if(!top.querySelector('.gq-min'))top.insertAdjacentHTML('beforeend','<button class="gq-min" type="button" aria-label="Minimize preferences">−</button>');
+    if(!top.querySelector('.gq-close'))top.insertAdjacentHTML('beforeend','<button class="gq-close" type="button" aria-label="Close the questions">×</button>');
   }
-
-  function mountLauncher() {
-    panel.classList.remove('is-inline', 'is-cinema');
-    panel.classList.add('is-docked');
-    panel.style.top = '';
-    document.body.appendChild(panel);
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.id = 'gq-edit';
-    b.setAttribute('aria-label','Trip preferences');
-    b.title='Trip preferences';
-    b.innerHTML='<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 11a9 9 0 0 1-9 9 10 10 0 0 1-4-1l-5 2 1-5a9 9 0 1 1 17-5Z"/><path d="M7 10h10M7 14h6"/></svg>';
-    b.setAttribute('aria-expanded', 'false');
-    b.setAttribute('aria-controls', panel.id);
-    document.body.appendChild(b);
-    b.addEventListener('click', () => {
-      if (panel.hidden) openEdit();
-      else { finish(false); b.focus(); }
+  const small=()=>innerWidth<740;
+  function positionLauncher(){
+    if(!docked||launcher.hidden)return;
+    const r=launcher.getBoundingClientRect();
+    let bottom=small()?92:20;
+    for(const node of document.querySelectorAll('.s3-bar:not([hidden]),#book,.leaflet-control,.hotel-change,.xactions,.s3-swap,.s3-onmap,[role=dialog]:not([hidden]),#gv-consent,.summary .btn')){
+      if(!node.getClientRects().length||panel.contains(node))continue;
+      const b=node.getBoundingClientRect();
+      if(b.right>r.left&&b.top<innerHeight-bottom&&b.bottom>innerHeight-bottom-r.height)bottom=Math.min(innerHeight*.55,innerHeight-b.top+12);
+    }
+    launcher.style.bottom=bottom+'px';
+  }
+  function minimize(){
+    clearTimeout(advanceTimer);
+    const inside=panel.contains(document.activeElement);
+    hide();launcher.hidden=false;
+    remember({...state(),min:true});positionLauncher();
+    if(inside)launcher.focus({preventScroll:true});
+  }
+  function show(manual){
+    launcher.hidden=true;panel.hidden=false;expanded(true);
+    panel.classList.toggle('sheet',small());panel.classList.toggle('corner',!small());
+    if(!panel.querySelector('.gq-top'))render(false);
+    decorate();
+    if(manual){panel.tabIndex=-1;panel.focus({preventScroll:true})}
+  }
+  function dock(){
+    if(docked || document.getElementById('results')?.hidden)return;
+    const focused=panel.contains(document.activeElement)?document.activeElement:null;
+    docked=true;
+    panel.classList.remove('is-cinema','is-inline');
+    panel.classList.add('assistant','is-docked');panel.style.top='';
+    document.body.append(panel,launcher);
+    launcher.addEventListener('click',()=>{
+      clearTimeout(advanceTimer);
+      if(done||!QUESTIONS[step]){QUESTIONS=editable();step=0;done=false;skipped.clear();remember({});render(false)}
+      show(true);
+    });
+    if(focused&&!done){show(false);focused.focus({preventScroll:true})}
+    else{hide();launcher.hidden=false;positionLauncher()}
+    addEventListener('resize',()=>{if(!panel.hidden)show(false);positionLauncher()});
+    document.addEventListener('click',()=>requestAnimationFrame(positionLauncher));
+    document.addEventListener('change',()=>requestAnimationFrame(positionLauncher));
+    let raf=0;
+    addEventListener('scroll',()=>{if(!raf)raf=requestAnimationFrame(()=>{raf=0;positionLauncher()})},{passive:true});
+    for(const ev of ['pointerdown','focusin'])document.addEventListener(ev,e=>{
+      if(!panel.hidden&&!panel.contains(e.target)&&e.target!==launcher)minimize();
     });
   }
   // During the search the card sits just under the progress bar, so the screen reads as one composition.
@@ -203,47 +246,37 @@
     const card = e.target.closest('.gq-card');
     if (card) { QUESTIONS[step].multi ? toggle(card.dataset.v) : choose(card.dataset.v); return; }
     if (e.target.closest('.gq-back')) go(step - 1);
-    if (e.target.closest('.gq-skip')) go(step + 1);
-    if (e.target.closest('.gq-skipall') || e.target.closest('.gq-close')) { finish(false); (docked ? document.getElementById('gq-edit') || document.getElementById('main') : loading.querySelector('.brand'))?.focus(); }
+    if (e.target.closest('.gq-min')) return minimize();
+    if (e.target.closest('.gq-skip')) {
+      skipped.add(QUESTIONS[step].id); go(step + 1);
+    }
+    if (e.target.closest('.gq-skipall') || e.target.closest('.gq-close')) { finish(false); (docked ? launcher : loading.querySelector('.brand'))?.focus(); }
   });
   panel.addEventListener('keydown', e => {
     const cards = [...panel.querySelectorAll('.gq-card')], i = cards.indexOf(document.activeElement);
-    if (e.key === 'Escape') { finish(false); if (docked) document.getElementById('gq-edit')?.focus(); return; }
+    if (e.key === 'Escape') { if (docked) return minimize(); finish(false); if (docked) launcher.focus(); return; }
     if (i < 0 || QUESTIONS[step].multi) return;
     const to = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? (i + 1) % cards.length : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? (i + cards.length - 1) % cards.length : -1;
     if (to >= 0) { e.preventDefault(); cards.forEach((c, k) => { c.tabIndex = k === to ? 0 : -1; }); cards[to].focus(); }
   });
 
   // Appear once the search is clearly running. When the trips arrive, a card in use docks instead of vanishing.
-  if (!document.body.classList.contains('is-loading')) {
-    docked = true;
-    document.body.classList.remove('gq-on');
-    if (document.getElementById('results')?.hidden) { hide(); return; }
-    mountLauncher();
-    return;
-  }
   const showTimer = setTimeout(() => {
     if (!document.body.classList.contains('is-loading') || done) return;
     // Step 3 results page: the questions sit inside the cinematic loading screen, beneath the map and the progress line,
     // as part of the same dark composition. They scroll with it and never cover anything.
     const stage = document.querySelector('html.s3-cinema #loading:not([hidden]) .loading-inner');
-    if (!stage) return;
     if (stage) { stage.append(panel); panel.classList.add('is-inline', 'is-cinema'); }
     render(false); panel.hidden = false; position();
   }, 1200);
+  if(!document.body.classList.contains('is-loading')){
+    clearTimeout(showTimer); document.body.classList.remove('gq-on');dock();return;
+  }
   new MutationObserver((_, obs) => {
     if (document.body.classList.contains('is-loading')) return;
     obs.disconnect();
     clearTimeout(showTimer);
     document.body.classList.remove('gq-on');
-    const wasOpen = !panel.hidden && !done, hadFocus = panel.contains(document.activeElement);
-
-    docked = true;
-    if (document.getElementById('results')?.hidden) { hide(); return; }
-    mountLauncher();
-    if (!wasOpen || !hadFocus) { done = true; hide(); return; }
-    clearTimeout(advanceTimer);
-    render(true);
-    document.getElementById('gq-edit').setAttribute('aria-expanded', 'true');
-  }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    dock();
+  }).observe(document.body, {attributes:true,attributeFilter:['class']});
 })();
