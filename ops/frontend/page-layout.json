@@ -760,6 +760,13 @@
       "date": "2026-12-21",
       "reason": "Refresh the Preferences launcher script after the consent clearance fix",
       "approvedBy": "Repository owner in chat (GV-UI-023 follow-up)"
+    },
+    {
+      "page": "frontend/pages/results.html",
+      "sha256": "445c01998dd6bca291b94be8e8c57a7764e52fb7a71c2757262420b5a0688d0c",
+      "date": "2026-12-21",
+      "reason": "Version the mobile Preferences anchor script",
+      "approvedBy": "Repository owner in chat (GlobeVoy-Mobile-Preferences.patch)"
     }
   ]
 }

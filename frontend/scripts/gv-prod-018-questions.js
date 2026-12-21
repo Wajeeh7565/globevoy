@@ -184,37 +184,54 @@
     if(!top.querySelector('.gq-close'))top.insertAdjacentHTML('beforeend','<button class="gq-close" type="button" aria-label="Close the questions">×</button>');
   }
   const small=()=>innerWidth<740;
+  const phoneLandscape=matchMedia('(pointer:coarse) and (max-height:500px)');
+  function pinPhoneLauncher(footer){
+    // Only fixed UI sets the inset. Scrolling content can never move the button.
+    let inset=16;
+    for(const el of document.querySelectorAll('#gv-consent,.s3-bar:not([hidden])')){
+      const b=el.getBoundingClientRect();
+      if(b.height&&b.top<innerHeight&&getComputedStyle(el).position==='fixed')
+        inset=Math.max(inset,Math.ceil(innerHeight-b.top)+12);
+    }
+    const offset='max('+inset+'px, calc(16px + env(safe-area-inset-bottom)))';
+    if(launcher.style.bottom!==offset)launcher.style.bottom=offset;
+    const r=launcher.getBoundingClientRect();
+    if(!r.height)return;
+    // Make room after the last social link even while consent is pending.
+    if(footer)footer.style.paddingBottom=Math.max(96,Math.ceil(innerHeight-r.top)+16)+'px';
+    const blocked=r.top<8||Array.from(document.querySelectorAll(
+      'footer.footer > *,footer .gv-social,.gv-summary,.summary-actions,.s3-save,#book,'+
+      '.hotel-change,.s3-swap,.s3-onmap,.leaflet-control,.xactions,[role=dialog]:not([hidden])'
+    )).some(el=>{
+      if(panel.contains(el))return false;
+      const b=el.getBoundingClientRect();
+      return b.height&&b.width&&b.right>r.left-6&&b.left<r.right+6&&
+        b.top<r.bottom+6&&b.bottom>r.top-6;
+    });
+    launcher.style.visibility=blocked?'hidden':'';
+  }
   function positionLauncher(){
     if(!docked||launcher.hidden)return;
+    const footerNode=document.querySelector('footer.footer');
+    if(small()||phoneLandscape.matches)return pinPhoneLauncher(footerNode);
+    if(footerNode)footerNode.style.removeProperty('padding-bottom');
     const r=launcher.getBoundingClientRect();
-    let bottom=small()?92:20;
+    let bottom=20;
     // Resolve lower obstacles first so clearing a control cannot cover the one above it.
     const obstacles=Array.from(document.querySelectorAll('.s3-bar:not([hidden]),#book,.leaflet-control,.hotel-change,.s3-stay-main,.s3-fly-price,.xtitle,.xactions,.s3-swap,.s3-onmap,[role=dialog]:not([hidden]),#gv-consent,.summary .btn'))
       .filter(node=>node.getClientRects().length&&!panel.contains(node))
       .map(node=>node.getBoundingClientRect()).sort((a,b)=>b.top-a.top);
     // The tagline can wrap independently of the footer links and logo.
-    const footerNode=document.querySelector('footer.footer');
     const footer=footerNode?.getBoundingClientRect();
-    if(footer?.height&&footer.top<innerHeight){
-      // Phones have a padded strip below the social links. Use it once the
-      // entire button fits, so the trip summary cannot obscure the launcher.
-      const end=Math.max(...Array.from(footerNode.children,n=>n.getBoundingClientRect().bottom));
-      bottom=innerWidth<=600&&innerHeight-end>=r.height+32
-        ? 20 : Math.max(bottom,innerHeight-footer.top+12);
-    }
+    if(footer?.height&&footer.top<innerHeight)bottom=Math.max(bottom,innerHeight-footer.top+12);
     for(const b of obstacles){
       if(b.right>r.left&&b.left<r.right&&b.top<innerHeight-bottom&&b.bottom>innerHeight-bottom-r.height)
         bottom=Math.max(bottom,Math.min(innerHeight*.55,innerHeight-b.top+12));
     }
-    // A pending analytics choice can push the launcher back into the footer.
-    // Use the gap above the footer when its padded strip is no longer clear.
-    if(innerWidth<=600&&footer?.height&&footer.top<innerHeight&&document.getElementById('gv-consent'))
-      bottom=Math.max(bottom,innerHeight-footer.top+5);
     // The preferred offset is capped for ordinary content. Never apply that
     // cap to consent, footer links or booking actions on a short viewport.
     const reserved=Array.from(document.querySelectorAll(
-      '#gv-consent,.s3-bar:not([hidden]),footer.footer > *,'+
-      (innerWidth<=600?'.gv-summary':'.summary-actions,.s3-save')
+      '#gv-consent,.s3-bar:not([hidden]),footer.footer > *,.summary-actions,.s3-save'
     )).map(el=>el.getBoundingClientRect()).filter(b=>b.height&&b.right>r.left&&b.left<r.right);
     const fits=y=>y>=5&&y+r.height<=innerHeight-5&&
       reserved.every(b=>y>=b.bottom+4||y+r.height<=b.top-4);
@@ -257,13 +274,17 @@
     addEventListener('resize',()=>{if(!panel.hidden)show(false);positionLauncher()});
     document.addEventListener('click',()=>requestAnimationFrame(positionLauncher));
     document.addEventListener('change',()=>requestAnimationFrame(positionLauncher));
-    if(window.ResizeObserver){
-      const observer=new ResizeObserver(positionLauncher);
+    const observer=window.ResizeObserver&&new ResizeObserver(positionLauncher);
+    if(observer){
       observer.observe(document.body);
       for(const el of document.querySelectorAll('footer.footer,.gv-summary,#gv-consent'))observer.observe(el);
     }
     // Consent is fixed, so inserting or dismissing it need not resize the page.
-    new MutationObserver(positionLauncher).observe(document.body,{childList:true});
+    new MutationObserver(()=>{
+      const consent=document.getElementById('gv-consent');
+      if(consent&&observer)observer.observe(consent);
+      positionLauncher();
+    }).observe(document.body,{childList:true});
     let raf=0;
     addEventListener('scroll',()=>{if(!raf)raf=requestAnimationFrame(()=>{raf=0;positionLauncher()})},{passive:true});
     for(const ev of ['pointerdown','focusin'])document.addEventListener(ev,e=>{

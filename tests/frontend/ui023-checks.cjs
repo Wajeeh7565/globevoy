@@ -166,6 +166,36 @@ module.exports = ({fixture,localFile,issue,verify,SECRET,SITE,origin,tripDates})
               });
               await $('#gv-personalize').click({trial:true});
             };
+            const checkPhoneAnchor=async()=>{
+              if(width>=740)return;
+              const report=await page.evaluate(async()=>{
+                const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+                await frame();await frame();
+                const btn=document.getElementById('gv-personalize');
+                const limit=document.documentElement.scrollHeight-innerHeight;
+                const offsets=new Set();
+                let overlaps=0;
+                const controls=document.querySelectorAll(
+                  'footer.footer > *,footer .gv-social,#gv-consent,#book,.summary-actions,.s3-save,.s3-swap,.hotel-change'
+                );
+                for(let i=0;i<=40;i++){
+                  scrollTo({top:limit*Math.abs(i-20)/20,behavior:'instant'});
+                  await frame();await frame();
+                  const r=btn.getBoundingClientRect();
+                  if(!r.height||getComputedStyle(btn).visibility==='hidden')continue;
+                  offsets.add([Math.round(innerWidth-r.right),Math.round(innerHeight-r.bottom)].join(','));
+                  for(const el of controls){
+                    const b=el.getBoundingClientRect();
+                    if(b.width&&b.height&&b.right>r.left&&b.left<r.right&&b.bottom>r.top&&b.top<r.bottom)overlaps++;
+                  }
+                }
+                return {offsets:[...offsets],overlaps,limit};
+              });
+              assert.ok(report.limit>0);
+              assert.equal(report.overlaps,0);
+              assert.equal(report.offsets.length,1,'Preferences must return to one fixed corner while scrolling');
+            };
+            await checkPhoneAnchor();
             await clearLauncher();
             // Analytics is disabled on the offline host. Reproduce its fixed
             // banner geometry without starting analytics or changing consent.
@@ -175,6 +205,7 @@ module.exports = ({fixture,localFile,issue,verify,SECRET,SITE,origin,tripDates})
               banner.style.cssText='position:fixed;bottom:16px;left:16px;right:16px;max-width:560px;margin:auto;height:153px;z-index:2147483000';
               document.body.append(banner);
             });
+            await checkPhoneAnchor();
             await clearLauncher();
             await page.evaluate(()=>document.getElementById('gv-consent').remove());
             await clearLauncher();
