@@ -123,7 +123,7 @@ test('published SEO metadata and sitemap agree without changing classic page bod
   assert.equal(robots, 'User-agent: *\nAllow: /\n\nSitemap: ' + origin + '/sitemap.xml\n');
   const sitemap = fs.readFileSync(path.join(output, 'sitemap.xml'), 'utf8');
   assert.match(sitemap, /<urlset xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9">/);
-  assert.deepEqual([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => match[1]), [...pages.values()].map(route => origin + route));
+  assert.deepEqual([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => match[1]), [...pages.values(), '/trips-from-toronto-under-1500','/multi-city-europe-trip-planner','/where-can-i-travel-on-my-budget'].map(route => origin + route));
   for (const [alias, target] of Object.entries(layout.compatibilityRedirects)) {
    const html = compatibilityRedirectHtml(target);
    if ([...pages.values()].includes(target)) {

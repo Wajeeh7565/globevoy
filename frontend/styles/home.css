@@ -133,3 +133,8 @@
 .from-list .from-empty:hover{background:none}
 @media(max-width:760px){.brand img{height:36px}.from-list{width:100%}}
 .demo-note:empty{display:none}
+
+footer .travel-links {display:flex;flex-wrap:wrap;justify-content:center;gap:8px 22px;padding:16px 20px;font-size:14px}
+footer .travel-links a {display:inline-flex;align-items:center;min-height:32px;text-decoration:underline;text-underline-offset:3px}
+footer .travel-links strong {align-self:center}
+.brand:focus-visible {outline:3px solid currentColor;outline-offset:5px}

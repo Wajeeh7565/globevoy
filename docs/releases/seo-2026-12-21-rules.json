@@ -1,0 +1,8 @@
+[
+  {"source":"https://www.globevoy.com","target":"https://globevoy.com","status":"301"},
+  {"source":"/index.html","target":"/","status":"301"},
+  {"source":"/trips-from-toronto-under-1500.html","target":"/trips-from-toronto-under-1500","status":"301"},
+  {"source":"/multi-city-europe-trip-planner.html","target":"/multi-city-europe-trip-planner","status":"301"},
+  {"source":"/where-can-i-travel-on-my-budget.html","target":"/where-can-i-travel-on-my-budget","status":"301"},
+  {"source":"/<*>","target":"/index.html","status":"404-200"}
+]

@@ -774,6 +774,97 @@
       "date": "2026-12-21",
       "reason": "Version the Preferences assistant script and stylesheet for the optional passport country question",
       "approvedBy": "Repository owner in chat (GV-UI-024 passport question)"
+    },
+    {
+      "page": "frontend/pages/about.html",
+      "sha256": "8206bdee996d157fce2b2dc31da8cddd3239c25d829b44fb8bb47f2f43680315",
+      "date": "2026-12-21",
+      "reason": "Root brand navigation and applicable guide footer or consent attribution hooks",
+      "approvedBy": "GV-SEO-001 December local review"
+    },
+    {
+      "page": "frontend/pages/affiliate.html",
+      "sha256": "bbb2eea8b1116808acfc0fd4e3a9709739097f5c103eca8fa5e57b2662e58b2a",
+      "date": "2026-12-21",
+      "reason": "Root brand navigation and applicable guide footer or consent attribution hooks",
+      "approvedBy": "GV-SEO-001 December local review"
+    },
+    {
+      "page": "frontend/pages/auth-callback.html",
+      "sha256": "c349ce3e09cdfeb49424007e58655dd53be5c5aa7b147b95614a6f78bd100c6d",
+      "date": "2026-12-21",
+      "reason": "Root brand navigation and applicable guide footer or consent attribution hooks",
+      "approvedBy": "GV-SEO-001 December local review"
+    },
+    {
+      "page": "frontend/pages/booking.html",
+      "sha256": "7caa92f802766cfa02e1a99b2a29ed0fd563dfc12b0b27bc2cb3df9f18dc9ac8",
+      "date": "2026-12-21",
+      "reason": "Root brand navigation and applicable guide footer or consent attribution hooks",
+      "approvedBy": "GV-SEO-001 December local review"
+    },
+    {
+      "page": "frontend/pages/create-account.html",
+      "sha256": "898eccf0c886d21aff3d1174415ce6a7a6ddb19bcb6cee94a9d890b480f196e2",
+      "date": "2026-12-21",
+      "reason": "Root brand navigation and applicable guide footer or consent attribution hooks",
+      "approvedBy": "GV-SEO-001 December local review"
+    },
+    {
+      "page": "frontend/pages/how-it-works.html",
+      "sha256": "502c6616e2530a296763dbc8c92aef7968457f3a8c1373222a5c095e04dad3a9",
+      "date": "2026-12-21",
+      "reason": "Root brand navigation and applicable guide footer or consent attribution hooks",
+      "approvedBy": "GV-SEO-001 December local review"
+    },
+    {
+      "page": "frontend/pages/index.html",
+      "sha256": "39f4a1c8bd6bb4b507eb048a4977a1e05d610b110a5f6503a989768dfd9a37b9",
+      "date": "2026-12-21",
+      "reason": "Root brand navigation and applicable guide footer or consent attribution hooks",
+      "approvedBy": "GV-SEO-001 December local review"
+    },
+    {
+      "page": "frontend/pages/multi-city-trip.html",
+      "sha256": "cc0220e7d9a409ac677c741b162fa290a926cb069276cc22971d334db9bb5853",
+      "date": "2026-12-21",
+      "reason": "Root brand navigation and applicable guide footer or consent attribution hooks",
+      "approvedBy": "GV-SEO-001 December local review"
+    },
+    {
+      "page": "frontend/pages/privacy.html",
+      "sha256": "26e156b2da594b9b87397dffd1e7bcf3b023cea452ff786664b3c7dca020b4e1",
+      "date": "2026-12-21",
+      "reason": "Root brand navigation and applicable guide footer or consent attribution hooks",
+      "approvedBy": "GV-SEO-001 December local review"
+    },
+    {
+      "page": "frontend/pages/results.html",
+      "sha256": "f5b3c43603d3f19b049532d07fe421b0290c577b251aa143e3903fad6b2e4c3b",
+      "date": "2026-12-21",
+      "reason": "Root brand navigation and applicable guide footer or consent attribution hooks",
+      "approvedBy": "GV-SEO-001 December local review"
+    },
+    {
+      "page": "frontend/pages/sign-in.html",
+      "sha256": "7f217c05c76fc6e38033780f78d857dde71d8065a895bcd65a240b2537e219fc",
+      "date": "2026-12-21",
+      "reason": "Root brand navigation and applicable guide footer or consent attribution hooks",
+      "approvedBy": "GV-SEO-001 December local review"
+    },
+    {
+      "page": "frontend/pages/terms.html",
+      "sha256": "36eea23a67703f38167c08d7a88d4511596f259aa20928c35829d2a463c268a7",
+      "date": "2026-12-21",
+      "reason": "Root brand navigation and applicable guide footer or consent attribution hooks",
+      "approvedBy": "GV-SEO-001 December local review"
+    },
+    {
+      "page": "frontend/pages/trust.html",
+      "sha256": "e0a654f695f60c29e6829f7489dcfd56182232232340709c36faefefd1905798",
+      "date": "2026-12-21",
+      "reason": "Root brand navigation and applicable guide footer or consent attribution hooks",
+      "approvedBy": "GV-SEO-001 December local review"
     }
   ]
 }
