@@ -123,10 +123,10 @@ async function visit(browser, data, { mobile, member }) {
     await page.goto(url);
     await page.locator('#results').waitFor({state:'visible'});
     assert.equal(await readMoney('#summary-total'), quote.tripEstimate);
-    const resultsLines = (await page.locator('#summary-list dd').allTextContents()).map(text => Number(text.replace(/[^0-9]/g, '')));
+    const resultsLines = (await page.locator('#summary-list dd, #gv-breakdown > div:not(:first-child) dd').allTextContents()).map(text => Number(text.replace(/[^0-9]/g, '')));
     assert.deepEqual(resultsLines, [quote.flightEstimate, quote.accommodationEstimate, quote.reserveAmount, quote.amountLeft]);
     assert.match(await page.locator('#live-note').innerText(), live ? /Live prices/ : /verification required/);
-    assert.deepEqual(search, [member ? '3' : '1']);
+    assert.deepEqual(search, ['3']);
     await page.reload();
     await page.locator('#results').waitFor({state:'visible'});
     assert.equal(search.length, 1, 'results refresh reuses the cached search');
@@ -134,6 +134,8 @@ async function visit(browser, data, { mobile, member }) {
     await page.goto(new URL(details, SITE).href);
     await page.locator('#gv-mtd-app').waitFor({state:'visible'});
     assert.equal(await readMoney('#gv-mtd-total'), quote.tripEstimate);
+    await page.locator('#trip-budget > summary').click();
+    await page.locator('#trip-fit').click();
     assert.equal(await readMoney('#gv-mtd-remaining'), quote.amountLeft);
     assert.equal(await readMoney('#gv-mtd-budget-total'), quote.totalBudget);
     assert.equal((await page.locator('#gv-mtd-timeline').innerText()).includes('Live rate'), live);
@@ -144,11 +146,12 @@ async function visit(browser, data, { mobile, member }) {
     await page.locator('#gv-booking-v2 .gvb2-total strong').waitFor();
     await page.waitForFunction(wanted => document.querySelector('#gv-booking-v2')?.innerText.includes('Live rate') === wanted, live);
     assert.equal(await readMoney('#gv-booking-v2 .gvb2-total strong'), quote.tripEstimate);
-    assert.match(await page.locator('#gv-booking-v2').innerText(), /local taxes paid at the hotel/);
+    assert.match(await page.locator('#gv-booking-v2').innerText(), /local taxes paid at hotels/);
     const bookingAmount = label => readMoney('#gv-booking-v2 .gvb2-line:has-text("' + label + '") :last-child');
     assert.equal(await bookingAmount('Flights ('), quote.flightEstimate);
-    assert.equal(await bookingAmount('Hotels ('), quote.lineItems.stays.reduce((sum, stay) => sum + stay.room, 0));
-    assert.equal(await bookingAmount('Spending money'), quote.reserveAmount);
+    assert.equal(await bookingAmount('Hotels ('), quote.lineItems.stays.reduce((sum, stay) => sum + stay.room + (stay.mandatoryFees || 0), 0));
+    await page.locator('#gv-booking-v2 .s3-budget > summary').click();
+    assert.equal(await bookingAmount('Spending reserve'), quote.reserveAmount);
     const checks = attestations.length;
     await page.reload();
     await page.locator('#gv-booking-v2 .gvb2-total strong').waitFor();
@@ -257,7 +260,9 @@ test('restored route layers, licensed media, slideshow and video work across iti
         await page.waitForFunction(()=>document.querySelector('#media-photo').src.includes('beach-photo')||document.querySelector('#media-photo').src.includes('harbor-photo'));
         if(size>=2){
           await page.locator('button[data-city=c1]').first().click();
-          await page.locator('#media-panel .gv-photo-credit').getByText('Fixture contributor').waitFor();
+          await page.locator('#gv-photo-credits summary').click();
+          await page.locator('#gv-photo-credits').getByText('Fixture contributor').first().waitFor();
+          assert.equal(await page.locator('.gv-photo-credit').count(),0);
           assert.match(await page.locator('[data-photo=c1]').getAttribute('src'),/river-photo/);
         }
         if(size===3){

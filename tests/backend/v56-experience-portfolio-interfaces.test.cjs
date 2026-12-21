@@ -227,7 +227,10 @@ test('public ranking uses date-matched onward connections and neutral missing ev
   assert.equal(Math.round((gateway.score(trip, cities) - gateway.score(partial, cities)) * 1000), 25);
 });
 
-test('public guest and member verification share the guarded pool and never honor budget flex', async () => {
+test('public guest and member verification share the guarded pool and never honor budget flex', async t => {
+  // January 2027 inventory was designed against the December 2026 fixture release.
+  // Freeze the calendar only. Keep the network timers and all original assertions.
+  t.mock.timers.enable({apis:['Date'], now:Date.parse('2026-12-10T04:31:12Z')});
   const { ARMS, buildCases, runArm } = require('../performance/v55-quality-benchmark.cjs');
   const { getGeneratedTour } = require('../../backend/services/domain/tours/generated-tour');
   const sample = buildCases().find(c => c.id === 'LHR|4000|GBP|couple');
@@ -1101,7 +1104,10 @@ test('buildSharedVerificationPlan prioritizes shared outbound legs in one unifie
 });
 
 
-test('R3-A: shadow leaves V55 cards, verification and Nuitée request bodies unchanged with incomplete or complete room evidence', async () => {
+test('R3-A: shadow leaves V55 cards, verification and Nuitée request bodies unchanged with incomplete or complete room evidence', async t => {
+  // January 2027 inventory was designed against the December 2026 fixture release.
+  // Freeze the calendar only. Keep the network timers and all original assertions.
+  t.mock.timers.enable({apis:['Date'], now:Date.parse('2026-12-10T04:31:12Z')});
   const { ARMS, buildCases, runArm } = require('../performance/v55-quality-benchmark.cjs');
   const { getGeneratedTour } = require('../../backend/services/domain/tours/generated-tour');
   const fixture = buildCases().find(c => c.id.startsWith('LHR|4000'));

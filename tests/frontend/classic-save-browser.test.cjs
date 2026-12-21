@@ -137,7 +137,7 @@ test('V56.1 renders four roles and carries the same-route Comfort option to save
     await s.page.getByRole('tab', { name: /Comfort Upgrade/ }).click();
     await s.page.locator('#summary-total').getByText('C$1,630.62', { exact: false }).waitFor();
     assert.match(await s.page.locator('#summary-note').textContent(), /C\$180\.45 more than Balanced Experience/);
-    assert.match(await s.page.locator('#summary-list').innerText(), /C\$709\.38/);
+    assert.match(await s.page.locator('#gv-breakdown').textContent(), /C\$709\.38/);
     const comfort = await s.page.locator('#book').getAttribute('href');
     assert.notEqual(new URL(balanced, origin).searchParams.get('snapshot'), new URL(comfort, origin).searchParams.get('snapshot'));
     if (screenshots) await s.page.screenshot({ path: path.join(screenshots, 'portfolio-desktop.png'), animations: 'disabled' });
@@ -246,7 +246,7 @@ test('Ignav options decorate visible Step 2 cards after late render and rerender
   for(let render=0;render<2;render++) {
    await page.evaluate(()=>document.querySelector('#gv-booking-workspace').innerHTML='<section id="gv-workspace-panel-2"><article class="gv-workspace-item" data-workspace-item="flight-0"><div class="gv-workspace-item-side"></div></article></section>');
    const button=page.getByRole('button',{name:'See live booking options'});await button.waitFor();assert.equal(await button.count(),1);assert.equal(await page.evaluate(()=>window.calls),render);
-   await button.click();await button.evaluate(b=>b.click());await page.getByText('OFFLINE IGNAV FIXTURE',{exact:false}).waitFor();assert.equal(await page.evaluate(()=>window.calls),render+1);
+   await button.evaluate(b=>{b.click();b.click()});await page.getByText('OFFLINE IGNAV FIXTURE',{exact:false}).waitFor();assert.equal(await page.evaluate(()=>window.calls),render+1);
   }
  } finally {await context.close()}
 });
@@ -260,5 +260,5 @@ test('fare-map two-stop trip: never shown with estimated prices; shown once live
  const estimate=await site(result.tour,false,{estimate:true});
  try{await estimate.visualizer({ready:false});await estimate.page.locator('#state:visible').waitFor();assert.equal(await estimate.page.locator('#results').isVisible(),false);assert.equal(estimate.postBodies.length,0)}finally{await estimate.context.close()}
  const s=await site(result.tour,false);
- try{await s.visualizer();const actual=await s.page.evaluate(()=>({legs:window.__gvGeneratedTour.backendLegs.length,cities:window.__gvGeneratedTour.cities.length,dates:window.__gvGeneratedTour.itineraryDatePlan,cards:document.querySelectorAll('.jcard').length}));assert.equal(actual.legs,3);assert.equal(actual.cities,2);assert.equal(actual.dates.consistent,true);assert.equal(actual.cards,4);assert.equal(s.postBodies.length,0)}finally{await s.context.close()}
+ try{await s.visualizer();const actual=await s.page.evaluate(()=>({legs:window.__gvGeneratedTour.backendLegs.length,cities:window.__gvGeneratedTour.cities.length,dates:window.__gvGeneratedTour.itineraryDatePlan,cards:document.querySelectorAll('.jcard, .s3-end').length}));assert.equal(actual.legs,3);assert.equal(actual.cities,2);assert.equal(actual.dates.consistent,true);assert.equal(actual.cards,4);assert.equal(s.postBodies.length,0)}finally{await s.context.close()}
 });

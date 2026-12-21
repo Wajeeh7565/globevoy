@@ -1,24 +1,14 @@
-# Current baseline - 2026-08-20
+# Production baseline · GV-PROD-021
 
 Canonical branch: `main`
 
-Backend source: `lambda-gv-rec-687b-p3-production-origin-autoenable-code-only.zip`
-SHA-256: `e717bfba9db30b064a7c96539008c66a2b9cd79623e9f4d6317b5ae35ce285f4`
+| Artifact | Reference | ZIP SHA-256 |
+| --- | --- | --- |
+| Amplify Job 291 | `prod/job-291` · d081dae377bc18e2e8111004e26d51571c33f621 | `37cad59a3f4af1d2dc22d441ddb62dadb43f821cca3634780f95fb4f6997aa15` |
+| Ohio Lambda | d5e2355891870af3abe1aa6e6911fd86c5af63fc | `525587420b8cb7b6a5329f66a78836ba8bf5de8f8f2630aa4cfc1ac1c19024f4` |
 
-Backend predecessor/rollback verified when available:
-`ROLLBACK-globevoy-recommendations-before-687b-p3-20260819-224137.zip`
-SHA-256: `9555db5ed4e0c1cd551991fd67fd2d433dc068317faba7c2bef78b174f7866d8`
+Public release-manifest.json SHA-256 is `5e2328c00c1994f0cab5bc502f45cf2739809eaec092662828d839df08fcd6b4`.
 
-Frontend target: `GV-WEB-2` (new homepage and results page, November 2026; replaces `GV-REC-687B-R1`).
-Full release ZIP SHA-256 when available locally:
-`52097ac1d5a1aea2e69d83369a19b1a6ad675133860b41dafe32ce6c93ed9b3e`
+The synchronization preserves the deployed versions of the runtime trees. The former GitHub head 40db0d7 is retained as an ancestor. Its separate booking handoff is outside the deployed baseline. Review that change separately before adopting it.
 
-If the full 687B ZIP was unavailable during the original sync, 687B was reconstructed from the verified 687A-R2 package plus the reviewed 687B delta included with the sync kit.
-
-Validation gates before promotion to `main`:
-- GV-REC-687B-P3 exact release: 12/12 PASS
-- GV-WEB-2 frontend: tests/frontend/trip-search.test.cjs PASS (replaces the GV-REC-687B frontend validator)
-- GitHub-only runtime/config.js sanitization: syntax + key-removal PASS
-- strict post-sanitization secret-pattern guard: PASS
-
-GitHub source note: the concrete restricted Google Maps browser key is sanitized in source control and should be configured securely during deployment.
+See [release verification](docs/releases/PRODUCTION.md). GV-WEB-2 and GV-REC-687B-P3 are [historical references](archive/gv-git-022/previous-baseline.md).

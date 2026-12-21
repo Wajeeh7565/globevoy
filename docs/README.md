@@ -1,5 +1,7 @@
 # Documentation index
 
+See [the current production release guide](releases/PRODUCTION.md).
+
 Start with [the working guide](START_HERE.md) and [branch inventory](BRANCHES.md).
 
 Feature documents below retain their existing paths because workflows and validators reference them. They describe their named implementation stage, not necessarily today's deployment state.

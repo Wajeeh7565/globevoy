@@ -1,5 +1,7 @@
 # Main consolidation release — 2026-11-09
 
+Historical record only. See [the current production release guide](PRODUCTION.md).
+
 **Environment-limit fix:** account activation now uses explicit build-time nonsecret configuration. See [ACCOUNT_BUILD_CONFIG.md](ACCOUNT_BUILD_CONFIG.md); earlier environment-change instructions below are historical and superseded.
 
 
