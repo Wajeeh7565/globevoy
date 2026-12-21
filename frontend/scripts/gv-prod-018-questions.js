@@ -193,8 +193,15 @@
       .filter(node=>node.getClientRects().length&&!panel.contains(node))
       .map(node=>node.getBoundingClientRect()).sort((a,b)=>b.top-a.top);
     // The tagline can wrap independently of the footer links and logo.
-    const footer=document.querySelector('footer.footer')?.getBoundingClientRect();
-    if(footer?.height)bottom=Math.max(bottom,innerHeight-footer.top+12);
+    const footerNode=document.querySelector('footer.footer');
+    const footer=footerNode?.getBoundingClientRect();
+    if(footer?.height&&footer.top<innerHeight){
+      // Phones have a padded strip below the social links. Use it once the
+      // entire button fits, so the trip summary cannot obscure the launcher.
+      const end=Math.max(...Array.from(footerNode.children,n=>n.getBoundingClientRect().bottom));
+      bottom=innerWidth<=600&&innerHeight-end>=r.height+32
+        ? 20 : Math.max(bottom,innerHeight-footer.top+12);
+    }
     for(const b of obstacles){
       if(b.right>r.left&&b.left<r.right&&b.top<innerHeight-bottom&&b.bottom>innerHeight-bottom-r.height)
         bottom=Math.max(bottom,Math.min(innerHeight*.55,innerHeight-b.top+12));

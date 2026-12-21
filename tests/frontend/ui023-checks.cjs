@@ -155,7 +155,15 @@ module.exports = ({fixture,localFile,issue,verify,SECRET,SITE,origin,tripDates})
             await page.evaluate(()=>scrollTo({top:document.body.scrollHeight,behavior:'instant'}));
             await snap('05-footer');
             await $('#gv-personalize').waitFor();
-            assert.ok(await page.evaluate(()=>document.querySelector('#gv-personalize').getBoundingClientRect().bottom<=document.querySelector('footer.footer').getBoundingClientRect().top));
+            assert.ok(await page.evaluate(()=>{
+              const btn=document.querySelector('#gv-personalize'),r=btn.getBoundingClientRect();
+              const clear=[...document.querySelectorAll('footer.footer > *')].every(node=>{
+                const b=node.getBoundingClientRect();
+                return r.bottom<=b.top||r.top>=b.bottom||r.right<=b.left||r.left>=b.right;
+              });
+              return clear&&btn.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+            }),'Preferences must clear the footer and receive pointer input');
+            await $('#gv-personalize').click({trial:true});
             const original=await $('#summary-total').innerText();
             await $('.hotel-change').click();
             await $('.hotel-dialog[open]').waitFor();
