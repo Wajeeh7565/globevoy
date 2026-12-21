@@ -351,17 +351,28 @@ async function photos(city,country){
   if(local)return [{url:local}];
   return gallery(city,country);
 }
+const credited=new Set();
 function setCredit(target,photo){
-  if(!target)return;
-  target.querySelector(':scope > .gv-photo-credit')?.remove();
-  if(!photo?.sourceUrl)return;
-  const credit=document.createElement('span');
-  credit.className='gv-photo-credit';
-  Object.assign(credit.style,{position:'absolute',top:'4px',right:'4px',maxWidth:'70%',zIndex:'4',padding:'2px 5px',borderRadius:'3px',background:'#10283cd9',color:'white',fontSize:'10px'});
-  const link=(text,url)=>{const a=document.createElement('a');a.textContent=text;a.href=url;a.target='_blank';a.rel='noopener noreferrer';a.style.color='inherit';return a;};
-  credit.append(link(photo.author||'Photo credit',photo.sourceUrl));
+  if(!target||!photo?.sourceUrl||credited.has(photo.sourceUrl))return;
+  let section=document.getElementById('gv-photo-credits');
+  if(!section){
+    section=document.createElement('details');
+    section.id='gv-photo-credits';
+    const summary=document.createElement('summary');
+    summary.textContent='Photo credits';
+    section.append(summary,document.createElement('ul'));
+    (document.querySelector('.explore-section')||document.querySelector('main')||target).after(section);
+  }
+  const credit=document.createElement('li');
+  const link=(text,url)=>{
+    if(!/^https?:\/\//i.test(url))return document.createTextNode(text);
+    const a=document.createElement('a');a.textContent=text;a.href=url;a.target='_blank';a.rel='noopener noreferrer';return a;
+  };
+  const city=target.querySelector('.xpane-name')?.textContent||photo.alt||target.querySelector('img')?.alt;
+  if(city)credit.append(city+' · ');
+  credit.append(link(photo.author||'Photo source',photo.sourceUrl));
   if(photo.licence)credit.append(' · ',photo.licenceUrl?link(photo.licence,photo.licenceUrl):photo.licence);
-  target.append(credit);
+  section.querySelector('ul').append(credit);credited.add(photo.sourceUrl);
 }
 
 window.GlobevoyCityImages={version:VERSION,get,photos,gallery,setCredit,registry:loadRegistry};

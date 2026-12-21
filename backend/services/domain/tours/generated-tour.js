@@ -4030,7 +4030,11 @@ async function getFareMapGeneratedTourCore(query,options) {
       }
       selected=require('../pricing/traveller-pricing').applyTravellerPricingToTour({...candidate,legs,stops,totalNights:stops.reduce((s,t)=>s+t.nights,0)},query);
       arrivalVerified=true;
-      if(!pilot&&selected.estimatedTotalUsd>selected.usableTripBudgetUsd)return fail('fare-map-live-total-exceeds-protected-budget');
+      // Only a signed Explore selection may price actual rooms past a forecast miss.
+      // Confirmed flight floor, session limits and final verified budget checks remain mandatory.
+      const checkActualRooms=options.selectedDiscovery && verification &&
+        require('../discovery/selective').canQuoteStays(verification.attempt.live,query);
+      if(!pilot&&!checkActualRooms&&selected.estimatedTotalUsd>selected.usableTripBudgetUsd)return fail('fare-map-live-total-exceeds-protected-budget');
       if(verification)verification.attempt.projectedOver=selected.estimatedTotalUsd>selected.usableTripBudgetUsd;
       selected=attachTourPresentation(selected,query);
     }
@@ -4078,7 +4082,12 @@ async function getFareMapGeneratedTourCore(query,options) {
     }
     let tour=guard.tour;
     if(strict||needsExpansionVerification(candidateTour)){
-      if(!flights.arrivalVerified)return {reason:'fare-map-flights-not-all-live',tour};
+      if(!flights.arrivalVerified){
+        if(options.selectedDiscovery && /quota|rate-limit/.test(flights.ignavSummary?.reason))return {reason:'verification-provider-budget'};
+        if(options.selectedDiscovery && /timeout|deadline/.test(flights.ignavSummary?.reason))return {reason:'verification-deadline'};
+        if(options.selectedDiscovery && /^provider-/.test(flights.ignavSummary?.reason))return {reason:'provider-unavailable'};
+        return {reason:'fare-map-flights-not-all-live',tour};
+      }
       if(verification)verification.attempt.stage='stays';
       const hotelUsd=(tour.stops||[]).reduce((sum,st)=>sum+(Number(st?.hotel?.estimatedStayUsd??st?.hotel?.totalStayUsd)||0),0);
       // Legacy: up to 97% of the spendable budget: the rest absorbs price changes before booking.
@@ -4573,8 +4582,10 @@ async function getFareMapGeneratedTourCore(query,options) {
       // Await here so the enclosing finally does not close the supplier session mid-check.
       return await require('../discovery/selective').verifyOne(queue, options.selectedDiscovery, async source => {
         const checked = await shareVerification(source);
-        if (!checked.tour || !verifiedStays(checked.tour, source) ||
-            (pilot ? !withinPilotBudget(checked.tour) : overWithProtectedDisplayBudget(checked.tour))) return {reason:'ineligible'};
+        if (checked.reason) return checked;
+        if (!checked.tour || !verifiedStays(checked.tour, source)) return {reason:'fare-map-hotels-not-all-live'};
+        if (pilot ? !withinPilotBudget(checked.tour) : overWithProtectedDisplayBudget(checked.tour))
+          return {reason:'fare-map-live-total-exceeds-protected-budget'};
         return checked;
       });
     }
@@ -4857,6 +4868,7 @@ async function getFareMapGeneratedTourCore(query,options) {
       // A spare that passes but is not needed is not marked as shown, so the next
       // "Show other trips" can still show it.
       batch.forEach((t,i)=>{checkedReason.set(tripKey(t),require('../opportunities/verification-failure-scope').routeReason(results[i]));
+        options.discoveryOutcome?.(t,results[i]);
         const exact=failureScope?.exactFailure(t,query,results[i]);if(exact)exactFailures.set(exact.check,exact);
         {const a=results[i]?.verification?.attempt;verifiedLog.push({route:tripKey(t),engine:engineOf(t),...(isV2(t)?{v2Rank:t.plannerV2?.v2Rank??null}:{poolRank:t.poolRank??null}),
           outcome:results[i]?.reason||'ok',plannedUsd:Math.round(Number(t.estimatedTotalUsd)||0)||null,liveTotalMinor:a?.live?.totalMinor??null,liveCurrency:a?.live?.currency||null,

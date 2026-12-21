@@ -12,7 +12,7 @@
 <link rel="stylesheet" href="./styles/itinerary.css?v=gv3-1">
 <link rel="stylesheet" href="./styles/account-menu.css?v=gv019">
 <link rel="stylesheet" href="./styles/social-gvfe003.css?v=gv019">
-<link rel="stylesheet" href="./styles/gv019.css?v=gv019">
+<link rel="stylesheet" href="./styles/gv019.css?v=gv021">
 </head>
 <body class="gv-multi-trip-page gv-itinerary-page">
 <a class="skip" href="#main">Skip to itinerary</a>
@@ -66,16 +66,14 @@
       </aside>
     </div>
 
-    <section id="trip-budget" class="gv-summary" tabindex="-1" aria-labelledby="budget-title">
-      <h2 id="budget-title">Your trip</h2>
-      <div class="total" id="trip-card-total"></div>
+    <details id="trip-budget" class="gv-breakdown">
+      <summary>Trip costs and spending allowance</summary>
       <p class="s3-sub" id="trip-party"></p>
       <dl>
         <div><dt>Flights</dt><dd id="gv-mtd-flights">—</dd></div>
         <div><dt id="trip-stay-label">Hotels</dt><dd id="gv-mtd-stays">—</dd></div>
       </dl>
       <p class="s3-sub" id="trip-extra"></p>
-      <a class="gv-primary" id="trip-book" href="./booking.html">Continue booking</a>
       <button type="button" class="gv-save" id="save-itinerary" hidden>Save this trip</button>
       <span id="portfolio-save-status" role="status"></span>
       <details class="s3-budget"><summary id="trip-fit">How this fits your budget</summary>
@@ -87,7 +85,7 @@
         <a id="gv-mtd-adjust" class="gv-save" href="./index.html">Change search</a>
       </details>
       <p class="estimate-note">You book each flight and hotel directly with the airline and hotel partners. The final price is shown there before you pay.</p>
-    </section>
+    </details>
   </div>
 </main>
 
@@ -110,11 +108,12 @@
 <script src="./runtime/auth-config-705b-r3.js"></script>
 <script src="./scripts/auth-session-705b-r3.js"></script>
 <script src="./scripts/account-menu.js?v=gv4-1"></script>
-<script src="./scripts/city-images-673c.js?v=673f-r2"></script>
+<script src="./scripts/explore-metrics.js?v=gv021"></script>
+<script src="./scripts/city-images-673c.js?v=gv021"></script>
 <script src="./assets/vendor/leaflet/leaflet.js"></script>
 <script src="./scripts/trip-search.js?v=gv56-public-1"></script>
 <script src="./scripts/trip-handoff.js?v=gv56-public-1"></script>
 <script src="./scripts/summary-save.js?v=gv019"></script>
-<script src="./scripts/itinerary.js?v=gv019"></script>
+<script src="./scripts/itinerary.js?v=gv021"></script>
 </body>
 </html>

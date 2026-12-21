@@ -170,7 +170,7 @@
     $('#gv-mtd-budget-total').textContent = money(budget);
     $('#gv-mtd-remaining-label').textContent = left < 0 ? 'Over budget' : 'Left over';
     $('#gv-mtd-remaining').textContent = money(Math.abs(left));
-    $('#gv-mtd-total').textContent = $('#trip-card-total').textContent = money(total);
+    $('#gv-mtd-total').textContent = money(total);
     $('#trip-fit').textContent = 'How this fits your ' + money(budget) + ' budget';
     $('#trip-party').textContent = 'Estimated total' + ' for ' + v.travellers + (v.travellers === 1 ? ' traveller' : ' travellers') + ' · ' + v.cur;
     $('#trip-stay-label').textContent = 'Hotels · ' + v.nights + (v.nights===1?' night':' nights');
@@ -324,7 +324,7 @@
     $('#gv-mtd-error-back').href = resultsUrl();
     $('#new-search').href = homeUrl();
     $('#gv-mtd-adjust').href = homeUrl();
-    $('#trip-book').href = $('#gv-mtd-booking').href = bookingUrl();
+    $('#gv-mtd-booking').href = bookingUrl();
   }
 
   function showError(message) {

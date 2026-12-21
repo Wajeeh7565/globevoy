@@ -697,6 +697,27 @@
       "date": "2026-12-20",
       "reason": "Job 131 visual migration preserving production integrations",
       "approvedBy": "Repository owner in chat (GV-PROD-019)"
+    },
+    {
+      "page": "frontend/pages/results.html",
+      "sha256": "552e7f38a2aa32e8bbb20154508a268f4161a142a3fe478d00a7aa6c3d74141c",
+      "date": "2026-12-20",
+      "reason": "Explore pricing and single booking actions",
+      "approvedBy": "Repository owner in chat (GV-PROD-021)"
+    },
+    {
+      "page": "frontend/pages/multi-city-trip.html",
+      "sha256": "1be5f5bb6edc32053cbb3e8a6f8292b297e22a62192efbfe7fdfe29624f8f6f3",
+      "date": "2026-12-20",
+      "reason": "Explore pricing and single booking actions",
+      "approvedBy": "Repository owner in chat (GV-PROD-021)"
+    },
+    {
+      "page": "frontend/pages/booking.html",
+      "sha256": "20c8787647c5bbcc37eb504fc2d6150fffcce4c9a49ec9bf9babbf189fdbc4eb",
+      "date": "2026-12-20",
+      "reason": "Explore pricing and single booking actions",
+      "approvedBy": "Repository owner in chat (GV-PROD-021)"
     }
   ]
 }

@@ -15,10 +15,13 @@ window.GVChoices = function ({result, search, valid, get, all, update}) {
     const base=String(window.GLOBEVOY_CONFIG?.apiBaseUrl||'').replace(/\/+$/,'');
     const res=await fetch(base+'/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify(body),cache:'no-store',signal:AbortSignal.timeout(path==='stay-selection'?10000:88000)});
-    if(!res.ok)throw Error();
+    if(!res.ok){
+      const failure=await res.json().catch(()=>({}));
+      throw Error(failure.reason||(res.status===504?'timeout':'service'));
+    }
     const {ok,tour}=await res.json();
     const proof=ok && await window.GlobevoyJourneyQuote.readVerifiedQuote(tour);
-    if(!valid()||!proof||proof.quote.displayBudget.amountLeft<0)throw Error();
+    if(!valid()||!proof||proof.quote.displayBudget.amountLeft<0)throw Error('unconfirmed');
     return {tour:{...tour,displayBudget:proof.quote.displayBudget},proof};
   };
   const data=t=>extra.hotels?.find(x=>x && x.tourId===t.tour.tourId);
@@ -427,7 +430,7 @@ window.GVChoices = function ({result, search, valid, get, all, update}) {
       gallery.hidden=!on; main.hidden=on;
       document.body.classList.toggle('gv-exploring',on);
       rec.setAttribute('aria-pressed',String(!on));more.setAttribute('aria-pressed',String(on));
-      if(on) draw();
+      if(on){window.gvMeasure?.('explore_view');draw()}
       else window.dispatchEvent(new Event('resize'));
     };
     const rec=btn('Recommended',()=>show(false)), more=btn('Explore more destinations',()=>show(true));
@@ -556,10 +559,10 @@ window.GVChoices = function ({result, search, valid, get, all, update}) {
     const sort=text('select','');sort.setAttribute('aria-label','Sort by');
     ['Recommended','Lowest price','Most nights'].forEach((s,i)=>sort.add(new Option(s,i)));
     let offset=0,kind='Any trip',region='All destinations';
-    const reset=()=>{offset=0;draw()};
+    const reset=()=>{offset=0;window.gvMeasure?.('explore_filter');draw()};
     sort.onchange=reset;
     const label=text('label','Sort by ','xsort');label.append(sort);
-    const shuffle=btn('Shuffle',()=>{offset++;draw()});shuffle.className='xchip xshuffle';
+    const shuffle=btn('Shuffle',()=>{offset++;window.gvMeasure?.('explore_shuffle');draw()});shuffle.className='xchip xshuffle';
     line.append(label,count,shuffle);tools.append(line);
     function chips(name,items,initial,change){
       const group=text('div','','xchips');group.role='group';group.setAttribute('aria-label',name);
@@ -571,7 +574,7 @@ window.GVChoices = function ({result, search, valid, get, all, update}) {
     }
     chips('Trip type',['Multi-city','Single-city','Any trip'],kind,v=>kind=v);
     const head=text('div','','explore-head');
-    head.append(text('h2','Explore more destinations'),text('p','Estimated prices for your party. Check live prices before you book.'));
+    head.append(text('h2','Explore more destinations'),text('p','Estimated prices for your party. Open a trip to check current flight and hotel prices.'));
     gallery.append(head,tools,results);main.before(nav,gallery);
     const entries=x.ideas.map(i=>({...i,id:String(i.key),cities:i.stops.map(c=>({...c,name:c.city})),nights:i.stops.reduce((n,c)=>n+c.nights,0)}));
     geo().then(()=>{
@@ -584,48 +587,98 @@ window.GVChoices = function ({result, search, valid, get, all, update}) {
       if(regions.size)chips('Region',['All destinations',...Array.from(regions).sort()],region,v=>region=v);
       if(!gallery.hidden)draw();
     });
-    const pending=new Set();
-    function control(row,idea){
-      row.replaceChildren();
-      const q=check.get(idea.key);
-      if(q?.proof?.expiresAt>Date.now()){
-        row.append(text('strong','Checked price · '+money(q.proof.quote.displayBudget.lineItems.exactTotal)),
-          btn('View trip & book',()=>{
-            if(valid()&&q.proof.expiresAt>Date.now())location.assign(S.tripDetailsUrl(q.tour,search));
-            else control(row,idea);
-          }));
-        setTimeout(()=>{if(row.isConnected)control(row,idea)},q.proof.expiresAt-Date.now()+1);
-        return;
-      }
-      if(q===false)row.append(text('p','We couldn’t verify this itinerary. Your recommended trips are still available.'));
-      if(x.until<=Date.now()){row.append(text('p','Search again for current prices.'));return;}
-      if(pending.has(idea.key)){row.append(text('p','Checking availability…'));return;}
-      row.append(btn('Check live prices',async()=>{
-        if(pending.has(idea.key)||!valid())return;
-        pending.add(idea.key);control(row,idea);
-        try { check.set(idea.key,await signed('explore-selection',{token:x.token,key:idea.key})); }
-        catch(_){check.set(idea.key,false)}
-        finally{
-          pending.delete(idea.key);
-          if(valid())for(const out of document.querySelectorAll('[data-price-key]'))if(out.dataset.priceKey===String(idea.key))control(out,idea);
-        }
-      }));
-    }
-    function price(idea){
-      const out=text('div','','gv-check');out.dataset.priceKey=idea.key;out.role='status';control(out,idea);return out;
+    const pending=new Map();
+    const messages={
+      budget:'This trip no longer fits your budget with spending money set aside. Try another route or adjust your budget.',
+      schedule:'We couldn’t confirm a workable flight and hotel schedule for these dates.',
+      hotel:'We couldn’t confirm a room rate for every stay. Try another trip.',
+      flight:'We couldn’t confirm fares for every flight. Try another route.',
+      timeout:'The price check took too long. Your itinerary is still here.',
+      capacity:'We reached the limit for this price check. Your itinerary is still here.',
+      expired:'This search has expired. Start a new search for current prices.',
+      changed:'This exact route and dates are no longer in the current selection. Try a new search.',
+      invalid:'This search could not be authenticated. Start a new search.',
+      service:'The pricing service is temporarily unavailable. You can still review your trip.',
+      unconfirmed:'We couldn’t confirm the full price. Only the estimate is shown.'
+    };
+    function requestPrice(idea){
+      if(pending.has(idea.key))return pending.get(idea.key);
+      const start=performance.now(),multi=idea.stops.length>1;
+      const request=signed('explore-selection',{token:x.token,key:idea.key}).then(q=>{
+        if(!valid()||q.proof.expiresAt<=Date.now())throw Error('expired');
+        check.set(idea.key,q);
+        window.gvMeasure?.('explore_success',multi,'priced',performance.now()-start);
+        return q;
+      }).catch(err=>{
+        const reason=err.name==='TimeoutError'?'timeout':Object.hasOwn(messages,err.message)?err.message:'service';
+        window.gvMeasure?.('explore_failure',multi,reason,performance.now()-start);
+        return {reason};
+      }).finally(()=>pending.delete(idea.key));
+      pending.set(idea.key,request);
+      return request;
     }
     function itinerary(idea){
       const modal=text('dialog','','gv-itinerary');
       modal.setAttribute('aria-label','Explore itinerary');
-      const close=btn('Close',()=>modal.close());
+      const close=btn('Close',()=>modal.close()),status=text('div','','gv-check');
+      status.setAttribute('role','status');
       const route=[idea.origin,...idea.stops,idea.origin];
-      modal.append(close,text('h2',route.map(c=>c.city||c.code).join(' → ')),text('p','Estimate · '+money(idea.estimate)));
+      const name=c=>c.city||c.code;
+      const estimate=text('p','Estimated trip · '+money(idea.estimate)+' for your party');
+      modal.append(close,text('h2',route.map(name).join(' → ')),estimate,status);
+      const stays=[];
       for(let i=1;i<route.length;i++){
-        const c=route[i];
-        modal.append(text('h3',route[i-1].city+' → '+c.city),text('p',idea.dates[i-1]+' · Flight details subject to verification'));
-        if(c.nights)modal.append(text('p',[c.country,c.nights+' night(s)',(c.from||'Arrival pending')+' – '+c.to].join(' · ')));
+        const c=route[i],leg=text('section','','gv-leg');
+        leg.append(text('h3',name(route[i-1])+' → '+name(c)),
+          text('p',idea.dates[i-1]+' · '+[route[i-1].code,c.code].filter(Boolean).join(' → ')));
+        if(c.nights){
+          const hotel=text('p',c.stay?'Estimated stay · '+money(c.stay):'Hotel to be confirmed');
+          stays.push(hotel);
+          leg.append(text('p',[c.country,plural(c.nights,'night','nights'),(c.from||'Arrival pending')+' – '+c.to].join(' · ')),hotel);
+        }
+        modal.append(leg);
       }
-      modal.append(price(idea));document.body.append(modal);modal.onclose=()=>modal.remove();modal.showModal();
+      modal.append(text('p','Prices and availability can change. Nothing is held or booked.','xnote'));
+      let timer;
+      const invalidate=()=>{
+        status.replaceChildren(text('p',messages.expired));
+        for(const stay of stays)stay.textContent='Hotel to be confirmed';
+      };
+      function display(q){
+        if(!modal.open)return;
+        if(!valid())return invalidate();
+        if(q.reason){
+          status.replaceChildren(text('p',messages[q.reason]));
+          if(['service','timeout'].includes(q.reason)&&x.until>Date.now())status.append(btn('Retry price check',load));
+          if(['expired','invalid','changed','budget'].includes(q.reason)){
+            const link=text('a','Adjust search');link.href='./index.html';status.append(link);
+          }
+          return;
+        }
+        if(q.proof.expiresAt<=Date.now())return invalidate();
+        const b=q.proof.quote.displayBudget;
+        status.replaceChildren(text('strong','Checked trip total · '+money(b.lineItems.exactTotal)),
+          text('p','Some flight taxes may be additional. Review the full breakdown before booking.'),
+          btn('View priced itinerary',()=>{
+            if(!valid()||q.proof.expiresAt<=Date.now())return invalidate();
+            window.gvMeasure?.('explore_itinerary',idea.stops.length>1);
+            location.assign(S.tripDetailsUrl(q.tour,search));
+          }));
+        stays.forEach((el,i)=>{const h=q.proof.quote.cities[i]?.hotel;if(h?.name)el.textContent=h.name});
+        timer=setTimeout(invalidate,q.proof.expiresAt-Date.now()+1);
+      }
+      function load(){
+        const q=check.get(idea.key);
+        if(q?.proof.expiresAt>Date.now())return display(q);
+        if(x.until<=Date.now()||!valid())return display({reason:'expired'});
+        status.replaceChildren(text('p','Checking flight and hotel prices…'));
+        requestPrice(idea).then(display);
+      }
+      document.body.append(modal);
+      modal.onclose=()=>{clearTimeout(timer);modal.remove()};
+      modal.showModal();
+      window.gvMeasure?.('explore_open',idea.stops.length>1);
+      load();
     }
     function draw(){
       results.replaceChildren();
@@ -642,11 +695,11 @@ window.GVChoices = function ({result, search, valid, get, all, update}) {
         const idea=list[(n+offset)%list.length],remaining=budget-idea.estimate;
         const card=text('article','','xcard');card.innerHTML=photo(idea);
         const body=text('div','','xbody'),actions=text('div','','xactions');
-        const view=btn('View itinerary',()=>itinerary(idea));view.className='btn';
+        const view=btn('View trip & prices',()=>itinerary(idea));view.className='btn';
         const value=text('div','','xprice'),top=text('div','','xprice-top');
         top.append(text('strong',S.exactMoney(idea.estimate,idea.currency)),text('span','Estimated price','xbadge'));
         value.append(top,text('p',money(Math.abs(remaining))+(remaining>=0?' below':' above')+' your trip allowance before verification.','xnote'));
-        actions.append(view,price(idea));body.append(text('p',plural(idea.nights,'night','nights')+' · Depart '+idea.dates[0],'xmeta'),value,actions);
+        actions.append(view);body.append(text('p',plural(idea.nights,'night','nights')+' · Depart '+idea.dates[0],'xmeta'),value,actions);
         card.append(body);results.append(card);
       }
       paintMaps(results,list);paintPhotos(results,list);

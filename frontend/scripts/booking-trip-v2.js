@@ -439,7 +439,7 @@
         el(doc, 'progress', { max: String(items.length), value: String(count), 'aria-labelledby': 'progress-text' }),
         el(doc, 'div', { class: 'section-row progress-foot' }, [
           el(doc, 'p', { class: 'quiet', text: 'Each partner site opens in a new tab. Tick each item after you book it.' }),
-          el(doc, 'button', { type: 'button', class: 'button gvb2-start', disabled: count === items.length, onclick: () => { state.guiding = true; draw(); } },
+          el(doc, 'button', { type: 'button', class: 'button gvb2-start', disabled: count === items.length, onclick: () => { state.guiding = true; draw(); doc.querySelector?.('.gvb2-guide')?.scrollIntoView({block:'center'}); } },
             [count === items.length ? 'All booked ✓' : (state.guiding ? 'Booking in progress' : 'Start booking')])
         ])
       ]);
@@ -476,8 +476,6 @@
           s.payAtHotel ? 'Includes ' + cardMoney(s.payAtHotel) + ' in local taxes paid at hotels.' : '',
           s.extras ? 'Includes ' + cardMoney(s.extras) + ' in estimated transfers and extras.' : ''
         ].filter(Boolean).join(' ')}),
-        el(doc, 'button', {type:'button',class:'gv-primary',disabled:count===items.length,onclick:()=>{ state.guiding=true; draw(); doc.querySelector?.('.gvb2-guide')?.scrollIntoView({block:'center'}); }},
-          [count===items.length?'All booked ✓':state.guiding?'Show next step':'Start booking']),
         el(doc, 'details', { class: 's3-budget' }, [el(doc, 'summary', { text: s.budget != null ? 'How this fits your '+cardMoney(s.budget)+' budget' : 'Cost breakdown' }), bar,
           el(doc, 'dl', {}, [
             s.reserve ? line('Spending reserve', cardMoney(s.reserve)) : null,

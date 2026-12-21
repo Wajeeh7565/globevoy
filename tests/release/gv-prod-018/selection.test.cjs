@@ -79,3 +79,44 @@ test('selected discovery awaits both adapters before closing its metered session
    return main;
  });
 });
+
+test('021 Explore excludes only known dated failures in this party, never a timeout or a different date',async()=>{
+ const alt=structuredClone(tour);alt.stops[0].cityId='other';
+ const later=structuredClone(alt);later.legs[0].departureDate='2027-03-22';
+ const pending=structuredClone(alt);pending.stops[0].cityId='pending';
+ const r=await mod.run(query,async(q,o)=>{
+  o.discoverySnapshot([tour,alt,later,pending]);
+  o.discoveryOutcome(alt,{reason:'fare-map-live-hotels-exceed-protected-budget'});
+  o.discoveryOutcome(pending,{reason:'verification-deadline'});
+  return {tour};
+ },{});
+ assert.deepEqual(r.supplement.explore.ideas.map(i=>i.key),[later,pending].map(mod.shape));
+ assert.deepEqual(r.tour,tour);
+});
+test('021 Selected verification distinguishes pricing, timing, schedule and inventory outcomes',async()=>{
+ for(const [reason,expected] of Object.entries({'verification-deadline':'timeout','fare-map-flights-not-all-live':'flight',
+  'fare-map-final-business-or-date-guard':'schedule','fare-map-hotels-not-all-live':'hotel',
+  'fare-map-live-total-exceeds-protected-budget':'budget','verification-provider-budget':'capacity','unrecognized':'unconfirmed'})){
+  const checked=await mod.verifyOne([tour],mod.shape(tour),async()=>({reason}));
+  assert.deepEqual(checked,{ok:false,reason:expected});
+ }
+});
+test('021 analytics require consent and exclude queries and arbitrary payloads',()=>{
+ const events=[],window={__gvGa4Loaded:true,gtag:(...args)=>events.push(args)};
+ require('node:vm').runInNewContext(require('node:fs').readFileSync(__dirname+'/../../../frontend/scripts/explore-metrics.js','utf8'),
+  {window,location:{origin,pathname:'/results.html',search:'?private'},document:{addEventListener(){}}});
+ window.gvMeasure('explore_view');assert.equal(events.length,0);
+ window.GlobevoyConsent={get:()=>'granted'};
+ window.gvMeasure('explore_failure',true,'budget',55.9);
+ window.gvMeasure('explore_open',false,'private');
+ window.gvMeasure('private');
+ assert.equal(events.length,2);assert.equal(events[0][2].duration_ms,56);
+ assert.equal(events[0][2].outcome,'budget');assert.ok(!JSON.stringify(events).includes('private'));
+});
+
+test('021 actual rooms after a high forecast require confirmed airfare below the protected amount',()=>{
+ const room=(n,currency='CAD')=>mod.canQuoteStays({currency,confirmedFlightMinor:n},query);
+ assert.equal(room(210000),true);
+ for(const n of [0,NaN,225000,225001])assert.equal(room(n),false);
+ assert.equal(room(210000,'USD'),false);
+});

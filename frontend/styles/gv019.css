@@ -116,3 +116,32 @@ html body #gq-panel.gq.assistant.is-docked.sheet{inset:auto 12px calc(82px + env
  main.max-w-container-max *{min-width:0;max-width:100%}
  main.max-w-container-max .sticky{position:static}
 }
+
+/* GV-PROD-021 */
+body.s3 .options-head{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:10px 20px}
+body.s3 #options-note{margin:0}
+body.s3 #options-note:empty{display:none}
+body.s3 .xactions{display:block;margin-top:auto;padding-top:14px}
+body.s3 .xactions .btn{width:100%;background:#054852;color:#fff;border:0;min-height:46px;font-size:16px;border-radius:11px}
+body.s3 .xactions .btn:hover{background:#00636b}
+body.s3 .xbody{display:flex;flex-direction:column;gap:8px;flex:1;padding:16px}
+body.s3 .xcard{display:flex;flex-direction:column;overflow:hidden}
+body.s3 .xbody p{margin:0;line-height:1.45}
+.gv-itinerary{margin:auto;overflow-wrap:anywhere;background:#fff;text-align:left}
+.gv-itinerary>.gv-action{float:right;padding:6px 10px}
+.gv-itinerary h2{line-height:1.22}
+.gv-itinerary .gv-check{padding:14px;border-radius:10px;background:#edf6f5;margin-bottom:16px}
+.gv-itinerary p{margin:4px 0 8px;line-height:1.45}
+.gv-itinerary .gv-leg{border-top:1px solid #d6e3e1;padding:0 0 8px}
+.gv-itinerary .gv-leg h3{margin:12px 0 6px}
+.gv-itinerary .gv-leg p{color:#40575f;font-size:15px}
+#gv-photo-credits,.gv-breakdown{max-width:890px;width:92%;margin:24px auto;line-height:1.6;font-size:15px;overflow-wrap:anywhere}
+#gv-photo-credits summary,.gv-breakdown summary{cursor:pointer;color:#054852;font-weight:600;padding:10px 0}
+#gv-photo-credits a,.gv-itinerary .gv-check a{color:#054852;text-decoration:underline}
+.gv-breakdown dl>div{display:flex;justify-content:space-between;gap:12px;padding:6px 0}
+.gv-breakdown dd{margin:0;font-weight:600}
+@media(max-width:540px){
+ .gv-itinerary{padding:16px;width:94vw}
+ .gv-itinerary h2{font-size:21px}
+ body.s3 .options-head h2{font-size:22px}
+}

@@ -112,11 +112,31 @@ function plan(t,currency,fx){
    interests:t.stops.flatMap(c=>Array.isArray(c.vibes)?c.vibes:[]).filter(s=>typeof s==='string').slice(0,10),
    estimate:Math.round(t.estimatedTotalUsd*fx)};
 }
+const failures=require('../opportunities/verification-failure-scope');
+function canQuoteStays(live,query){
+ const budget=require('../live-fares/verification-session').budgetMinor(query);
+ return Number.isSafeInteger(budget)&&live?.currency===query.currency&&
+   Number.isSafeInteger(live.confirmedFlightMinor)&&live.confirmedFlightMinor>0&&
+   live.confirmedFlightMinor<Math.floor(budget*9/10);
+}
+function category(row){
+ const code=failures.routeReason(row);
+ if(/deadline|time-limit|timeout/.test(code))return 'timeout';
+ if(/provider-budget|send-limit/.test(code))return 'capacity';
+ if(/^provider-|^verification-/.test(code))return 'service';
+ if(failures.scopeOf(code)==='price')return 'budget';
+ if(failures.scopeOf(code)==='schedule'||/date-constraint/.test(code))return 'schedule';
+ if(/hotel|stay-rate/.test(code))return 'hotel';
+ if(/flight|fare-unavailable/.test(code))return 'flight';
+ return 'unconfirmed';
+}
 async function verifyOne(pool,key,verify){
  const selected=pool.find(t=>shape(t)===key&&!t.fareMap?.expansionCandidate);
- if(!selected)return {ok:false};
+ if(!selected)return {ok:false,reason:"changed"};
  const r=await verify(selected);
- if(r.reason||!r.tour||r.repairedFrom||!r.arrivalVerified||shape(r.tour)!==key)return {ok:false};
+ if(r.reason)return {ok:false,reason:category(r)};
+ if(!r.tour||r.repairedFrom||shape(r.tour)!==key)return {ok:false,reason:'changed'};
+ if(!r.arrivalVerified)return {ok:false,reason:'flight'};
  return {ok:true,tour:r.tour};
 }
 function enrich(result,query,store,selection){
@@ -132,11 +152,11 @@ function enrich(result,query,store,selection){
   for(const candidate of store.pool){
    if(ideas.length>=32)break;
    const idea=plan(candidate,b.currency,b.exchangeRateFromUsd);
-   if(!idea||idea.estimate>b.usableTripBudget||shown.has(idea.key))continue;
+   if(!idea||store.rejected.has(failures.candidateKey(candidate,query))||idea.estimate>b.usableTripBudget||shown.has(idea.key))continue;
    shown.add(idea.key);ideas.push(idea);
   }
   const until=now()+600000;
-  const allowed='origin budget currency adults travellers passengers children infants rooms tripLength dateMode flexible adaptiveDuration month preferredMonth departureDate returnDate interests nights totalNights travelPace mode region hotelStyle flightPreference routeRole pickRole recommendationContract recommendationScope routeRankingCandidateLimit diversityCandidateLimit threePickRequest diversityRequest diversitySlot diversityExcludedRoutes seenRoutes pool poolShow'.split(' ');
+  const allowed='origin budget currency adults travellers passengers children infants rooms tripLength dateMode flexible adaptiveDuration month preferredMonth departureDate returnDate interests nights totalNights travelPace mode region hotelStyle flightPreference routeRole pickRole recommendationContract recommendationScope routeRankingCandidateLimit diversityCandidateLimit threePickRequest diversityRequest diversitySlot diversityExcludedRoutes seenRoutes failedChecks failedRoutes pool poolShow'.split(' ');
   const fields=Object.fromEntries(allowed.filter(k=>typeof query[k]==='string').map(k=>[k,query[k]]));
   if(ideas.length)extras.explore={ideas,until,token:encode('explore',{until,fields,keys:ideas.map(i=>i.key)})};
  }
@@ -146,8 +166,18 @@ function enrich(result,query,store,selection){
 }
 async function run(query,fn,options){
  if(!enabled()||query.pool!=='1'||!origins.has(query.__gvRequestOrigin687B)||options.plannerV2Team||options.publicV2||query.__gvProviderCanary683K)return fn(query,options);
- const store={proof:new WeakMap(),stays:[]};
- const r=await context.run(store,()=>fn(query,{...options,discoverySnapshot:list=>{store.pool=list.slice()}}));
+ const store={proof:new WeakMap(),stays:[],rejected:new Set()};
+ const r=await context.run(store,()=>fn(query,{...options,discoverySnapshot:list=>{store.pool=list.slice()},
+  discoveryOutcome:(t,row)=>{
+   // Scope to this search, party, airports, dates and stays. Transient failures are never exclusions.
+   try{
+    const exact=failures.exactFailure(t,query,row);
+    // A flight plus a hotel forecast is not a confirmed overrun.
+    const projected=exact?.scope==='price' && row.stage==='flights' &&
+      !row.verification?.attempt?.live?.allStaysQuoted;
+    if(exact&&!projected)store.rejected.add(exact.check);
+   }catch{/* Optional gallery metadata must never change the V55 outcome. */}
+  }}));
  try{
   if(r?.tour){
    const extra=enrich(r,query,store,!!options.selectedDiscovery);
@@ -164,7 +194,14 @@ function once(token,key,start){
 }
 function header(event,n){return Object.entries(event.headers||{}).find(([k])=>k.toLowerCase()===n)?.[1]}
 async function handle(event,ctx,cors,generate){
- const reply=(statusCode,body={ok:false})=>({statusCode,headers:{...cors,'Cache-Control':'no-store','Content-Type':'application/json'},body:JSON.stringify(body)});
+ const start=now(),explore=event.rawPath==='/api/explore-selection';
+ const reply=(statusCode,body={ok:false})=>{
+  if(explore){
+   if(!body.ok&&!body.reason)body.reason=statusCode===403?'invalid':'service';
+   console.info('GV_EXPLORE_021',JSON.stringify({statusCode,reason:body.ok?'priced':body.reason,elapsedMs:now()-start}));
+  }
+  return {statusCode,headers:{...cors,'Cache-Control':'no-store','Content-Type':'application/json'},body:JSON.stringify(body)};
+ };
  const origin=header(event,'origin');
  if(!enabled()||!origins.has(origin)||event.requestContext?.http?.method!=='POST'||
    !/^application\/json\b/i.test(header(event,'content-type')||'')||typeof event.body!=='string'||event.body.length>260000)return reply(403);
@@ -173,16 +210,27 @@ async function handle(event,ctx,cors,generate){
   if(event.rawPath==='/api/stay-selection')return reply(200,{ok:true,tour:select(decode('stay',req.token),req.choice)});
   const serving=require('../planner-v2/public-serving');
   if(serving.enabled()||!serving.servingPolicy(process.env))return reply(503);
-  const {fields,keys}=decode('explore',req.token);
+  const {fields,keys,until}=decode('explore',req.token);
   if(typeof req.key!=='string'||!keys.includes(req.key))return reply(403);
   const query={...fields,__gvRequestOrigin687B:origin};
   const result=await once(req.token,req.key,()=>run(query,generate,{selectedDiscovery:req.key,anonymousWeb:!header(event,'authorization'),
    getRemainingTimeInMillis:ctx.getRemainingTimeInMillis?.bind(ctx)}));
   const t=result?.tour,b=t?.displayBudget;
-  if(!result?.ok||!t||shape(t)!==req.key||!b?.lineItems||!(b.lineItems.exactTotal>0&&b.lineItems.exactTotal<=b.usableTripBudget&&b.amountLeft>=0))return reply(409);
+  if(now()>=until)return reply(410,{ok:false,reason:'expired'});
+  if(!result?.ok||!t){
+   const reason=['changed','timeout','capacity','budget','schedule','flight','hotel','service','unconfirmed'].includes(result?.reason)?result.reason:'unconfirmed';
+   return reply(reason==='timeout'?504:['capacity','service'].includes(reason)?503:409,{ok:false,reason});
+  }
+  if(shape(t)!==req.key)return reply(409,{ok:false,reason:'changed'});
+  if(!(b?.lineItems?.exactTotal>0&&b.usableTripBudget>0))return reply(409,{ok:false,reason:'unconfirmed'});
+  if(!(b.lineItems.exactTotal<=b.usableTripBudget&&b.amountLeft>=0))return reply(409,{ok:false,reason:'budget'});
   t.bookingEvidence=evidence.issue(t);
-  if(!t.bookingEvidence)return reply(409);
+  if(!t.bookingEvidence)return reply(409,{ok:false,reason:'unconfirmed'});
   return reply(200,{ok:true,tour:t,hotel:result.supplement?.hotels?.[0]});
- }catch{return reply(409)}
+ }catch(err){
+  if(!explore)return reply(409);
+  if(err.message==='expired')return reply(410,{ok:false,reason:'expired'});
+  return ['invalid','oversize'].includes(err.message)?reply(403):reply(503);
+ }
 }
-module.exports={run,handle,observe,capture,verifyOne,shape};
+module.exports={canQuoteStays,run,handle,observe,capture,verifyOne,shape};

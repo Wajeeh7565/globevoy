@@ -238,11 +238,8 @@
     const amount = n => portfolio ? S.exactMoney(n, v.cur) : money(n, v.cur);
     const totalLabel = amount(portfolio?.total ?? b.tripEstimate);
     const party = plural(search.adults, 'traveller', 'travellers');
-    $('#summary-total').textContent = $('#s3-bar-total').textContent = totalLabel;
+    $('#summary-total').textContent = totalLabel;
     $('#summary-currency').textContent = 'Estimated total' + ' for ' + party + ' · ' + v.cur;
-    $('#s3-bar-note').textContent = party + ' · ' + v.cur;
-    $('#s3-bar-book').textContent = 'Continue booking';
-    $('#s3-bar-book').onclick = () => $('#book').click();
     $('#summary-list').innerHTML = [
       ['Flights', parts[0][1], plural(v.legs.length, 'flight', 'flights') + ' · some taxes may be additional'],
       ['Hotels · ' + plural(v.nights, 'night', 'nights'), parts[1][1], '']
