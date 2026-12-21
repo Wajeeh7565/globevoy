@@ -767,6 +767,13 @@
       "date": "2026-12-21",
       "reason": "Version the mobile Preferences anchor script",
       "approvedBy": "Repository owner in chat (GlobeVoy-Mobile-Preferences.patch)"
+    },
+    {
+      "page": "frontend/pages/results.html",
+      "sha256": "613b34129faa99f605dc16b7c6a2817f7cec437c9cf3efef4c1f450f0a3327c8",
+      "date": "2026-12-21",
+      "reason": "Version the Preferences assistant script and stylesheet for the optional passport country question",
+      "approvedBy": "Repository owner in chat (GV-UI-024 passport question)"
     }
   ]
 }

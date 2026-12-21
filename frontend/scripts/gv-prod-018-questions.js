@@ -10,9 +10,10 @@
   const KEY = 'globevoy.explore.preferences:' + S.viewer();
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
   const search = S.readSearch();
-  const FIELDS = ['companions', 'experience', 'priority', 'tripStyle'];
+  const FIELDS = ['companions', 'experience', 'priority', 'tripStyle', 'passport'];
   const read = () => { let raw = {}; try { raw = JSON.parse(sessionStorage.getItem(KEY) || 'null') || {}; } catch (_) {} const out = Object.fromEntries(FIELDS.filter(k => typeof raw[k] === 'string').map(k => [k, raw[k]])); if (Array.isArray(raw.experiences)) out.experiences = raw.experiences.filter(x => typeof x === 'string').slice(0, 6); return out; };
-  const write = p => { try { sessionStorage.setItem(KEY, JSON.stringify({ ...p, updatedAt: Date.now() })); } catch (_) {} document.dispatchEvent(new CustomEvent('globevoy:preferences-changed')); };
+  // quiet: the passport country is kept for the traveller only and never re-sorts Explore.
+  const write = (p, quiet) => { try { sessionStorage.setItem(KEY, JSON.stringify({ ...p, updatedAt: Date.now() })); } catch (_) {} if (!quiet) document.dispatchEvent(new CustomEvent('globevoy:preferences-changed')); };
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const NS = 'http://www.w3.org/2000/svg';
   document.body.classList.add('gq-on');
@@ -83,13 +84,15 @@
   };
   const icon = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[k] || ''}</svg>`;
   const known = read();
+  if (known.passport && !/^[A-Z]{2}$/.test(known.passport)) delete known.passport;
   const ALL = [
     { id: 'companions', title: 'Who are you travelling with?', skip: () => search.children > 0 || search.adults === 1 || known.companions,
       options: [['partner', 'My partner'], ['friends', 'Friends'], ['family', 'Family'], ['colleagues', 'Colleagues']] },
     { id: 'experience', multi: true, title: 'What would you love to experience?', note: 'Choose any that apply. Your answers reorder Explore more destinations.', skip: () => known.experience || known.experiences?.length || search.themes?.length,
       options: [['adventure', 'Adventure'], ['nature', 'Nature and landscapes'], ['beach', 'Beaches and relaxation'], ['culture', 'Culture and history'], ['food', 'Food and local life'], ['shopping', 'Shopping and city life']] },
     { id: 'tripStyle', title: 'How would you prefer to travel?', skip: () => known.tripStyle,
-      options: [['one', 'One destination'], ['multi', 'Multiple destinations'], ['either', 'Open to either']] }
+      options: [['one', 'One destination'], ['multi', 'Multiple destinations'], ['either', 'Open to either']] },
+    { id: 'passport', country: true, title: 'Which country issued your passport?', note: 'Optional. Kept only in this browser session. It doesn’t change your trips or prices.', skip: () => known.passport }
   ];
   const progressKey=KEY+'.assistant';
   const state=()=>{try{return JSON.parse(sessionStorage.getItem(progressKey))||{}}catch{return {}}};
@@ -110,6 +113,7 @@
   let step = Math.max(0,QUESTIONS.findIndex(q=>q.id===previous.draft)), advanceTimer = null, docked = false, done = !QUESTIONS.length;
 
   function body(x, chosen) {
+    if (x.country) return countryField(chosen);
     if (x.multi) { const on = known.experiences || (known.experience && known.experience !== 'mix' ? [known.experience] : []);
       return `<div class="gq-cards" role="group" aria-labelledby="gq-title">${x.options.map(([v, l]) => `<button type="button" class="gq-card" data-v="${v}" aria-pressed="${on.includes(v)}"><span class="gq-icon">${icon(v)}</span><span class="gq-label">${esc(l)}</span><span class="gq-tick" aria-hidden="true"></span></button>`).join('')}</div>`; }
     return `<div class="gq-cards" role="radiogroup" aria-labelledby="gq-title">${x.options.map(([v, l], i) => `<button type="button" role="radio" class="gq-card" data-v="${v}" aria-checked="${chosen === v}" tabindex="${(chosen ? chosen === v : i === 0) ? 0 : -1}"><span class="gq-icon">${icon(v)}</span><span class="gq-label">${esc(l)}</span><span class="gq-tick" aria-hidden="true"></span></button>`).join('')}</div>`;
@@ -122,11 +126,153 @@
         ${docked ? '<button type="button" class="gq-close" aria-label="Close the questions">×</button>' : ''}</div>
       <h2 id="gq-title">${esc(x.title)}</h2>${x.note ? `<p class="gq-note">${esc(x.note)}</p>` : ''}
       ${body(x, chosen)}
-      <div class="gq-actions"><button type="button" class="gq-back"${step === 0 ? ' hidden' : ''}>Back</button><span></span><button type="button" class="gq-skipall">Skip all</button><button type="button" class="gq-skip">${x.multi ? 'Next' : 'Skip'}</button></div>
+      <div class="gq-actions"><button type="button" class="gq-back"${step === 0 ? ' hidden' : ''}>Back</button><span></span><button type="button" class="gq-skipall">Skip all</button><button type="button" class="gq-skip">${nextLabel(x, chosen)}</button></div>
       <p class="sr-only" role="status" aria-live="polite"></p>`;
     position();
     if (docked) decorate();
-    if (focusFirst && (panel.contains(document.activeElement)||userMoving)) (panel.querySelector('.gq-card[tabindex="0"]') || panel.querySelector('.gq-card'))?.focus();
+    if (x.country) syncCountry();
+    // A phone keyboard would cover the card, so touch users get the list button rather than the text field.
+    if (focusFirst && (panel.contains(document.activeElement)||userMoving)) (panel.querySelector('.gq-card[tabindex="0"]') || panel.querySelector('.gq-card') || panel.querySelector(coarse.matches ? '.gq-ctoggle' : '#gq-passport'))?.focus();
+  }
+  function nextLabel(x, chosen) {
+    if (x.multi) return 'Next';
+    if (x.country && chosen) return step + 1 < QUESTIONS.length ? 'Next' : 'Done';
+    return 'Skip';
+  }
+
+  // ---------- passport country: a searchable list with flags, every choice optional and clearable ----------
+  const coarse = matchMedia('(pointer: coarse)');
+  // Places that issue no passport of their own are left out.
+  const NO_PASSPORT = new Set(['AQ', 'BV', 'HM', 'UM', 'KX', 'TF', 'GS', 'IO']);
+  const ALIAS = { US: 'usa america united states of america', GB: 'uk britain great britain england scotland wales northern ireland', AE: 'uae emirates', KR: 'korea republic of korea', KP: 'korea dprk',
+    CZ: 'czechia', CI: 'cote divoire', TR: 'turkiye', NL: 'holland', MM: 'burma', CV: 'cabo verde', SZ: 'eswatini', MK: 'north macedonia', VA: 'holy see', CD: 'drc congo kinshasa', CG: 'congo brazzaville', TW: 'republic of china', CN: 'prc', RU: 'russian federation' };
+  const fold = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/gi, '').toLowerCase();
+  const GLOBE = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.6 5.4 3.6 8.5s-1.1 5.9-3.6 8.5c-2.5-2.6-3.6-5.4-3.6-8.5S9.5 6.1 12 3.5Z"/></svg>';
+  const flagImg = c => `<img src="./assets/flags/${c.code.toLowerCase()}.svg" alt="" width="22" height="16" loading="lazy" decoding="async">`;
+  let COUNTRIES = null, countryLoad = null, matches = [], active = -1;
+  function loadCountries() {
+    countryLoad = countryLoad || fetch('./assets/data/countries.json', { cache: 'force-cache' })
+      .then(r => { if (!r.ok) throw Error('Country list unavailable'); return r.json(); })
+      .then(list => { COUNTRIES = list.filter(c => /^[A-Z]{2}$/.test(c?.code) && typeof c.name === 'string' && !NO_PASSPORT.has(c.code))
+        .map(c => ({ code: c.code, name: c.name, key: fold(c.name + ' ' + (ALIAS[c.code] || '')) })); return COUNTRIES; })
+      .catch(e => { countryLoad = null; throw e; });
+    return countryLoad;
+  }
+  const countryOf = code => COUNTRIES?.find(c => c.code === code);
+  function countryField(chosen) {
+    return `<div class="gq-country">
+        <label class="gq-clabel" for="gq-passport">Passport country</label>
+        <div class="gq-combo">
+          <span class="gq-cflag" aria-hidden="true">${GLOBE}</span>
+          <input id="gq-passport" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="gq-plist" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" placeholder="Search for a country">
+          <button type="button" class="gq-cclear" aria-label="Clear passport country"${chosen ? '' : ' hidden'}>×</button>
+          <button type="button" class="gq-ctoggle" aria-label="Show all countries" aria-controls="gq-plist" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+        </div>
+        <ul id="gq-plist" class="gq-plist" role="listbox" aria-label="Countries" hidden></ul>
+      </div>`;
+  }
+  const field = () => panel.querySelector('#gq-passport');
+  // Show the saved answer in the field: its flag and name, or a globe and an empty search box.
+  function syncCountry() {
+    const input = field();
+    if (!input) return;
+    const paint = () => {
+      const c = countryOf(known.passport);
+      input.value = c ? c.name : '';
+      panel.querySelector('.gq-cflag').innerHTML = c ? flagImg(c) : GLOBE;
+      panel.querySelector('.gq-cclear').hidden = !known.passport;
+      const next = panel.querySelector('.gq-skip');
+      if (next && QUESTIONS[step]?.country) next.textContent = nextLabel(QUESTIONS[step], known.passport);
+    };
+    paint();
+    if (!COUNTRIES) loadCountries().then(() => { if (field() === input) paint(); }).catch(() => {
+      if (field() !== input) return;
+      input.disabled = true; input.placeholder = 'Country list unavailable. You can skip this question.';
+    });
+  }
+  function openList(term) {
+    const list = panel.querySelector('#gq-plist'), input = field();
+    if (!list || !input) return;
+    if (!COUNTRIES) { loadCountries().then(() => { if (field() === input) openList(term); }).catch(() => {}); return; }
+    const t = fold(term || '').trim();
+    matches = !t ? COUNTRIES : COUNTRIES.filter(c => c.key.includes(t) || c.code.toLowerCase() === t)
+      .sort((a, b) => Number(!a.key.startsWith(t)) - Number(!b.key.startsWith(t)));
+    active = t ? (matches.length ? 0 : -1) : matches.findIndex(c => c.code === known.passport);
+    list.innerHTML = matches.length
+      ? matches.map((c, i) => `<li id="gq-pp-${c.code}" role="option" data-c="${c.code}" aria-selected="${c.code === known.passport}"${i === active ? ' class="is-active"' : ''}>${flagImg(c)}<span>${esc(c.name)}</span></li>`).join('')
+      : `<li class="gq-pnone" role="presentation">No country matches “${esc(term)}”</li>`;
+    const opening = list.hidden;
+    list.hidden = false;
+    setExpanded(true);
+    highlight(active, true);
+    // On a short screen, bring the whole list into view when it first opens.
+    if (opening) requestAnimationFrame(() => { if (!list.hidden && list.getBoundingClientRect().bottom > innerHeight) list.scrollIntoView({ block: 'end', behavior: reduce.matches ? 'auto' : 'smooth' }); });
+    say(matches.length ? matches.length + (matches.length === 1 ? ' country' : ' countries') + ' listed.' : 'No matching country.');
+  }
+  function setExpanded(on) {
+    field()?.setAttribute('aria-expanded', String(on));
+    panel.querySelector('.gq-ctoggle')?.setAttribute('aria-expanded', String(on));
+    panel.querySelector('.gq-country')?.classList.toggle('is-open', on);
+  }
+  function closeList(restore) {
+    const list = panel.querySelector('#gq-plist'), input = field();
+    if (list) { list.hidden = true; list.innerHTML = ''; }
+    matches = []; active = -1;
+    if (input) { input.removeAttribute('aria-activedescendant'); setExpanded(false); }
+    if (restore) syncCountry();
+  }
+  function highlight(i, center) {
+    const list = panel.querySelector('#gq-plist'), input = field();
+    if (!list || !input) return;
+    list.querySelector('.is-active')?.classList.remove('is-active');
+    active = i;
+    const li = i >= 0 ? list.querySelector(`#gq-pp-${matches[i]?.code}`) : null;
+    if (!li) { input.removeAttribute('aria-activedescendant'); if (center) list.scrollTop = 0; return; }
+    li.classList.add('is-active');
+    input.setAttribute('aria-activedescendant', li.id);
+    if (center) list.scrollTop = li.offsetTop - list.clientHeight / 2 + li.offsetHeight / 2;
+    else if (li.offsetTop < list.scrollTop) list.scrollTop = li.offsetTop;
+    else if (li.offsetTop + li.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = li.offsetTop + li.offsetHeight - list.clientHeight;
+  }
+  function pickCountry(code) {
+    const c = countryOf(code);
+    if (!c) return;
+    known.passport = c.code;
+    write(known, true);
+    closeList(true);
+    say('Passport country saved: ' + c.name + '.');
+  }
+  function clearCountry() {
+    delete known.passport;
+    write(known, true);
+    closeList(true);
+    say('Passport country cleared.');
+    field()?.focus();
+  }
+  // Returns true when the key belonged to the country list.
+  function countryKey(e) {
+    const list = panel.querySelector('#gq-plist'), open = list && !list.hidden;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!open) { openList(''); return true; }
+      if (!matches.length) return true;
+      const d = e.key === 'ArrowDown' ? 1 : -1;
+      highlight(active < 0 ? (d > 0 ? 0 : matches.length - 1) : Math.min(matches.length - 1, Math.max(0, active + d)));
+      return true;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (open && matches[active]) pickCountry(matches[active].code);
+      else if (!open) openList(field().value === (countryOf(known.passport)?.name || '') ? '' : field().value);
+      return true;
+    }
+    if (e.key === 'Escape' && (open || field().value !== (countryOf(known.passport)?.name || ''))) {
+      e.preventDefault(); e.stopPropagation();
+      closeList(true);
+      return true;
+    }
+    if (e.key === 'Tab' && open) closeList(true);
+    return false;
   }
   const say = t => { const s = panel.querySelector('[role=status]'); if (s) s.textContent = t; };
   function go(to) {
@@ -302,6 +448,15 @@
   addEventListener('resize', position);
 
   panel.addEventListener('click', e => {
+    const option = e.target.closest('#gq-plist [role=option]');
+    if (option) { pickCountry(option.dataset.c); field()?.focus({ preventScroll: true }); return; }
+    if (e.target.closest('.gq-cclear')) return clearCountry();
+    if (e.target.closest('.gq-ctoggle')) {
+      const list = panel.querySelector('#gq-plist');
+      if (list && !list.hidden) closeList(true); else openList('');
+      return;
+    }
+    if (e.target.id === 'gq-passport') { const list = panel.querySelector('#gq-plist'); if (list?.hidden) openList(''); return; }
     const card = e.target.closest('.gq-card');
     if (card) { QUESTIONS[step].multi ? toggle(card.dataset.v) : choose(card.dataset.v); return; }
     if (e.target.closest('.gq-back')) go(step - 1);
@@ -311,7 +466,15 @@
     }
     if (e.target.closest('.gq-skipall') || e.target.closest('.gq-close')) { finish(false); (docked ? launcher : loading.querySelector('.brand'))?.focus(); }
   });
+  panel.addEventListener('input', e => { if (e.target.id === 'gq-passport') openList(e.target.value); });
+  // Keep the text field focused while an option is pressed, and tidy up when focus leaves the country field.
+  panel.addEventListener('pointerdown', e => { if (e.target.closest('#gq-plist')) e.preventDefault(); });
+  panel.addEventListener('focusout', e => {
+    const box = panel.querySelector('.gq-country');
+    if (box && box.contains(e.target) && !box.contains(e.relatedTarget)) closeList(true);
+  });
   panel.addEventListener('keydown', e => {
+    if (e.target.id === 'gq-passport' && countryKey(e)) return;
     const cards = [...panel.querySelectorAll('.gq-card')], i = cards.indexOf(document.activeElement);
     if (e.key === 'Escape') { if (docked) return minimize(); finish(false); if (docked) launcher.focus(); return; }
     if (i < 0 || QUESTIONS[step].multi) return;
