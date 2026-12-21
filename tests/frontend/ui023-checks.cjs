@@ -176,9 +176,9 @@ module.exports = ({fixture,localFile,issue,verify,SECRET,SITE,origin,tripDates})
             await snap('08-checking');
             assert.ok(await page.evaluate(()=>{
               const c=document.querySelector('.gvx-close').getBoundingClientRect();
-              return [...document.querySelectorAll('.xm-label')].every(e=>{
-                const r=e.getBoundingClientRect();return r.right<c.left||r.top>c.bottom;
-              });
+              const labels=[...document.querySelectorAll('.xm-label')].map(e=>e.getBoundingClientRect());
+              return labels.length===3 && labels.every((r,i)=>[c,...labels.slice(0,i)].every(b=>
+                r.right<b.left||r.left>b.right||r.top>b.bottom||r.bottom<b.top));
             }));
             release();
             await $('.gvx-price.is-ok').waitFor();

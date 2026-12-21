@@ -541,7 +541,7 @@ window.GVChoices = function ({result, search, valid, get, all, update}) {
       : `<g class="xm-pin" transform="translate(${f(p[0])} ${f(p[1])}) scale(${s})"><circle r="6.4"/><text y="2.6">${withHome ? i : i + 1}</text></g>`).join('');
     const label = full ? P.map((p, i) => {
       const c = withHome && !i ? o : item.cities[withHome ? i - 1 : i], up = p[1] > H * .3;
-      return `<text class="xm-label${withHome && !i ? ' is-home' : ''}" x="${f(p[0])}" y="${f(p[1] + (up ? -14 : 22))}">${esc(c.city || c.name)}</text>`;
+      return `<text class="xm-label${withHome && !i ? ' is-home' : ''}" data-pin-y="${f(p[1])}" x="${f(p[0])}" y="${f(p[1] + (up ? -14 : 22))}">${esc(c.city || c.name)}</text>`;
     }).join('') : '';
     return `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true" focusable="false"><path class="xm-land" d="${land(features, fr)}"/><path class="xm-trip" d="${land(features, fr, f => ccs.has(f.cc))}"/>${lines}${marks}${pins}${label}</svg>`;
   }
@@ -566,16 +566,34 @@ window.GVChoices = function ({result, search, valid, get, all, update}) {
             el.innerHTML = routeMapSvg(item, features, w, Math.round(w * .35), true);
             const close = scope.querySelector('.gvx-close').getBoundingClientRect();
             const box = el.getBoundingClientRect();
-            for (const label of el.querySelectorAll('.xm-label')) {
-              const right = label.getBoundingClientRect().top < close.bottom + 6
-                ? close.left - box.left - 8 : w - 6;
-              const width = Math.min(label.getComputedTextLength(), right - 6);
+            const labels = [...el.querySelectorAll('.xm-label')];
+            const taken = [...el.querySelectorAll('.xm-home,.xm-pin circle')].map(pin => pin.getBoundingClientRect());
+            taken.push(close);
+            const overlaps = r => taken.some(b => r.right+5>b.left && r.left<b.right+5 &&
+              r.top<b.bottom+4 && r.bottom+4>b.top);
+            for (const label of labels) {
+              const x = Number(label.getAttribute('x')), pinY = Number(label.dataset.pinY);
+              const preferred = Number(label.getAttribute('y'));
+              const width = Math.min(label.getComputedTextLength(), w - 12);
               if (width < label.getComputedTextLength()) {
-                label.setAttribute('textLength', width);
+                label.setAttribute('textLength',width);
                 label.setAttribute('lengthAdjust','spacingAndGlyphs');
               }
-              const x = Number(label.getAttribute('x'));
-              label.setAttribute('x', Math.max(6 + width/2, Math.min(x, right - width/2)));
+              // Try both sides of a pin before moving away from the destination.
+              const positions = [[x,preferred],[x,pinY+(preferred<pinY ? 22 : -14)],
+                [x-width/2-16,pinY+4],[x+width/2+16,pinY+4],[x,17],[x,box.height-9]];
+              let placed = false;
+              for (const [cx,cy] of positions) {
+                label.setAttribute('y',Math.max(16,Math.min(cy,box.height-8)));
+                const right = label.getBoundingClientRect().top < close.bottom+6
+                  ? close.left-box.left-8 : w-6;
+                if (width>right-6) continue;
+                label.setAttribute('x',Math.max(6+width/2,Math.min(cx,right-width/2)));
+                const r=label.getBoundingClientRect();
+                if (!overlaps(r)) { taken.push(r); placed=true; break; }
+              }
+              // A crowded route still has numbered pins and the complete heading below.
+              if (!placed) label.remove();
             }
           };
           draw();

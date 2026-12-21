@@ -189,7 +189,7 @@
     const r=launcher.getBoundingClientRect();
     let bottom=small()?92:20;
     // Resolve lower obstacles first so clearing a control cannot cover the one above it.
-    const obstacles=Array.from(document.querySelectorAll('.s3-bar:not([hidden]),#book,.leaflet-control,.hotel-change,.xtitle,.xactions,.s3-swap,.s3-onmap,[role=dialog]:not([hidden]),#gv-consent,.summary .btn'))
+    const obstacles=Array.from(document.querySelectorAll('.s3-bar:not([hidden]),#book,.leaflet-control,.hotel-change,.s3-stay-main,.s3-fly-price,.xtitle,.xactions,.s3-swap,.s3-onmap,[role=dialog]:not([hidden]),#gv-consent,.summary .btn'))
       .filter(node=>node.getClientRects().length&&!panel.contains(node))
       .map(node=>node.getBoundingClientRect()).sort((a,b)=>b.top-a.top);
     // The tagline can wrap independently of the footer links and logo.
