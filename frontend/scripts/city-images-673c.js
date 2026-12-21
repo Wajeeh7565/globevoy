@@ -351,28 +351,18 @@ async function photos(city,country){
   if(local)return [{url:local}];
   return gallery(city,country);
 }
-const credited=new Set();
+// GV-022: licensed photos carry their attribution on the photo itself, as a small © badge
+// that shows the author and licence on hover or focus and links to the source. No page-level list.
 function setCredit(target,photo){
-  if(!target||!photo?.sourceUrl||credited.has(photo.sourceUrl))return;
-  let section=document.getElementById('gv-photo-credits');
-  if(!section){
-    section=document.createElement('details');
-    section.id='gv-photo-credits';
-    const summary=document.createElement('summary');
-    summary.textContent='Photo credits';
-    section.append(summary,document.createElement('ul'));
-    (document.querySelector('.explore-section')||document.querySelector('main')||target).after(section);
-  }
-  const credit=document.createElement('li');
-  const link=(text,url)=>{
-    if(!/^https?:\/\//i.test(url))return document.createTextNode(text);
-    const a=document.createElement('a');a.textContent=text;a.href=url;a.target='_blank';a.rel='noopener noreferrer';return a;
-  };
-  const city=target.querySelector('.xpane-name')?.textContent||photo.alt||target.querySelector('img')?.alt;
-  if(city)credit.append(city+' · ');
-  credit.append(link(photo.author||'Photo source',photo.sourceUrl));
-  if(photo.licence)credit.append(' · ',photo.licenceUrl?link(photo.licence,photo.licenceUrl):photo.licence);
-  section.querySelector('ul').append(credit);credited.add(photo.sourceUrl);
+  if(!target)return;
+  const old=Array.from(target.children).find(n=>n.classList?.contains('gv-credit'));
+  if(!photo?.sourceUrl||!/^https?:\/\//i.test(photo.sourceUrl)){old?.remove();return;}
+  const label=['Photo',photo.author||'source',photo.licence].filter(Boolean).join(' · ');
+  const a=old||document.createElement('a');
+  a.className='gv-credit';a.href=photo.sourceUrl;a.target='_blank';a.rel='noopener noreferrer';
+  a.textContent='©';a.dataset.credit=label;a.setAttribute('aria-label',label+' (opens the photo source)');
+  if(!old){a.addEventListener('click',e=>e.stopPropagation());target.append(a);}
+  if(getComputedStyle(target).position==='static')target.style.position='relative';
 }
 
 window.GlobevoyCityImages={version:VERSION,get,photos,gallery,setCredit,registry:loadRegistry};

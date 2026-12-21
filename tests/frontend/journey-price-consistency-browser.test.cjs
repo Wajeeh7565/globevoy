@@ -135,9 +135,9 @@ async function visit(browser, data, { mobile, member }) {
     await page.locator('#gv-mtd-app').waitFor({state:'visible'});
     assert.equal(await readMoney('#gv-mtd-total'), quote.tripEstimate);
     await page.locator('#trip-budget > summary').click();
-    await page.locator('#trip-fit').click();
-    assert.equal(await readMoney('#gv-mtd-remaining'), quote.amountLeft);
-    assert.equal(await readMoney('#gv-mtd-budget-total'), quote.totalBudget);
+    assert.equal(await page.locator('#trip-fit').isVisible(), false);
+    assert.equal(Number((await page.locator('#gv-mtd-remaining').textContent()).replace(/[^0-9]/g, '')), quote.amountLeft);
+    assert.equal(Number((await page.locator('#gv-mtd-budget-total').textContent()).replace(/[^0-9]/g, '')), quote.totalBudget);
     assert.equal((await page.locator('#gv-mtd-timeline').innerText()).includes('Live rate'), live);
     await page.reload();
     await page.locator('#gv-mtd-app').waitFor({state:'visible'});
@@ -260,8 +260,12 @@ test('restored route layers, licensed media, slideshow and video work across iti
         await page.waitForFunction(()=>document.querySelector('#media-photo').src.includes('beach-photo')||document.querySelector('#media-photo').src.includes('harbor-photo'));
         if(size>=2){
           await page.locator('button[data-city=c1]').first().click();
-          await page.locator('#gv-photo-credits summary').click();
-          await page.locator('#gv-photo-credits').getByText('Fixture contributor').first().waitFor();
+          const credit = page.locator('.gv-credit[data-credit*="Fixture contributor"]').first();
+          await credit.waitFor();
+          assert.match(await credit.getAttribute('href'), /^https:\/\//);
+          assert.equal(await credit.getAttribute('rel'), 'noopener noreferrer');
+          await credit.focus();
+          assert.match(await credit.getAttribute('aria-label'), /Fixture contributor/);
           assert.equal(await page.locator('.gv-photo-credit').count(),0);
           assert.match(await page.locator('[data-photo=c1]').getAttribute('src'),/river-photo/);
         }
@@ -281,3 +285,8 @@ test('restored route layers, licensed media, slideshow and video work across iti
     });
   }finally{await browser.close();}
 });
+
+// Opt-in screenshot matrix. The same isolated browser and signed journey fixtures run on both trees.
+if (process.env.GV_UI_REVIEW) {
+  require('./ui023-checks.cjs')({fixture,localFile,issue,verify,SECRET,SITE,origin,tripDates});
+}

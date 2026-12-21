@@ -175,6 +175,14 @@
     $('#trip-party').textContent = 'Estimated total' + ' for ' + v.travellers + (v.travellers === 1 ? ' traveller' : ' travellers') + ' · ' + v.cur;
     $('#trip-stay-label').textContent = 'Hotels · ' + v.nights + (v.nights===1?' night':' nights');
     $('#trip-extra').textContent = total-flights-stays>0.01 && !portfolio ? 'Includes ' + money(total-flights-stays) + ' in additional trip costs.' : '';
+    // GV-022: the total sits on the card's header.
+    const head = $('#trip-budget > summary');
+    let sumTotal = $('#gv-mtd-sumtotal');
+    if (head && !sumTotal) {
+      head.innerHTML = '<span class="gv-sum-title">Trip costs</span><strong id="gv-mtd-sumtotal"></strong>';
+      sumTotal = $('#gv-mtd-sumtotal');
+    }
+    if (sumTotal) sumTotal.textContent = money(total);
     const save=$('#save-itinerary');
     save.hidden=true;
     if(live() && S.isMember() && !portfolio && S.viewer()===initialOwner)
@@ -240,8 +248,8 @@
     // Unwrap longitudes so a route across the Pacific stays one short line.
     const pts = [];
     stops.forEach((s, i) => { let [lat, lng] = s.point; if (i) { const prev = pts[i - 1][1]; while (lng - prev > 180) lng -= 360; while (prev - lng > 180) lng += 360; } pts.push([lat, lng]); });
-    map = L.map('map', { zoomControl: false, scrollWheelZoom: false, attributionControl: true, worldCopyJump: false });
-    L.control.zoom({ position: 'topright' }).addTo(map);
+    // GV-022: a fixed map, so scrolling the page never moves it.
+    map = L.map('map', { zoomControl: false, dragging: false, touchZoom: false, doubleClickZoom: false, scrollWheelZoom: false, boxZoom: false, keyboard: false, attributionControl: true, worldCopyJump: false });
     map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>').addAttribution('© Natural Earth · public domain');
     if (!map.getPane('land')) map.createPane('land').style.zIndex = 250;
     fetch('./assets/map/countries.geo.json').then(r => r.json()).then(geo => {

@@ -725,6 +725,34 @@
       "date": "2026-12-20",
       "reason": "Preserve the active checklist across quote validation",
       "approvedBy": "Repository owner in chat (GV-PROD-021)"
+    },
+    {
+      "page": "frontend/pages/results.html",
+      "sha256": "d3f5c398f46dbc52c095edd22e4b5e8716ad2533386a022f9fc8046694f6fbc0",
+      "date": "2026-12-21",
+      "reason": "GV-UI-023 approved frontend and asset versions",
+      "approvedBy": "Repository owner in chat (GV-UI-023)"
+    },
+    {
+      "page": "frontend/pages/multi-city-trip.html",
+      "sha256": "909badb76ca1a4160247dca813c2543518d29df3b6f976b05902124dcadfccd6",
+      "date": "2026-12-21",
+      "reason": "GV-UI-023 approved frontend and asset versions",
+      "approvedBy": "Repository owner in chat (GV-UI-023)"
+    },
+    {
+      "page": "frontend/pages/booking.html",
+      "sha256": "06b5d4fae06acb70e43aa889a8ab1c278821c7e161e33c80d1b530d55048c146",
+      "date": "2026-12-21",
+      "reason": "GV-UI-023 approved frontend and asset versions",
+      "approvedBy": "Repository owner in chat (GV-UI-023)"
+    },
+    {
+      "page": "frontend/pages/trip.html",
+      "sha256": "52b611bb67e9dc270b32e0635624cb1d741ba242d8c6b413f6f8690be7308f8f",
+      "date": "2026-12-21",
+      "reason": "GV-UI-023 approved frontend and asset versions",
+      "approvedBy": "Repository owner in chat (GV-UI-023)"
     }
   ]
 }

@@ -1,0 +1,10 @@
+/* GV-022: the photo credit badge, for pages that do not load gv022.css. */
+.gv-credit{position:absolute;right:8px;bottom:8px;z-index:3;display:grid;place-items:center;width:20px;height:20px;border-radius:50%;
+  background:#0b1a2680;color:#fff!important;font:600 11px/1 Archivo,Arial,sans-serif;text-decoration:none!important;
+  backdrop-filter:blur(4px);opacity:.75;transition:opacity .15s}
+.gv-credit:hover,.gv-credit:focus-visible{opacity:1}
+.gv-credit::after{content:attr(data-credit);position:absolute;right:0;bottom:calc(100% + 6px);width:max-content;max-width:min(260px,70vw);
+  padding:6px 9px;border-radius:7px;background:#0b1a26e6;color:#fff;font-size:11.5px;font-weight:500;line-height:1.35;text-align:left;
+  white-space:normal;pointer-events:none;opacity:0;transform:translateY(3px);transition:opacity .15s,transform .15s}
+.gv-credit:hover::after,.gv-credit:focus-visible::after{opacity:1;transform:none}
+.xpane,.destination-media,.media-image{position:relative}

@@ -188,10 +188,16 @@
     if(!docked||launcher.hidden)return;
     const r=launcher.getBoundingClientRect();
     let bottom=small()?92:20;
-    for(const node of document.querySelectorAll('.s3-bar:not([hidden]),#book,.leaflet-control,.hotel-change,.xactions,.s3-swap,.s3-onmap,[role=dialog]:not([hidden]),#gv-consent,.summary .btn')){
-      if(!node.getClientRects().length||panel.contains(node))continue;
-      const b=node.getBoundingClientRect();
-      if(b.right>r.left&&b.top<innerHeight-bottom&&b.bottom>innerHeight-bottom-r.height)bottom=Math.min(innerHeight*.55,innerHeight-b.top+12);
+    // Resolve lower obstacles first so clearing a control cannot cover the one above it.
+    const obstacles=Array.from(document.querySelectorAll('.s3-bar:not([hidden]),#book,.leaflet-control,.hotel-change,.xtitle,.xactions,.s3-swap,.s3-onmap,[role=dialog]:not([hidden]),#gv-consent,.summary .btn'))
+      .filter(node=>node.getClientRects().length&&!panel.contains(node))
+      .map(node=>node.getBoundingClientRect()).sort((a,b)=>b.top-a.top);
+    // The tagline can wrap independently of the footer links and logo.
+    const footer=document.querySelector('footer.footer')?.getBoundingClientRect();
+    if(footer?.height)bottom=Math.max(bottom,innerHeight-footer.top+12);
+    for(const b of obstacles){
+      if(b.right>r.left&&b.left<r.right&&b.top<innerHeight-bottom&&b.bottom>innerHeight-bottom-r.height)
+        bottom=Math.max(bottom,Math.min(innerHeight*.55,innerHeight-b.top+12));
     }
     launcher.style.bottom=bottom+'px';
   }
@@ -226,6 +232,7 @@
     addEventListener('resize',()=>{if(!panel.hidden)show(false);positionLauncher()});
     document.addEventListener('click',()=>requestAnimationFrame(positionLauncher));
     document.addEventListener('change',()=>requestAnimationFrame(positionLauncher));
+    if(window.ResizeObserver)new ResizeObserver(positionLauncher).observe(document.body);
     let raf=0;
     addEventListener('scroll',()=>{if(!raf)raf=requestAnimationFrame(()=>{raf=0;positionLauncher()})},{passive:true});
     for(const ev of ['pointerdown','focusin'])document.addEventListener(ev,e=>{

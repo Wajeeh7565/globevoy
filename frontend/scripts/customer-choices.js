@@ -393,8 +393,15 @@ window.GVChoices = function ({result, search, valid, get, all, update}) {
   dialog.addEventListener('close', () => { clearTimeout(expiryTimer); const opener = state?.opener; state = null; if (opener?.isConnected) opener.focus(); });
 
   return compare; })();
+  // GV-022: hotel choices come from a signed pool that lasts a few minutes. When it lapses,
+  // the card says so instead of the buttons silently disappearing.
+  const lapse=t=>t.view.cities.forEach(c=>{
+    const foot=document.getElementById('card-'+c.id)?.querySelector('.s3-hotel-actions');
+    if(foot)foot.replaceChildren(text('p','Hotel choices have expired. Search again to compare hotels.','s3-swap-gone'));
+  });
   function buttons(){
     const t=get(),h=data(t);
+    if(valid()&&h&&(t.verifiedUntil<=Date.now()||h.until<=Date.now()))return lapse(t);
     if(!valid()||!h||t.verifiedUntil<=Date.now()||h.until<=Date.now())return;
     t.view.cities.forEach((c,i)=>{
       const foot=document.getElementById('card-'+c.id)?.querySelector('.s3-hotel-actions');
@@ -419,7 +426,7 @@ window.GVChoices = function ({result, search, valid, get, all, update}) {
       if(index)swap({stay:list[0],j:0,diff:(list[0].amount-original.amount)/100},'Back to original','back');
       const b=btn('',()=>compare(t,h,i));b.className='gv-change hotel-change';b.dataset.stop=i;
       b.append(text('span','Compare all hotels'),' ›');foot.append(b);
-      setTimeout(()=>foot.replaceChildren(),Math.max(0,Math.min(h.until,t.verifiedUntil)-Date.now()));
+      setTimeout(()=>{if(foot.isConnected&&get()===t)lapse(t)},Math.max(0,Math.min(h.until,t.verifiedUntil)-Date.now()));
     });
   }
   const x=extra.explore;
@@ -440,6 +447,29 @@ window.GVChoices = function ({result, search, valid, get, all, update}) {
   const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
   const flag = cc => /^[a-z]{2}$/i.test(cc || '') ? `<img class="xflag" src="./assets/flags/${String(cc).toLowerCase()}.svg" alt="" width="18" height="13" loading="lazy">` : '';
   const $$=(s,root)=>Array.from(root.querySelectorAll(s));
+  // GV-022 helpers for the Explore cards and the price check.
+  const ic = d => `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${d}</svg>`;
+  const XI = {
+    moon: ic('<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/>'),
+    cal: ic('<rect x="4" y="5.5" width="16" height="14.5" rx="2.5"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/>'),
+    bolt: ic('<path d="M13 3 5.5 13.5H12L11 21l7.5-10.5H12Z"/>'),
+    x: ic('<path d="m6 6 12 12M18 6 6 18"/>'),
+    home: ic('<path d="m4 11 8-6.5 8 6.5M6.5 9.5V19h11V9.5"/>'),
+    pin: ic('<path d="M12 21s-6.5-6.1-6.5-11a6.5 6.5 0 0 1 13 0c0 4.9-6.5 11-6.5 11Z"/><circle cx="12" cy="10" r="2.3"/>'),
+    plane: ic('<path d="M10.5 13.6 4 16.2V14l6.5-4V5.2a1.5 1.5 0 0 1 3 0V10l6.5 4v2.2l-6.5-2.6v4.1l2 1.5V21L12 20l-3.5 1v-1.8l2-1.5Z"/>'),
+    bed: ic('<path d="M3 18.5V6.5M3 14h18v4.5M21 14v-2.5A2.5 2.5 0 0 0 18.5 9H11v5"/><circle cx="7" cy="11" r="1.8"/>'),
+    info: ic('<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 7.6v.2"/>'),
+    alert: ic('<path d="M12 4 2.8 19.5h18.4Z"/><path d="M12 10v4.2M12 16.8v.2"/>'),
+    retry: ic('<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"/>'),
+    search: ic('<circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/>'),
+    check: ic('<path d="m5 12.5 4.5 4.5L19 7.5"/>'),
+    arrow: ic('<path d="M5 12h14M13 6l6 6-6 6"/>')
+  };
+  const cash = n => S.exactMoney(Math.round(Number(n) || 0), search.currency).replace(/\.00$/, '');
+  const shortDay = iso => new Date(String(iso).slice(0, 10) + 'T12:00:00Z').toLocaleDateString('en-CA', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const day = iso => iso ? new Date(String(iso).slice(0, 10) + 'T12:00:00Z').toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }) : '';
+  const span = idea => idea.dates?.length ? shortDay(idea.dates[0]) + ' – ' + shortDay(idea.dates[idea.dates.length - 1]) : '';
+  const fit = n => `<span class="xfit ${n >= 0 ? 'is-under' : 'is-over'}" title="Compared with your trip allowance, after spending money is set aside">${n >= 0 ? XI.check : XI.alert}${esc(cash(Math.abs(n)))} ${n >= 0 ? 'under' : 'over'} budget</span>`;
   let geoPromise;
   const countries=new Map();
   function country(p){
@@ -464,7 +494,8 @@ window.GVChoices = function ({result, search, valid, get, all, update}) {
     if (w / h > W / H) h = w * H / W; else w = h * W / H;
     const cx = (Math.max(...lns) + Math.min(...lns)) / 2, cy = lat0;
     const proj = (la, ln) => [W / 2 + (ln - cx) * k * W / w, H / 2 - (la - cy) * H / h];
-    return { un, proj, box: [cx - w / k / 2, cy - h / 2, cx + w / k / 2, cy + h / 2] };
+    const inv = (x, y) => [cy - (y - H / 2) * h / H, cx + (x - W / 2) * w / (k * W)];
+    return { un, proj, inv, box: [cx - w / k / 2, cy - h / 2, cx + w / k / 2, cy + h / 2] };
   }
   function land(features, fr, pick) {
     const [x0, y0, x1, y1] = fr.box;
@@ -475,15 +506,44 @@ window.GVChoices = function ({result, search, valid, get, all, update}) {
     }).join('')).join('')).join('');
   }
   // The trip's cities on a small map: land, the trip's countries a shade darker, the flight path and the stops.
-  function routeMapSvg(item, features, W, H) {
-    const pts = item.cities.map(c => [Number(c.lat), Number(c.lng)]);
-    if (!pts.length || !pts.every(p => p.every(Number.isFinite))) return '';
-    const code = (String(search?.origin || '').match(/\(([A-Z]{3})\)/) || [])[1] || String(search?.origin||'').trim().toUpperCase();
-    const home = pts.length === 1 ? [item.origin.lat,item.origin.lng] : null, all = home ? [home, ...pts] : pts;
-    const fr = frame(all, W, H, pts.length > 1 ? 6 : 10), ccs = new Set(item.cities.map(c => String(c.countryCode || '').toUpperCase()));
-    const P = fr.un.map(([la, ln]) => fr.proj(la, ln).map(n => +n.toFixed(1)));
-    const path = (home ? [...P, P[0]] : P).map((p, i, a) => i ? `Q${((a[i - 1][0] + p[0]) / 2).toFixed(1)} ${(Math.min(a[i - 1][1], p[1]) - Math.abs(p[0] - a[i - 1][0]) * .18).toFixed(1)} ${p[0]} ${p[1]}` : `M${p[0]} ${p[1]}`).join('');
-    return `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true" focusable="false"><path class="xm-land" d="${land(features, fr)}"/><path class="xm-trip" d="${land(features, fr, f => ccs.has(f.cc))}"/><path class="xm-path" d="${path}"/>${P.map((p, i) => `<circle class="${home && !i ? 'xm-home' : 'xm-stop'}" cx="${p[0]}" cy="${p[1]}" r="${home && !i ? 3 : 3.4}"/>`).join('')}</svg>`;
+  // GV-022: each leg bows to the left of its direction, so the way out and the way home never share a line.
+  // The first leg carries a small plane, later legs a chevron; stops are numbered pins in travel order.
+  const PLANE = 'M7 0 1 -1.3-1.6-6H-3.4L-2-1.3H-5.2L-6.6-3.2H-7.8L-7 0-7.8 3.2H-6.6L-5.2 1.3H-2L-3.4 6H-1.6L1 1.3Z';
+  function routeMapSvg(item, features, W, H, full) {
+    const stops = item.cities.map(c => [Number(c.lat), Number(c.lng)]);
+    if (!stops.length || !stops.every(p => p.every(Number.isFinite))) return '';
+    const o = item.origin || {}, home = [Number(o.lat), Number(o.lng)];
+    const withHome = (full || stops.length === 1) && home.every(Number.isFinite);
+    const base = withHome ? [home, ...stops] : stops, span = full ? 14 : stops.length > 1 ? 7 : 12;
+    const bowOf = (a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1, k = Math.min(len * .2, H * .2);
+      return [(a[0] + b[0]) / 2 + dy / len * k, (a[1] + b[1]) / 2 - dx / len * k]; };
+    // Frame once, find where each curve peaks, then frame again around the stops and the peaks so the drawing sits centred.
+    const fr0 = frame(base, W, H, span), P0 = fr0.un.map(([la, ln]) => fr0.proj(la, ln)), seq0 = withHome ? [...P0, P0[0]] : P0;
+    const peaks = seq0.slice(1).map((b, i) => { const a = seq0[i], c = bowOf(a, b); return fr0.inv((a[0] + 2 * c[0] + b[0]) / 4, (a[1] + 2 * c[1] + b[1]) / 4); });
+    const fr = frame([...fr0.un, ...peaks], W, H, span);
+    const ccs = new Set(item.cities.map(c => String(c.countryCode || '').toUpperCase()));
+    const P = fr.un.slice(0, base.length).map(([la, ln]) => fr.proj(la, ln));
+    const seq = withHome ? [...P, P[0]] : P, f = n => n.toFixed(1), s = full ? 1.35 : 1;
+    let lines = '', marks = '';
+    for (let i = 1; i < seq.length; i++) {
+      const a = seq[i - 1], b = seq[i], dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1;
+      const c = bowOf(a, b);
+      const back = withHome && i === seq.length - 1, d = `M${f(a[0])} ${f(a[1])}Q${f(c[0])} ${f(c[1])} ${f(b[0])} ${f(b[1])}`;
+      lines += `<path class="xm-halo" d="${d}"/><path class="xm-path${back ? ' is-return' : ''}" d="${d}"/>`;
+      if (len < 26 * s) continue;
+      const m = [(a[0] + 2 * c[0] + b[0]) / 4, (a[1] + 2 * c[1] + b[1]) / 4], deg = Math.atan2(dy, dx) * 180 / Math.PI;
+      marks += i === 1
+        ? `<path class="xm-plane" transform="translate(${f(m[0])} ${f(m[1])}) rotate(${f(deg)}) scale(${s * .95})" d="${PLANE}"/>`
+        : `<path class="xm-chev${back ? ' is-return' : ''}" transform="translate(${f(m[0])} ${f(m[1])}) rotate(${f(deg)}) scale(${s})" d="M-2.2-3 1.4 0-2.2 3"/>`;
+    }
+    const pins = P.map((p, i) => withHome && !i
+      ? `<circle class="xm-home" cx="${f(p[0])}" cy="${f(p[1])}" r="${3.6 * s}"/>`
+      : `<g class="xm-pin" transform="translate(${f(p[0])} ${f(p[1])}) scale(${s})"><circle r="6.4"/><text y="2.6">${withHome ? i : i + 1}</text></g>`).join('');
+    const label = full ? P.map((p, i) => {
+      const c = withHome && !i ? o : item.cities[withHome ? i - 1 : i], up = p[1] > H * .3;
+      return `<text class="xm-label${withHome && !i ? ' is-home' : ''}" x="${f(p[0])}" y="${f(p[1] + (up ? -14 : 22))}">${esc(c.city || c.name)}</text>`;
+    }).join('') : '';
+    return `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true" focusable="false"><path class="xm-land" d="${land(features, fr)}"/><path class="xm-trip" d="${land(features, fr, f => ccs.has(f.cc))}"/>${lines}${marks}${pins}${label}</svg>`;
   }
   // A city without a photo shows where it is: its country, its neighbours and a marker, never another city's photo.
   function placeSvg(c, features, W, H) {
@@ -496,7 +556,38 @@ window.GVChoices = function ({result, search, valid, get, all, update}) {
     geo().then(features => {
       if (!features.length) return;
       entries.forEach(item => {
-        $$(`[data-xmap="${CSS.escape(item.id)}"]`, scope).forEach(el => { if (!el.firstChild) el.innerHTML = routeMapSvg(item, features, 150, 96); });
+        $$(`[data-xmap="${CSS.escape(item.id)}"]`, scope).forEach(el => { if (!el.firstChild) el.innerHTML = routeMapSvg(item, features, 104, 68); });
+        $$(`[data-xroute="${CSS.escape(item.id)}"]`, scope).forEach(el => {
+          if (!el.isConnected || el.firstChild) return;
+          // Reframe the labels in SVG units on rotation and keep the close target clear.
+          const draw = () => {
+            const w = el.clientWidth;
+            if (!w) return;
+            el.innerHTML = routeMapSvg(item, features, w, Math.round(w * .35), true);
+            const close = scope.querySelector('.gvx-close').getBoundingClientRect();
+            const box = el.getBoundingClientRect();
+            for (const label of el.querySelectorAll('.xm-label')) {
+              const right = label.getBoundingClientRect().top < close.bottom + 6
+                ? close.left - box.left - 8 : w - 6;
+              const width = Math.min(label.getComputedTextLength(), right - 6);
+              if (width < label.getComputedTextLength()) {
+                label.setAttribute('textLength', width);
+                label.setAttribute('lengthAdjust','spacingAndGlyphs');
+              }
+              const x = Number(label.getAttribute('x'));
+              label.setAttribute('x', Math.max(6 + width/2, Math.min(x, right - width/2)));
+            }
+          };
+          draw();
+          if (window.ResizeObserver) {
+            let width = el.clientWidth;
+            const observer = new ResizeObserver(() => {
+              if (el.clientWidth !== width) { width = el.clientWidth; draw(); }
+            });
+            observer.observe(el);
+            scope.addEventListener('close', () => observer.disconnect(), {once:true});
+          }
+        });
         item.cities.forEach((c, k) => $$(`[data-xplace="${CSS.escape(item.id)}"][data-xcity="${k}"]`, scope).forEach(el => { if (!el.firstChild) el.innerHTML = placeSvg(c, features, 320, 200); }));
       });
     });
@@ -574,7 +665,7 @@ window.GVChoices = function ({result, search, valid, get, all, update}) {
     }
     chips('Trip type',['Multi-city','Single-city','Any trip'],kind,v=>kind=v);
     const head=text('div','','explore-head');
-    head.append(text('h2','Explore more destinations'),text('p','Estimated prices for your party. Open a trip to check current flight and hotel prices.'));
+    head.append(text('h2','Explore more destinations'),text('p','Estimated prices for your party. Tap Check live price to confirm today’s flight and hotel prices.'));
     gallery.append(head,tools,results);main.before(nav,gallery);
     const entries=x.ideas.map(i=>({...i,id:String(i.key),cities:i.stops.map(c=>({...c,name:c.city})),nights:i.stops.reduce((n,c)=>n+c.nights,0)}));
     geo().then(()=>{
@@ -617,66 +708,108 @@ window.GVChoices = function ({result, search, valid, get, all, update}) {
       pending.set(idea.key,request);
       return request;
     }
+    // GV-022: the price check reads as a card, not a wall of text: route map, the estimate, the live check, then the route itself.
+    const TITLES={budget:'Over your budget at today’s prices',schedule:'No workable schedule for these dates',hotel:'Hotel rates couldn’t be confirmed',
+      flight:'Flight fares couldn’t be confirmed',timeout:'The price check took too long',capacity:'Price checks are busy right now',
+      expired:'This search has expired',changed:'This trip is no longer available',invalid:'This search needs refreshing',
+      service:'Live prices are unavailable right now',unconfirmed:'The full price couldn’t be confirmed'};
     function itinerary(idea){
-      const modal=text('dialog','','gv-itinerary');
-      modal.setAttribute('aria-label','Explore itinerary');
-      const close=btn('Close',()=>modal.close()),status=text('div','','gv-check');
-      status.setAttribute('role','status');
+      const modal=text('dialog','','gv-itinerary gvx');
+      modal.setAttribute('aria-labelledby','gvx-title');
       const route=[idea.origin,...idea.stops,idea.origin];
-      const name=c=>c.city||c.code;
-      const estimate=text('p','Estimated trip · '+money(idea.estimate)+' for your party');
-      modal.append(close,text('h2',route.map(name).join(' → ')),estimate,status);
-      const stays=[];
-      for(let i=1;i<route.length;i++){
-        const c=route[i],leg=text('section','','gv-leg');
-        leg.append(text('h3',name(route[i-1])+' → '+name(c)),
-          text('p',idea.dates[i-1]+' · '+[route[i-1].code,c.code].filter(Boolean).join(' → ')));
-        if(c.nights){
-          const hotel=text('p',c.stay?'Estimated stay · '+money(c.stay):'Hotel to be confirmed');
-          stays.push(hotel);
-          leg.append(text('p',[c.country,plural(c.nights,'night','nights'),(c.from||'Arrival pending')+' – '+c.to].join(' · ')),hotel);
-        }
-        modal.append(leg);
-      }
-      modal.append(text('p','Prices and availability can change. Nothing is held or booked.','xnote'));
-      let timer;
-      const invalidate=()=>{
-        status.replaceChildren(text('p',messages.expired));
-        for(const stay of stays)stay.textContent='Hotel to be confirmed';
+      const name=c=>c.city||c.code, code=c=>c.countryCode||countries.get(c.country)?.countryCode;
+      const nations=new Set(idea.stops.map(s=>s.country)).size;
+      modal.innerHTML=`<div class="gvx-map" data-xroute="${esc(idea.id)}"></div>
+        <button type="button" class="gvx-close" aria-label="Close">${XI.x}</button>
+        <div class="gvx-body">
+          <p class="gvx-eyebrow">${XI.home}Round trip from ${esc(name(idea.origin))}</p>
+          <h2 id="gvx-title">${idea.stops.map(s=>`<span>${flag(code(s))}${esc(s.city)}</span>`).join('<i aria-hidden="true">→</i>')}</h2>
+          <p class="gvx-chips"><span>${XI.pin}${plural(idea.stops.length,'city','cities')} · ${plural(nations,'country','countries')}</span><span>${XI.moon}${plural(idea.nights,'night','nights')}</span><span>${XI.cal}${esc(span(idea))}</span></p>
+          <section class="gvx-price" role="status" aria-live="polite"></section>
+          <h3 class="gvx-sub">Your route</h3>
+          <ol class="gvx-steps"></ol>
+          <p class="gvx-note">${XI.info}<span>Prices and availability can change. Nothing is held or booked.</span></p>
+        </div>
+        <footer class="gvx-foot"></footer>`;
+      const panel=modal.querySelector('.gvx-price'),foot=modal.querySelector('.gvx-foot'),steps=modal.querySelector('.gvx-steps');
+      const legs=[],stays=[];
+      const row=(cls,icon,title,sub,amount)=>{
+        const li=document.createElement('li');li.className='gvx-step '+cls;
+        li.innerHTML=`<span class="gvx-ico">${icon}</span><div class="gvx-what"><b>${title}</b><small>${sub}</small></div><em class="gvx-amt">${amount}</em>`;
+        steps.append(li);return li;
       };
+      for(let i=1;i<route.length;i++){
+        const a=route[i-1],c=route[i];
+        legs.push(row('is-flight',XI.plane,esc(name(a))+' → '+esc(name(c)),esc(day(idea.dates[i-1]))+' · '+esc([a.code,c.code].filter(Boolean).join(' → ')),''));
+        if(c.nights)stays.push(row('is-stay',XI.bed,plural(c.nights,'night','nights')+' in '+esc(c.city),
+          esc(c.from?day(c.from)+' – '+day(c.to):'Arrival pending')+' · <span class="gvx-hotel">Hotel to be confirmed</span>',
+          c.stay?'<span>est.</span> '+esc(cash(c.stay)):''));
+      }
+      const estimate=`<div class="gvx-est"><small>Estimated total</small><strong>${esc(cash(idea.estimate))}</strong></div>`;
+      const close=btn('Close',()=>modal.close());close.className='gvx-btn is-ghost';
+      modal.querySelector('.gvx-close').onclick=()=>modal.close();
+      modal.addEventListener('click',e=>{if(e.target===modal)modal.close()});
+      let timer;
+      const reset=()=>{
+        stays.forEach(li=>{li.querySelector('.gvx-hotel').textContent='Hotel to be confirmed';li.classList.remove('is-checked')});
+        legs.forEach(li=>{li.querySelector('.gvx-amt').textContent='';li.classList.remove('is-checked')});
+      };
+      function failed(reason){
+        reset();
+        panel.className='gvx-price is-error';
+        panel.innerHTML=`<div class="gvx-alert">${XI.alert}<div><b>${esc(TITLES[reason]||TITLES.service)}</b><p>${esc(messages[reason]||messages.service)}</p></div></div>${estimate}`;
+        const acts=[close];
+        if(['service','timeout','capacity'].includes(reason)&&x.until>Date.now()){const r=btn('',load);r.className='gvx-btn';r.innerHTML=XI.retry+'<span>Try the price check again</span>';acts.push(r)}
+        if(['expired','invalid','changed','budget'].includes(reason)){const l=text('a','','gvx-btn');l.href='./index.html';l.innerHTML=XI.search+'<span>Adjust search</span>';acts.push(l)}
+        foot.replaceChildren(...acts);
+      }
+      const invalidate=()=>failed('expired');
       function display(q){
         if(!modal.open)return;
         if(!valid())return invalidate();
-        if(q.reason){
-          status.replaceChildren(text('p',messages[q.reason]));
-          if(['service','timeout'].includes(q.reason)&&x.until>Date.now())status.append(btn('Retry price check',load));
-          if(['expired','invalid','changed','budget'].includes(q.reason)){
-            const link=text('a','Adjust search');link.href='./index.html';status.append(link);
-          }
-          return;
-        }
+        if(q.reason)return failed(q.reason);
         if(q.proof.expiresAt<=Date.now())return invalidate();
-        const b=q.proof.quote.displayBudget;
-        status.replaceChildren(text('strong','Checked trip total · '+money(b.lineItems.exactTotal)),
-          text('p','Some flight taxes may be additional. Review the full breakdown before booking.'),
-          btn('View priced itinerary',()=>{
-            if(!valid()||q.proof.expiresAt<=Date.now())return invalidate();
-            window.gvMeasure?.('explore_itinerary',idea.stops.length>1);
-            location.assign(S.tripDetailsUrl(q.tour,search));
-          }));
-        stays.forEach((el,i)=>{const h=q.proof.quote.cities[i]?.hotel;if(h?.name)el.textContent=h.name});
-        timer=setTimeout(invalidate,q.proof.expiresAt-Date.now()+1);
+        const b=q.proof.quote.displayBudget,li=b.lineItems||{},total=li.exactTotal??b.tripEstimate,delta=total-idea.estimate;
+        const fl=(li.flights||[]).reduce((s,v)=>s+Number(v||0),0),st=(li.stays||[]).reduce((s,v)=>s+Number(v?.room||0)+Number(v?.mandatoryFees||0),0);
+        const near=Math.abs(delta)<1?'Same as the estimate':cash(Math.abs(delta))+(delta>0?' above':' below')+' the estimate';
+        panel.className='gvx-price is-ok';
+        panel.innerHTML=`<p class="gvx-okline">${XI.check}<span>Live price checked at ${esc(new Date().toLocaleTimeString('en-CA',{hour:'numeric',minute:'2-digit'}))}</span></p>
+          <div class="gvx-total"><div><small>Checked trip total</small><strong>${esc(S.exactMoney(total,search.currency))}</strong><span class="gvx-delta${delta>0?' is-up':''}">${esc(near)}</span></div>${fit(b.amountLeft,true)}</div>
+          ${fl&&st?`<dl class="gvx-split"><div><dt>${XI.plane}Flights</dt><dd>${esc(cash(fl))}</dd></div><div><dt>${XI.bed}Hotels</dt><dd>${esc(cash(st))}</dd></div></dl>`:''}
+          <p class="gvx-msg">Some flight taxes may be additional. Review the full breakdown before booking.</p>`;
+        legs.forEach((el,i)=>{const v=li.flights?.[i];if(v!=null){el.querySelector('.gvx-amt').textContent=cash(v);el.classList.add('is-checked')}});
+        stays.forEach((el,i)=>{
+          const h=q.proof.quote.cities[i]?.hotel,v=li.stays?.[i];
+          if(h?.name)el.querySelector('.gvx-hotel').textContent=h.name;
+          if(v)el.querySelector('.gvx-amt').textContent=cash(Number(v.room||0)+Number(v.mandatoryFees||0));
+          el.classList.add('is-checked');
+        });
+        const go=btn('',()=>{
+          if(!valid()||q.proof.expiresAt<=Date.now())return invalidate();
+          window.gvMeasure?.('explore_itinerary',idea.stops.length>1);
+          location.assign(S.tripDetailsUrl(q.tour,search));
+        });
+        go.className='gvx-btn is-primary';go.innerHTML='<span>Continue to trip details</span>'+XI.arrow;
+        foot.replaceChildren(close,go);
+        clearTimeout(timer);timer=setTimeout(invalidate,q.proof.expiresAt-Date.now()+1);
       }
       function load(){
         const q=check.get(idea.key);
         if(q?.proof.expiresAt>Date.now())return display(q);
         if(x.until<=Date.now()||!valid())return display({reason:'expired'});
-        status.replaceChildren(text('p','Checking flight and hotel prices…'));
+        reset();
+        panel.className='gvx-price is-busy';
+        panel.innerHTML=`${estimate}<div class="gvx-live"><small>Live price</small><span><i class="gvx-spin" aria-hidden="true"></i>Checking…</span></div>
+          <div class="gvx-bar" aria-hidden="true"><i></i></div>
+          <p class="gvx-msg">Checking today’s flight fares and hotel rates for these dates.</p>`;
+        const wait=btn('',()=>{});wait.className='gvx-btn is-primary';wait.disabled=true;wait.innerHTML='<i class="gvx-spin" aria-hidden="true"></i><span>Checking price…</span>';
+        foot.replaceChildren(close,wait);
         requestPrice(idea).then(display);
       }
       document.body.append(modal);
       modal.onclose=()=>{clearTimeout(timer);modal.remove()};
       modal.showModal();
+      paintMaps(modal,[idea]);
       window.gvMeasure?.('explore_open',idea.stops.length>1);
       load();
     }
@@ -694,12 +827,14 @@ window.GVChoices = function ({result, search, valid, get, all, update}) {
       for(let n=0;n<list.length;n++){
         const idea=list[(n+offset)%list.length],remaining=budget-idea.estimate;
         const card=text('article','','xcard');card.innerHTML=photo(idea);
-        const body=text('div','','xbody'),actions=text('div','','xactions');
-        const view=btn('View trip & prices',()=>itinerary(idea));view.className='btn';
-        const value=text('div','','xprice'),top=text('div','','xprice-top');
-        top.append(text('strong',S.exactMoney(idea.estimate,idea.currency)),text('span','Estimated price','xbadge'));
-        value.append(top,text('p',money(Math.abs(remaining))+(remaining>=0?' below':' above')+' your trip allowance before verification.','xnote'));
-        actions.append(view);body.append(text('p',plural(idea.nights,'night','nights')+' · Depart '+idea.dates[0],'xmeta'),value,actions);
+        const body=text('div','','xbody');
+        body.innerHTML=`<p class="xfacts"><span>${XI.moon}${plural(idea.nights,'night','nights')}</span><span>${XI.cal}${esc(span(idea))}</span></p>
+          <div class="xprice2"><div><small>Estimated total</small><strong>${esc(cash(idea.estimate))}</strong></div>${fit(remaining)}</div>
+          <div class="xactions"></div>`;
+        const view=btn('',()=>itinerary(idea));view.className='btn xcheck';
+        view.innerHTML=XI.bolt+'<span>Check live price</span>';
+        view.setAttribute('aria-label','Check live price for '+idea.stops.map(s=>s.city).join(' and '));
+        body.querySelector('.xactions').append(view);
         card.append(body);results.append(card);
       }
       paintMaps(results,list);paintPhotos(results,list);

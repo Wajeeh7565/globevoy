@@ -353,8 +353,9 @@
     const pay = view.tour.displayBudget?.lineItems?.stays?.[i]?.mandatoryFees ?? Number(h.payAtHotel?.usd) * (Number(view.tour.displayBudget?.exchangeRateFromUsd) || 1);
     const d1 = dayIndex(c.arrive), d2 = d1 + c.nights - 1;
     const facts = [h.nuiteeLiveRate?.roomName || h.room, h.stars ? h.stars + '-star' : '', rating ? 'rated ' + rating.toFixed(1) : ''].filter(Boolean);
+    const roomFacts = [h.nuiteeLiveRate?.roomName || h.room, h.stars ? h.stars + '-star' : ''].filter(Boolean);
     const hotel = name ? `<div class="s3-hotel"><span class="s3-ico">${ICON_BED}</span>
-        <div class="s3-hotel-text"><strong title="${esc(name)}">${esc(name)}</strong>${facts.length ? `<span>${esc(facts.join(' · '))}</span>` : ''}
+        <div class="s3-hotel-text"><strong title="${esc(name)}">${esc(name)}</strong>${facts.length ? `<span>${esc(roomFacts.join(' · '))}${rating ? `${roomFacts.length ? ' · ' : ''}<b class="s3-rate" title="Guest rating out of 10">rated ${rating.toFixed(1)}</b>` : ''}</span>` : ''}
           ${pay > 0 ? `<span class="s3-fine">Includes ${money(pay, view.cur)} paid at the hotel</span>` : ''}</div>
         ${Number.isFinite(price) ? `<span class="s3-hotel-price">${money(price, view.cur)}<em>${fresh() ? plural(c.nights, 'night', 'nights') : 'Expired'}</em></span>` : ''}</div>
         <div class="s3-hotel-actions" data-stop="${i}"></div>` : '<p class="s3-fine">Room details unavailable.</p>';
@@ -437,11 +438,18 @@
   }
 
   // ---------- map + journey (Route Preview engine, any number of cities) ----------
-  let map, routeLine, ghostLine, plane, originMarker, cityMarkers = {}, phases = [], duration = 0, phaseIndex = -1,
+  let map, routeLine, routeHalo, ghostLines = [], legArrows = [], plane, originMarker, cityMarkers = {}, phases = [], duration = 0, phaseIndex = -1,
     clockFrame = null, playing = false, elapsed = 0, lastTick = 0, activeCity = null, mediaVersion = 0, panelShown = false,
-    manualPreview = false, mediaExitTimer = null, countriesLoaded = null, slideTimer = null;
-  const planeSVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m3 10 7 2 6-8 2 1-3 9 5 3-1 2-7-2-4 4-2-1 2-5-5-3Z"/></svg>';
+    manualPreview = false, mediaExitTimer = null, countriesLoaded = null, slideTimer = null, landLayers = [];
+  // GV-022: a top-view aircraft pointing east; it is rotated to the screen direction of travel.
+  const planeSVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.6 12c0-.85-.72-1.45-1.65-1.45h-4.7L10.4 3.4H8.3l2.5 7.15H5.9L4 8.2H2.4l1.05 3.8L2.4 15.8H4l1.9-2.35h4.9L8.3 20.6h2.1l4.85-7.15h4.7c.93 0 1.65-.6 1.65-1.45Z"/></svg>';
+  const ARROW = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5 10 8l-5 4.5"/></svg>';
   const DEG = Math.PI / 180;
+  // Web Mercator in degrees, so curves and arrow angles match what the map draws at every zoom.
+  const mercY = lat => Math.log(Math.tan(Math.PI / 4 + Math.max(-85, Math.min(85, lat)) * DEG / 2)) / DEG;
+  const unmercY = y => (2 * Math.atan(Math.exp(y * DEG)) - Math.PI / 2) / DEG;
+  // Screen angle (degrees, clockwise from east) of the route between two points.
+  const screenAngle = (a, b) => -Math.atan2(mercY(b[0]) - mercY(a[0]), b[1] - a[1]) / DEG;
   const stops = () => [view.origin, ...view.cities, view.origin];
   function geodesic(a, b, t) {
     const A = a.map(n => n * DEG), B = b.map(n => n * DEG), v = p => [Math.cos(p[0]) * Math.cos(p[1]), Math.cos(p[0]) * Math.sin(p[1]), Math.sin(p[0])], u = v(A), w = v(B),
@@ -459,6 +467,18 @@
       return [lat, lng];
     });
   }
+  // Every leg bows to the left of its direction of travel, so an outbound flight and the flight
+  // home over the same ocean draw as two separate curves instead of one line drawn twice.
+  function bow(pts) {
+    const A = pts[0], B = pts[pts.length - 1];
+    const dx = B[1] - A[1], dy = mercY(B[0]) - mercY(A[0]), len = Math.hypot(dx, dy);
+    if (len < 1e-6) return pts;
+    const lift = Math.min(len * 0.11, 7), nx = -dy / len, ny = dx / len;
+    return pts.map(([lat, lng], n) => {
+      const k = Math.sin(Math.PI * n / (pts.length - 1)) * lift;
+      return [unmercY(mercY(lat) + ny * k), lng + nx * k];
+    });
+  }
   let legCache = [];
   function computeLegs() {
     const s = stops();
@@ -466,7 +486,7 @@
     let ref = s[0].coords[1];
     for (let i = 0; i < s.length - 1; i += 1) {
       const a = s[i].coords, b = s[i + 1].coords;
-      const pts = unwrap(Array.from({ length: 81 }, (_, n) => geodesic(a, b, n / 80)), ref);
+      const pts = bow(unwrap(Array.from({ length: 81 }, (_, n) => geodesic(a, b, n / 80)), ref));
       ref = pts[pts.length - 1][1];
       legCache.push(pts);
     }
@@ -486,7 +506,6 @@
     return [pts[n][0] + (pts[n + 1][0] - pts[n][0]) * t, pts[n][1] + (pts[n + 1][1] - pts[n][1]) * t];
   }
   function routePoints(leg = legCache.length - 1, f = 1) { let all = []; for (let i = 0; i <= leg; i += 1) all = all.concat(legPoints(i, i === leg ? f : 1)); return all; }
-  function bearing(a, b) { const p = a[0] * DEG, q = b[0] * DEG, d = (b[1] - a[1]) * DEG; return Math.atan2(Math.sin(d) * Math.cos(q), Math.cos(p) * Math.sin(q) - Math.sin(p) * Math.cos(q) * Math.cos(d)) / DEG - 35; }
   function fitFull(animate = true) { if (map) map.fitBounds(routePoints(), { paddingTopLeft: [55, 80], paddingBottomRight: [55, 62], animate: animate && !constrained(), duration: 0.75, maxZoom: 5 }); }
   function setStatus(s) { $('#journey-status').textContent = s; }
   function controls() {
@@ -504,54 +523,109 @@
     const n = view.cities.length;
     for (let i = 0; i <= n; i += 1) { add('flight', 3200, i); if (i < n) add('arrival', 8400, i); else add('complete', 800, i); }
   }
-  const markerIcon = (i, on) => L.divIcon({ className: 'map-point' + (on ? ' active' : ''), html: String(i + 1), iconSize: [29, 29], iconAnchor: [14.5, 14.5] });
+  const markerIcon = (i, on) => L.divIcon({ className: 'map-point' + (on ? ' active' : ''), html: String(i + 1), iconSize: [30, 30], iconAnchor: [15, 15] });
+  // Map name labels: flag, city and nights for each stay; flag and "start & finish" for home.
+  const stopTip = c => `<span class="gv-tip-row">${flag(c.cc)}<b>${esc(c.name)}</b></span><span class="gv-tip-sub">${plural(c.nights, 'night', 'nights')}</span>`;
+  const homeTip = o => `<span class="gv-tip-row">${flag(o.cc)}<b>${esc(o.name)}</b></span><span class="gv-tip-sub">Start &amp; finish</span>`;
+
+  // ---------- land: warm paper continents on a soft ocean; the trip's countries tinted ----------
+  const countryKey = s => String(s || '').toLowerCase().normalize('NFD').replace(/[^a-z]/g, '');
+  const LAND = { color: '#d8cdb4', weight: 0.8, fillColor: '#f7f1e3', fillOpacity: 1 };
+  const TRIP_LAND = { color: '#9fc0b1', weight: 1, fillColor: '#dcece3', fillOpacity: 1 };
+  function landStyle(feature) {
+    const p = feature?.properties || {}, trip = landStyle.trip;
+    return trip && [p.ADMIN, p.NAME, p.NAME_LONG, p.NAME_EN].some(n => trip.has(countryKey(n))) ? TRIP_LAND : LAND;
+  }
+  function tintTripCountries() {
+    landStyle.trip = new Set([view.origin.country, ...view.cities.map(c => c.country)].map(countryKey).filter(Boolean));
+    landLayers.forEach(layer => layer.setStyle(landStyle));
+  }
 
   async function initMap() {
-    map = L.map('map', { zoomControl: false, scrollWheelZoom: false, keyboard: true, worldCopyJump: false, preferCanvas: true }).setView([30, -30], 2);
-    L.control.zoom({ position: 'topright' }).addTo(map);
+    // GV-022: the map is a picture, not a control. Scrolling past it on a phone never pans or zooms it;
+    // the play button, Full route and the city labels move the camera.
+    map = L.map('map', { zoomControl: false, dragging: false, touchZoom: false, doubleClickZoom: false, scrollWheelZoom: false, boxZoom: false, keyboard: false, worldCopyJump: false, preferCanvas: true }).setView([30, -30], 2);
     map.attributionControl.addAttribution('© Natural Earth · public domain');
+    map.on('zoomend', updateArrows);
     countriesLoaded = fetch('./assets/map/countries.geo.json').then(r => r.json()).then(data => {
       // Land sits in its own low pane so the route lines always draw above it.
       if (!map.getPane('land')) map.createPane('land').style.zIndex = 250;
       const renderer = L.canvas({ padding: 0.5, pane: 'land' });
       // Three copies so routes that cross the Pacific still have land under them.
-      [-360, 0, 360].forEach(offset => L.geoJSON(data, {
-        renderer, interactive: false,
-        style: { color: '#b4c5b7', weight: 1, fillColor: '#f3f1e6', fillOpacity: 1 },
+      landLayers = [-360, 0, 360].map(offset => L.geoJSON(data, {
+        renderer, interactive: false, style: landStyle,
         coordsToLatLng: c => L.latLng(c[1], c[0] + offset)
       }).addTo(map));
+      if (view) tintTripCountries();
     }).catch(() => { /* map lines still work without country shapes */ });
+  }
+  // The flown part of the route: a white halo under a solid line, drawn together.
+  function trace(pts) { routeLine?.setLatLngs(pts); routeHalo?.setLatLngs(pts); }
+  // The aircraft only shows while it flies; on the ground the stop markers speak for themselves.
+  function park(on) { plane?.getElement()?.classList.toggle('is-parked', on); }
+  // One direction arrow halfway along each flight, hidden when the leg is too short on screen to carry one.
+  function updateArrows() {
+    if (!map) return;
+    legArrows.forEach((arrow, i) => {
+      const a = map.latLngToLayerPoint(legCache[i][0]), b = map.latLngToLayerPoint(legCache[i][legCache[i].length - 1]);
+      arrow.getElement()?.classList.toggle('is-short', a.distanceTo(b) < 110);
+    });
   }
   function drawRoute() {
     computeLegs();
     buildPhases();
-    [ghostLine, routeLine, plane, originMarker, ...Object.values(cityMarkers)].forEach(l => l && l.remove());
+    [routeHalo, routeLine, plane, originMarker, ...ghostLines, ...legArrows, ...Object.values(cityMarkers)].forEach(l => l && l.remove());
     cityMarkers = {};
-    ghostLine = L.polyline(routePoints(), { color: '#075a59', weight: 1.8, dashArray: '5 7', opacity: 0.42 }).addTo(map);
-    routeLine = L.polyline([], { color: '#075a59', weight: 3, opacity: 1 }).addTo(map);
+    const last = legCache.length - 1;
+    ghostLines = legCache.map((pts, i) => L.polyline(pts, { color: i === last ? '#b9752f' : '#0a5c63', weight: 2, dashArray: '2 7', lineCap: 'round', opacity: 0.6, interactive: false }).addTo(map));
+    routeHalo = L.polyline([], { color: '#fffdf8', weight: 8, opacity: 0.85, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(map);
+    routeLine = L.polyline([], { color: '#0a5c63', weight: 3.2, opacity: 1, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(map);
+    legArrows = legCache.map((pts, i) => {
+      const mid = pointAt(i, 0.5), angle = screenAngle(pointAt(i, 0.47), pointAt(i, 0.53));
+      return L.marker(mid, { icon: L.divIcon({ className: 'route-arrow' + (i === last ? ' is-return' : ''), html: `<i style="transform:rotate(${angle.toFixed(1)}deg)">${ARROW}</i>`, iconSize: [20, 20], iconAnchor: [10, 10] }),
+        keyboard: false, interactive: false }).addTo(map);
+    });
+    // Each label sits on the side facing away from the nearest other stop, so close cities don't cover each other.
+    const placed = [view.origin, ...view.cities].map(s => [s.mapCoords[1], mercY(s.mapCoords[0])]);
+    const side = i => {
+      const [x, y] = placed[i + 1];
+      let best = null, d = Infinity;
+      placed.forEach((p, k) => { if (k !== i + 1) { const dd = Math.hypot(p[0] - x, p[1] - y); if (dd < d) { d = dd; best = p; } } });
+      // Labels are wide, so neighbours split above and below rather than sideways.
+      return !best || d > 25 || y >= best[1] ? ['top', [0, -15]] : ['bottom', [0, 15]];
+    };
     view.cities.forEach((c, i) => {
-      cityMarkers[c.id] = L.marker(c.mapCoords, { icon: markerIcon(i, false), title: `Explore ${c.name}`, alt: `Explore ${c.name}`, keyboard: true })
-        .addTo(map).bindTooltip(c.name, { permanent: true, direction: 'top', offset: [0, -13], className: 'city-tip' })
+      const [direction, offset] = side(i);
+      cityMarkers[c.id] = L.marker(c.mapCoords, { icon: markerIcon(i, false), title: `Explore ${c.name}`, alt: `Explore ${c.name}`, keyboard: true, riseOnHover: true })
+        .addTo(map).bindTooltip(stopTip(c), { permanent: true, direction, offset, className: 'city-tip gv-tip' })
         .on('click', () => manualSelect(c.id));
     });
-    originMarker = L.marker(view.origin.mapCoords, { icon: L.divIcon({ className: 'origin-point', iconSize: [19, 19], iconAnchor: [9.5, 9.5] }), keyboard: false })
-      .addTo(map).bindTooltip(view.origin.name + ' · departure & return', { permanent: true, direction: 'bottom', offset: [0, 12], className: 'city-tip' });
-    plane = L.marker(view.origin.mapCoords, { icon: L.divIcon({ className: 'plane-marker', html: planeSVG, iconSize: [35, 35], iconAnchor: [17.5, 17.5] }), keyboard: false, interactive: false }).addTo(map);
+    originMarker = L.marker(view.origin.mapCoords, { icon: L.divIcon({ className: 'origin-point', html: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 11 8-7 8 7M6 9.5V20h12V9.5"/></svg>', iconSize: [26, 26], iconAnchor: [13, 13] }), keyboard: false })
+      .addTo(map).bindTooltip(homeTip(view.origin), { permanent: true, direction: 'bottom', offset: [0, 14], className: 'city-tip gv-tip is-home' });
+    plane = L.marker(view.origin.mapCoords, { icon: L.divIcon({ className: 'plane-marker gv-plane', html: planeSVG, iconSize: [40, 40], iconAnchor: [20, 20] }), keyboard: false, interactive: false, zIndexOffset: 900 }).addTo(map);
+    plane.getElement()?.style.setProperty('--bearing', screenAngle(legCache[0][0], legCache[0][2]) + 'deg');
+    park(true);
+    tintTripCountries();
     fitFull(false);
+    updateArrows();
   }
-  const PLANE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 7 2 6-8 2 1-3 9 5 3-1 2-7-2-4 4-2-1 2-5-5-3Z"/></svg>';
   function renderRail() {
     const v = view;
-    const hop = () => {
-      return `<li class="tl-hop" aria-hidden="true">${PLANE}</li>`;
-    };
-    let html = `<li class="tl-end"><strong>${esc(v.origin.name)}</strong><span>Leave ${esc(day(v.start))}</span></li>`;
+    const hop = i => `<li class="tl-hop" data-hop="${i}" aria-hidden="true">${planeSVG}</li>`;
+    let html = `<li class="tl-end"><strong>${flag(v.origin.cc)}${esc(v.origin.name)}</strong><span>Leave ${esc(day(v.start))}</span></li>`;
     v.cities.forEach((c, i) => {
-      html += hop(v.legs[i]) + `<li class="tl-stop"><button type="button" data-city="${c.id}" aria-pressed="false"><strong>${esc(c.name)}</strong><span>${plural(c.nights, 'night', 'nights')}</span></button></li>`;
+      html += hop(i) + `<li class="tl-stop"><button type="button" data-city="${c.id}" aria-pressed="false"><strong>${flag(c.cc)}${esc(c.name)}</strong><span>${plural(c.nights, 'night', 'nights')}</span></button></li>`;
     });
-    html += hop(v.legs[v.cities.length]) + `<li class="tl-end"><strong>${esc(v.origin.name)}</strong><span>Home ${esc(day(v.end))}</span></li>`;
+    html += hop(v.cities.length) + `<li class="tl-end"><strong>${flag(v.origin.cc)}${esc(v.origin.name)}</strong><span>Home ${esc(day(v.end))}</span></li>`;
     $('#route-rail').innerHTML = html;
     $$('#route-rail [data-city]').forEach(b => b.addEventListener('click', () => manualSelect(b.dataset.city)));
+  }
+  // The flight in the air is lit on the timeline as the plane flies it.
+  function markHop(i) { $$('#route-rail .tl-hop').forEach(h => h.classList.toggle('is-flying', Number(h.dataset.hop) === i)); }
+  // "Your journey · 2 cities · 2 countries · 9 nights"
+  function journeyLine() {
+    const countries = new Set(view.cities.map(c => c.country).filter(Boolean)).size;
+    return ['Your journey', plural(view.cities.length, 'city', 'cities'), countries ? plural(countries, 'country', 'countries') : '', plural(view.nights, 'night', 'nights')].filter(Boolean).join(' · ');
   }
   function resetJourney() {
     clearMedia();
@@ -559,7 +633,7 @@
     if (map) { drawRoute(); markCity(null); }
     updateProgress();
     controls();
-    setStatus(constrained() ? 'Motion is off. Select any destination to explore.' : 'Ready when you are.');
+    setStatus(constrained() ? 'Motion is off. Select any destination to explore.' : journeyLine());
   }
 
   function cancelMediaExit() { if (mediaExitTimer) clearTimeout(mediaExitTimer); mediaExitTimer = null; }
@@ -582,6 +656,7 @@
     $$('.jcard').forEach(card => card.classList.toggle('active', card.id === 'card-' + id));
     if (id) revealCard(id);
     view.cities.forEach((c, i) => cityMarkers[c.id]?.setIcon(markerIcon(i, c.id === id)));
+    markHop(-1);
   }
   const cityById = id => view.cities.find(c => c.id === id);
   async function showMedia(id) {
@@ -609,6 +684,13 @@
     const visibleVersion = mediaVersion;
     requestAnimationFrame(() => requestAnimationFrame(() => { if (visibleVersion === mediaVersion && panelShown) panel.classList.remove('entering'); }));
     const track = plural(c.nights, 'night', 'nights') + ' · ' + dateRange(c.arrive, c.leave);
+    // GV-022: the stay itself under the photo: hotel, stars or rating, and its price.
+    const caption = panel.querySelector('.media-caption') || panel;
+    let stay = $('#media-hotel');
+    if (!stay) { stay = document.createElement('p'); stay.id = 'media-hotel'; caption.append(stay); }
+    const h = c.hotel || {}, hotelName = h.name || h.hotelName, rating = Number(h.rating), cost = stayPrice(c);
+    stay.innerHTML = hotelName ? `${ICON_BED}<span><b>${esc(hotelName)}</b>${[h.stars ? h.stars + '-star' : '', rating ? 'rated ' + rating.toFixed(1) : ''].filter(Boolean).map(x => ' · ' + esc(x)).join('')}</span>${Number.isFinite(cost) ? `<em>${money(cost, view.cur)}</em>` : ''}` : '';
+    stay.hidden = !hotelName;
     const slides = media.photos?.slice() || [{ url: media.poster }];
     let index = 0;
     const show = () => {
@@ -656,26 +738,30 @@
     const idx = view.cities.indexOf(c);
     const p = phases.find(x => x.kind === 'arrival' && x.leg === idx);
     elapsed = p.start + 900; phaseIndex = phases.indexOf(p);
-    routeLine.setLatLngs(routePoints(p.leg, 1)); plane.setLatLng(c.mapCoords);
+    trace(routePoints(p.leg, 1)); plane.setLatLng(c.mapCoords); park(true);
     map.flyTo(c.mapCoords, 6.5, { animate: !constrained(), duration: constrained() ? 0 : 0.8 });
     setStatus(`${c.name} · exploring now`);
     showMedia(id); controls(); updateProgress();
     $('.map-shell').scrollIntoView({ behavior: constrained() ? 'auto' : 'smooth', block: 'center' });
   }
+  // Leaflet cannot fly a map that has no size (hidden behind the Explore tab, for example).
+  const mapShown = () => { const el = map?.getContainer(); return !!el && el.offsetWidth > 0 && el.offsetHeight > 0; };
   function enterPhase(p) {
     clearMedia(); manualPreview = false;
+    const cam = mapShown();
     const s = stops();
-    if (p.kind === 'overview') { markCity(null); routeLine.setLatLngs([]); plane.setLatLng(view.origin.mapCoords); fitFull(); setStatus(view.origin.name + ' · the journey begins'); }
+    if (p.kind !== 'flight') park(true);
+    if (p.kind === 'overview') { markCity(null); trace([]); plane.setLatLng(view.origin.mapCoords); if (cam) fitFull(); setStatus(view.origin.name + ' · the journey begins'); }
     else if (p.kind === 'flight') {
-      markCity(null);
-      map.fitBounds(legPoints(p.leg), { paddingTopLeft: [60, 85], paddingBottomRight: [60, 65], maxZoom: 6, animate: !constrained(), duration: 0.7 });
+      markCity(null); markHop(p.leg); park(false);
+      if (cam) map.fitBounds(legPoints(p.leg), { paddingTopLeft: [60, 85], paddingBottomRight: [60, 65], maxZoom: 6, animate: !constrained(), duration: 0.7 });
       const leg = view.legs[p.leg], carrier = leg?.cheapestOneWay?.carrier;
       setStatus(`${s[p.leg].name} → ${s[p.leg + 1].name}${carrier ? ' · ' + carrier : ''}`);
     } else if (p.kind === 'arrival') {
       const c = view.cities[p.leg]; markCity(c.id);
-      map.flyTo(c.mapCoords, 6.5, { animate: !constrained(), duration: 0.85 });
+      if (cam) map.flyTo(c.mapCoords, 6.5, { animate: !constrained(), duration: 0.85 });
       setStatus(`${c.name} · ${plural(c.nights, 'night', 'nights')}`);
-    } else if (p.kind === 'complete') { markCity(null); fitFull(); setStatus('Back to ' + view.origin.name + ' · full route'); }
+    } else if (p.kind === 'complete') { markCity(null); if (cam) fitFull(); setStatus('Back in ' + view.origin.name + ' · ' + journeyLine().replace(/^Your journey · /, '')); }
   }
   function updateProgress() {
     const val = duration ? Math.min(elapsed / duration * 100, 100) : 0;
@@ -688,11 +774,12 @@
     const local = elapsed - p.start;
     if (p.kind === 'flight') {
       const f = Math.min(local / p.length, 1), a = pointAt(p.leg, f), b = pointAt(p.leg, Math.min(f + 0.01, 1));
-      routeLine.setLatLngs(routePoints(p.leg, f)); plane.setLatLng(a);
-      plane.getElement()?.style.setProperty('--bearing', bearing(a, b) + 'deg');
+      const line = routePoints(p.leg, f);
+      trace(line); plane.setLatLng(a);
+      plane.getElement()?.style.setProperty('--bearing', screenAngle(a, b) + 'deg');
     } else if (p.kind === 'arrival') {
       const c = view.cities[p.leg];
-      routeLine.setLatLngs(routePoints(p.leg)); plane.setLatLng(c.mapCoords);
+      trace(routePoints(p.leg)); plane.setLatLng(c.mapCoords);
       if (local >= 900 && !panelShown) showMedia(c.id);
     }
     updateProgress();
@@ -704,7 +791,8 @@
     if (replay || elapsed >= duration) { stopFrame(); clearMedia(); elapsed = 0; phaseIndex = -1; }
     manualPreview = false; playing = true; lastTick = performance.now();
     const resume = phases[phaseIndex];
-    if (resume?.kind === 'arrival') map.flyTo(view.cities[resume.leg].mapCoords, 6.5, { animate: true, duration: 0.45 });
+    if (!mapShown()) {}
+    else if (resume?.kind === 'arrival') map.flyTo(view.cities[resume.leg].mapCoords, 6.5, { animate: true, duration: 0.45 });
     else if (resume?.kind === 'flight') map.fitBounds(legPoints(resume.leg), { paddingTopLeft: [60, 85], paddingBottomRight: [60, 65], maxZoom: 6, animate: true, duration: 0.45 });
     const v = $('#city-video'); if (panelShown && v.src && v.currentTime < 3) v.play().catch(() => {});
     controls();
@@ -718,15 +806,15 @@
   }
   function skip(completed = false) {
     stopFrame(); clearMedia(); elapsed = duration; phaseIndex = phases.length - 1; markCity(null);
-    routeLine?.setLatLngs(routePoints()); plane?.setLatLng(view.origin.mapCoords); fitFull(); updateProgress();
-    setStatus(completed ? `Journey complete · ${view.origin.name} to ${view.origin.name}.` : 'Full route · animation skipped.'); controls();
+    trace(routePoints()); plane?.setLatLng(view.origin.mapCoords); park(true); fitFull(); updateProgress();
+    setStatus(journeyLine()); controls();
   }
 
   function bind() {
     $('#play').onclick = () => start();
     $('#replay').onclick = () => start(true);
     $('#skip').onclick = () => skip();
-    $('#fit').onclick = () => { stopFrame(); clearMedia(); fitFull(); setStatus('Full route. Select a city or resume.'); };
+    $('#fit').onclick = () => { stopFrame(); clearMedia(); fitFull(); setStatus(journeyLine()); };
     $('#close-media').onclick = () => { clearMedia(); $('#play').focus(); };
     $('#new-search').href = homeUrl();
     // The header Sign In / Account menu is account-menu.js.
@@ -860,7 +948,7 @@
     const a = document.createElement('a');
     a.className = 'btn show-more-trips';
     a.href = url.toString();
-    a.textContent = 'Show other trips';
+    a.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3.5c2.2 0 3.6 1 5 3l1 1.5c1.4 2 2.8 3 5 3H21m0 0-3-3m3 3-3 3M3 17h3.5c1.3 0 2.3-.4 3.2-1.1M21 7h-3.5c-1.3 0-2.3.4-3.2 1.1M21 7l-3-3m3 3-3 3"/></svg><span>Show other trips</span>';
     a.addEventListener('click', () => {
       S.rememberShuffleParent(search, member);
       feedback('show_other', active);
