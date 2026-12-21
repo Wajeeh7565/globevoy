@@ -353,7 +353,10 @@
       }
     }
     const key = storageKey(tour);
-    const state = { booked: loadBooked(key), guiding: false };
+    // Progress belongs to this loaded itinerary. Rebuild prices and links on each
+    // evidence transition without resetting a checklist already started by the user.
+    const state = opts?.progress || { booked: loadBooked(key), guiding: false };
+    const revision = state.revision = (state.revision || 0) + 1;
     const kindLabel = it => (it.kind === 'hotel' ? 'Stay' : it.kind === 'ground' ? 'Transport' : 'Flight');
 
     function step(it, guiding, next) {
@@ -414,6 +417,7 @@
     }
 
     function draw() {
+      if (state.revision !== revision) return; // late links from an obsolete quote
       host.textContent = '';
       const count = items.filter(x => state.booked[x.id]).length;
       const next = items.find(x => !state.booked[x.id]);
@@ -519,16 +523,17 @@
         host = doc.createElement('div'); host.id = 'gv-booking-v2';
         (doc.querySelector('main') || doc.body).prepend(host);
       }
-      if (!render(doc, tour, { historical: true })) return false;
+      const progress = { booked: loadBooked(storageKey(tour)), guiding: false };
+      if (!render(doc, tour, { historical: true, progress })) return false;
       setState(doc, '');
       done = true;
       if (root.GLOBEVOY_BOOKING_ACCOUNT_SNAPSHOT_706A?.snapshotOnly === true) return true;
       void readVerifiedQuote(tour).then(evidence => {
         if (!evidence || root.GlobevoyBooking673FR1?.tour !== tour) return;
         tour.displayBudget = evidence.quote.displayBudget;
-        render(doc, evidence.quote, { selected: tour });
+        render(doc, evidence.quote, { selected: tour, progress });
         root.setTimeout(() => {
-          if (root.GlobevoyBooking673FR1?.tour === tour) render(doc, evidence.quote, { historical: true, selected: tour });
+          if (root.GlobevoyBooking673FR1?.tour === tour) render(doc, evidence.quote, { historical: true, selected: tour, progress });
         }, Math.max(0, evidence.expiresAt - Date.now()));
       });
       return true;

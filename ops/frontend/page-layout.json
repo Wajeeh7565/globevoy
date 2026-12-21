@@ -718,6 +718,13 @@
       "date": "2026-12-20",
       "reason": "Explore pricing and single booking actions",
       "approvedBy": "Repository owner in chat (GV-PROD-021)"
+    },
+    {
+      "page": "frontend/pages/booking.html",
+      "sha256": "690ea337fb52eafd743747f42c8a942eef23ca0fdf46ebad27c7d0787e66c589",
+      "date": "2026-12-20",
+      "reason": "Preserve the active checklist across quote validation",
+      "approvedBy": "Repository owner in chat (GV-PROD-021)"
     }
   ]
 }
