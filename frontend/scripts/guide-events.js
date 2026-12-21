@@ -14,7 +14,7 @@
   document.addEventListener('click', e => {
     const link=e.target.closest?.('a');
     if(!link) return;
-    if(link.origin===location.origin) send('guide_clicked',link.pathname.slice(1));
+    if(link.origin===location.origin && link.pathname!==location.pathname) send('guide_clicked',link.pathname.slice(1));
     if(link.hasAttribute('data-idea')) send('destination_clicked',guide);
   },true);
   try {

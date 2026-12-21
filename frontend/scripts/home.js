@@ -161,10 +161,8 @@ if(location.pathname==='/'||location.pathname==='/index.html'){
 const ORIGINS_URL='./runtime/supported-origins.js';
 let originsPromise=null;
 function loadOrigins(){if(window.GlobevoySupportedOrigins)return Promise.resolve(window.GlobevoySupportedOrigins);if(!originsPromise)originsPromise=new Promise(resolve=>{const s=document.createElement('script');s.src=ORIGINS_URL;s.async=true;s.onload=()=>resolve(window.GlobevoySupportedOrigins||null);s.onerror=()=>resolve(null);document.head.appendChild(s)});return originsPromise}
-// Load the starting-city list once the page is idle; the search needs it to resolve airports.
-if(document.body.dataset.guide){
- $('#search').addEventListener('focusin',loadOrigins,{once:true});
-}else (window.requestIdleCallback||(f=>setTimeout(f,1500)))(()=>loadOrigins());
+// Avoid competing with page paint for the airport catalogue. Submission also awaits loadOrigins().
+$('#search').addEventListener('focusin',loadOrigins,{once:true});
 /* Departure dropdown (popular cities first, then any of ~9,000 starting cities). */
 const POPULAR=[['Toronto (YYZ)','Toronto, Canada','YYZ'],['Montreal (YUL)','Montreal, Canada','YUL'],['Vancouver (YVR)','Vancouver, Canada','YVR'],['Calgary (YYC)','Calgary, Canada','YYC'],['Ottawa (YOW)','Ottawa, Canada','YOW'],['New York (JFK)','New York, United States','JFK'],['Chicago (ORD)','Chicago, United States','ORD'],['London (LHR)','London, United Kingdom','LHR']];
 const fromInput=$('#from'),fromList=$('#from-list');let fromItems=[],fromActive=-1,fromTimer=null;

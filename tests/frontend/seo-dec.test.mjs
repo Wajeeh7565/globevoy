@@ -51,3 +51,22 @@ test('guide graph, accessible brand links, user-only search and package guard',(
   assert.throws(()=>verifySeo(out),/canonical/);
  }finally{fs.rmSync(out,{recursive:true,force:true})}
 });
+
+test('guide anchors do not double count, consent gates events and attribution',async()=>{
+ const {runInNewContext}=await import('node:vm');
+ for(const allowed of [true,false]){
+  const events=[],listeners={},store=new Map(),guide=guides[0].slug;
+  const location={origin:'https://globevoy.com',pathname:'/'+guide};
+  const document={body:{dataset:{guide}},addEventListener:(name,f)=>listeners[name]=f,querySelector:()=>true};
+  const window={GlobevoyConsent:{get:()=>allowed?'granted':'denied'},__gvGa4Loaded:true,gtag:(_,event,data)=>events.push([event,data])};
+  runInNewContext(fs.readFileSync('frontend/scripts/guide-events.js','utf8'),{document,location,window,
+   sessionStorage:{setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)}});
+  for(const pathname of [location.pathname,'/'+guides[1].slug]){
+   listeners.click({target:{closest:()=>({origin:location.origin,pathname,hasAttribute:()=>pathname===location.pathname})}});
+  }
+  listeners['gv-search-ready']();
+  assert.deepEqual(events.map(e=>e[0]),allowed?['seo_landing_view','seo_destination_clicked','seo_guide_clicked','seo_search_started']:[]);
+  assert.equal(store.size,allowed?1:0);
+  for(const [,data] of events)assert.deepEqual(Object.keys(data),['guide','page_location','page_referrer']);
+ }
+});
