@@ -138,3 +138,4 @@ footer .travel-links {display:flex;flex-wrap:wrap;justify-content:center;gap:8px
 footer .travel-links a {display:inline-flex;align-items:center;min-height:32px;text-decoration:underline;text-underline-offset:3px}
 footer .travel-links strong {align-self:center}
 .brand:focus-visible {outline:3px solid currentColor;outline-offset:5px}
+footer .travel-links strong {font-weight:600}
