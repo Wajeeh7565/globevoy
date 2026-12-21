@@ -104,7 +104,7 @@ export function writeClassicSeo(output, publicPageSources) {
   const css = styles.map(name=>{
     const text = fs.readFileSync(path.join(output,name),'utf8');
     if(name==='assets/fonts/archivo/archivo.css') {
-      return text.replaceAll('url(font-', 'url(/assets/fonts/archivo/font-');
+      return text.replaceAll('url(font-', 'url(/assets/fonts/archivo/guide-');
     }
     if(!name.startsWith('styles/')) throw Error('Review relative CSS paths: '+name);
     return text;
