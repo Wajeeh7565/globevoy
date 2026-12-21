@@ -753,6 +753,13 @@
       "date": "2026-12-21",
       "reason": "GV-UI-023 approved frontend and asset versions",
       "approvedBy": "Repository owner in chat (GV-UI-023)"
+    },
+    {
+      "page": "frontend/pages/results.html",
+      "sha256": "61f75c198f4c36672edb6690337e5875d63d717e356644185bdcba3f07cd57ac",
+      "date": "2026-12-21",
+      "reason": "Refresh the Preferences launcher script after the consent clearance fix",
+      "approvedBy": "Repository owner in chat (GV-UI-023 follow-up)"
     }
   ]
 }

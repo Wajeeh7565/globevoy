@@ -206,7 +206,25 @@
       if(b.right>r.left&&b.left<r.right&&b.top<innerHeight-bottom&&b.bottom>innerHeight-bottom-r.height)
         bottom=Math.max(bottom,Math.min(innerHeight*.55,innerHeight-b.top+12));
     }
-    launcher.style.bottom=bottom+'px';
+    // A pending analytics choice can push the launcher back into the footer.
+    // Use the gap above the footer when its padded strip is no longer clear.
+    if(innerWidth<=600&&footer?.height&&footer.top<innerHeight&&document.getElementById('gv-consent'))
+      bottom=Math.max(bottom,innerHeight-footer.top+5);
+    // The preferred offset is capped for ordinary content. Never apply that
+    // cap to consent, footer links or booking actions on a short viewport.
+    const reserved=Array.from(document.querySelectorAll(
+      '#gv-consent,.s3-bar:not([hidden]),footer.footer > *,'+
+      (innerWidth<=600?'.gv-summary':'.summary-actions,.s3-save')
+    )).map(el=>el.getBoundingClientRect()).filter(b=>b.height&&b.right>r.left&&b.left<r.right);
+    const fits=y=>y>=5&&y+r.height<=innerHeight-5&&
+      reserved.every(b=>y>=b.bottom+4||y+r.height<=b.top-4);
+    const preferred=innerHeight-bottom-r.height;
+    const options=[preferred,innerHeight-r.height-8,8];
+    for(const b of reserved)options.push(b.top-r.height-5,b.bottom+5);
+    const y=options.filter(fits).sort((a,b)=>Math.abs(a-preferred)-Math.abs(b-preferred))[0];
+    // If every slot is occupied, restore the button as soon as space returns.
+    launcher.style.visibility=y===undefined?'hidden':'';
+    if(y!==undefined)launcher.style.bottom=(innerHeight-y-r.height)+'px';
   }
   function minimize(){
     clearTimeout(advanceTimer);
@@ -239,7 +257,13 @@
     addEventListener('resize',()=>{if(!panel.hidden)show(false);positionLauncher()});
     document.addEventListener('click',()=>requestAnimationFrame(positionLauncher));
     document.addEventListener('change',()=>requestAnimationFrame(positionLauncher));
-    if(window.ResizeObserver)new ResizeObserver(positionLauncher).observe(document.body);
+    if(window.ResizeObserver){
+      const observer=new ResizeObserver(positionLauncher);
+      observer.observe(document.body);
+      for(const el of document.querySelectorAll('footer.footer,.gv-summary,#gv-consent'))observer.observe(el);
+    }
+    // Consent is fixed, so inserting or dismissing it need not resize the page.
+    new MutationObserver(positionLauncher).observe(document.body,{childList:true});
     let raf=0;
     addEventListener('scroll',()=>{if(!raf)raf=requestAnimationFrame(()=>{raf=0;positionLauncher()})},{passive:true});
     for(const ev of ['pointerdown','focusin'])document.addEventListener(ev,e=>{

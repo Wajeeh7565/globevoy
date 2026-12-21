@@ -155,15 +155,29 @@ module.exports = ({fixture,localFile,issue,verify,SECRET,SITE,origin,tripDates})
             await page.evaluate(()=>scrollTo({top:document.body.scrollHeight,behavior:'instant'}));
             await snap('05-footer');
             await $('#gv-personalize').waitFor();
-            assert.ok(await page.evaluate(()=>{
-              const btn=document.querySelector('#gv-personalize'),r=btn.getBoundingClientRect();
-              const clear=[...document.querySelectorAll('footer.footer > *')].every(node=>{
-                const b=node.getBoundingClientRect();
-                return r.bottom<=b.top||r.top>=b.bottom||r.right<=b.left||r.left>=b.right;
+            const clearLauncher=async()=>{
+              await page.waitForFunction(()=>{
+                const btn=document.querySelector('#gv-personalize'),r=btn.getBoundingClientRect();
+                const clear=[...document.querySelectorAll('footer.footer > *,footer .gv-social,#gv-consent,.summary-actions,.s3-save')].every(node=>{
+                  const b=node.getBoundingClientRect();
+                  return !b.height||r.bottom<=b.top||r.top>=b.bottom||r.right<=b.left||r.left>=b.right;
+                });
+                return clear&&btn.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
               });
-              return clear&&btn.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
-            }),'Preferences must clear the footer and receive pointer input');
-            await $('#gv-personalize').click({trial:true});
+              await $('#gv-personalize').click({trial:true});
+            };
+            await clearLauncher();
+            // Analytics is disabled on the offline host. Reproduce its fixed
+            // banner geometry without starting analytics or changing consent.
+            await page.evaluate(()=>{
+              const banner=document.createElement('div');
+              banner.id='gv-consent';
+              banner.style.cssText='position:fixed;bottom:16px;left:16px;right:16px;max-width:560px;margin:auto;height:153px;z-index:2147483000';
+              document.body.append(banner);
+            });
+            await clearLauncher();
+            await page.evaluate(()=>document.getElementById('gv-consent').remove());
+            await clearLauncher();
             const original=await $('#summary-total').innerText();
             await $('.hotel-change').click();
             await $('.hotel-dialog[open]').waitFor();
