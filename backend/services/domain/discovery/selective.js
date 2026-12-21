@@ -1,7 +1,7 @@
 'use strict';
 // Optional post-selection data, never a second recommendation engine.
 const {AsyncLocalStorage}=require('node:async_hooks');
-const {createHmac,timingSafeEqual,createHash}=require('node:crypto');
+const {createCipheriv,createDecipheriv,randomBytes,createHmac,timingSafeEqual,createHash}=require('node:crypto');
 const z=require('node:zlib');
 const evidence=require('../pricing/booking-evidence');
 const {attachTourPresentation}=require('../pricing/budget-presentation');
@@ -24,6 +24,39 @@ function decode(kind,token){
  const o=JSON.parse(z.inflateRawSync(Buffer.from(data,'base64url'),{maxOutputLength:900000}));
  if(!(o.until>now()))throw Error('expired');
  return o;
+}
+// The V55 shortlist changes as price caches update. Carry the offered plans privately
+// for the same ten minutes, never a reusable live price. Legacy tokens still work.
+const planKey=()=>mac('explore-plans','v1');
+function offerToken(fields,ideas,plans,until){
+ const payload={until,fields,keys:ideas.map(i=>i.key)};
+ const bytes=Buffer.from(JSON.stringify(plans));
+ if(bytes.length<=900000){
+  const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',planKey(),iv);
+  const body=Buffer.concat([cipher.update(z.deflateRawSync(bytes)),cipher.final()]);
+  if(body.length<120000){
+   const sealed=Buffer.concat([iv,cipher.getAuthTag(),body]).toString('base64url');
+   try{return encode('explore',{...payload,sealed})}catch(e){if(e.message!=='oversize')throw e}
+  }
+ }
+ return encode('explore',payload);
+}
+function selectedPlan(payload,key){
+ if(!payload.sealed)return;
+ const bytes=Buffer.from(payload.sealed,'base64url');
+ const cipher=createDecipheriv('aes-256-gcm',planKey(),bytes.subarray(0,12));
+ cipher.setAuthTag(bytes.subarray(12,28));
+ const body=Buffer.concat([cipher.update(bytes.subarray(28)),cipher.final()]);
+ const plan=JSON.parse(z.inflateRawSync(body,{maxOutputLength:900000}))[payload.keys.indexOf(key)];
+ if(!plan||shape(plan)!==key||plan.fareMap?.expansionCandidate)throw Error('invalid');
+ return plan;
+}
+function selectedQueue(queue,key,plan){
+ if(!key)return queue;
+ // Keep the exact airport/date choice ahead of any route-only deduplication.
+ if(plan)return !plan.fareMap?.expansionCandidate&&shape(plan)===key?[plan]:[];
+ const match=queue.find(t=>shape(t)===key&&!t.fareMap?.expansionCandidate);
+ return match?[match]:[];
 }
 function capture(pool,read){context.getStore()?.proof.set(pool,read)}
 function observe(hotel,row,render){
@@ -148,17 +181,17 @@ function enrich(result,query,store,selection){
  const extras={hotels};
  if(!selection&&store.pool?.length&&all[0]){
   const shown=new Set(all.map(shape)),b=all[0].displayBudget;
-  const ideas=[];
+  const ideas=[],plans=[];
   for(const candidate of store.pool){
    if(ideas.length>=32)break;
    const idea=plan(candidate,b.currency,b.exchangeRateFromUsd);
    if(!idea||store.rejected.has(failures.candidateKey(candidate,query))||idea.estimate>b.usableTripBudget||shown.has(idea.key))continue;
-   shown.add(idea.key);ideas.push(idea);
+   shown.add(idea.key);ideas.push(idea);plans.push(candidate);
   }
   const until=now()+600000;
   const allowed='origin budget currency adults travellers passengers children infants rooms tripLength dateMode flexible adaptiveDuration month preferredMonth departureDate returnDate interests nights totalNights travelPace mode region hotelStyle flightPreference routeRole pickRole recommendationContract recommendationScope routeRankingCandidateLimit diversityCandidateLimit threePickRequest diversityRequest diversitySlot diversityExcludedRoutes seenRoutes failedChecks failedRoutes pool poolShow'.split(' ');
   const fields=Object.fromEntries(allowed.filter(k=>typeof query[k]==='string').map(k=>[k,query[k]]));
-  if(ideas.length)extras.explore={ideas,until,token:encode('explore',{until,fields,keys:ideas.map(i=>i.key)})};
+  if(ideas.length)extras.explore={ideas,until,token:offerToken(fields,ideas,plans,until)};
  }
  // Bind by index in [tour, ...tours] after logical duplicate removal.
  extras.routes=all.map(shape);
@@ -210,10 +243,10 @@ async function handle(event,ctx,cors,generate){
   if(event.rawPath==='/api/stay-selection')return reply(200,{ok:true,tour:select(decode('stay',req.token),req.choice)});
   const serving=require('../planner-v2/public-serving');
   if(serving.enabled()||!serving.servingPolicy(process.env))return reply(503);
-  const {fields,keys,until}=decode('explore',req.token);
+  const payload=decode('explore',req.token),{fields,keys,until}=payload;
   if(typeof req.key!=='string'||!keys.includes(req.key))return reply(403);
   const query={...fields,__gvRequestOrigin687B:origin};
-  const result=await once(req.token,req.key,()=>run(query,generate,{selectedDiscovery:req.key,anonymousWeb:!header(event,'authorization'),
+  const result=await once(req.token,req.key,()=>run(query,generate,{selectedDiscovery:req.key,discoveryPlan:selectedPlan(payload,req.key),anonymousWeb:!header(event,'authorization'),
    getRemainingTimeInMillis:ctx.getRemainingTimeInMillis?.bind(ctx)}));
   const t=result?.tour,b=t?.displayBudget;
   if(now()>=until)return reply(410,{ok:false,reason:'expired'});
@@ -233,4 +266,4 @@ async function handle(event,ctx,cors,generate){
   return ['invalid','oversize'].includes(err.message)?reply(403):reply(503);
  }
 }
-module.exports={canQuoteStays,run,handle,observe,capture,verifyOne,shape};
+module.exports={selectedQueue,canQuoteStays,run,handle,observe,capture,verifyOne,shape};

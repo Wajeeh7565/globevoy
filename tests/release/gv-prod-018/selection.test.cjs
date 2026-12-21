@@ -120,3 +120,33 @@ test('021 actual rooms after a high forecast require confirmed airfare below the
  for(const n of [0,NaN,225000,225001])assert.equal(room(n),false);
  assert.equal(room(210000,'USD'),false);
 });
+
+test('021 encrypted selection survives shortlist churn, preserves exact dates and rejects tampering',async t=>{
+ const serving=require(d+'planner-v2/public-serving');
+ t.mock.method(serving,'enabled',()=>false);t.mock.method(serving,'servingPolicy',()=>({}));
+ const later=structuredClone(tour);later.legs[0].departureDate='2027-03-22';
+ const r=await mod.run(query,async(q,o)=>{o.discoverySnapshot([later]);return {tour}}, {});
+ const {token,ideas:[idea]}=r.supplement.explore;
+ let calls=0,seen;
+ const send=(value,key)=>mod.handle({rawPath:'/api/explore-selection',headers:{origin,'content-type':'application/json'},
+   requestContext:{http:{method:'POST'}},body:JSON.stringify({token:value,key})},{},{},async(q,o)=>{
+   calls++;seen=mod.selectedQueue([tour],o.selectedDiscovery,o.discoveryPlan);
+   return {ok:false,reason:'budget'};
+ });
+ const res=await send(token,idea.key);
+ assert.equal(JSON.parse(res.body).reason,'budget');assert.equal(calls,1);
+ assert.equal(seen.length,1);assert.equal(mod.shape(seen[0]),idea.key);
+ assert.equal((await send(token,mod.shape(tour))).statusCode,403);
+ assert.equal((await send(token+'a',idea.key)).statusCode,403);
+ assert.equal(calls,1);
+ assert.deepEqual(mod.selectedQueue([],idea.key,tour),[]);
+ assert.equal(mod.selectedQueue([tour,later],idea.key)[0],later);
+ t.mock.method(Date,'now',()=>r.supplement.explore.until+1);
+ assert.equal((await send(token,idea.key)).statusCode,410);
+ assert.equal(calls,1);
+});
+
+test('021 signed airport choice takes precedence over a changed gateway on the same dates',()=>{
+ const different=structuredClone(tour);different.legs[0].to.code='OPO';
+ assert.equal(mod.selectedQueue([different],mod.shape(tour),tour)[0],tour);
+});

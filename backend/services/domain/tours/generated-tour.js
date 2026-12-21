@@ -4543,7 +4543,11 @@ async function getFareMapGeneratedTourCore(query,options) {
     if(memberWide||memberRefill)diagnostics.memberFill=memberFill;
     // GV-RECS-ROTATE-001: with FARE_MAP_REFRESH_ROTATION=on, the unseen trips are ordered to
     // repeat the fewest cities, countries and months already shown on this page.
-    const estimatedPool=[...(result.pool||[]),...singleCityBackups.filter(t=>!(result.pool||[]).some(c=>tripKey(c)===tripKey(t)))].filter(eligibleShape);
+    const sourcePool=[...(result.pool||[]),...singleCityBackups.filter(t=>!(result.pool||[]).some(c=>tripKey(c)===tripKey(t)))].filter(eligibleShape);
+    // A selection is an authenticated, exact dated plan, not a new ranking request.
+    // Apply the same exclusions, schedule, fare, stay and final budget checks below.
+    const estimatedPool=options.selectedDiscovery?
+      require('../discovery/selective').selectedQueue(sourcePool,options.selectedDiscovery,options.discoveryPlan).filter(eligibleShape):sourcePool;
     estimatedPoolSize=estimatedPool.length;
     const queue=String(env.FARE_MAP_REFRESH_ROTATION||'').trim().toLowerCase()==='on'&&excluded.size?optimizer.rotateQueue(estimatedPool,excluded):estimatedPool.filter(t=>!excluded.has(tripKey(t)));
     for(const t of estimatedPool)if(excluded.has(tripKey(t)))shuffle.note('seen',t);
