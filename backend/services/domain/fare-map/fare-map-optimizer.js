@@ -323,6 +323,7 @@ const USE_BAND=[.8,.95];
 // spendable (entered minus the 10% reserve), so "85-90" is 94.4-100% of spendable here.
 // The reserve stays a hard limit; this only moves where ranking aims.
 let bandEnv=null;
+const ONWARD_ESTIMATE_PAIRS=8;
 function targetBand(env=bandEnv||process.env){
  const m=String(env.FARE_MAP_TARGET_BAND||'').trim().match(/^(\d{2})-(\d{2,3})$/);if(!m)return null;
  const lo=Number(m[1])/100,hi=Number(m[2])/100;if(!(lo>=.5&&hi<=1&&lo<hi))return null;
@@ -947,6 +948,32 @@ async function search(query={},options={}){
   legDateCache.set(k,work);return work;
  }
  const legExtras=new Map();
+ // GV-REC-RELIABILITY-005. Two planning corrections, each off by default; none changes a live check or a safety rule.
+ // FARE_MAP_ARRIVAL_AWARE=on: an overnight flight lands the next day, and the live check rebuilds the stay from that date.
+ //   Plan every stay with the final guard's own nights (planner-v2/feasibility.js), so a trip it must reject is not proposed.
+ // FARE_MAP_ONWARD_ESTIMATES=on: the fare map keeps one cheapest date per pair and month, so an onward flight rarely fits
+ //   the stay. As flights home already do, plan it on a workable day of the same month at the buffered price, as an estimate.
+ const flagOn=name=>String(env[name]||'').trim().toLowerCase()==='on';
+ const arrivalAware=flagOn('FARE_MAP_ARRIVAL_AWARE'),onwardEstimates=flagOn('FARE_MAP_ONWARD_ESTIMATES');
+ let stayGuard=null;
+ const requiredNights=(state,next,out)=>stayGuard.minNights(state.edges.length>1?code(state.cities.at(-2)):originCode,state.lastCode,homeCodes.has(next)?originCode:next,state.edges.at(-1),out,state.edges.at(-1).departureDate,out?.departureDate);
+ function addOnwardEstimates(state){
+  const previous=state.edges.at(-1),{start,end}=legWindow(state);if(start>end)return;
+  const best=new Map();
+  for(const m of legMonths(state))for(const f of cache.get(state.lastCode+'#'+m)||[]){
+   if(homeCodes.has(f.destination)||!map.has(f.destination)||state.cities.some(c=>code(c)===f.destination))continue;
+   const old=best.get(f.destination);if(!old||f.priceUsd<old.priceUsd)best.set(f.destination,f);
+  }
+  const extra=[];
+  for(const f of [...best.values()].sort((a,b)=>a.priceUsd-b.priceUsd||a.destination.localeCompare(b.destination)).slice(0,ONWARD_ESTIMATE_PAIRS)){
+   if(f.departureDate>=start&&f.departureDate<=end&&(!stayGuard||days(previous.departureDate,f.departureDate)>=requiredNights(state,f.destination,f)))continue;
+   const need=stayGuard?requiredNights(state,f.destination,f):0,earliest=plus(previous.departureDate,need),day=earliest>start?earliest:start;
+   if(day>end||day>=horizon||day.slice(0,7)!==f.departureDate.slice(0,7)||day===f.departureDate)continue;
+   extra.push({...f,departureDate:day,priceUsd:Math.round(f.priceUsd*1.3),monthCheapestUsd:f.priceUsd,dateEstimated:true});
+  }
+  if(!extra.length)return;
+  legExtras.set(state,[...(legExtras.get(state)||[]),...extra]);diagnostics.onwardDateEstimates=(diagnostics.onwardDateEstimates||0)+extra.length;
+ }
  async function prefetchLegDates(states,depth,concurrency){
   const jobs=[];
   for(const st of states){
@@ -1079,6 +1106,12 @@ async function search(query={},options={}){
       if(dyn.length){
        if(dyn.length>dynMax||fare.mirrored||dyn.some(c=>(routeCounts.get(code(c))||0)<dynMinRoutes)){diagnostics.dynamicRejected=(diagnostics.dynamicRejected||0)+1;reject('discovered-city-rule');return false;}
       }
+      if(stayGuard){
+       const edges=[...state.edges,fare],at=state.cities.map(code);
+       const verdict=stayGuard.check({legs:edges.map((f,i)=>({from:i?at[i-1]:originCode,to:i<at.length?at[i]:originCode,date:f.departureDate,stops:f.stops,durationMinutes:f.durationMinutes})),
+        stays:at.map((city,i)=>({city,nights:days(edges[i].departureDate,edges[i+1].departureDate)}))});
+       if(!verdict.ok){diagnostics.arrivalStayRejected=(diagnostics.arrivalStayRejected||0)+1;reject('arrival-short-stay');return false;}
+      }
       diagnostics.completeRoutes++;
       const candidate={...state,edges:[...state.edges,fare]};const tour=makeTour(candidate,origin,budget,query,{...options,now,durationChoices:durations});
       if(!tour){diagnostics.missingHotelEvidence=(diagnostics.missingHotelEvidence||0)+1;reject('missing-hotel-evidence');return false;}
@@ -1137,7 +1170,7 @@ async function search(query={},options={}){
       const flown=pts.slice(1).reduce((n,p,i)=>n+hk(pts[i],p),0),far=Math.max(...pts.slice(1,-1).map(p=>hk(origin,p)));
       const detour=state.cities.length>1&&far>0?Number((flown/(2*far)).toFixed(2)):1;
       if(dyn.length)diagnostics.dynamicTrips=(diagnostics.dynamicTrips||0)+1;
-      const finished={detour,estimatedDate:!!fare.dateEstimated,cities:state.cities,cost:safeCost,preferencePenalty:comfortPenalty+qualityPenalty+(state.preferencePenalty||0),key:state.key,tour:{...evaluated.tour,fareMap:tour.fareMap}};
+      const finished={detour,estimatedDate:!!fare.dateEstimated||onwardEstimates&&state.edges.some(f=>f.dateEstimated),cities:state.cities,cost:safeCost,preferencePenalty:comfortPenalty+qualityPenalty+(state.preferencePenalty||0),key:state.key,tour:{...evaluated.tour,fareMap:tour.fareMap}};
        complete.push(finished);
        if(intelligence&&!fare.dateEstimated)closedDates.add(state.key+'|'+fare.departureDate);
        if(trace){
@@ -1151,6 +1184,7 @@ async function search(query={},options={}){
       if(complete.filter(x=>x.cities.length===size).length>128){reject('complete-route-compaction');const same=complete.filter(x=>x.cities.length===size),keep=pickDiverse(same,48),ids=new Set(keep.map(x=>x.key+'|'+x.cost));complete=[...complete.filter(x=>x.cities.length!==size),...keep,...bestUseOrder(same.filter(x=>!ids.has(x.key+'|'+x.cost)),budget-Math.round(budget*.1)).slice(0,16)];}
       return true;
   }
+ if(arrivalAware)stayGuard=require('../planner-v2/feasibility').createFeasibility({originCode,originRow:originRow||{unifiedRegistry:origin},cities:map});
  let beam=[{cities:[],edges:[],lastCode:originCode,cost:0,key:originCode}],complete=[],stretchPool=[],cheapestOverUsd=null,cheapestOverMultiUsd=null;
  // How far over the spendable budget the optional bigger-trip idea may go (about C$100-200).
  const margin=hotelMargin(env);diagnostics.hotelMargin=margin;
@@ -1239,6 +1273,7 @@ async function search(query={},options={}){
    // Real dates home for every state at this depth, read in parallel (each was awaited one by one).
    if(depth>=1&&String(env.FARE_MAP_PREFETCH_ROUTE_DATES||'').trim().toLowerCase()==='on'){const todo=beam.filter(st=>!st.completed);for(let i=0;i<todo.length&&!stopped();i+=concurrency)await Promise.all(todo.slice(i,i+concurrency).map(st=>routeDatesFor(st.lastCode,originCode,st.edges.at(-1).departureDate)));}
    if(legDatesOn&&depth>=1&&depth<K&&!stopped())await prefetchLegDates(beam.filter(st=>!st.completed),depth,concurrency);
+   if(onwardEstimates&&depth>=1&&depth<K)for(const state of beam)if(!state.completed)addOnwardEstimates(state);
    const next=[];
    for(const state of beam){
     if(stopped())break;
@@ -1255,7 +1290,8 @@ async function search(query={},options={}){
      if(days(first,fare.departureDate)>nights){reject('maximum-trip-duration');continue;}
      const goingHome=depth>=1&&homeCodes.has(fare.destination);
      if(goingHome){diagnostics.returnFares=(diagnostics.returnFares||0)+1;if(!state.returnSeed||fare.priceUsd<state.returnSeed.priceUsd)state.returnSeed=fare;}
-     if(depth){const previous=state.edges.at(-1),transitDays=Math.max(1,Math.ceil((previous.durationMinutes||0)/1440));if(!stayValid(state.cities.at(-1),days(previous.departureDate,fare.departureDate)-transitDays,stayExtra)){if(goingHome)diagnostics.returnStayRejected=(diagnostics.returnStayRejected||0)+1;reject(goingHome?'return-stay-limit':'onward-stay-limit');continue;}}
+     if(depth){const previous=state.edges.at(-1),transitDays=Math.max(1,Math.ceil((previous.durationMinutes||0)/1440));if(!stayValid(state.cities.at(-1),days(previous.departureDate,fare.departureDate)-transitDays,stayExtra)){if(goingHome)diagnostics.returnStayRejected=(diagnostics.returnStayRejected||0)+1;reject(goingHome?'return-stay-limit':'onward-stay-limit');continue;}
+      if(stayGuard&&days(previous.departureDate,fare.departureDate)<requiredNights(state,fare.destination,fare)){diagnostics.arrivalStayRejected=(diagnostics.arrivalStayRejected||0)+1;reject('arrival-short-stay');continue;}}
      // A flight home after any city completes a trip of that many cities.
      if(goingHome){if(completeRoute(state,fare,first))state.completed=true;continue;}
      if(depth===K){reject('maximum-city-count');continue;}
@@ -1274,7 +1310,7 @@ async function search(query={},options={}){
      // priced from that month's cheapest fare plus a buffer, and label it an estimate;
      // the selected trip is live-checked on these exact dates before it is verified.
      const previous=state.edges.at(-1),seed=state.returnSeed,first=state.edges[0].departureDate,d=state.cities.at(-1)?.unifiedRegistry?.destination||{};
-     const transit=Math.max(1,Math.ceil((previous.durationMinutes||0)/1440)),lo=Math.max(2,Number(d.minimumRecommendedNights)||2),hi=Math.min(35,(Number(d.maximumRecommendedNights)||35)+stayExtra);
+     const transit=Math.max(1,Math.ceil((previous.durationMinutes||0)/1440)),lo=Math.max(2,Number(d.minimumRecommendedNights)||2,stayGuard?requiredNights(state,originCode,{...seed,departureDate:previous.departureDate})-transit:0),hi=Math.max(lo,Math.min(35,(Number(d.maximumRecommendedNights)||35)+stayExtra));
      // GV-DATA-DATES-001: with real departure dates for the way home (options.routeDates,
      // e.g. Travelpayouts month-matrix), use the cached date that best fits the stay at its
      // own price, before falling back to an estimated date.

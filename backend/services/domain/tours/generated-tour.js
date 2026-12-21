@@ -4538,6 +4538,12 @@ async function getFareMapGeneratedTourCore(query,options) {
     //            exactly as before.
     const memberFill=String(env.FARE_MAP_MEMBER_FILL||'').trim().toLowerCase();
     const memberWide=want>1&&tiersOn&&!!session&&(memberFill==='on'||memberFill==='initial');
+    // GV-REC-RELIABILITY-005 (FARE_MAP_MULTI_FIRST_CHECKS=on, off by default). The first round kept one of its three checks for
+    // the trip with the most price headroom of any kind, which at C$2,000-3,000 from Toronto was nearly always Halifax, and a
+    // failed multi-city check was not replaced once any trip had passed. On: that slot goes to the safest trip abroad while
+    // there is one, and a member page replaces a failed check, multi-city first, until its cards are covered. The check, send
+    // and time limits are unchanged.
+    const multiFirstChecks=availOn&&flagOn(env.FARE_MAP_MULTI_FIRST_CHECKS);
     const memberRefill=want>1&&availOn&&!!session&&(memberFill==='on'||memberFill==='refill');
     const maxSendsOf=t=>(t?.legs||[]).length+2*(t?.stops||[]).length;
     if(memberWide||memberRefill)diagnostics.memberFill=memberFill;
@@ -4736,7 +4742,8 @@ async function getFareMapGeneratedTourCore(query,options) {
         const pickFirst=(pred,prefer=realisticFit)=>queue.find(t=>!picks.includes(t)&&pred(t)&&prefer(t))||queue.find(t=>!picks.includes(t)&&pred(t));
         // Availability first: the second slot is reserved for the most confident affordable trip
         // (any tier or shape); the third follows the rules below.
-        const surest=availOn?queue.filter(t=>t!==head&&confidenceOf(t)>=0).sort((a,b)=>confidenceOf(b)-confidenceOf(a))[0]:null;
+        const confident=availOn?queue.filter(t=>t!==head&&confidenceOf(t)>=0).sort((a,b)=>confidenceOf(b)-confidenceOf(a)):[];
+        const surest=(multiFirstChecks&&confident.find(t=>tierOf(t)===2))||(multiFirstChecks&&confident.find(t=>tierOf(t)<2))||confident[0]||null;
         const fallback=surest||pickFirst(t=>tierOf(t)>ht);
         if(surest)diagnostics.availabilitySlot={tier:tierOf(surest),projectedUse:Number(projectedUse(surest,env).toFixed(3)),cities:(surest.stops||[]).length};
         let left=session?session.remainingSends():Infinity;const fits=t=>t&&sendsOf(t)<=left;
@@ -4852,13 +4859,13 @@ async function getFareMapGeneratedTourCore(query,options) {
             if(!r.reason&&r.tour){passed=true;passedCount++;}
             // V2 lane: a failed V2 check while V2 slots are still open is replaced by the next V2 trip even when another
             // trip of the round has passed (same send, check-count and late-start guards).
-            const baseRefill=(memberRefill?shown.length+passedCount+active<want:!passed&&(r.reason||!r.tour))&&active>0;
+            const baseRefill=(memberRefill||multiFirstChecks&&want>1?shown.length+passedCount+active<want:!passed&&(r.reason||!r.tour))&&active>0;
             const v2Refill=v2Slots>0&&isV2(t)&&!!(r.reason||!r.tour);
             if((baseRefill||v2Refill)&&checks<8&&session.remainingMs()>=minMs){
               const cost=memberRefill?maxSendsOf:sendsFor,left=session.remainingSends()-[...inFlight].reduce((n,x)=>n+cost(x),0);
               const v2Open=v2Slots>0&&shown.filter(x=>isV2(x.source)).length+results.filter((x,k)=>x&&!x.reason&&x.tour&&isV2(batch[k])).length<v2Slots;
               const v2Fit=v2Open?queue.filter(x=>isV2(x)&&cost(x)<=left&&(!deadlineSchedulerOn||session.remainingMs()>=minRequiredMsFor(x))).sort(byV2):[];
-              const fit=v2Fit.length?v2Fit:!baseRefill?[]:queue.filter(x=>(projectedFit(x)||memberRefill&&realisticFit(x))&&cost(x)<=left&&(!deadlineSchedulerOn||session.remainingMs()>=minRequiredMsFor(x))).sort((x,y)=>(memberRefill?Number(!projectedFit(x))-Number(!projectedFit(y)):0)||confidenceOf(y)-confidenceOf(x)||tierOf(x)-tierOf(y));
+              const fit=v2Fit.length?v2Fit:!baseRefill?[]:queue.filter(x=>(projectedFit(x)||memberRefill&&realisticFit(x))&&cost(x)<=left&&(!deadlineSchedulerOn||session.remainingMs()>=minRequiredMsFor(x))).sort((x,y)=>(multiFirstChecks?tierOf(x)-tierOf(y):0)||(memberRefill?Number(!projectedFit(x))-Number(!projectedFit(y)):0)||confidenceOf(y)-confidenceOf(x)||tierOf(x)-tierOf(y));
               // As in the main loop, the last two of the 8 checks go to tiers not tried yet.
               const next=(8-checks<=2&&!shown.length&&fit.find(x=>!triedTiers.has(tierOf(x))))||fit[0];
               if(next){queue.splice(queue.indexOf(next),1);checks++;triedTiers.add(tierOf(next));batch.push(next);

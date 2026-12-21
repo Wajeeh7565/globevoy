@@ -52,6 +52,7 @@ const groups = {
     ['node', '--test', 'tests/backend/fare-map-trip-shapes.test.cjs'],
     ['node', '--test', 'tests/backend/hotel-price-memory.test.cjs'],
     ['node', '--test', 'tests/backend/recommendation-pool.test.cjs'],
+    ['node', '--test', 'tests/backend/v55-reliability-005.test.cjs'],
     ['node', '--test', 'tests/backend/verification-stage1.test.cjs'],
     ['node', '--test', 'tests/backend/hotel-upgrade-policy.test.cjs'],
     ['node', '--test', 'tests/backend/hotel-memory-bayes.test.cjs'],
