@@ -118,12 +118,12 @@ test('V56.1 persists and restores the selected offer and rejects a different ses
   assert.equal(await H.load(query(comfortId)), null);
 });
 
-test('guests get one live trip from a single request', async () => {
+test('guests can access all three legacy roles, as members can', async () => {
   const { S, calls } = load({ responses: okResponses() });
   const r = await S.findTrips(SEARCH, { member: false });
-  assert.equal(calls.length, 1);
-  assert.equal(r.trips.length, 1);
-  assert.equal(r.trips[0].tour.routeId, FIX['best-balance'].tour.routeId);
+  assert.equal(calls.length, 3);
+  assert.equal(r.trips.length, 3);
+  const signedIn = await load({ responses: okResponses(), member: true }).S.findTrips(SEARCH,{ member:true }); assert.deepEqual(clone(r.trips),clone(signedIn.trips));
   assert.ok(r.trips.every(t => S.isFullyLive(t.tour)));
 });
 
@@ -134,7 +134,7 @@ test('a guest still sees a live trip when the main pick fails its live check (no
   responses['best-balance'].tours = [responses['best-balance'].tour, FIX['most-memorable'].tour];
   const { S } = load({ responses });
   const r = await S.findTrips(SEARCH, { member: false });
-  assert.equal(r.trips.length, 1);
+  assert.equal(r.trips.length, 2);
   assert.equal(r.trips[0].tour.routeId, FIX['most-memorable'].tour.routeId);
 });
 
@@ -236,11 +236,11 @@ test('pool API: one request gives a signed-in traveller three different live tri
   assert.equal(r.poolSize, 5);
 });
 
-test('pool API: a guest asks for one trip', async () => {
+test('pool API: guest gets all available trips in one request', async () => {
   const { S, calls } = loadPool(false);
   const r = await S.findTrips(SEARCH, { member: false });
-  assert.equal(calls[0].poolShow, '1');
-  assert.equal(r.trips.length, 1);
+  assert.equal(calls[0].poolShow, '3');
+  assert.equal(r.trips.length, 3); assert.equal(calls.length, 1);
 });
 
 test('Toronto Show other trips skips previous routes and retains the last verified result at exhaustion', async () => {
@@ -304,11 +304,11 @@ test('an empty Shuffle retains the verified route, preserves cache and links to 
   assert.equal(next.calls[0].parentSid, first.S.pageSid);
   assert.equal(next.calls[0].shuffle, '1');
   assert.notEqual(next.calls[0].sid, first.S.pageSid);
-  assert.equal(JSON.parse(next.calls[0].seenRoutes).length, 1);
+  assert.equal(JSON.parse(next.calls[0].seenRoutes).length, 3);
   assert.equal(next.outcomes[0].outcome, 'empty');
   assert.equal(next.outcomes[0].keptPrevious, true);
   const revisit = load({ responses: { 'best-balance': empty }, shared: next.context });
-  assert.equal((await revisit.S.findTrips(SEARCH)).trips.length, 1);
+  assert.equal((await revisit.S.findTrips(SEARCH)).trips.length, 3);
   assert.equal(revisit.calls.length, 0);
   assert.equal(revisit.outcomes[0].outcome, 'cache_hit');
   await revisit.S.findTrips(SEARCH, { force: true });
@@ -387,7 +387,7 @@ test('V2 team opt-in: saved current-engine results and failed routes are kept ap
   const first = loadPool(true);
   await first.S.findTrips(SEARCH, { member: true });
   first.context.sessionStorage.setItem('globevoy.results.failed.v1:' + JSON.stringify(SEARCH), JSON.stringify([{ route: 'a>b', until: Date.now() + 3600e3 }]));
-  assert.ok(first.context.sessionStorage.getItem('globevoy.results.v2:' + JSON.stringify([SEARCH, true])), 'untagged key unchanged');
+  assert.ok(first.context.sessionStorage.getItem('globevoy.results.v3:' + JSON.stringify([SEARCH, true, first.S.viewer()])), 'untagged key bound to viewer');
   first.context.localStorage.setItem('globevoy.v2team', '1');
   const team = load({ responses: {}, shared: first.context });
   const api = poolApi(); team.context.window.GlobevoyApi.getGeneratedTour = async params => { team.calls.push(params); return clone(api(params)); };
@@ -396,9 +396,26 @@ test('V2 team opt-in: saved current-engine results and failed routes are kept ap
   assert.equal(team.outcomes[0].outcome, 'results');
   assert.equal(team.calls[0].failedRoutes, undefined, "the current engine's failed routes are not sent");
   assert.ok(r.trips.length >= 1);
-  assert.ok(first.context.sessionStorage.getItem('globevoy.results.v2:' + JSON.stringify([SEARCH, true, 'v2team'])));
+  assert.ok(first.context.sessionStorage.getItem('globevoy.results.v3:' + JSON.stringify([SEARCH, true, first.S.viewer(), 'v2team'])));
   first.context.localStorage.removeItem('globevoy.v2team');
   const back = load({ responses: {}, shared: first.context });
   await back.S.findTrips(SEARCH, { member: true });
   assert.equal(back.calls.length, 0); assert.equal(back.outcomes[0].outcome, 'cache_hit');
+});
+
+test('GV-PROD-018 repeated searches, Shuffle and refresh have identical access without extra retries',async()=>{
+ for(const member of [false,true]){
+  const {S,calls} = loadPool(member);
+  for(let i=0;i<12;i++){
+   const s={...SEARCH,origin:i%2?'Vancouver (YVR)':'Toronto (YYZ)',budget:2000+i*100,adults:i%3+1};
+   const [a,b]=await Promise.all([S.findTrips(s,{member}),S.findTrips(s,{member})]);
+   assert.equal(a.trips.length,3);assert.equal(b.at,a.at);
+   assert.equal((await S.findTrips(s,{member,restore:a.at})).trips.length,3);
+   await assert.rejects(S.findTrips(s,{member,restore:a.at-1}),/interrupted/);
+   const shuffled=await S.findTrips(s,{member,refresh:true});
+   assert.ok(shuffled.trips.length>=1);
+   assert.equal(calls.length,2*(i+1));
+  }
+  assert.ok(calls.every(x=>x.poolShow==='3'));
+ }
 });

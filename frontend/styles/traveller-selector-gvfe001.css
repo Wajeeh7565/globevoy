@@ -1,0 +1,38 @@
+/* GV-FE-001 family traveller selector. Matches the home search form (home.css tokens). */
+.field.gv-party{position:relative}
+.gv-party-trigger{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px;height:44px;margin:-10px 0;width:100%;/* 44px tap target in the 24px row the original stepper used */ padding:0 4px 0 0;color:var(--ink);font-weight:500;text-align:left;white-space:nowrap}
+.gv-party-trigger span{overflow:hidden;text-overflow:ellipsis}
+.gv-party-trigger svg{width:18px;height:18px;fill:none;stroke:var(--teal);stroke-width:2;flex:none}
+.gv-party-panel{position:absolute;z-index:50;top:calc(100% + 10px);right:0;width:min(360px,calc(100vw - 32px));padding:18px;border-radius:16px;background:#fff;color:var(--ink);box-shadow:0 22px 50px #00000033;display:grid;gap:4px}
+.gv-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:10px 0;border-bottom:1px solid var(--line)}
+.gv-row>div:first-child{display:grid;gap:2px}
+.gv-row strong{font-size:15px;font-weight:600}
+.gv-row span{font-size:12px;color:var(--muted)}
+.gv-step{display:flex;align-items:center;gap:6px}
+.gv-step button{width:44px;height:44px;border-radius:50%;border:1px solid #bcccd0;color:var(--teal);font-size:20px;line-height:1;background:#fff}
+.gv-step button:hover{background:#edf4f0}
+.gv-step button:disabled{opacity:.3;cursor:default}
+.gv-step output{min-width:22px;text-align:center;font-weight:600;font-variant-numeric:tabular-nums}
+.gv-ages{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.gv-ages:not(:empty){padding:10px 0;border-bottom:1px solid var(--line)}
+.gv-age{display:grid;gap:4px;font-size:12px;color:var(--muted)}
+.gv-age select{height:44px;border:1px solid #bcccd0;border-radius:10px;padding:0 10px;background:#fff;color:var(--ink);font:inherit;font-size:14px}
+.gv-age select:invalid{border-color:#e0b25a}
+.gv-party-error{font-size:12.5px;color:#8a3d12;min-height:0}
+.gv-party-error:empty{display:none}
+.gv-party-done{margin-top:8px;min-height:46px;border-radius:12px;background:var(--deep);color:#fff;font-weight:600}
+.gv-party-done:hover{background:var(--teal)}
+@media(max-width:700px){.gv-party-panel{position:fixed;left:16px;right:16px;top:auto;bottom:16px;width:auto;max-height:80vh;overflow:auto}}
+.gv-party .traveler-controls,.gv-party-panel[hidden]{display:none}
+/* The hero isolates its own stacking layer; while the panel is open it may reach past the hero, so lift the hero. */
+.gv-party-open .hero{z-index:30}
+/* Production makes the stepper row 44px below 700px; match it there so the form keeps its exact height. */
+@media(max-width:700px){.gv-party-trigger{margin:0}}
+
+/* Step 3: who's travelling, a quick start for the counts */
+.gv-who{border:0;margin:0 0 4px;padding:0 0 12px;border-bottom:1px solid var(--line)}
+.gv-who legend{padding:0;margin-bottom:8px;font-weight:600;font-size:15px}
+.gv-who-opts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.gv-who-opts button{min-height:44px;border-radius:10px;border:1px solid #c5d3d8;background:#fff;color:var(--ink);font-size:14px;font-weight:500}
+.gv-who-opts button:hover{border-color:var(--teal)}
+.gv-who-opts button[aria-pressed=true]{background:var(--deep);border-color:var(--deep);color:#fff}

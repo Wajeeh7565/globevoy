@@ -1,7 +1,7 @@
 /* GlobeVoy shared page chrome (GV-WEB-3): colours, type, header, footer, buttons and states.
    Matches the homepage and results page: cream paper, deep teal, Archivo. */
-:root{--paper:#f6f4ee;--ivory:#fffdf8;--ink:#142b2b;--muted:#536666;--teal:#075a59;--deep:#063e40;--turquoise:#39b7ae;
-  --line:#d4ddda;--mist:#e3eee8;--radius:16px;--ease:cubic-bezier(.16,1,.3,1);--bar-size:0px}
+:root{--paper:#f6f4ee;--ivory:#fffdf8;--ink:#0b1a26;--muted:#4f5e68;--teal:#0b5c68;--deep:#054852;--turquoise:#14c6cc;
+  --line:#d5dbdd;--mist:#e3ecee;--radius:16px;--ease:cubic-bezier(.16,1,.3,1);--bar-size:0px}
 *{box-sizing:border-box}
 html{scroll-behavior:smooth;scroll-padding-block:84px calc(var(--bar-size) + 16px)}
 body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 Archivo,Arial,sans-serif;-webkit-font-smoothing:antialiased}
@@ -19,7 +19,7 @@ button:disabled{opacity:.45;cursor:default}
 a,button{touch-action:manipulation}
 [hidden]{display:none!important}
 img,video{width:100%;display:block;object-fit:cover}
-:focus-visible{outline:3px solid #137b73;outline-offset:3px}
+:focus-visible{outline:3px solid #13667b;outline-offset:3px}
 ::selection{background:var(--deep);color:#fff}
 .wrap{width:min(1280px,calc(100% - 80px));margin-inline:auto}
 .skip{position:fixed;top:-100px;left:20px;background:#fff;padding:14px;z-index:2000}
@@ -38,7 +38,7 @@ img,video{width:100%;display:block;object-fit:cover}
 #signin:hover{background:var(--teal)}
 
 /* buttons */
-.button{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:44px;border:1px solid #91a9a1;background:var(--ivory);
+.button{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:44px;border:1px solid #91a4a9;background:var(--ivory);
   border-radius:10px;text-decoration:none;padding:9px 16px;font-size:14px;font-weight:600;text-align:center;line-height:1.25;transition:background .2s,color .2s}
 .button:hover:not(:disabled){background:var(--mist);color:var(--deep)}
 .button.primary{background:var(--deep);color:#fff;border-color:var(--deep)}

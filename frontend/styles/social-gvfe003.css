@@ -1,0 +1,20 @@
+/* GV-FE-003: official GlobeVoy social profiles ("Follow GlobeVoy").
+   One set of rules for every footer and the About page. Plain links and inline SVG icons:
+   no third-party scripts, embeds or tracking. Icons inherit the text colour of their context. */
+.gv-social{display:flex;align-items:center;gap:8px;margin:0;padding:0;list-style:none}
+.gv-social li{display:flex}
+.gv-social a{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:999px;
+  border:1px solid var(--gv-social-line,#c8d2d6);color:var(--gv-social-ink,#054852);background:transparent;text-decoration:none;
+  transition:background-color .2s,color .2s,border-color .2s}
+.gv-social a:hover{background:var(--gv-social-ink,#054852);border-color:var(--gv-social-ink,#054852);color:var(--gv-social-hover-ink,#fff)}
+.gv-social a:focus-visible{outline:3px solid #137b73;outline-offset:3px}
+.gv-social svg{width:18px;height:18px;display:block;flex:none;fill:currentColor}
+.gv-social .gv-social__line{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}
+/* Footers that keep a dark background (classic shell pages that are not yet redesigned). */
+.gv-social--on-dark{--gv-social-ink:#fff;--gv-social-line:rgba(255,255,255,.32);--gv-social-hover-ink:#054852}
+/* Footer placement: page links, then the profiles, kept on one quiet row. */
+.gv-footer-end{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
+@media(max-width:600px){.gv-footer-end{gap:10px 18px}}
+@media(prefers-reduced-motion:reduce){.gv-social a{transition:none}}
+@media(forced-colors:active){.gv-social a{border-color:LinkText;color:LinkText}.gv-social svg{fill:LinkText}.gv-social .gv-social__line{stroke:LinkText;fill:none}}
+.gv-footer__social{margin-top:18px}

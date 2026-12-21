@@ -1,0 +1,38 @@
+/* Step 3 Unslop pass: information pages, sign-in and the legacy create-account page.
+   GlobeVoy icon palette: navy #010d1d, ocean teal #054852, lagoon #14c6cc, aqua #20e8ef, sunset #ffaf4d, cream #f6f4ee.
+   Type: sentence case labels without wide tracking, weights 400 to 600, headlines without trailing periods. */
+
+/* Labels: sentence case, no tracking */
+.info-kicker,.about-mission h3,.legal-toc h2,.legal-toc summary,.info-step-label{
+  text-transform:none;letter-spacing:0;font-size:14px;font-weight:500;color:var(--teal)}
+.info-kicker{margin-bottom:16px}
+.info-step-label{margin-bottom:12px}
+.legal-toc h2,.legal-toc summary{font-size:13px;margin-bottom:12px}
+
+/* Weights stay at 600 or below */
+.about-principles strong,.legal-draft strong,.info-page strong,main strong,main b{font-weight:600}
+.evidence-badge{font-weight:600;font-size:16px}
+.evidence-badge--live{background:#e1eff1;color:#054852}
+.evidence-badge--cached{background:#e5eaf0;color:#0f2a38}
+.evidence-badge--estimate{background:#fff1dc;color:#7a5410}
+
+/* Sign-in: the primary action is the brand ocean teal, the photo panel stays */
+.auth-line{text-wrap:balance}
+
+/* Legacy create-account page (shell.css): flat surfaces and the same type rules */
+.gv-profile-story{background:#054852!important}
+.gv-profile-brand,.gv-account-nav__signin,.gv-profile-step.is-active,.gv-profile-kicker,.gv-profile-story b,
+.gv-profile-story h1,.gv-profile-form-wrap h2,.gv-profile-form-wrap h3,.gv-profile-note strong{font-weight:600!important}
+.gv-profile-kicker{text-transform:none!important;letter-spacing:0!important;font-size:13px!important}
+.gv-footer h2,.gv-site-footer h2{text-transform:none!important;letter-spacing:0!important}
+.gv-profile-form-wrap :is(label span,label small,h4,output,.gv-profile-secondary,span){font-weight:600!important}
+/* Contrast on the legacy create-account page */
+.gv-profile-kicker{color:#054852!important}
+.gv-profile-primary{background:#054852!important;color:#fff!important}
+.gv-profile-form-wrap :is(p,small){color:#4f5e68!important}
+.gv-footer h2{color:rgba(255,255,255,.72)!important}
+.gv-footer :is(p,small){color:rgba(255,255,255,.78)!important}
+/* Readable measure: under 80 characters a line */
+.info-prose p,.info-section p{max-width:64ch}
+.legal-body p,.legal-body li{max-width:60ch}
+.gv-profile-primary,.gv-footer h2{font-weight:600!important}

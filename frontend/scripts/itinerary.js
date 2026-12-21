@@ -32,9 +32,10 @@
   const ICON_FLIGHT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 7 2 6-8 2 1-3 9 5 3-1 2-7-2-4 4-2-1 2-5-5-3Z"/></svg>';
   const ICON_BED = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V7m18 12v-6a2 2 0 0 0-2-2H3m0 5h18M7 11V8h5a2 2 0 0 1 2 2v1"/></svg>';
 
+  const initialOwner = S.viewer();
   let tour = null, view = null, verifiedUntil = 0;
   const money = v => view.portfolio ? S.exactMoney(num(v, 0), view.cur) :
-    (SYMBOL[view.cur] || '') + Math.round(num(v, 0)).toLocaleString('en-CA');
+    (SYMBOL[view.cur] || '') + num(v, 0).toLocaleString('en-CA', {minimumFractionDigits: Number.isInteger(num(v, 0)) ? 0 : 2, maximumFractionDigits: 2});
   const live = () => verifiedUntil > Date.now();
 
   // ---------- view model ----------
@@ -170,6 +171,15 @@
     $('#gv-mtd-remaining-label').textContent = left < 0 ? 'Over budget' : 'Left over';
     $('#gv-mtd-remaining').textContent = money(Math.abs(left));
     $('#gv-mtd-total').textContent = money(total);
+    $('#trip-fit').textContent = 'How this fits your ' + money(budget) + ' budget';
+    $('#trip-party').textContent = 'Estimated total' + ' for ' + v.travellers + (v.travellers === 1 ? ' traveller' : ' travellers') + ' · ' + v.cur;
+    $('#trip-stay-label').textContent = 'Hotels · ' + v.nights + (v.nights===1?' night':' nights');
+    $('#trip-extra').textContent = total-flights-stays>0.01 && !portfolio ? 'Includes ' + money(total-flights-stays) + ' in additional trip costs.' : '';
+    const save=$('#save-itinerary');
+    save.hidden=true;
+    if(live() && S.isMember() && !portfolio && S.viewer()===initialOwner)
+      window.GVSummarySave(save,tour,S.readSearch(),initialOwner,live);
+
     $('#gv-mtd-total-label').textContent = `${v.cur} · ${live() ? 'Live trip total' : 'Trip total'}`;
     const times = v.flights.map(f => Date.parse(f.observedAt || '')).filter(Number.isFinite);
     const note = $('#gv-mtd-live');
@@ -315,8 +325,6 @@
     $('#new-search').href = homeUrl();
     $('#gv-mtd-adjust').href = homeUrl();
     $('#gv-mtd-booking').href = bookingUrl();
-    H.carry($('#gv-mtd-booking'));
-    H.carry($('#gv-mtd-back'));
   }
 
   function showError(message) {
@@ -337,7 +345,7 @@
         verifiedUntil = Number(verified.expiresAt) || 0;
         setTimeout(() => { if (view) refreshLabels(); }, Math.max(0, verifiedUntil - Date.now()));
       }
-      if (!H.isSelection(q.get('snapshot'))) H.remember(tour);
+      H.remember(tour);
       render();
       bindActions();
     } catch (error) {

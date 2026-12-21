@@ -3864,7 +3864,7 @@ async function getFareMapGeneratedTourCore(query,options) {
   const {record:recordIgnav}=require('../../providers/flights/ignav/ignav-usage');
   const legacyWant=Math.min(3,Math.max(1,Math.trunc(Number(query.poolShow)||3)));
   const audience=options.publicV2?.audience||(poolRequested?(legacyWant===1?'guest':'member'):'single');
-  const usageOptions={...options,ignavAudience:audience};
+  const usageOptions={...options,ignavAudience:options.anonymousWeb ? 'guest' : audience};
   // Shared verification budget (FARE_MAP_VERIFICATION_BUDGET, unset by default): the Stage 1
   // send meter and deadline for pool pages outside the Toronto pilot too, and the cap of the
   // pilot itself. Only sends and time are limited outside the pilot; its other rules are not.
@@ -4030,7 +4030,11 @@ async function getFareMapGeneratedTourCore(query,options) {
       }
       selected=require('../pricing/traveller-pricing').applyTravellerPricingToTour({...candidate,legs,stops,totalNights:stops.reduce((s,t)=>s+t.nights,0)},query);
       arrivalVerified=true;
-      if(!pilot&&selected.estimatedTotalUsd>selected.usableTripBudgetUsd)return fail('fare-map-live-total-exceeds-protected-budget');
+      // Only a signed Explore selection may price actual rooms past a forecast miss.
+      // Confirmed flight floor, session limits and final verified budget checks remain mandatory.
+      const checkActualRooms=options.selectedDiscovery && verification &&
+        require('../discovery/selective').canQuoteStays(verification.attempt.live,query);
+      if(!pilot&&!checkActualRooms&&selected.estimatedTotalUsd>selected.usableTripBudgetUsd)return fail('fare-map-live-total-exceeds-protected-budget');
       if(verification)verification.attempt.projectedOver=selected.estimatedTotalUsd>selected.usableTripBudgetUsd;
       selected=attachTourPresentation(selected,query);
     }
@@ -4078,7 +4082,12 @@ async function getFareMapGeneratedTourCore(query,options) {
     }
     let tour=guard.tour;
     if(strict||needsExpansionVerification(candidateTour)){
-      if(!flights.arrivalVerified)return {reason:'fare-map-flights-not-all-live',tour};
+      if(!flights.arrivalVerified){
+        if(options.selectedDiscovery && /quota|rate-limit/.test(flights.ignavSummary?.reason))return {reason:'verification-provider-budget'};
+        if(options.selectedDiscovery && /timeout|deadline/.test(flights.ignavSummary?.reason))return {reason:'verification-deadline'};
+        if(options.selectedDiscovery && /^provider-/.test(flights.ignavSummary?.reason))return {reason:'provider-unavailable'};
+        return {reason:'fare-map-flights-not-all-live',tour};
+      }
       if(verification)verification.attempt.stage='stays';
       const hotelUsd=(tour.stops||[]).reduce((sum,st)=>sum+(Number(st?.hotel?.estimatedStayUsd??st?.hotel?.totalStayUsd)||0),0);
       // Legacy: up to 97% of the spendable budget: the rest absorbs price changes before booking.
@@ -4534,7 +4543,11 @@ async function getFareMapGeneratedTourCore(query,options) {
     if(memberWide||memberRefill)diagnostics.memberFill=memberFill;
     // GV-RECS-ROTATE-001: with FARE_MAP_REFRESH_ROTATION=on, the unseen trips are ordered to
     // repeat the fewest cities, countries and months already shown on this page.
-    const estimatedPool=[...(result.pool||[]),...singleCityBackups.filter(t=>!(result.pool||[]).some(c=>tripKey(c)===tripKey(t)))].filter(eligibleShape);
+    const sourcePool=[...(result.pool||[]),...singleCityBackups.filter(t=>!(result.pool||[]).some(c=>tripKey(c)===tripKey(t)))].filter(eligibleShape);
+    // A selection is an authenticated, exact dated plan, not a new ranking request.
+    // Apply the same exclusions, schedule, fare, stay and final budget checks below.
+    const estimatedPool=options.selectedDiscovery?
+      require('../discovery/selective').selectedQueue(sourcePool,options.selectedDiscovery,options.discoveryPlan).filter(eligibleShape):sourcePool;
     estimatedPoolSize=estimatedPool.length;
     const queue=String(env.FARE_MAP_REFRESH_ROTATION||'').trim().toLowerCase()==='on'&&excluded.size?optimizer.rotateQueue(estimatedPool,excluded):estimatedPool.filter(t=>!excluded.has(tripKey(t)));
     for(const t of estimatedPool)if(excluded.has(tripKey(t)))shuffle.note('seen',t);
@@ -4567,6 +4580,21 @@ async function getFareMapGeneratedTourCore(query,options) {
       const visited=new Set([...excluded].map(unordered));
       for(let i=queue.length-1;i>=0;i--)if(visited.has(unordered(tripKey(queue[i])))){shuffle.note('seen',queue[i]);queue.splice(i,1);}
     }
+    // Only a server-authenticated Explore selection enters this branch.
+    if (options.selectedDiscovery) {
+      if (!session || options.publicV2 || v2Team) return {ok:false};
+      // Await here so the enclosing finally does not close the supplier session mid-check.
+      return await require('../discovery/selective').verifyOne(queue, options.selectedDiscovery, async source => {
+        const checked = await shareVerification(source);
+        if (checked.reason) return checked;
+        if (!checked.tour || !verifiedStays(checked.tour, source)) return {reason:'fare-map-hotels-not-all-live'};
+        if (pilot ? !withinPilotBudget(checked.tour) : overWithProtectedDisplayBudget(checked.tour))
+          return {reason:'fare-map-live-total-exceeds-protected-budget'};
+        return checked;
+      });
+    }
+    if (options.discoverySnapshot && !options.publicV2 && !v2Team)
+      options.discoverySnapshot(queue);
     if((pilot||want===1)&&env.FARE_MAP_GUEST_ARRIVAL_RISK==='on'&&preferSaferGuestStart(queue))diagnostics.guestArrivalRiskReordered=true;
     // GV-RECS-GUEST-002 (FARE_MAP_GUEST_ORDER=on, off by default): a guest sees one trip, labelled
     // Best Use, so the pool's Lowest Cost slot is checked last for guests, and after a failed
@@ -4844,6 +4872,7 @@ async function getFareMapGeneratedTourCore(query,options) {
       // A spare that passes but is not needed is not marked as shown, so the next
       // "Show other trips" can still show it.
       batch.forEach((t,i)=>{checkedReason.set(tripKey(t),require('../opportunities/verification-failure-scope').routeReason(results[i]));
+        options.discoveryOutcome?.(t,results[i]);
         const exact=failureScope?.exactFailure(t,query,results[i]);if(exact)exactFailures.set(exact.check,exact);
         {const a=results[i]?.verification?.attempt;verifiedLog.push({route:tripKey(t),engine:engineOf(t),...(isV2(t)?{v2Rank:t.plannerV2?.v2Rank??null}:{poolRank:t.poolRank??null}),
           outcome:results[i]?.reason||'ok',plannedUsd:Math.round(Number(t.estimatedTotalUsd)||0)||null,liveTotalMinor:a?.live?.totalMinor??null,liveCurrency:a?.live?.currency||null,
@@ -5359,18 +5388,26 @@ function noTripMessage(result = {}, query = {}) {
 }
 
 async function getGeneratedTour(query = {}, options = {}) {
+  if (options.includeChoices) {
+    const {includeChoices, ...ordinary}=options;
+    return require('../discovery/selective').run(query,getGeneratedTour,ordinary);
+  }
   const fareMap=require('../fare-map/fare-map-optimizer');
   const baseEnv=options.env||process.env;
   const preview=!fareMap.enabled(baseEnv)&&fareMapPreviewRequested(query,baseEnv);
   if(fareMapForEveryone(baseEnv))options={...options,fareMapPreview:preview,env:{...baseEnv,ENABLE_FARE_MAP_OPTIMIZER:'true'}};
   let mapEnabled=fareMap.enabled(options.env);
+  if(options.selectedDiscovery) {
+    if(!mapEnabled || options.publicV2 || !verificationBudget(baseEnv)) return {ok:false};
+    return getFareMapGeneratedTour(query,options);
+  }
   if(options.publicV2){
     const max=options.liveCheckMaxSends, budget=verificationBudget(baseEnv);
     if(!mapEnabled||!budget||budget.sends>20||!Number.isInteger(max)||max<1||max>budget.sends){
       return {ok:true,poolMode:true,tour:null,tours:[],reason:'public-search-unavailable',
         noTrip:{title:'Trip search is temporarily unavailable',message:'Please try again in a minute.',retry:true}};
     }
-    const result=await getFareMapGeneratedTour({...query,pool:'1',poolShow:options.publicV2.audience==='member'?'3':'1'},options);
+    const result=await getFareMapGeneratedTour({...query,pool:'1',poolShow:'3'},options);
     return result.tour||result.tours?.length?result:{...result,poolMode:true,noTrip:noTripMessage(result,query)};
   }
   if(options.experimentBudget&&(!mapEnabled||!options.plannerV2Team||

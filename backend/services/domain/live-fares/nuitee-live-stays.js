@@ -329,6 +329,10 @@ async function priceStop(stop, index, tour, query, env, options, apiKey, currenc
     return { index, applied: false, reason, roomRejections, ...(feeRejections ? { feeRejections } : {}), ...meta, usableOffers: 0 };
   }
   const offer = selectBestOffer(pool, { cheapest: options.hotelChoice === 'cheapest' });
+  require('../discovery/selective').capture(pool, () => chooseOffer(result.payload, currency, {
+    ...offerOptions, requirePrivateRoom:true, requireRepairEvidence:true, capturePortfolioEvidence:body,
+    roomRejections:{}, feeRejections:{}, all:true
+  }) || []);
   return { index, applied: true, offer, pool, stayWindow, marketVerified: verifyMarket, roomRejections, ...(feeRejections ? { feeRejections } : {}), ...meta, usableOffers: pool.length,
     occupancies: body.occupancies, roomCount: body.occupancies.length,
     ...(options.capturePortfolioEvidence ? { body, entry, cacheKey, receivedAt: RATE_CACHE_META.get(entry)?.receivedAt ?? Date.now() } : {}) };
@@ -515,6 +519,11 @@ async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
       ...(row.upgraded ? { budgetUpgrade: { fromHotelId: row.upgraded.fromHotelId, fromRating: row.upgraded.fromRating, extraUsd: row.upgraded.extraUsd, ...(row.upgraded.role !== undefined ? { role: row.upgraded.role, ratingGain: row.upgraded.ratingGain } : {}), reason: 'Better-rated hotel chosen with budget the route left unspent.' } } : {}),
       nuiteeWhitelabel: { url, checkoutUrl: checkoutUrl(domain, row.offer.offerId), offerObservedAt: observedAt, domain, hotelId: row.offer.hotelId, label: 'Book this hotel', merchant: 'Nuitee' }
     };
+    if (options && row.pool?.length > 1) {
+      // Read the already filtered pool only after the main selection has finished.
+      require('../discovery/selective').observe(stop.hotel, row, offer =>
+        replacementHotel({ ...row, offer, upgraded: null }, stop, usdRate, domain, observedAt, { ...options, requirePrivateRoom:true }));
+    }
     if (row.offer.portfolioVerified) {
       PORTFOLIO_QUOTES.set(stop.hotel.nuiteeLiveRate, {
         hotelId: row.offer.hotelId, city: row.body.cityName, country: row.body.countryCode,
@@ -659,3 +668,75 @@ module.exports = {
   _hotelClass: { hostelClass, HOSTEL }, VERSION, FLAG, enabled, status, applyNuiteeLiveStays, prefetchNuiteeStays,
   OFFER_MAX_AGE_MS, portfolioHotelQuote, sameCachedHotelRequest,
   _internal: { ERROR_CLASSES, errorClass, stopRequest, chooseOffer, whitelabelUrl, checkoutUrl, upgradeHotels, meaningful, payAtHotel, priced, prefetchArrivalOffset } };
+
+// Same room and link representation as the signed rate. No inherited property metadata.
+function replacementHotel(row,stop,usdRate,domain,observedAt,options){
+    const nights = Math.max(1, Math.round(row.stayWindow.nights || stop.nights || 1));
+    // Trip total includes fees paid at the hotel; the Nuitee checkout shows `amount` only.
+    const totalUsd = Math.round((row.offer.effectiveAmount ?? row.offer.amount) * usdRate);
+    const payUsd = row.offer.payAtHotel ? Math.round(row.offer.payAtHotel.amount * usdRate) : 0;
+    const nightlyPerRoomUsd = totalUsd / (nights * row.roomCount);
+    const url = whitelabelUrl(domain, row.offer.hotelId, row.stayWindow.checkin, row.stayWindow.checkout, row.occupancies);
+    if (!url) return null;
+    const previous = {};
+    const occupancy = {
+      adults: row.occupancies.reduce((total, room) => total + room.adults, 0),
+      children: row.occupancies.reduce((total, room) => total + (room.children?.length || 0), 0),
+      rooms: row.roomCount
+    };
+    return {
+      ...previous,
+      name: row.offer.hotelName || previous.name,
+      hotelName: row.offer.hotelName || previous.hotelName,
+      rating: row.offer.rating ?? previous.rating ?? null,
+      photoUrl: row.offer.photoUrl || previous.photoUrl || null,
+      address: row.offer.address || previous.address || null,
+      provider: 'nuitee',
+      source: 'nuitee-live-rate',
+      nuiteeHotelId: row.offer.hotelId,
+      estimatedNightlyUsd: Number(nightlyPerRoomUsd.toFixed(2)),
+      averageNightlyUsd: Number(nightlyPerRoomUsd.toFixed(2)),
+      estimatedStayUsd: totalUsd,
+      totalStayUsd: totalUsd,
+      providerBacked: true,
+      livePriceVerified: true,
+      checkIn: row.stayWindow.checkin,
+      checkOut: row.stayWindow.checkout,
+      payAtHotel: payUsd > 0 ? { usd: payUsd, amount: row.offer.payAtHotel.amount, currency: row.offer.currency, parts: row.offer.payAtHotel.parts, label: 'Paid at the hotel (local taxes)' } : null,
+      pricingIntegrity: { ...(previous.pricingIntegrity || {}), nightlyPerRoomUsd: Number(nightlyPerRoomUsd.toFixed(2)), roomCount: row.roomCount, nights, rateBasis: 'per-room-per-night' },
+      nuiteeLiveRate: {
+        version: VERSION,
+        amount: row.offer.amount,
+        currency: row.offer.currency,
+        totalUsd,
+        roomName: row.offer.roomName || null,
+        boardName: row.offer.boardName || null,
+        refundableTag: row.offer.refundableTag,
+        taxesAndFeesPresent: row.offer.taxesAndFeesPresent,
+        ...(options.requireRepairEvidence ? {
+          feesVerified: true,
+          rating: row.offer.rating ?? null,
+          starRating: row.offer.starRating,
+          verifiedOccupancy: occupancy,
+          ...(row.offer.portfolioVerified && row.body ? {
+            hotelId: row.offer.hotelId,
+            requestMarket: { city: row.body.cityName, country: row.body.countryCode },
+            verifiedRoomOccupancies: row.occupancies
+          } : {})
+        } : {}),
+        bookingAmount: row.offer.amount,
+        payAtHotelAmount: row.offer.payAtHotel ? row.offer.payAtHotel.amount : 0,
+        checkin: row.stayWindow.checkin,
+        checkout: row.stayWindow.checkout,
+        dateBasis: row.stayWindow.dateBasis,
+        observedAt,
+        sourceType: 'LIVE',
+        ...(options.requirePrivateRoom ? { privateRoom: true } : {}),
+        ...(row.marketVerified ? { marketVerified: true } : {}),
+        reserved: false,
+        finalPriceRequiresPartnerConfirmation: true
+      },
+      ...(row.upgraded ? { budgetUpgrade: { fromHotelId: row.upgraded.fromHotelId, fromRating: row.upgraded.fromRating, extraUsd: row.upgraded.extraUsd, ...(row.upgraded.role !== undefined ? { role: row.upgraded.role, ratingGain: row.upgraded.ratingGain } : {}), reason: 'Better-rated hotel chosen with budget the route left unspent.' } } : {}),
+      nuiteeWhitelabel: { url, checkoutUrl: checkoutUrl(domain, row.offer.offerId), offerObservedAt: observedAt, domain, hotelId: row.offer.hotelId, label: 'Book this hotel', merchant: 'Nuitee' }
+    };
+}

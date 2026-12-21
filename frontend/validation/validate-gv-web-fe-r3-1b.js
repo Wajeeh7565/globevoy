@@ -66,8 +66,13 @@ function main() {
 
   for (const page of pages) {
     const html = read(page);
+    if (['about.html','how-it-works.html','trust.html'].includes(page)) {
+      for(const asset of ['styles/site.css?v=gv019','scripts/account-menu.js?v=gv019','scripts/auth-session-705b-r3.js','runtime/auth-config-705b-r3.js','id="signin"','class="gv-social"'])
+        assert.ok(html.includes(asset),page+' missing production account header/footer dependency '+asset);
+      continue;
+    }
     assert.ok(html.includes('shell.css?v=fe-r3-1b'), `${page} missing FE-R3.1B CSS cache key`);
-    assert.ok(html.includes('shell-670f.js?v=fe-r3-1b'), `${page} missing FE-R3.1B JS cache key`);
+    assert.ok(html.includes('shell-670f.js?v=gv019'), `${page} missing FE-R3.1B JS cache key`);
   }
   pass('all canonical classic pages cache-bust the unified shell');
 
