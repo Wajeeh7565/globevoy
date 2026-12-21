@@ -231,7 +231,7 @@
     // The preferred offset is capped for ordinary content. Never apply that
     // cap to consent, footer links or booking actions on a short viewport.
     const reserved=Array.from(document.querySelectorAll(
-      '#gv-consent,.s3-bar:not([hidden]),footer.footer > *,.summary-actions,.s3-save'
+      '#gv-consent,.s3-bar:not([hidden]),footer.footer > *,.summary-actions,.s3-save,.hotel-change,.s3-swap,.s3-onmap'
     )).map(el=>el.getBoundingClientRect()).filter(b=>b.height&&b.right>r.left&&b.left<r.right);
     const fits=y=>y>=5&&y+r.height<=innerHeight-5&&
       reserved.every(b=>y>=b.bottom+4||y+r.height<=b.top-4);
@@ -285,8 +285,8 @@
       if(consent&&observer)observer.observe(consent);
       positionLauncher();
     }).observe(document.body,{childList:true});
-    let raf=0;
-    addEventListener('scroll',()=>{if(!raf)raf=requestAnimationFrame(()=>{raf=0;positionLauncher()})},{passive:true});
+    // Scroll events already follow the viewport. Update before the next paint.
+    addEventListener('scroll',positionLauncher,{passive:true});
     for(const ev of ['pointerdown','focusin'])document.addEventListener(ev,e=>{
       if(!panel.hidden&&!panel.contains(e.target)&&e.target!==launcher)minimize();
     });
