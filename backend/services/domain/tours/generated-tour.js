@@ -3857,7 +3857,9 @@ async function getFareMapGeneratedTourCore(query,options) {
   } : exposedResult;
   const empty=reason=>({...publicResult,tour:null,tours:[],reason});
   if(!result.tours.length&&(!pilot||!(result.pool?.length||singleCityBackups.length))&&!(tiersOn&&poolRequested&&(result.pool?.length||singleCityBackups.length))){
-    if(!pilot)return {...publicResult,tour:null};
+    // GV-REC-RELIABILITY-008: say this is a pool answer even when no route fits. Without it the website took the reply for an
+    // older API and sent two more searches, which cannot find a trip either; the customer only waited longer.
+    if(!pilot)return {...publicResult,tour:null,...(poolRequested?{poolMode:true,poolSize:0,poolRemaining:0,poolShownRoutes:[]}:{})};
     const session=createVerificationSession();
     const telemetry=session.snapshot(0,0);
     session.close();

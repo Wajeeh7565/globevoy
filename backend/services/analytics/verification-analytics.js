@@ -52,6 +52,15 @@ function configurationFingerprint(env, algorithmVersion, telemetry) {
     telemetry.deadlineMs, telemetry.maxSends, SETTINGS.map(key => [key, env[key] ?? null])]));
 }
 
+// GV-REC-RELIABILITY-008: this event is written for every origin, but always said Toronto, CA, CAD. Only an airport code from
+// the search is recorded, never the text the customer typed.
+function place(query) {
+  const text = String(query.origin || ''), airport = /\(([A-Z]{3})\)\s*$/.exec(text)?.[1] || null;
+  const currency = /^[A-Z]{3}$/.test(String(query.currency || '')) ? query.currency : 'CAD';
+  const toronto = airport ? ['YYZ', 'YTO', 'YTZ'].includes(airport) : /^toronto\b/i.test(text);
+  return { origin: toronto ? 'Toronto' : airport || 'other', market: currency === 'CAD' ? 'CA' : null, currency };
+}
+
 function invocation({ event, context, query, env, algorithmVersion, searchId, status, latencyMs, tripBudgetBand, telemetry }) {
   const exact = env.GV_ANALYTICS_EXACT_VERIFICATION_INPUTS === 'on';
   const stays = env.GV_ANALYTICS_VERIFICATION_STAY_COSTS === 'on';
@@ -62,8 +71,7 @@ function invocation({ event, context, query, env, algorithmVersion, searchId, st
     algorithmVersion, lambdaVersion: code(env.AWS_LAMBDA_FUNCTION_VERSION) || (env.AWS_LAMBDA_FUNCTION_VERSION === '$LATEST' ? '$LATEST' : null),
     configurationFingerprint: configurationFingerprint(env, algorithmVersion, telemetry), status, latencyMs,
     inputs: {
-      // This event is currently emitted by the Toronto CAD validation path.
-      origin: 'Toronto', market: 'CA', currency: 'CAD', tripBudgetBand, adults, children, infants, rooms,
+      ...place(query), tripBudgetBand, adults, children, infants, rooms,
       audience: /^(1|true|yes)$/i.test(String(query.pool || '')) ? Number(query.poolShow) === 1 ? 'guest' : 'member' : 'single',
       dateMode: date(query.departureDate) || date(query.returnDate) ? 'specific' : 'flexible',
       ...(exact ? { budgetMinor: budgetMinor(query), departureDate: date(query.departureDate), returnDate: date(query.returnDate),
