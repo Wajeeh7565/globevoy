@@ -58,3 +58,32 @@ test('the paired staging engine gives the planner the learned hotel prices and t
   assert.equal(index.get('porto-pt')?.levelRatio, 1.2);
   fs.rmSync(path.dirname(file), { recursive: true });
 });
+
+test('the hotel-only test changes nothing but the Nuitée search limit and cannot exceed one request per stay', async () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { run } = require('../../ops/live/paired-staging/hotel-limit.cjs');
+  const settings = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gv008-')), 's.json'); fs.writeFileSync(settings, '{"NUITEE_GUEST_NATIONALITY":"CA"}');
+  const bodies = [], fetch = async (url, init) => { bodies.push([url, JSON.parse(init.body)]); return { ok: true, status: 200, headers: { get: () => null }, text: async () => '{"data":[]}' }; };
+  const stay = limit => ({ pair: 1, limit, city: 'Cancun', country: 'MX', checkin: '2099-02-02', checkout: '2099-02-07', nights: 5, adults: 2 });
+  const r = await run({ live: false, stays: [stay(10), stay(6)], settings, fetch });
+  assert.deepEqual([r.ok, r.sent, bodies.length], [true, 2, 2]);
+  assert.ok(bodies.every(([url]) => url === 'https://api.liteapi.travel/v3.0/hotels/rates'));
+  const [a, b] = bodies.map(x => x[1]).sort((x, y) => y.timeout - x.timeout);
+  assert.deepEqual([a.timeout, b.timeout, a.limit], [10, 6, 20]);
+  assert.deepEqual({ ...a, timeout: 0 }, { ...b, timeout: 0 });
+  await assert.rejects(run({ live: false, stays: [stay(10), stay(6), stay(6)], settings, fetch }), /stays/);
+  await assert.rejects(run({ live: false, stays: [stay(3)], settings, fetch }), /stays/);
+  await assert.rejects(run({ live: true, stays: [stay(6)], settings, fetch }), /keys/);
+  assert.equal(bodies.length, 2, 'refused calls send nothing');
+});
+
+test('NUITEE_SEARCH_SECONDS shortens city hotel searches only, and changes nothing when unset or invalid', () => {
+  const { _internal: { stopRequest } } = require('../../backend/services/domain/live-fares/nuitee-live-stays');
+  const { _internal: { searchBody } } = require('../../backend/services/providers/stays/nuitee/nuitee-hotel-708c');
+  const stop = { city: 'Cancun', countryCode: 'MX', nights: 5, checkin: '2099-02-02', checkout: '2099-02-07' }, tour = { stops: [stop], legs: [] }, q = { adults: 2, passengers: 2 };
+  const body = v => stopRequest(stop, 0, tour, q, { NUITEE_GUEST_NATIONALITY: 'CA', ...(v === undefined ? {} : { NUITEE_SEARCH_SECONDS: v }) }, 'CAD').body;
+  for (const v of [undefined, '', '0', '3', '11', '6.5', 'fast', '10']) assert.deepEqual(body(v), body(undefined), String(v));
+  assert.equal(body(undefined).timeout, 10);
+  assert.deepEqual(body('6'), { ...body(undefined), timeout: 6 });
+  const chosen = searchBody({ ...stop, hotel: { nuiteeHotelId: 'lp1' }, nuiteeHotelId: 'lp1' }, q, { checkin: stop.checkin, checkout: stop.checkout }, 'MX', { NUITEE_GUEST_NATIONALITY: 'CA', NUITEE_SEARCH_SECONDS: '6' });
+  assert.deepEqual([chosen.hotelIds, chosen.timeout], [['lp1'], 10], 'the check of a selected hotel keeps its full time');
+});

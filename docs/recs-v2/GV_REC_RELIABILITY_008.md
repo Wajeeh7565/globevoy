@@ -25,7 +25,7 @@ staging V55 now checks the same first trip as production in 23 of 25 searches (9
 | Median search time | 12.4 s | 15.1 s |
 
 Supplier use for the 25 corrected searches: 340 requests (232 Ignav, about US$0.46; 108 Nuitée, free). Limit 500.
-All 100 searches: 1,394 requests (955 Ignav, about US$1.91; 439 Nuitée).
+All 100 searches: 1,394 requests (955 Ignav, about US$1.91; 439 Nuitée). The hotel-only test below added 60 Nuitée requests.
 
 ## What this does and does not show
 
@@ -62,14 +62,44 @@ the mechanism and is not a live result.
 | Hotel replies within 6 s and hotels start with flights, 15 s limit | 27 | 5 | 10.7 s |
 
 The 6 s rows assume Nuitée returns the same hotels in less time, which is not known.
-More time alone is not worth the wait. The next thing to measure live is a shorter Nuitée search limit; it may return fewer hotels.
+More time alone is not worth the wait. The shorter Nuitée search limit was measured live next.
+
+## Hotel-only test: Nuitée searching for 6 s instead of 10 s
+
+60 Nuitée requests (free), approved by the owner: 30 pairs of the live trip builder's own request. Each pair has the same city, nights
+and travellers, one week apart; the limit was assigned at random and no stay had been requested before.
+
+| 30 requests each | 10 s (today) | 6 s |
+|---|---|---|
+| Median reply | 9.4 s | 5.6 s |
+| Slowest reply | 12.0 s (stopped) | 7.7 s |
+| No reply within the website's 12 s | 2 | 0 |
+| Hotels returned (median) | 19 | 20 |
+| Usable hotels rated 7+ (median) | 17.5 | 17.5 |
+
+Cheapest suitable hotel, 6 s against 10 s, in the 28 pairs with both: median ratio 1.00; dearer in 12, cheaper in 10, equal in 6. The
+average is 2% lower with a 95% range of 13% lower to 7% higher, so a small price difference is not ruled out.
+
+`NUITEE_SEARCH_SECONDS=6` turns this on. It is new, unset everywhere, and leaves the check of one selected hotel at 10 s. Effect on the
+same 11 Toronto searches, local check with these reply times and recorded prices (not a live result):
+
+| | Trips | Full pages | Median search | Checks out of time |
+|---|---|---|---|---|
+| V55 today | 24 | 5 | 15.7 s | 6 |
+| V55 with 6 s | 30 | 9 | 11.4 s | 0 |
+| 007 today | 18 | 2 | 15.9 s | 9 |
+| 007 with 6 s | 26 | 4 | 12.1 s | 1 |
+
+Starting hotels with the flights as well gave 28 (V55) and 27 (007) trips and used more requests, so it is not recommended with this.
 
 ## Changes
 
 - A pool search with no route now answers in pool mode. Before, the website took it for an older API and sent two more searches. In 38
   no-route cases the follow-up requests never checked a trip. No supplier requests were wasted; the customer waited about twice as long.
 - The verification record said Toronto, CA, CAD for every search. It now records the airport code, or `other`.
+- `NUITEE_SEARCH_SECONDS` (4-10, unset: 10 as before): how long Nuitée may search for a city's hotels.
 - `ops/live/paired-staging/`: the engine, handler and runner for this test. Build the package with every non-secret production setting and a
   fare copy that includes `priceIndex` and `memory`.
 
-Rollback: revert this commit. Neither change alters which trips are planned, checked or shown.
+Rollback: unset `NUITEE_SEARCH_SECONDS`, or revert the commits. With it unset, nothing here alters which trips are planned, checked or
+shown.

@@ -8,14 +8,22 @@ const until = () => { try { return Date.parse(fs.readFileSync(path.join(__dirnam
 const SECRETS = { ignav: 'globevoy/production/ignav', nuitee: 'globevoy/production/nuitee' };
 let keys = null;
 const value = (name, s) => { if (!String(s).startsWith('{')) return s; const o = JSON.parse(s); return o.apiKey || o[name.toUpperCase() + '_API_KEY'] || o.api_key; };
-async function load() {
-  if (keys) return keys;
-  const sm = require('@aws-sdk/client-secrets-manager'), client = new sm.SecretsManagerClient({ region: 'us-east-2', maxAttempts: 2 }), out = {};
-  for (const [name, SecretId] of Object.entries(SECRETS)) out[name] = value(name, (await client.send(new sm.GetSecretValueCommand({ SecretId }))).SecretString);
+async function load(names = Object.keys(SECRETS)) {
+  if (keys && names.every(n => keys[n])) return keys;
+  const sm = require('@aws-sdk/client-secrets-manager'), client = new sm.SecretsManagerClient({ region: 'us-east-2', maxAttempts: 2 }), out = { ...keys };
+  for (const [name, SecretId] of Object.entries(SECRETS)) if (names.includes(name)) out[name] = value(name, (await client.send(new sm.GetSecretValueCommand({ SecretId }))).SecretString);
   return keys = out;
 }
 exports.handler = async e => {
   if (e?.requestContext || e?.headers || e?.rawPath || e?.test !== 'GV-008') return { statusCode: 403, body: 'closed' };
+  // Hotel-only test: reads the Nuitée key alone.
+  if (['hotels', 'hotels-dry', 'hotels-access'].includes(e.mode)) {
+    const live = e.mode !== 'hotels-dry'; if (live && !(until() > Date.now())) return { ok: false, error: 'live-closed' };
+    let key = null; if (live) { try { key = (await load(['nuitee'])).nuitee; } catch (x) { return { ok: false, error: 'keys-' + String(x.name).slice(0, 40) }; } }
+    if (e.mode === 'hotels-access') return { ok: /^prod_/.test(key || '') }; // no supplier request
+    const pretend = async (u, i) => ({ ok: true, status: 200, headers: { get: () => null }, text: async () => JSON.stringify(require('./engine.cjs').pretend('nuitee', JSON.parse(i.body))) });
+    try { return await require('./hotel-limit.cjs').run({ live, stays: e.stays, key, settings: path.join(__dirname, 'data/settings.json'), ...(live ? {} : { fetch: pretend }) }); } catch (x) { return { ok: false, error: String(x.message).slice(0, 80) }; }
+  }
   if (!['dry', 'live', 'access'].includes(e.mode)) return { ok: false, error: 'mode' };
   if (e.mode !== 'dry' && !(until() > Date.now())) return { ok: false, error: 'live-closed' };
   let given = {};
