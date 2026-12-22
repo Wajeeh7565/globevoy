@@ -70,4 +70,15 @@ function catalogueMarkets(evidence, registry) {
   return markets;
 }
 
-module.exports = { matchesMarket, matchesReportedMarket, matchesOccupancies, catalogueMarkets, propertyId };
+// GV-REC-RELIABILITY-007 (NUITEE_MARKET_NAMES=on, off by default): Nuitee files hotels under the town, so a request for an
+// island or an official name ("Aruba", "Washington D.C.") returns nothing. Reviewed names replace only the requested city
+// name; offers, dates, occupancy, fees and distance are still checked by the live adapter.
+function marketName(stop, env = process.env) {
+  if (String(env.NUITEE_MARKET_NAMES || '').trim().toLowerCase() !== 'on') return null;
+  const { records } = require('../../../../data/nuitee-market-names.json');
+  const id = String(stop?.cityId || ''), record = Object.hasOwn(records, id) ? records[id] : null;
+  const country = String(stop?.countryCode || '').trim().toUpperCase();
+  return record && (!country || country === record.countryCode) ? record.cityName : null;
+}
+
+module.exports = { marketName, matchesMarket, matchesReportedMarket, matchesOccupancies, catalogueMarkets, propertyId };

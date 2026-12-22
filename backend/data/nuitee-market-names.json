@@ -1,0 +1,120 @@
+{
+ "schema": 1,
+ "purpose": "City name Nuitee files hotels under, where it differs from the planner name. Used only for the hotel request; every price is still checked live.",
+ "source": "Nuitee data/hotels by coordinates (25 km), then one hotels/rates search per name for 16-20 Feb 2027, two adults; sandbox key, reviewed",
+ "observedAt": "2026-12-22",
+ "records": {
+  "aruba-aw": {
+   "cityName": "Oranjestad",
+   "countryCode": "AW",
+   "hotels": 184,
+   "sameName": 0,
+   "hotelsWithRates": 6,
+   "hotelsWithRatesToday": 0
+  },
+  "grand-cayman-island-ky": {
+   "cityName": "George Town",
+   "countryCode": "KY",
+   "hotels": 88,
+   "sameName": 0,
+   "hotelsWithRates": 8,
+   "hotelsWithRatesToday": 0
+  },
+  "sint-maarten-sx": {
+   "cityName": "Simpson Bay",
+   "countryCode": "SX",
+   "hotels": 55,
+   "sameName": 0,
+   "hotelsWithRates": 6,
+   "hotelsWithRatesToday": 0
+  },
+  "santiago-do": {
+   "cityName": "Santiago de los Caballeros",
+   "countryCode": "DO",
+   "hotels": 165,
+   "sameName": 58,
+   "hotelsWithRates": 6,
+   "hotelsWithRatesToday": 0
+  },
+  "washington-d-c-us": {
+   "cityName": "Washington",
+   "countryCode": "US",
+   "hotels": 418,
+   "sameName": 0,
+   "hotelsWithRates": 20,
+   "hotelsWithRatesToday": 0
+  },
+  "curacao-cw": {
+   "cityName": "Willemstad",
+   "countryCode": "CW",
+   "hotels": 566,
+   "sameName": 1,
+   "hotelsWithRates": 15,
+   "hotelsWithRatesToday": 0
+  },
+  "malta-mt": {
+   "cityName": "Sliema",
+   "countryCode": "MT",
+   "hotels": 141,
+   "sameName": 0,
+   "hotelsWithRates": 16,
+   "hotelsWithRatesToday": 0
+  },
+  "portland-maine-us": {
+   "cityName": "Portland",
+   "countryCode": "US",
+   "hotels": 74,
+   "sameName": 0,
+   "hotelsWithRates": 19,
+   "hotelsWithRatesToday": 0
+  },
+  "saint-lucia-lc": {
+   "cityName": "Gros Islet",
+   "countryCode": "LC",
+   "hotels": 265,
+   "sameName": 0,
+   "hotelsWithRates": 14,
+   "hotelsWithRatesToday": 0
+  },
+  "bonaire-bq": {
+   "cityName": "Kralendijk",
+   "countryCode": "BQ",
+   "hotels": 305,
+   "sameName": 0,
+   "hotelsWithRates": 7,
+   "hotelsWithRatesToday": 0
+  },
+  "bahrain-bh": {
+   "cityName": "Manama",
+   "countryCode": "BH",
+   "hotels": 328,
+   "sameName": 0,
+   "hotelsWithRates": 20,
+   "hotelsWithRatesToday": 0
+  },
+  "guam-gu": {
+   "cityName": "Tamuning",
+   "countryCode": "GU",
+   "hotels": 32,
+   "sameName": 0,
+   "hotelsWithRates": 8,
+   "hotelsWithRatesToday": 0
+  },
+  "penang-my": {
+   "cityName": "George Town",
+   "countryCode": "MY",
+   "hotels": 482,
+   "sameName": 0,
+   "hotelsWithRates": 18,
+   "hotelsWithRatesToday": 1
+  },
+  "saint-thomas-vi": {
+   "cityName": "St. Thomas",
+   "countryCode": "VI",
+   "hotels": 53,
+   "sameName": 0,
+   "hotelsWithRates": 2,
+   "hotelsWithRatesToday": 0
+  }
+ }
+}

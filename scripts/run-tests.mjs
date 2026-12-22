@@ -54,6 +54,7 @@ const groups = {
     ['node', '--test', 'tests/backend/recommendation-pool.test.cjs'],
     ['node', '--test', 'tests/backend/v55-reliability-005.test.cjs'],
     ['node', '--test', 'tests/backend/v55-reliability-006.test.cjs'],
+    ['node', '--test', 'tests/backend/nuitee-market-names.test.cjs'],
     ['node', '--test', 'tests/backend/verification-stage1.test.cjs'],
     ['node', '--test', 'tests/backend/hotel-upgrade-policy.test.cjs'],
     ['node', '--test', 'tests/backend/hotel-memory-bayes.test.cjs'],

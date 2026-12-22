@@ -1187,6 +1187,17 @@ test('R3-B: live evidence binds the flight, stay, party, currency, age and recon
   }
 });
 
+test('GV-REC-RELIABILITY-007: hotel evidence must carry exactly the town name that was requested', t => {
+  const saved = process.env.NUITEE_MARKET_NAMES; t.after(() => { if (saved === undefined) delete process.env.NUITEE_MARKET_NAMES; else process.env.NUITEE_MARKET_NAMES = saved; });
+  const shown = town => { const tour = makeLiveTour({ id: 'aruba', exactTotal: 1450, experienceScore: 1, legs: [{ from: 'YYZ', to: 'AUA' }, { from: 'AUA', to: 'YYZ' }],
+    stops: [{ cityId: 'aruba-aw', city: 'Aruba', country: 'AW' }] }); tour.stops[0].hotel.nuiteeLiveRate.requestMarket.city = town;
+  return assembleExperiencePortfolio({ verifiedPool: [tour], budget: { enteredBudgetDisplay: 2600, protectedBudgetDisplay: 2340 }, env: { EXPERIENCE_PORTFOLIO_V56: 'on' } }).options.length; };
+  delete process.env.NUITEE_MARKET_NAMES;
+  assert.deepEqual([shown('Aruba'), shown('Oranjestad')], [1, 0]);
+  process.env.NUITEE_MARKET_NAMES = 'on';
+  assert.deepEqual([shown('Aruba'), shown('Oranjestad'), shown('Willemstad')], [0, 1, 0]);
+});
+
 test('R3-C: Comfort cannot come from an ordinary pool row or replace the verified flight', () => {
   const legs = [{ from: 'YYZ', to: 'LIS', departureDate: '2027-05-10' }, { from: 'LIS', to: 'YYZ', departureDate: '2027-05-15' }];
   const baseline = makeLiveTour({ id: 'balanced', exactTotal: 1450, experienceScore: 1, legs,

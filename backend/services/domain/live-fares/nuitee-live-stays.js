@@ -14,7 +14,7 @@
 const HOTEL_LIMIT = 20;
 const RATE_TIMEOUT_MS = 12000;
 const nuitee = require('../../providers/stays/nuitee/nuitee-hotel-708c');
-const { matchesMarket, matchesReportedMarket, matchesOccupancies, propertyId } = require('../../providers/stays/nuitee/nuitee-market');
+const { marketName, matchesMarket, matchesReportedMarket, matchesOccupancies, propertyId } = require('../../providers/stays/nuitee/nuitee-market');
 const { applyTravellerPricingToTour } = require('../pricing/traveller-pricing');
 const { currencyToUsdRate, normalizeCurrency } = require('../pricing/budget-presentation');
 
@@ -248,7 +248,7 @@ function stopRequest(stop, index, tour, query, env, currency) {
   }
   let body;
   try {
-    const searchCity = verifyMarket && stop.nuiteeSearchCity ? stop.nuiteeSearchCity : stop.city;
+    const searchCity = marketName(stop, env) || (verifyMarket && stop.nuiteeSearchCity ? stop.nuiteeSearchCity : stop.city);
     body = internal.searchBody({ ...stop, city: searchCity, hotel: {} }, { ...query, guestNationality: query.guestNationality || query.nationality || env.NUITEE_GUEST_NATIONALITY || 'CA', currency }, stayWindow, countryCode, env);
   } catch (error) {
     return { stayWindow, countryCode, verifyMarket, reason: clean(error.code || 'occupancy-invalid') };
@@ -320,7 +320,7 @@ async function priceStop(stop, index, tour, query, env, options, apiKey, currenc
     capturePortfolioEvidence: options.capturePortfolioEvidence ? body : null,
     roomCount: body.occupancies.length, solo: travellers <= 1, requirePrivateRoom: options.requirePrivateRoom,
     occupancies: body.occupancies, roomRejections, feeRejections,
-    ...(verifyMarket ? { market: { stop, occupancies: body.occupancies } } : {}) };
+    ...(verifyMarket ? { market: { stop: marketName(stop, env) ? { ...stop, city: body.cityName } : stop, occupancies: body.occupancies } } : {}) };
   const pool = chooseOffer(result.payload || {}, currency, { ...offerOptions, all: true }) || [];
   if (!pool.length) {
     const reason = roomRejections && Object.keys(roomRejections).length ? 'no-confirmed-private-room' :

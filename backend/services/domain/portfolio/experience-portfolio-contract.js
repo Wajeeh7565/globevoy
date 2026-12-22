@@ -6,6 +6,7 @@ const { observationIsCurrent } = require('../live-fares/ignav-fare-cache');
 const { endpointCode, portfolioFlightRequest } = require('../live-fares/ignav-live-fares');
 const { OFFER_MAX_AGE_MS, portfolioHotelQuote, sameCachedHotelRequest } = require('../live-fares/nuitee-live-stays');
 const { _internal: { occupancyForQuery, resolveCountryCode } } = require('../../providers/stays/nuitee/nuitee-hotel-708c');
+const { marketName } = require('../../providers/stays/nuitee/nuitee-market');
 
 // GV-V56 Experience Portfolio Contract & Shared-Pool Assembly Interface
 //
@@ -231,7 +232,7 @@ function stayHasLiveVerification(stop, party, occupancies, currency, now, expans
   const observed = observationTime(rate?.observedAt);
   const receipt = quote?.receivedAt ?? observed;
   const room = rate?.amount, fees = rate?.payAtHotelAmount;
-  const city = expansion && stop?.nuiteeSearchCity ? stop.nuiteeSearchCity : stop?.city;
+  const city = marketName(stop) || (expansion && stop?.nuiteeSearchCity ? stop.nuiteeSearchCity : stop?.city);
   const country = resolveCountryCode(stop);
   return hotel?.livePriceVerified === true && rate?.sourceType === 'LIVE' &&
     isIsoDate(stop.arrivalDate) && isIsoDate(stop.departureDate) && stop.arrivalDate < stop.departureDate &&
