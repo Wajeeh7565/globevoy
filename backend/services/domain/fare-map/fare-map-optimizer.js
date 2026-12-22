@@ -888,7 +888,8 @@ async function search(query={},options={}){
  if(windowStart>=windowEnd)return response([],'departure-window-outside-six-month-horizon');
  const firstMonths=months(windowStart,plus(windowEnd,-1));
  const all=options.rows||rows();
- const isDestination=r=>code(r)&&r.unifiedRegistry.cityId!==origin.cityId&&!(r.unifiedRegistry.origin?.airportCodes||[]).includes(origin.airportCode);
+ const paused=options.pausedCities instanceof Set?options.pausedCities:null; // cities with repeatedly no live hotels (check-outcome-memory.js)
+ const isDestination=r=>code(r)&&!paused?.has(r.unifiedRegistry.cityId)&&r.unifiedRegistry.cityId!==origin.cityId&&!(r.unifiedRegistry.origin?.airportCodes||[]).includes(origin.airportCode);
  const candidates=all.filter(r=>eligible(r)&&isDestination(r));
  const map=new Map();for(const r of candidates)if(!map.has(code(r)))map.set(code(r),r);
  // The generated-tour path verifies live prices; estimate-only callers keep their current scope.
@@ -904,7 +905,7 @@ async function search(query={},options={}){
    if(admitted){map.set(code(r),admitted);diagnostics.expansionEligibleCities++;}
   }
  }
- diagnostics.eligibleCities=map.size;
+ diagnostics.eligibleCities=map.size;if(paused?.size)diagnostics.pausedCities=paused.size;
  // GV-REC-V2-V50 (FARE_MAP_METRO_FARE_IDENTITY=on): fares filed under the provider's city code (YMQ) count for the
  // market (YUL), with provenance kept; see fare-city-codes.js. Built before dynamic rows so an alias never becomes a second city.
  const fareIds=fareCityCodes.resolver([...map.values()],code,env,[origin.airportCode]);
@@ -955,6 +956,7 @@ async function search(query={},options={}){
  //   the stay. As flights home already do, plan it on a workable day of the same month at the buffered price, as an estimate.
  const flagOn=name=>String(env[name]||'').trim().toLowerCase()==='on';
  const arrivalAware=flagOn('FARE_MAP_ARRIVAL_AWARE'),onwardEstimates=flagOn('FARE_MAP_ONWARD_ESTIMATES');
+ const priceSession=require('../live-fares/verification-session'),likelyFirst=priceSession.likelyFirstOn(env);
  let stayGuard=null;
  const requiredNights=(state,next,out)=>stayGuard.minNights(state.edges.length>1?code(state.cities.at(-2)):originCode,state.lastCode,homeCodes.has(next)?originCode:next,state.edges.at(-1),out,state.edges.at(-1).departureDate,out?.departureDate);
  function addOnwardEstimates(state){
@@ -996,7 +998,7 @@ async function search(query={},options={}){
   }));
  }
  const dynMinGood=dynamicSetting(env,'FARE_MAP_DYNAMIC_MIN_GOOD_HOTELS',5,0,1000);
- if(dynamic&&dynMax>0){let n=0;for(const r of (options.dynamicRows||dynamicRows(all))){const c=code(r);if(!c||map.has(c)||fareIds?.isAlias(c)||(cityAccommodation(r)?.good3to4Stars||0)<dynMinGood||r.unifiedRegistry.cityId===origin.cityId||(r.unifiedRegistry.origin.airportCodes||[]).includes(origin.airportCode))continue;map.set(c,r);n++;}diagnostics.dynamicCandidates=n;}
+ if(dynamic&&dynMax>0){let n=0;for(const r of (options.dynamicRows||dynamicRows(all))){const c=code(r);if(!c||map.has(c)||paused?.has(r.unifiedRegistry.cityId)||fareIds?.isAlias(c)||(cityAccommodation(r)?.good3to4Stars||0)<dynMinGood||r.unifiedRegistry.cityId===origin.cityId||(r.unifiedRegistry.origin.airportCodes||[]).includes(origin.airportCode))continue;map.set(c,r);n++;}diagnostics.dynamicCandidates=n;}
  const originRow=originRegistryRow(all,origin);
  // The site sends "All continents"; that and similar wording mean no region filter.
  const regionFilter=anyRegion(query.region)?null:String(query.region).trim().toLowerCase();
@@ -1170,6 +1172,8 @@ async function search(query={},options={}){
       const flown=pts.slice(1).reduce((n,p,i)=>n+hk(pts[i],p),0),far=Math.max(...pts.slice(1,-1).map(p=>hk(origin,p)));
       const detour=state.cities.length>1&&far>0?Number((flown/(2*far)).toFixed(2)):1;
       if(dyn.length)diagnostics.dynamicTrips=(diagnostics.dynamicTrips||0)+1;
+      // An onward flight on an estimated day is the least certain plan: it joins only when it still fits at live-like prices.
+      if(likelyFirst&&state.edges.some(f=>f.dateEstimated)&&priceSession.unlikelyToPrice(evaluated.tour,env)){diagnostics.unlikelyEstimates=(diagnostics.unlikelyEstimates||0)+1;reject('estimated-onward-unlikely-to-price');return false;}
       const finished={detour,estimatedDate:!!fare.dateEstimated||onwardEstimates&&state.edges.some(f=>f.dateEstimated),cities:state.cities,cost:safeCost,preferencePenalty:comfortPenalty+qualityPenalty+(state.preferencePenalty||0),key:state.key,tour:{...evaluated.tour,fareMap:tour.fareMap}};
        complete.push(finished);
        if(intelligence&&!fare.dateEstimated)closedDates.add(state.key+'|'+fare.departureDate);
@@ -1252,7 +1256,8 @@ async function search(query={},options={}){
   return (w*Math.max(.6,live)+(1-w)*pi)*1.05;
  }
  const pendingClosures=[],closedDates=new Set();
- let firstHops=[];
+ let firstHops=[],sweepHops=[];const sweepRoot=beam[0];
+ const citySweepOn=String(env.FARE_MAP_CITY_SWEEP||'').trim().toLowerCase()==='on'&&routeDateOn&&!exact;
  try {
   for(let depth=0;depth<=K&&beam.length;depth++){
     if(trace){
@@ -1331,6 +1336,7 @@ async function search(query={},options={}){
     }
    }
    if(intelligence&&flexible&&depth===0)firstHops=next;
+   if(citySweepOn&&depth===0)sweepHops=next;
    // GV-RECS-DEADLINE-001: FARE_MAP_BEAM_WIDTH also applies without experience mode when FARE_MAP_SEARCH_MS gives the search more time.
    const width=Math.min(64,Math.max(7,options.beamWidth||((experience||Number(env.FARE_MAP_SEARCH_MS)>5000)&&Number(env.FARE_MAP_BEAM_WIDTH)>=16?Number(env.FARE_MAP_BEAM_WIDTH):intelligence?48:32)));
    if(depth===K-1&&K>1){
@@ -1516,6 +1522,62 @@ async function search(query={},options={}){
     }
    }
   }
+  // GV-REC-RELIABILITY-006 (FARE_MAP_CITY_SWEEP=on, off by default). The beam keeps few first stops, so most cities the
+  // home airport reaches never got a flight home: many cities had stored fares that fit and only a handful were offered.
+  // For affordable first stops without a one-city trip on real dates, pair the stored daily dates out (one Query per month, at
+  // most 3) with the stored daily dates home (GetItems, at most FARE_MAP_CITY_SWEEP_CITIES cities x 2 months). With no
+  // stored date home, the search's own mirrored estimate (fare out x 1.5) is used only when the trip still fits at
+  // live-like prices. Every trip rule, stay limit and budget check in completeRoute applies; no provider is called.
+  if(sweepHops.length&&!stopped()){
+   const readDates=require('./fare-map-dates'),readOpts={env,dynamo:options.dynamo,nowMs:now,abortSignal:controller.signal},spend=requested.usableTripBudgetUsd;
+   const done=new Set(complete.filter(s=>s.cities.length===1&&!s.estimatedDate).map(s=>code(s.cities[0]))),byCity=new Map(),guessed=new Set(complete.filter(s=>s.cities.length===1&&s.estimatedDate).map(s=>code(s.cities[0])));
+   const add=hop=>{
+    if(done.has(hop.lastCode)||isDynamic(hop.cities[0]))return;
+    const floor=2*hop.cost+discoveryCost(hop.cities[0],hop.edges[0]);
+    if(!Number.isFinite(floor)||floor>spend)return;
+    if(!byCity.has(hop.lastCode))byCity.set(hop.lastCode,{floor,hops:[]});
+    const entry=byCity.get(hop.lastCode);entry.floor=Math.min(entry.floor,floor);entry.hops.push(hop);
+   };
+   sweepHops.forEach(add);
+   const dated=new Set(),outMonths=[...new Set(firstMonths)].slice(0,3);
+   const outs=(await Promise.all(outMonths.map(m=>readDates.readDatePassFrom(originCode,m,readOpts).catch(()=>{diagnostics.citySweepErrors=(diagnostics.citySweepErrors||0)+1;return [];})))).flat();
+   for(const fare of outs){
+    if(!(Number(fare.priceUsd)>0)||fare.departureDate<windowStart||fare.departureDate>=windowEnd||query.departureDate&&fare.departureDate!==query.departureDate||!map.has(fare.destination))continue;
+    const hop=extend(sweepRoot,{...fare,origin:originCode,month:fare.departureDate.slice(0,7),datedSource:'route-dates'},0);
+    if(hop){add(hop);dated.add(hop.lastCode);}
+   }
+   // Cities with stored dates out first (they usually have dates home too). More of them than the cap: spread the reads
+   // over the whole price range, not only the cheapest.
+   const cap=dynamicSetting(env,'FARE_MAP_CITY_SWEEP_CITIES',48,0,96),ranked=[...byCity.entries()].sort((a,b)=>a[1].floor-b[1].floor||a[0].localeCompare(b[0]));
+   const spread=(list,n)=>list.length<=n?list:Array.from({length:n},(_,i)=>list[Math.floor(i*list.length/n)]);
+   const first=spread(ranked.filter(x=>dated.has(x[0])),cap),chosen=[...first,...spread(ranked.filter(x=>!dated.has(x[0])),cap-first.length)];
+   const lanes=Math.max(1,Math.min(24,options.readConcurrency||dynamicSetting(env,'FARE_MAP_READ_CONCURRENCY',4,1,24)));
+   let reads=0,completed=0,estimated=0;
+   for(let i=0;i<chosen.length&&!stopped();i+=lanes)await Promise.all(chosen.slice(i,i+lanes).map(async([city,entry])=>{
+    const row=entry.hops[0].cities[0],d=row?.unifiedRegistry?.destination||{},nightly=graph._internal.nightlyUsd(row)*party.rooms;
+    const hops=entry.hops.sort((a,b)=>a.cost-b.cost).slice(0,24);
+    const stay=hop=>{const out=hop.edges[0],transit=Math.max(1,Math.ceil((out.durationMinutes||0)/1440)),lo=Math.max(2,Number(d.minimumRecommendedNights)||2,stayGuard?requiredNights(hop,originCode,out)-transit:0);return {transit,lo,hi:Math.max(lo,Math.min(35,(Number(d.maximumRecommendedNights)||35)+stayExtra))};};
+    let dates=[];
+    if(dated.has(city)||hops.length<=4){
+     const months=[...new Set(hops.flatMap(h=>{const s=stay(h);return [plus(h.edges[0].departureDate,s.transit+s.lo).slice(0,7)];}))].slice(0,2);reads+=months.length;
+     try{dates=await readDates.readRouteDates(city,originCode,months,readOpts);}catch{diagnostics.citySweepErrors=(diagnostics.citySweepErrors||0)+1;}
+      // Collected Ignav calendar days home count too (IGNAV_CALENDAR_READ).
+      for(const m of options.discoveryRows?months:[])for(const f of discoveryRowsFor(city,m)||[])if(homeCodes.has(f.destination)&&fareValid(f,city,m,now,Math.min(14*day,options.maxAgeMs||maxAgeMs)))dates=[...(dates||[]),f];
+    }
+    const pairs=[];
+    for(const hop of hops){const s=stay(hop);for(const r of dates||[]){const n=days(hop.edges[0].departureDate,r.departureDate)-s.transit;if(n>=s.lo&&n<=s.hi&&r.departureDate<horizon&&Number(r.priceUsd)>0)pairs.push({hop,r,n,cost:hop.cost+r.priceUsd*party.flightFareUnits+n*nightly,off:Math.abs(n-(s.lo+Math.min(s.hi,s.lo+6))/2)});}}
+    // The best-length stay that is affordable, then the cheapest pair.
+    const cheapestPair=pairs.slice().sort((a,b)=>a.cost-b.cost)[0],good=pairs.filter(p=>p.cost<=spend*.85).sort((a,b)=>a.off-b.off||a.cost-b.cost)[0];
+    for(const p of new Set([good,cheapestPair].filter(Boolean)))if(completeRoute(p.hop,{origin:city,destination:originCode,month:p.r.departureDate.slice(0,7),departureDate:p.r.departureDate,priceUsd:Math.round(p.r.priceUsd),stops:p.r.stops??null,durationMinutes:null,source:'route-dates',datedSource:'route-dates',dateEstimated:false},p.hop.edges[0].departureDate)){completed++;return;}
+    if(pairs.length||guessed.has(city))return;
+    for(const hop of hops.slice(0,2)){
+     const out=hop.edges[0],s=stay(hop),n=Math.min(s.hi,s.lo+1),ret=plus(out.departureDate,s.transit+n);
+     if(out.fareCodeKind==='city-code'||ret>=horizon||(1.5*2.5*hop.cost+1.1*Math.max(n*nightly,discoveryCost(row,out)))>spend)continue;
+     if(completeRoute(hop,{...out,origin:city,destination:originCode,month:ret.slice(0,7),departureDate:ret,priceUsd:Math.round(out.priceUsd*1.5),monthCheapestUsd:out.priceUsd,mirrored:true,dateEstimated:true},out.departureDate)){estimated++;return;}
+    }
+   }));
+   diagnostics.citySweep={affordable:byCity.size,dated:dated.size,checked:chosen.length,reads,completed,estimated};
+  }
  }finally{clearTimeout(timer)}
  if(controller.signal.aborted)diagnostics.bounded=true;
  if(intelligence)complete=complete.filter(s=>!oddRoute(s));
@@ -1636,8 +1698,14 @@ async function search(query={},options={}){
    const safe=rows.filter(x=>x.use<=1);
    const confidence=x=>avail.rescueConfidence(x.s.tour,env)-(x.s.estimatedDate?.15:0);
    const seenSets=new Set(),picked=[];
-   for(const x of safe.slice().sort((a,b)=>confidence(b)-confidence(a)||a.s.key.localeCompare(b.s.key))){
-     const key=portfolioRouteKey(x.s);if(seenSets.has(key))continue;seenSets.add(key);picked.push(x);if(picked.length>=6)break;
+   const bySafety=safe.slice().sort((a,b)=>confidence(b)-confidence(a)||a.s.key.localeCompare(b.s.key));
+   for(const x of bySafety){
+     const key=portfolioRouteKey(x.s);if(seenSets.has(key))continue;seenSets.add(key);picked.push(x);if(picked.length>=(citySweepOn&&poolSettings.rng?1:6))break;
+   }
+   // City sweep: the surest trip stays; the other five places rotate over every trip that fits, in the visitor's order.
+   if(citySweepOn&&poolSettings.rng){
+     const rest=new Map();for(const x of bySafety){const key=portfolioRouteKey(x.s);if(!seenSets.has(key)&&!rest.has(key))rest.set(key,x);}
+     for(const [,x] of [...rest.values()].map(x=>[poolSettings.rng()+(home(x.s)?.5:0),x]).sort((a,b)=>a[0]-b[0]).slice(0,5))picked.push(x);
    }
    output.rescueBackups=picked.map((x,i)=>({...x.s.tour,poolRank:i+1,budgetUse:Number((x.s.cost/spendable).toFixed(3)),projectedUse:Number(x.use.toFixed(3)),rescue:true,fallbackTier:tierOf(x.s)}));
    const count=(list,f)=>list.filter(x=>f(x.s)).length,byTier=list=>[1,2,3,4].map(t=>count(list,s=>tierOf(s)===t));

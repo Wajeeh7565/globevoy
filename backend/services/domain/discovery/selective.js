@@ -163,11 +163,15 @@ function category(row){
  if(/flight|fare-unavailable/.test(code))return 'flight';
  return 'unconfirmed';
 }
+// The exact failure code, for the log only (GV_EXPLORE_021 used to keep just the category, so a failed idea could not be
+// diagnosed). A short code from our own checks: never a price, a place, a token or provider text.
+function detail(row){const code=String(failures.routeReason(row)||'').toLowerCase();return /^[a-z0-9:_-]{1,80}$/.test(code)?code:'other';}
+const details=new WeakMap();
 async function verifyOne(pool,key,verify){
  const selected=pool.find(t=>shape(t)===key&&!t.fareMap?.expansionCandidate);
  if(!selected)return {ok:false,reason:"changed"};
  const r=await verify(selected);
- if(r.reason)return {ok:false,reason:category(r)};
+ if(r.reason){const store=context.getStore();if(store)store.detail=detail(r);return {ok:false,reason:category(r)};}
  if(!r.tour||r.repairedFrom||shape(r.tour)!==key)return {ok:false,reason:'changed'};
  if(!r.arrivalVerified)return {ok:false,reason:'flight'};
  return {ok:true,tour:r.tour};
@@ -182,7 +186,16 @@ function enrich(result,query,store,selection){
  if(!selection&&store.pool?.length&&all[0]){
   const shown=new Set(all.map(shape)),b=all[0].displayBudget;
   const ideas=[],plans=[];
-  for(const candidate of store.pool){
+  // FARE_MAP_LIKELY_FIRST=on: 11 of 27 production Explore clicks (to 21 Dec 2026) failed on price. Ideas likely to pass come
+  // first, and the unlikely ones are offered only when fewer than 8 likely ideas are left.
+  const price=require('../live-fares/verification-session'),env=store.env||process.env;
+  let offered=store.pool;
+  if(price.likelyFirstOn(env)){
+   const odd=store.pool.filter(t=>price.unlikelyToPrice(t,env)),likely=store.pool.filter(t=>!odd.includes(t));
+   const usable=new Set(likely.map(t=>plan(t,b.currency,b.exchangeRateFromUsd)).filter(x=>x&&x.estimate<=b.usableTripBudget&&!shown.has(x.key)).map(x=>x.key));
+   offered=usable.size>=8?likely:[...likely,...odd];
+  }
+  for(const candidate of offered){
    if(ideas.length>=32)break;
    const idea=plan(candidate,b.currency,b.exchangeRateFromUsd);
    if(!idea||store.rejected.has(failures.candidateKey(candidate,query))||idea.estimate>b.usableTripBudget||shown.has(idea.key))continue;
@@ -199,7 +212,7 @@ function enrich(result,query,store,selection){
 }
 async function run(query,fn,options){
  if(!enabled()||query.pool!=='1'||!origins.has(query.__gvRequestOrigin687B)||options.plannerV2Team||options.publicV2||query.__gvProviderCanary683K)return fn(query,options);
- const store={proof:new WeakMap(),stays:[],rejected:new Set()};
+ const store={proof:new WeakMap(),stays:[],rejected:new Set(),env:options.env};
  const r=await context.run(store,()=>fn(query,{...options,discoverySnapshot:list=>{store.pool=list.slice()},
   discoveryOutcome:(t,row)=>{
    // Scope to this search, party, airports, dates and stays. Transient failures are never exclusions.
@@ -211,6 +224,7 @@ async function run(query,fn,options){
     if(exact&&!projected)store.rejected.add(exact.check);
    }catch{/* Optional gallery metadata must never change the V55 outcome. */}
   }}));
+ if(store.detail&&r&&typeof r==='object')details.set(r,store.detail);
  try{
   if(r?.tour){
    const extra=enrich(r,query,store,!!options.selectedDiscovery);
@@ -227,11 +241,11 @@ function once(token,key,start){
 }
 function header(event,n){return Object.entries(event.headers||{}).find(([k])=>k.toLowerCase()===n)?.[1]}
 async function handle(event,ctx,cors,generate){
- const start=now(),explore=event.rawPath==='/api/explore-selection';
+ const start=now(),explore=event.rawPath==='/api/explore-selection';let code;
  const reply=(statusCode,body={ok:false})=>{
   if(explore){
    if(!body.ok&&!body.reason)body.reason=statusCode===403?'invalid':'service';
-   console.info('GV_EXPLORE_021',JSON.stringify({statusCode,reason:body.ok?'priced':body.reason,elapsedMs:now()-start}));
+   console.info('GV_EXPLORE_021',JSON.stringify({statusCode,reason:body.ok?'priced':body.reason,...(code&&!body.ok?{code}:{}),elapsedMs:now()-start}));
   }
   return {statusCode,headers:{...cors,'Cache-Control':'no-store','Content-Type':'application/json'},body:JSON.stringify(body)};
  };
@@ -249,6 +263,7 @@ async function handle(event,ctx,cors,generate){
   const result=await once(req.token,req.key,()=>run(query,generate,{selectedDiscovery:req.key,discoveryPlan:selectedPlan(payload,req.key),anonymousWeb:!header(event,'authorization'),
    getRemainingTimeInMillis:ctx.getRemainingTimeInMillis?.bind(ctx)}));
   const t=result?.tour,b=t?.displayBudget;
+  code=result&&typeof result==='object'?details.get(result):undefined;
   if(now()>=until)return reply(410,{ok:false,reason:'expired'});
   if(!result?.ok||!t){
    const reason=['changed','timeout','capacity','budget','schedule','flight','hotel','service','unconfirmed'].includes(result?.reason)?result.reason:'unconfirmed';

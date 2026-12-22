@@ -3615,13 +3615,16 @@ async function getFareMapGeneratedTour(query,options) {
   const flightRecorder=require('../live-fares/flight-price-memory').createRecorder({...(options||{}),env:(options&&options.env)||process.env});
   let verificationTelemetry;
   const capture=options?.onVerification;
+  const checkMemory=require('../live-fares/check-outcome-memory'),remember=!!checkMemory.mode(options?.fareMap?.env||options?.env||process.env);
   let result, stats;
   try {
     result=await getFareMapGeneratedTourCore(query,{...options,flightRecorder,
-      ...(capture?{onVerification:telemetry=>{verificationTelemetry=telemetry;}}:{})});
+      ...(capture||remember?{onVerification:telemetry=>{verificationTelemetry=telemetry;}}:{})});
   } finally {
-    stats=await flightRecorder.flush().catch(()=>undefined);
-    if(verificationTelemetry){
+    const [flushed]=await Promise.all([flightRecorder.flush().catch(()=>undefined),
+      remember&&verificationTelemetry?checkMemory.record(verificationTelemetry.attempts,{...normalizeParty(query),currency:query.currency},{...(options.fareMap||options),env:options.fareMap?.env||options.env}).catch(()=>false):null]);
+    stats=flushed;
+    if(verificationTelemetry&&capture){
       try { capture({...verificationTelemetry,flightMemory:stats}); } catch (_) { /* Telemetry is best effort. */ }
     }
   }
@@ -3724,16 +3727,19 @@ async function getFareMapGeneratedTourCore(query,options) {
   // Price Index summaries (GV-HOTEL-PLAN-002) load in parallel with hotel memory; both
   // are off or empty unless configured, and neither can delay the search past ~1 s.
   const flightMemory=require('../live-fares/flight-price-memory');
-  const [hotelRatios,priceIndex,flightRatios]=await Promise.all([
+  // GV-REC-RELIABILITY-006 (FARE_MAP_CHECK_MEMORY=on): cities with no live hotels and plans just refused on price.
+  const checkMemory=require('../live-fares/check-outcome-memory'),checkMemoryOn=checkMemory.mode(memEnv||process.env)==='on';
+  const [hotelRatios,priceIndex,flightRatios,checkOutcomes]=await Promise.all([
     hotelMemory.load({...searchOptions,env:memEnv}).catch(()=>new Map()),
     priceIndexStore.loadAll({...searchOptions,env:memEnv||process.env}).catch(()=>new Map()),
-    flightMemory.mode(memEnv||process.env)==='on'?flightMemory.load({...searchOptions,env:memEnv||process.env}).catch(()=>new Map()):new Map()]);
+    flightMemory.mode(memEnv||process.env)==='on'?flightMemory.load({...searchOptions,env:memEnv||process.env}).catch(()=>new Map()):new Map(),
+    checkMemoryOn?checkMemory.load({...searchOptions,env:memEnv||process.env}).catch(()=>null):null]);
   const stage1=!!options.publicV2||verificationStage1Enabled(options.env);
   // Opportunity Engine (FARE_MAP_OPPORTUNITY_CATALOGUE=on, off by default): the precomputed
   // catalogue chooses which destination groups are planned; tours are still built by the
   // optimizer and verified below exactly as before (Stage 1 limits included). Off: the
   // original call, unchanged.
-  const optimizerOptions={...searchOptions,hotelRatios,priceIndex,flightRatios,allowCityExpansion:true,verificationPool:stage1};
+  const optimizerOptions={...searchOptions,hotelRatios,priceIndex,flightRatios,allowCityExpansion:true,verificationPool:stage1,...(checkOutcomes?{pausedCities:checkMemory.pausedCities(checkOutcomes)}:{})};
   const opportunitySource=require('../opportunities/opportunity-candidate-source');
   const opportunityEnv=searchOptions.env||options.env||process.env;
   // GV-QUALITY-V55: wire already-loaded runtime hotel evidence (PI#city + MEM#hotel) into Planner V2 via its
@@ -4432,6 +4438,17 @@ async function getFareMapGeneratedTourCore(query,options) {
     const f=Number(t?.totalFlightEstimateUsd),h=Number(t?.totalHotelEstimateUsd),p=Number(t?.usableTripBudgetUsd);
     return !(Number.isFinite(f)&&Number.isFinite(h)&&p>0)||f*fitMargin+h<=p;};
   const confidenceOf=t=>rescueConfidence(t,env)??-1;
+  // GV-REC-RELIABILITY-006 (FARE_MAP_SAFE_SLOT_VARIETY=on, off by default): on real checks one-city trips projected anywhere
+  // up to 1.1 of the limit passed on price about 90% of the time, so always starting with the "safest" only repeated one city.
+  // One-city trips that fit at live-like prices are equals: the same visitor keeps one order, another visitor gets another.
+  const slotSeed=availOn&&flagOn(env.FARE_MAP_SAFE_SLOT_VARIETY)?require('../live-fares/verification-session').stableVisitorSeed(query):'';
+  const slotKeys=new Map(),slotOrder=t=>{const k=tripKey(t);if(!slotKeys.has(k))slotKeys.set(k,require('node:crypto').createHash('sha256').update('safe-slot|'+slotSeed+'|'+k).digest('hex'));return slotKeys.get(k);};
+  const bySlot=(a,b)=>slotOrder(a)<slotOrder(b)?-1:1;
+  const sameChance=t=>!!slotSeed&&(t.stops||[]).length===1&&projectedFit(t)&&realisticFit(t);
+  // Rotation on: one-city trips that fit count as equally safe (others by headroom, up to 12%); then abroad first, then the
+  // visitor's order.
+  const sureness=t=>sameChance(t)?.12:Math.min(.12,confidenceOf(t));
+  const surer=slotSeed?((a,b)=>sureness(b)-sureness(a)||tierOf(a)-tierOf(b)||bySlot(a,b)):((a,b)=>confidenceOf(b)-confidenceOf(a));
   const eligibleShape=t=>tiersOn||!pilot||(pilot.requireMulti?t.stops?.length>=2:
     !single(t)||Number(query.budget)<1500||internationalSingle(t));
   // GV-REC-V2 team testing (PLANNER_V2_HOTEL_PREFETCH=on, V2 searches only, off by default): each stay's hotel quote
@@ -4586,6 +4603,11 @@ async function getFareMapGeneratedTourCore(query,options) {
       const visited=new Set([...excluded].map(unordered));
       for(let i=queue.length-1;i>=0;i--)if(visited.has(unordered(tripKey(queue[i])))){shuffle.note('seen',queue[i]);queue.splice(i,1);}
     }
+    // Skip a plan refused on live price in the last day, unless nothing else is left to check.
+    if(checkOutcomes&&!options.selectedDiscovery){
+      const party={...normalizeParty(query),currency:query.currency},open=queue.filter(t=>!checkMemory.refusedPlan(checkOutcomes,t,party));
+      if(open.length&&open.length<queue.length){diagnostics.recentlyRefusedSkipped=queue.length-open.length;queue.splice(0,queue.length,...open);}
+    }
     // Only a server-authenticated Explore selection enters this branch.
     if (options.selectedDiscovery) {
       if (!session || options.publicV2 || v2Team) return {ok:false};
@@ -4675,10 +4697,10 @@ async function getFareMapGeneratedTourCore(query,options) {
         // Tier order, then trips that realistically fit. Availability first keeps this head (the
         // preferred trip still leads) and adds a confident affordable trip beside it (below).
         // Availability first: within a tier, trips projected to fit at live-like prices come first.
-        queue.sort((a,b)=>tierOf(a)-tierOf(b)||(availOn?Number(!projectedFit(a))-Number(!projectedFit(b)):0)||Number(!realisticFit(a))-Number(!realisticFit(b)));
+        queue.sort((a,b)=>tierOf(a)-tierOf(b)||(availOn?Number(!projectedFit(a))-Number(!projectedFit(b)):0)||Number(!realisticFit(a))-Number(!realisticFit(b))||(sameChance(a)&&sameChance(b)?bySlot(a,b):0));
         // Member pages (several cards per round): with availability first, the first batch holds at
         // least one trip projected to fit at live-like prices, the most confident one.
-        if(availOn&&want>1&&!shown.length&&rounds===0){const surest=queue.filter(t=>confidenceOf(t)>=0).sort((a,b)=>confidenceOf(b)-confidenceOf(a))[0];
+        if(availOn&&want>1&&!shown.length&&rounds===0){const surest=queue.filter(t=>confidenceOf(t)>=0).sort(surer)[0];
           const w=Math.max(1,want);if(surest&&queue.indexOf(surest)>=w&&!queue.slice(0,w).some(projectedFit)){queue.splice(queue.indexOf(surest),1);queue.splice(w-1,0,surest);diagnostics.availabilityMemberSlot=true;}}
         // Reserve capacity for a fallback: before the first card, if the sends left after the head
         // would not cover the best lower-tier trip, or half the deadline is gone after a failed
@@ -4742,7 +4764,8 @@ async function getFareMapGeneratedTourCore(query,options) {
         const pickFirst=(pred,prefer=realisticFit)=>queue.find(t=>!picks.includes(t)&&pred(t)&&prefer(t))||queue.find(t=>!picks.includes(t)&&pred(t));
         // Availability first: the second slot is reserved for the most confident affordable trip
         // (any tier or shape); the third follows the rules below.
-        const confident=availOn?queue.filter(t=>t!==head&&confidenceOf(t)>=0).sort((a,b)=>confidenceOf(b)-confidenceOf(a)):[];
+        const confident=availOn?queue.filter(t=>t!==head&&confidenceOf(t)>=0).sort(surer):[];
+        if(slotSeed)diagnostics.safeSlotRotated=true;
         const surest=(multiFirstChecks&&confident.find(t=>tierOf(t)===2))||(multiFirstChecks&&confident.find(t=>tierOf(t)<2))||confident[0]||null;
         const fallback=surest||pickFirst(t=>tierOf(t)>ht);
         if(surest)diagnostics.availabilitySlot={tier:tierOf(surest),projectedUse:Number(projectedUse(surest,env).toFixed(3)),cities:(surest.stops||[]).length};
@@ -4752,8 +4775,8 @@ async function getFareMapGeneratedTourCore(query,options) {
           if(width>=3){
             const sameTier=queue.filter(t=>tierOf(t)===ht&&realisticFit(t));
             const weak=!realisticFit(head)||sameTier.length<2;
-            const third=availOn?(tierOf(fallback)>ht?queue.filter(t=>!picks.includes(t)&&tierOf(t)===ht&&realisticFit(t)).sort((a,b)=>Number(projectedFit(b))-Number(projectedFit(a))||confidenceOf(b)-confidenceOf(a)||a.poolRank-b.poolRank)[0]:null)
-                ||queue.filter(t=>!picks.includes(t)&&tierOf(t)>ht&&projectedFit(t)).sort((a,b)=>confidenceOf(b)-confidenceOf(a))[0]
+            const third=availOn?(tierOf(fallback)>ht?queue.filter(t=>!picks.includes(t)&&tierOf(t)===ht&&realisticFit(t)).sort((a,b)=>Number(projectedFit(b))-Number(projectedFit(a))||surer(a,b)||a.poolRank-b.poolRank)[0]:null)
+                ||queue.filter(t=>!picks.includes(t)&&tierOf(t)>ht&&projectedFit(t)).sort(surer)[0]
                 ||queue.find(t=>!picks.includes(t)&&realisticFit(t))
               :weak?queue.find(t=>!picks.includes(t)&&tierOf(t)>ht&&tierOf(t)!==tierOf(fallback)&&realisticFit(t))||queue.find(t=>!picks.includes(t)&&tierOf(t)>ht&&realisticFit(t))
               :queue.filter(t=>!picks.includes(t)&&tierOf(t)===ht&&realisticFit(t)).slice(0,3).sort((a,b)=>Number(b.budgetUse)-Number(a.budgetUse)||a.poolRank-b.poolRank)[0];
@@ -4764,7 +4787,7 @@ async function getFareMapGeneratedTourCore(query,options) {
           // sends still fit.
           if(memberWide){
             const extra=queue.filter(t=>!picks.includes(t)&&(projectedFit(t)||realisticFit(t)))
-              .sort((a,b)=>Number(!projectedFit(a))-Number(!projectedFit(b))||confidenceOf(b)-confidenceOf(a)||a.poolRank-b.poolRank);
+              .sort((a,b)=>Number(!projectedFit(a))-Number(!projectedFit(b))||surer(a,b)||a.poolRank-b.poolRank);
             // The added trips count at their maximum sends, and so do the picks before them.
             let maxLeft=(session?session.remainingSends():Infinity)-picks.reduce((n,x)=>n+maxSendsOf(x),0);
             for(const t of extra){if(picks.length>=want+2)break;if(maxSendsOf(t)<=maxLeft){picks.push(t);maxLeft-=maxSendsOf(t);left-=sendsOf(t);}}
@@ -4809,7 +4832,7 @@ async function getFareMapGeneratedTourCore(query,options) {
         const width=Math.min(3,Math.max(need+spare,rounds===0&&queue.length>1?2:1),8-checks);
         let left=session.remainingSends();
         const fallback=rounds===0&&!shown.length&&width>1
-          ?queue.filter(t=>single(t)&&hardCost(t)<=left).sort((a,b)=>confidenceOf(b)-confidenceOf(a))[0]:null;
+          ?queue.filter(t=>single(t)&&hardCost(t)<=left).sort(surer)[0]:null;
         if(fallback)left-=hardCost(fallback);
         const admitted=[];
         for(const t of queue){

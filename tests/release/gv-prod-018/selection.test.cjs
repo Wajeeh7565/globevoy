@@ -150,3 +150,28 @@ test('021 signed airport choice takes precedence over a changed gateway on the s
  const different=structuredClone(tour);different.legs[0].to.code='OPO';
  assert.equal(mod.selectedQueue([different],mod.shape(tour),tour)[0],tour);
 });
+
+test('006 likely ideas come first, and unlikely ones are left out only when eight likely ideas remain',async()=>{
+ const idea=(n,flights)=>{const t=structuredClone(tour);t.stops[0].cityId='c'+n;t.totalFlightEstimateUsd=flights;t.totalHotelEstimateUsd=300;t.estimatedTotalUsd=flights+300;return t};
+ const keys=async(list,env)=>{const r=await mod.run(query,async(q,o)=>{o.discoverySnapshot(list);return {tour}},{env});return r.supplement.explore.ideas.map(i=>i.key)};
+ const costly=idea('x',1100),few=[costly,idea(1,400),idea(2,400)],many=[costly,...Array.from({length:8},(_,i)=>idea(i,400))];
+ const on={FARE_MAP_LIKELY_FIRST:'on'};
+ assert.deepEqual(await keys(few,{}),few.map(mod.shape),'off: unchanged order');
+ assert.deepEqual(await keys(few,on),[few[1],few[2],costly].map(mod.shape));
+ assert.deepEqual(await keys(many,on),many.slice(1).map(mod.shape));
+ assert.equal((await keys(many,{})).length,9);
+});
+test('006 the Explore log keeps the exact failure code; the reply still holds only the category',async t=>{
+ const serving=require(d+'planner-v2/public-serving');
+ t.mock.method(serving,'enabled',()=>false);t.mock.method(serving,'servingPolicy',()=>({}));
+ const lines=[];t.mock.method(console,'info',(...a)=>lines.push(a.join(' ')));
+ const alt=structuredClone(tour);alt.stops[0].cityId='alt';
+ const r=await mod.run(query,async(q,o)=>{o.discoverySnapshot([alt]);return {tour}},{});
+ const {token,ideas:[i]}=r.supplement.explore;
+ const res=await mod.handle({rawPath:'/api/explore-selection',headers:{origin,'content-type':'application/json'},requestContext:{http:{method:'POST'}},body:JSON.stringify({token,key:i.key})},{},{},
+  async(q,o)=>mod.verifyOne([alt],o.selectedDiscovery,async()=>({reason:'fare-map-live-total-exceeds-protected-budget'})));
+ assert.deepEqual(JSON.parse(res.body),{ok:false,reason:'budget'});
+ const line=lines.find(x=>x.startsWith('GV_EXPLORE_021'));
+ assert.match(line,/"code":"fare-map-live-total-exceeds-protected-budget"/);
+ assert.ok(!line.includes(token));
+});

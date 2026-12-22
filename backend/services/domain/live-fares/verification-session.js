@@ -65,6 +65,13 @@ function projectedUse(tour, env = process.env) {
   const p = projectedLive(tour, env), limit = Number(tour?.usableTripBudgetUsd);
   return p != null && limit > 0 ? p / limit : null;
 }
+// GV-REC-RELIABILITY-006 (FARE_MAP_LIKELY_FIRST=on, off by default). On distinct production plans (9-21 Dec 2026) a
+// trip projected at up to 1.1 of the protected limit passed on price about 89% of the time, above it 24%. Past that line an
+// onward flight on an ESTIMATED day is not proposed, and Explore lists the idea after the others. Check order and limits
+// are unchanged (checking such trips last was tried and cost cards at C$1,500).
+const LIKELY_USE = 1.1;
+function likelyFirstOn(env = process.env) { return String(env?.FARE_MAP_LIKELY_FIRST || '').trim().toLowerCase() === 'on'; }
+function unlikelyToPrice(tour, env = process.env) { const use = projectedUse(tour, env); return use != null && use > LIKELY_USE; }
 function budgetHardeningOn(env, team) {
   return Boolean(team) && String(env?.FARE_MAP_BUDGET_HARDENING || '').trim().toLowerCase() === 'on';
 }
@@ -316,5 +323,5 @@ function stableSearchSeed(query = {}, now = Date.now()) {
   return createHash('sha256').update(`gv-stable-v1:${identity}`).digest('hex').slice(0, 24);
 }
 
-module.exports = { staysGraceMs, hotelOutcome, POLICY_VERSION, DEFAULT_DEADLINE_MS, DEFAULT_MAX_SENDS, budgetMinor, verificationStage1Enabled, verificationBudget, budgetHardeningOn, torontoPolicy, fallbackTiersOn, availabilityFirstOn, rescueFactors, projectedLive, projectedUse, rescueConfidence,
+module.exports = { likelyFirstOn, unlikelyToPrice, staysGraceMs, hotelOutcome, POLICY_VERSION, DEFAULT_DEADLINE_MS, DEFAULT_MAX_SENDS, budgetMinor, verificationStage1Enabled, verificationBudget, budgetHardeningOn, torontoPolicy, fallbackTiersOn, availabilityFirstOn, rescueFactors, projectedLive, projectedUse, rescueConfidence,
   confirmedFlightFloorMinor, liveStayCosts, createVerificationSession, stableVisitorSeed, stableSearchSeed };
