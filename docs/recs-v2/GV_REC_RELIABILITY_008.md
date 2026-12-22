@@ -1,49 +1,75 @@
 # GV-REC-RELIABILITY-008: real prices, production website against 007
 
-22 December 2026. 75 searches with real Ignav and Nuitée prices, approved by the owner: 25 scenarios on the production
-website (V55, commit d5e2355), the same 25 with the V55 rules in isolated staging, and the same 25 with 007 in isolated staging.
-Month searches (February or March 2027), CAD, from YYZ, YVR, YUL and YYC. No bookings. Production code and settings unchanged.
+22 December 2026. 100 searches with real Ignav and Nuitée prices, approved by the owner. The valid comparison is 25 scenarios on
+the production website (V55, commit d5e2355) and the same 25 with 007 in isolated staging. Month searches (February or March 2027),
+CAD, from YYZ, YVR, YUL and YYC. No bookings. Production code and settings unchanged.
 
-| 25 searches each | Production website | V55 in staging | 007 in staging |
-|---|---|---|---|
-| Searches with no trip | 1 | 4 | 2 |
-| Trips shown | 61 | 45 | 53 |
-| Searches with a multi-city trip | 6 | 4 | 11 |
-| Searches with a multi-country trip | 5 | 4 | 5 |
-| Different countries | 15 | 15 | 11 |
-| Trip checks passed | 61 of 103 | 46 of 95 | 55 of 89 |
-| Failed on price / time / overnight flight / other | 32 / 2 / 8 / 0 | 33 / 11 / 4 / 1 | 27 / 7 / 0 / 0 |
-| Explore More clicks that worked | 5 of 13 | 5 of 15 | 5 of 16 |
-| Median search time | 12.4 s | 16.3 s | 15.7 s |
+**The first 50 staging searches are not valid.** The staging engine answered the learned-hotel-price reads (`PI#city`,
+`MEM#hotel`) with nothing, so trips were planned without them. The 006 and 007 simulations had the same fault. Fixed in 5cd45ea:
+staging V55 now checks the same first trip as production in 23 of 25 searches (9 before). An earlier version of this report blamed
+57 missing settings and left the C$1,000 Toronto case open; the missing hotel prices explain both.
 
-Supplier use: 1,054 requests (723 Ignav, about US$1.45; 331 Nuitée, free). Limit 1,235.
+| 25 searches each | Production website | 007 in staging (corrected) |
+|---|---|---|
+| Searches with no trip | 1 | 2 |
+| Trips shown | 61 | 55 |
+| Searches with 3 trips | 15 | 11 |
+| Searches with a multi-city trip | 6 | 8 |
+| Multi-city trips | 7 | 13 |
+| Searches with a multi-country trip | 5 | 5 |
+| Trips abroad / in Canada | 39 / 22 | 42 / 13 |
+| Different cities / countries | 33 / 15 | 31 / 12 |
+| Trip checks passed | 61 of 103 | 56 of 86 |
+| Failed on price / time / overnight flight | 32 / 2 / 8 | 21 / 8 / 1 |
+| Explore More clicks that worked | 5 of 13 | 12 of 15 |
+| Median search time | 12.4 s | 15.1 s |
+
+Supplier use for the 25 corrected searches: 340 requests (232 Ignav, about US$0.46; 108 Nuitée, free). Limit 500.
+All 100 searches: 1,394 requests (955 Ignav, about US$1.91; 439 Nuitée).
 
 ## What this does and does not show
 
-- 007 shows more multi-city trips than production (11 searches against 6). 25 searches is a small sample.
-- 007 has **not** been shown to be better overall: production showed more trips and had fewer empty searches.
-- The staging runs are not a fair stand-in for production. They used the 38 trip-builder settings from the 005 work and left out
-  57 production settings. In a dry run with made-up prices, adding them changed 9 of 25 V55 searches and 10 of 25 for 007. The
-  `ENABLE_*` group causes it; the planner V2 and city registry settings alone changed nothing. The simulations in 005, 006 and 007 used
-  the same 38 settings, so their results compare versions with each other, not with production.
-- Staging also ran two searches at a time without production's shared price cache, which explains part of its time failures.
-- Open: at C$1,000 from Toronto production showed two trips where every local or staging run rejected them as over budget, although the
-  recorded fares gave the same plans as the live table. The cause is not known.
+- Shown: 007 had more multi-city trips, fewer price and overnight-flight failures, and more working Explore clicks.
+- Not shown: that 007 is better overall. It showed fewer trips and fewer full pages.
+- **The two sides did not meet the same hotel reply times.** Production ran minutes after the first staging runs had asked Nuitée for
+  many of the same stays. 30 of its 54 shown one-city trips had an identical earlier request; their median hotel wait was 0.2 s,
+  against 5.0 s for the other 24. In the corrected staging run a first request took 9.3 s (median) and a repeat 0.1 s. This favours
+  production on time failures and trips shown, by an amount this test cannot separate.
+- The corrected run was five hours after the production run, so prices moved too. One sample of 25.
+- Settings: production's non-secret settings, compared again on the day. Its opportunity catalogue is on, but the folder is empty.
 
-## Causes of failed trip checks
+## Causes of failed trip checks (corrected 007 run, 30 of 86)
 
-1. **Price (92 of 287 checks).** Live flights were 1.41 times the plan for multi-city trips and 1.18 times for one city (median).
-2. **Time (20).** Nuitée took about 7 s (median) and up to 12 s; replies after 12 s are dropped. `NUITEE_RATE_DEADLINE` exists for
-   this, is off, and has not been measured live.
-3. **Overnight flights (12, and 6 Explore clicks).** The plan counts nights from the departure day; the live flight lands a day later
-   and the first stay becomes too short. None with 007 (`FARE_MAP_ARRIVAL_AWARE`).
-4. **One** check had a flight with no live price.
+1. **Price (21).** Live flights were 1.41 times the plan for multi-city trips and 1.17 times for one city (median, all runs).
+2. **Time (8).** Flights take about 3 s, then hotels about 9 s, so a 15 s search has no time to replace a trip that fails.
+   Each hotel request lets Nuitée search for up to 10 s (`timeout: 10`), and 59 of 108 replies took more than 9 s.
+3. **Overnight flight (1).**
+
+Toronto searches from C$1,000 to C$4,000 get 15 s; all others get 25 s (`DEFAULT_DEADLINE_MS`, Toronto policy). In production logs of
+8-21 December, 81 of 327 checks ran out of time at 15 s and 34 of 272 at 25 s (includes team and test searches). Toronto pages had
+3 trips in 4 of 13 searches on both sides; elsewhere it was 11 of 12 (production) and 7 of 12 (007).
+
+Local check of the timing only: 11 Toronto searches, reply times and prices recorded in these runs, no supplier requests. It shows
+the mechanism and is not a live result.
+
+| Setting | Trips | Full pages | Median search |
+|---|---|---|---|
+| Today (15 s) | 23 | 3 | 16.1 s |
+| 25 s (`FARE_MAP_VERIFICATION_BUDGET=20/25000`) | 24 | 3 | 26.4 s |
+| Hotels start with flights (`NUITEE_EARLY_STAYS`) | 23 | 3 | 14.0 s |
+| Both | 27 | 6 | 21.5 s |
+| Hotel replies within 6 s, 15 s limit | 26 | 4 | 12.6 s |
+| Hotel replies within 6 s and hotels start with flights, 15 s limit | 27 | 5 | 10.7 s |
+
+The 6 s rows assume Nuitée returns the same hotels in less time, which is not known.
+More time alone is not worth the wait. The next thing to measure live is a shorter Nuitée search limit; it may return fewer hotels.
 
 ## Changes
 
 - A pool search with no route now answers in pool mode. Before, the website took it for an older API and sent two more searches. In 38
   no-route cases the follow-up requests never checked a trip. No supplier requests were wasted; the customer waited about twice as long.
 - The verification record said Toronto, CA, CAD for every search. It now records the airport code, or `other`.
-- `ops/live/paired-staging/`: the engine, handler and runner for this test. Build the package with every non-secret production setting.
+- `ops/live/paired-staging/`: the engine, handler and runner for this test. Build the package with every non-secret production setting and a
+  fare copy that includes `priceIndex` and `memory`.
 
 Rollback: revert this commit. Neither change alters which trips are planned, checked or shown.
