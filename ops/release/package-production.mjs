@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import sourceLayout from '../frontend/source-layout.cjs';
 import { readPageLayout, writeCompatibilityPages } from '../frontend/page-layout.mjs';
-import { writeClassicSeo } from '../frontend/seo.mjs';
+import { writeClassicSeo, verifySeo } from '../frontend/seo.mjs';
 import { productionPolicySource } from './production-frontend-policy.mjs';
 import { verifyProductionFrontend } from './verify-production-frontend.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -70,6 +70,7 @@ sourceLayout.copyFrontendSource(output);
 writeClassicSeo(output, readPageLayout().publicPageSources);
 fs.cpSync(path.join(root,'web/out'),path.join(output,'react'),{recursive:true});
 writeCompatibilityPages(output);
+verifySeo(output);
 const configPath=path.join(output,'runtime/config.js');
 fs.writeFileSync(configPath,fs.readFileSync(configPath,'utf8').replace('YOUR_RESTRICTED_GOOGLE_MAPS_BROWSER_KEY',key));
 // The same file is loaded by classic HTML and by Next before hydration, so both

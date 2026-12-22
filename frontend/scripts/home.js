@@ -17,6 +17,7 @@ const escapeHTML=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>'
 const arrow='<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg>';
 function price(d){return `<div class="price-label">Why go</div><div class="price" style="font-size:15px;line-height:1.35">${escapeHTML(d.vibe)}</div>`}
 function renderCards(){
+ if(!$('#trips'))return;
  $('#trips').innerHTML=selected.map(i=>{const d=destinations[i];return `<article class="trip"><div class="trip-photo"><img src="./assets/media/cards/${d.photo}.jpg" alt="${d.city}, ${d.country}" width="1200" height="960" loading="lazy"><span class="category">${d.category}</span></div><div class="trip-body"><div class="place"><h3>${d.city}</h3><span class="country">${d.country}</span></div><div class="meta"><span>${d.nights} nights</span><span aria-hidden="true">·</span><span class="origin">from ${escapeHTML(origin.replace(/\s*\([A-Z]{3}\)$/,''))}</span></div><div class="trip-bottom"><div>${price(d)}</div><button class="view-trip" data-trip="${i}" aria-label="Plan a trip with ${d.city} in mind">Plan a trip ${arrow}</button></div></div></article>`}).join('');
 }
 renderCards();
@@ -33,6 +34,7 @@ function changeTravelers(delta){travelerInput.stepUp(delta);travelerInput.dispat
 $('#fewer-travelers').addEventListener('click',()=>changeTravelers(-1));
 $('#more-travelers').addEventListener('click',()=>changeTravelers(1));
 travelerInput.addEventListener('input',syncTravelers);travelerInput.addEventListener('change',()=>{if(!travelerInput.value)travelerInput.value='1';travelerInput.value=String(Math.max(1,Math.min(12,Math.round(Number(travelerInput.value)||1))));syncTravelers()});syncTravelers();
+if($('#shuffle')){
 $('#shuffle').addEventListener('click',async()=>{
  const button=$('#shuffle');button.disabled=true;
  let next;do{const pool=[...destinations.keys()];for(let i=pool.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[pool[i],pool[j]]=[pool[j],pool[i]]}next=pool.slice(0,3)}while([...next].sort().join()===[...selected].sort().join());
@@ -139,27 +141,36 @@ const journey=new Journey();
 function syncMotionControl(){const b=$('#motion-toggle');if(!b)return;const off=conserve(),label=off?'Reduced motion enabled':motionPaused?'Resume all motion':'Pause all motion';b.disabled=off;b.setAttribute('aria-label',label);b.title=label;b.setAttribute('aria-pressed',String(motionPaused||off));b.querySelector('use').setAttribute('href',motionPaused||off?'#play':'#pause')}
 $('#motion-toggle')?.addEventListener('click',()=>{motionPaused=!motionPaused;if(!motionPaused)experiences.forEach(e=>e.paused=false);experiences.forEach(e=>e.sync());syncMotionControl()});syncMotionControl();
 $$('[role=tab]').forEach((b,i)=>{b.addEventListener('click',()=>journey.select(i));b.addEventListener('keydown',e=>{let n;if(e.key==='ArrowRight')n=(i+1)%3;if(e.key==='ArrowLeft')n=(i+2)%3;if(e.key==='Home')n=0;if(e.key==='End')n=2;if(n!==undefined){e.preventDefault();$('#tab-'+n).focus();journey.select(n)}})});
-$('#search').addEventListener('submit',submitSearch);
+
 let last=performance.now();
 function frame(now){const dt=Math.min(now-last,100);last=now;experiences.forEach(e=>e.tick(dt));requestAnimationFrame(frame)}requestAnimationFrame(frame);
 function syncAll(){syncMotionControl();experiences.forEach(e=>{if(conserve()){e.paused=true;e.deck.staticOnly()}e.sync()})}
 motion.addEventListener('change',syncAll);connection?.addEventListener('change',syncAll);document.addEventListener('visibilitychange',syncAll);
 
 
+}
+$('#search').addEventListener('submit',submitSearch);
+if(location.pathname==='/'||location.pathname==='/index.html'){
+ $('.brand')?.addEventListener('click',e=>{
+  if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button)return;
+  e.preventDefault();
+  window.scrollTo({top:0,behavior:'instant'});
+ });
+}
 /* ---------- live search wiring ---------- */
 const ORIGINS_URL='./runtime/supported-origins.js';
 let originsPromise=null;
 function loadOrigins(){if(window.GlobevoySupportedOrigins)return Promise.resolve(window.GlobevoySupportedOrigins);if(!originsPromise)originsPromise=new Promise(resolve=>{const s=document.createElement('script');s.src=ORIGINS_URL;s.async=true;s.onload=()=>resolve(window.GlobevoySupportedOrigins||null);s.onerror=()=>resolve(null);document.head.appendChild(s)});return originsPromise}
-// Load the starting-city list once the page is idle; the search needs it to resolve airports.
-(window.requestIdleCallback||(f=>setTimeout(f,1500)))(()=>loadOrigins());
+// Avoid competing with page paint for the airport catalogue. Submission also awaits loadOrigins().
+$('#search').addEventListener('focusin',loadOrigins,{once:true});
 /* Departure dropdown (popular cities first, then any of ~9,000 starting cities). */
 const POPULAR=[['Toronto (YYZ)','Toronto, Canada','YYZ'],['Montreal (YUL)','Montreal, Canada','YUL'],['Vancouver (YVR)','Vancouver, Canada','YVR'],['Calgary (YYC)','Calgary, Canada','YYC'],['Ottawa (YOW)','Ottawa, Canada','YOW'],['New York (JFK)','New York, United States','JFK'],['Chicago (ORD)','Chicago, United States','ORD'],['London (LHR)','London, United Kingdom','LHR']];
 const fromInput=$('#from'),fromList=$('#from-list');let fromItems=[],fromActive=-1,fromTimer=null;
 function renderFrom(items,emptyText){fromItems=items;fromActive=-1;fromList.innerHTML=items.length?items.map((o,i)=>`<li role="option" id="from-opt-${i}" aria-selected="false" data-i="${i}"><strong>${escapeHTML(o[0])}</strong><span>${escapeHTML(o[1])} · ${escapeHTML(o[2])}</span></li>`).join(''):`<li class="from-empty" role="option" aria-disabled="true">${escapeHTML(emptyText||'No matching starting city')}</li>`;fromList.hidden=false;fromInput.setAttribute('aria-expanded','true')}
-function closeFrom(){fromList.hidden=true;fromInput.setAttribute('aria-expanded','false');fromInput.removeAttribute('aria-activedescendant')}
+function closeFrom(){clearTimeout(fromTimer);fromList.hidden=true;fromInput.setAttribute('aria-expanded','false');fromInput.removeAttribute('aria-activedescendant')}
 function pickFrom(i){const o=fromItems[i];if(!o)return;fromInput.value=o[0];origin=o[1].split(',')[0];renderCards();closeFrom();loadOrigins().then(O=>{const f=O&&O.find(o[0]);if(f&&O.currencyFor){const c=O.currencyFor(f);if(S.CURRENCIES.includes(c)&&!$('#budget').value){$('#currency').value=c;syncPrefix()}}})}
 function moveFrom(d){if(fromList.hidden||!fromItems.length)return;fromActive=(fromActive+d+fromItems.length)%fromItems.length;[...fromList.children].forEach((li,i)=>li.setAttribute('aria-selected',String(i===fromActive)));const li=fromList.children[fromActive];fromInput.setAttribute('aria-activedescendant',li.id);li.scrollIntoView({block:'nearest'})}
-async function searchFrom(){const q=fromInput.value.trim();if(q.length<2||/\([A-Z]{3}\)$/.test(q)&&POPULAR.some(p=>p[0]===q)){renderFrom(POPULAR);return}const O=await loadOrigins();if(!O){renderFrom(POPULAR);return}if(fromInput.value.trim()!==q)return;const m=(O.matching(q)||[]).slice(0,8).map(o=>[O.label(o),`${o.city}, ${o.country}`,o.airportCode||o.code]);renderFrom(m,`No starting city matches “${q}”. Try a nearby city.`)}
+async function searchFrom(){const q=fromInput.value.trim();if(q.length<2||/\([A-Z]{3}\)$/.test(q)&&POPULAR.some(p=>p[0]===q)){renderFrom(POPULAR);return}const O=await loadOrigins();if(document.activeElement!==fromInput)return;if(!O){renderFrom(POPULAR);return}if(fromInput.value.trim()!==q)return;const m=(O.matching(q)||[]).slice(0,8).map(o=>[O.label(o),`${o.city}, ${o.country}`,o.airportCode||o.code]);renderFrom(m,`No starting city matches “${q}”. Try a nearby city.`)}
 fromInput.addEventListener('focus',()=>{fromInput.select();searchFrom()});
 fromInput.addEventListener('input',()=>{clearTimeout(fromTimer);fromTimer=setTimeout(searchFrom,140)});
 fromInput.addEventListener('keydown',e=>{if(e.key==='ArrowDown'){e.preventDefault();if(fromList.hidden)searchFrom();else moveFrom(1)}else if(e.key==='ArrowUp'){e.preventDefault();moveFrom(-1)}else if(e.key==='Enter'&&!fromList.hidden&&fromActive>=0){e.preventDefault();pickFrom(fromActive)}else if(e.key==='Escape'){closeFrom()}});
@@ -170,7 +181,7 @@ const SYMBOLS={CAD:'C$',USD:'US$',EUR:'€',GBP:'£',AUD:'A$'};
 function syncPrefix(){$('#budget-prefix').textContent=SYMBOLS[$('#currency').value]||''}
 $('#currency').addEventListener('change',syncPrefix);
 function note(t){$('#search-note').textContent=t}
-async function resolveOrigin(text){const O=await loadOrigins();if(!O)return text;const found=O.find(text);return found?O.label(found):null}
+async function resolveOrigin(text){const O=await loadOrigins();if(!O)return document.body.dataset.guide?null:text;const found=O.find(text);return found?O.label(found):null}
 async function submitSearch(e){
  e.preventDefault();
  const budget=Math.round(Number($('#budget').value));
@@ -179,6 +190,7 @@ async function submitSearch(e){
  const origin=await resolveOrigin($('#from').value.trim()||'Toronto (YYZ)');
  button.disabled=false;
  if(!origin){note(`We couldn’t find “${$('#from').value.trim()}” as a starting city. Try a nearby city or airport.`);$('#from').focus();return}
+ document.dispatchEvent(new Event("gv-search-ready"));
  location.href=S.resultsUrl({origin,budget,currency:$('#currency').value,adults:Number($('#travelers').value)||1,month:$('#dates').value,pace:$('#pace').value});
 }
 function useMyLocation(){

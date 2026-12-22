@@ -67,7 +67,7 @@ module.exports = ({fixture,localFile,issue,verify,SECRET,SITE,origin,tripDates})
     try{
       for(const width of (process.env.GV_WIDTHS||'320,375,390,430,768,1024,1440,1920').split(',').map(Number)){
         await t.test(String(width),async()=>{
-          const height=({320:667,375:812,390:844,430:932,520:860,768:1024,1024:768,1440:900,1920:1080})[width];
+          const height=({320:667,360:800,375:812,390:844,430:932,520:860,768:1024,1024:768,1440:900,1920:1080})[width];
           const ctx=await browser.newContext({viewport:{width,height},hasTouch:width<=768,isMobile:width<=768,serviceWorkers:'block'});
           const data=payload(),errors=[],calls=[];
           let release,reason;

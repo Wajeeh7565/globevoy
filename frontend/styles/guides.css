@@ -1,0 +1,22 @@
+.guide {line-height:1.55;color:#0a2532}
+.guide-bar,.planner {background:#053f49;color:white}
+.guide main {max-width:1140px;padding:26px 0 56px}
+.guide main a,.guide summary {color:#005d62;text-decoration:underline;text-underline-offset:4px;font-weight:600}
+.guide :focus-visible {outline:3px solid #df7800;outline-offset:3px}
+.intro,.ideas,.advice,.related {display:grid;gap:24px}
+.intro {grid-template-columns:1.12fr 1fr;align-items:center;padding:32px 0}
+.intro h1 {font-size:clamp(2.1rem,4.4vw,4rem);line-height:1.03;letter-spacing:-.045em;margin:0}
+.intro img {width:100%;height:auto;aspect-ratio:1.6;object-fit:cover;border-radius:22px}
+.guide p {font-size:1.08rem;margin:14px 0}
+.planner {padding:24px;border-radius:20px;position:relative;z-index:2}
+.guide .search {width:100%;margin:auto;max-width:none}
+.guide h2 {font-size:clamp(1.6rem,3vw,2.1rem);line-height:1.15;letter-spacing:-.03em;margin:40px 0 12px}
+.ideas {grid-template-columns:repeat(3,1fr);margin-top:22px}
+.ideas article {background:white;padding:24px;border-radius:18px;border:1px solid #d5deda;display:flex;flex-direction:column}
+.ideas h3 {margin:0;line-height:1.25;font-size:1.28rem}
+.ideas a {margin-top:auto}
+.advice {grid-template-columns:1fr 1fr}
+.guide summary {padding:16px 0;cursor:pointer}
+.guide details {border-bottom:1px solid #b6c3c6}
+.related {gap:12px}
+@media(max-width:900px){.intro,.ideas,.advice{grid-template-columns:1fr;gap:14px}.intro img{max-height:220px}.planner{padding:16px}.advice{gap:0}}

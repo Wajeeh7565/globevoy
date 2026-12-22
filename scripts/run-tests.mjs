@@ -145,6 +145,7 @@ const groups = {
   frontend: [
     ['node', 'tests/frontend/validate-fixture-paths.mjs'],
     ['node', '--test', 'tests/frontend/page-layout.test.mjs'],
+    ['node', '--test', 'tests/frontend/seo-dec.test.mjs'],
     ['node', '--test', 'tests/frontend/booking-ignav-links.test.cjs'],
     ['node', '--test', 'tests/frontend/booking-trip-v2.test.cjs'],
     ['node', 'frontend/validation/validate-gv-data-701c.js'],

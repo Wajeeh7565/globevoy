@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import {guides, renderGuide} from './guides.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -24,19 +26,23 @@ export const publicPages = new Map([
   }]
 ]);
 
+for (const guide of guides) publicPages.set('/'+guide.slug, guide);
+const fileFor = route => route==='/' ? 'index.html' : route.slice(1)+(route.endsWith('.html')?'':'.html');
+
 const previewImage = '/assets/media/scenes/lisbon.jpg';
 const escapeAttribute = value => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
 
-function publicMetadata(route, { title, description }) {
+function publicMetadata(route, { title, description, image, alt, label }) {
   const canonical = siteOrigin + route;
   const tags = [
+    ['og:locale','en_CA'],
     ['og:type', 'website'],
     ['og:site_name', 'GlobeVoy'],
     ['og:title', title],
     ['og:description', description],
     ['og:url', canonical],
-    ['og:image', siteOrigin + previewImage],
-    ['og:image:alt', 'Aerial view of Lisbon, Portugal'],
+    ['og:image', siteOrigin + (image ? '/assets/media/scenes/'+image+'.jpg' : previewImage)],
+    ['og:image:alt', alt || 'Aerial view of Lisbon, Portugal'],
     ['twitter:card', 'summary_large_image']
   ];
   const social = tags.map(([key, value]) =>
@@ -55,6 +61,16 @@ function publicMetadata(route, { title, description }) {
       name: 'GlobeVoy',
       url: canonical
     }) + '</script>');
+  }
+  if (label) {
+    const schema = {
+      '@context':'https://schema.org', '@type':'WebPage', url:canonical, name:title, description,
+      breadcrumb:{'@type':'BreadcrumbList',itemListElement:[
+        {'@type':'ListItem',position:1,name:'Home',item:siteOrigin+'/'},
+        {'@type':'ListItem',position:2,name:label,item:canonical}
+      ]}
+    };
+    metadata.push('<script type="application/ld+json">'+JSON.stringify(schema)+'</script>');
   }
   return metadata.join('\n');
 }
@@ -81,6 +97,24 @@ export function withClassicSeo(html, route) {
 }
 
 export function writeClassicSeo(output, publicPageSources) {
+  const home = fs.readFileSync(path.join(output,'index.html'),'utf8');
+  // Reuse the homepage cascade in the same order with one cacheable request.
+  const styles = [...home.matchAll(/<link rel="stylesheet" href="\.\/([^"?]+)[^"]*">/g)]
+    .map(match=>match[1]).concat('styles/guides.css');
+  const css = styles.map(name=>{
+    const text = fs.readFileSync(path.join(output,name),'utf8');
+    if(name==='assets/fonts/archivo/archivo.css') {
+      return text.replaceAll('url(font-', 'url(/assets/fonts/archivo/guide-');
+    }
+    if(!name.startsWith('styles/')) throw Error('Review relative CSS paths: '+name);
+    return text;
+  }).join('\n');
+  const bundle = 'guides-'+createHash('sha256').update(css).digest('hex').slice(0,12)+'.css';
+  fs.writeFileSync(path.join(output,'styles',bundle),css);
+  for (const guide of guides) {
+    const route = '/'+guide.slug;
+    fs.writeFileSync(path.join(output,fileFor(route)),withClassicSeo(renderGuide(guide,home,bundle),route));
+  }
   for (const { to } of publicPageSources) {
     const name = path.basename(to);
     const file = path.join(output, name);
@@ -90,7 +124,7 @@ export function writeClassicSeo(output, publicPageSources) {
 
   if (!fs.existsSync(path.join(output, previewImage.slice(1)))) throw Error('Missing social preview image');
   for (const route of publicPages.keys()) {
-    if (!fs.existsSync(path.join(output, route === '/' ? 'index.html' : route.slice(1)))) {
+    if (!fs.existsSync(path.join(output, fileFor(route)))) {
       throw Error('Missing sitemap destination: ' + route);
     }
   }
@@ -103,4 +137,18 @@ export function writeClassicSeo(output, publicPageSources) {
     ''
   ].join('\n'));
   fs.writeFileSync(path.join(output, 'robots.txt'), `User-agent: *\nAllow: /\n\nSitemap: ${siteOrigin}/sitemap.xml\n`);
+}
+
+// Check final bytes after composition, including any later overlays.
+export function verifySeo(output) {
+  const read = name=>fs.readFileSync(path.join(output,name),'utf8');
+  const urls=[...read('sitemap.xml').matchAll(/<loc>([^<]+)<\/loc>/g)].map(m=>m[1]);
+  if(JSON.stringify(urls)!==JSON.stringify([...publicPages.keys()].map(p=>siteOrigin+p))) throw Error('Sitemap mismatch');
+  for(const route of publicPages.keys()) {
+    const html=read(fileFor(route));
+    if((html.match(/rel=["']canonical["']/gi)||[]).length!==1 ||
+       !html.includes('<link rel="canonical" href="'+siteOrigin+route+'">') ||
+       /<meta[^>]*noindex/i.test(html)) throw Error('Invalid public canonical '+route);
+    for(const m of html.matchAll(/<script type="application\/ld\+json">([^<]+)<\/script>/g)) JSON.parse(m[1]);
+  }
 }
