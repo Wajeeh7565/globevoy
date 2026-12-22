@@ -60,8 +60,15 @@ function recorded(file) {
   for (const k of new Set([...Object.keys(packed), ...Object.keys(days)])) { const [pair, m] = k.split('|'), [from, to] = pair.split('>'), g = from + '|' + m; if (!out.has(g)) out.set(g, []); out.get(g).push(to); }
   const item = (from, month, to) => { const k = from + '>' + to + '|' + month, rows = days[k], p = packed[k]; if (!rows?.length && !p) return null;
     return { pk: { S: `D#${from}#${month}` }, sk: { S: to }, d: { S: rows?.length ? store.pack(rows) : p.d }, observedAt: { S: rows?.[0]?.observedAt || p?.at || body.takenAt }, ttl }; };
+  // The trip builder loads learned hotel prices and the hotel price index from the table itself and ignores maps handed to it,
+  // so both must be answered here in the table's own format. Until this was added every search planned without them.
+  const N = v => ({ N: String(v) }), learned = { pk: { S: 'MEM#hotel' }, sk: { S: 'ratios' } };
+  for (const [id, m] of body.memory || []) { learned['r_' + id] = N(m.ratio); learned['n_' + id] = N(m.n); learned['t_' + id] = N(m.at); if (m.c > 0) { learned['q_' + id] = N(m.q); learned['c_' + id] = N(m.c); } }
+  const index = (body.priceIndex || []).map(({ ttlMs, collectedAt, ...x }) => ({ pk: { S: 'PI#city' }, sk: { S: x.cityId }, summary: { S: JSON.stringify(x) }, collectedAt: { S: collectedAt }, ttl: N(Math.floor(ttlMs / 1000)) }));
   const dynamo = { async send(c) {
     const q = c?.input?.ExpressionAttributeValues?.[':pk']?.S, key = c?.input?.Key;
+    if (q === 'PI#city') return { Items: index };
+    if (key?.pk?.S === learned.pk.S) return { Item: learned };
     if (q?.startsWith('D#')) { const [, o, m] = q.split('#'); return { Items: (out.get(o + '|' + m) || []).map(to => item(o, m, to)).filter(Boolean) }; }
     if (key?.pk?.S?.startsWith('D#')) { const [, o, m] = key.pk.S.split('#'); return { Item: item(o, m, key.sk.S) || undefined }; }
     return {}; } };

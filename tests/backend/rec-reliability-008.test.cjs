@@ -3,7 +3,7 @@
 const test = require('node:test'), assert = require('node:assert/strict');
 const { invocation } = require('../../backend/services/analytics/verification-analytics');
 const { getGeneratedTour } = require('../../backend/services/domain/tours/generated-tour');
-const { gate, describe } = require('../../ops/live/paired-staging/engine.cjs');
+const { gate, describe, recorded } = require('../../ops/live/paired-staging/engine.cjs');
 
 const env = { ENABLE_FARE_MAP_OPTIMIZER: 'true', ENABLE_GENERATED_TOUR_651A: 'true', FARE_MAP_TABLE: 'test', FARE_MAP_FALLBACK_TIERS: 'on', FARE_MAP_VERIFICATION_BUDGET: '20', FARE_MAP_REQUIRE_LIVE: 'true' };
 const nothing = { env, dynamo: { async send() { return {}; } }, fareMap: { env, now: Date.now(), readRoutes: async () => [], dynamo: { async send() { return {}; } }, hotelRatios: new Map(), priceIndex: new Map() } };
@@ -43,4 +43,18 @@ test('the paired staging engine reaches only the two price addresses and stops a
   await assert.rejects(fetch(fare, init), /request cap/);
   assert.equal(calls.length, 2);
   assert.ok(!JSON.stringify(describe('ignav', {}, '{"itineraries":[{"ignav_id":"secret-offer","price":{"amount":10,"currency":"CAD"}}]}')).includes('secret-offer'));
+});
+
+test('the paired staging engine gives the planner the learned hotel prices and the price index', async () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), now = Date.now();
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gv008-')), 'map.json.gz');
+  fs.writeFileSync(file, require('node:zlib').gzipSync(JSON.stringify({ takenAt: new Date(now).toISOString(), partitions: {}, memory: [['porto_pt', { ratio: 1.4, n: 9, at: now }]],
+    priceIndex: [{ cityId: 'porto-pt', levelRatio: 1.2, collectedAt: new Date(now - 1000).toISOString(), ttlMs: now + 864e5 }] })));
+  const { options } = recorded(file), table = { dynamo: options.dynamo, fresh: true, env: { FARE_MAP_TABLE: 'recorded', PRICE_INDEX_STORAGE: 'on', PRICE_INDEX_PLANNING: 'on' } };
+  // The trip builder calls these loaders itself; an empty answer would silently replace the maps passed in.
+  const memory = await require('../../backend/services/domain/live-fares/hotel-price-memory').load(table);
+  const index = await require('../../backend/services/domain/pricing/hotel-price-index/store').loadAll(table);
+  assert.equal(memory.get('porto_pt')?.ratio, 1.4);
+  assert.equal(index.get('porto-pt')?.levelRatio, 1.2);
+  fs.rmSync(path.dirname(file), { recursive: true });
 });
