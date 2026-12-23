@@ -18,7 +18,7 @@ const DAY = 86400000, isoDay = engine._internal.isoDay, dayNum = engine._interna
 const SOURCE = 'trip-bank';
 // How far each kind of evidence was from the live price in the recorded observations: median ratio and spread of its log.
 const ERROR = Object.freeze({ checked: { mid: 1, sd: 0.08 }, calendar: { mid: 1.05, sd: 0.15 }, saved: { mid: 1.36, sd: 0.33 }, hotel: { sd: 0.3 } });
-const DEFAULTS = Object.freeze({ perNeed: 10, flightRequests: 400, stayRequests: 600, maxCandidatesPerNeed: 4000, minChance: 0.35, minUse: 0.6, spend: 0.9, holdMs: 36 * 3600000, maxStates: 6e6, tailDays: 24 });
+const DEFAULTS = Object.freeze({ perNeed: 10, flightRequests: 400, stayRequests: 600, maxCandidatesPerNeed: 4000, minChance: 0.35, minUse: 0.6, spend: 0.9, holdMs: 36 * 3600000, maxStates: 6e6, tailDays: 24, maxPerCity: Infinity });
 
 function normal(z) { // cumulative normal, Abramowitz-Stegun 26.2.17
   const t = 1 / (1 + 0.2316419 * Math.abs(z)), d = 0.3989423 * Math.exp(-z * z / 2);
@@ -124,7 +124,7 @@ async function build({ origin, cities, fares, needs, now, checkLeg, checkStay, s
     const n = open.filter(x => !x.done && x.held.length < o.perNeed).sort((a, b) => b.weight / (1 + b.held.length) - a.weight / (1 + a.held.length))[0]; if (!n) break;
     let best = null;
     for (const t of n.list) {
-      if (n.tried.has(t)) continue; const c = chance(t, n, book, level); if (!c || c.p < o.minChance) continue;
+      if (n.tried.has(t) || t.cities.some(x => (cityUse.get(x.cityId) || 0) >= o.maxPerCity)) continue; const c = chance(t, n, book, level); if (!c || c.p < o.minChance) continue;
       const fresh = t.legs.filter(l => !book.has(legKey(l))).length, value = c.p * worth(t, c, n.held, cityUse) / (2 + fresh);
       if (!best || value > best.value) best = { t, value, fresh };
     }

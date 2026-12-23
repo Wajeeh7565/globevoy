@@ -153,3 +153,9 @@ test('the comparison gives Explore its own allowance and still stops at it', asy
   const f = gate({ mode: 'dry', allowance, sends, phase: { now: 'search', price: () => 300 } }), ask = () => f('https://ignav.com/api/fares/one-way', { method: 'POST', body: JSON.stringify({ origin: 'YYZ', destination: 'LIS', departure_date: '2027-02-04' }) });
   await ask(); await assert.rejects(ask(), /request cap/); allowance.cap = sends.length + 1; await ask(); await assert.rejects(ask(), /request cap/); assert.equal(sends.length, 2);
 });
+
+test('a limit per city keeps one city from filling the bank; without it nothing changes', async () => {
+  const uses = r => { const n = {}; for (const g of r.groups.values()) for (const c of [...g.variants.values()][0].order) n[c] = (n[c] || 0) + 1; return Math.max(0, ...Object.values(n)); };
+  const free = await run(), same = await run({ options: { maxPerCity: Infinity } }), capped = await run({ options: { maxPerCity: 1 } });
+  assert.equal(same.groups.size, free.groups.size); assert.ok(capped.groups.size > 0); assert.ok(uses(capped) <= 1);
+});
