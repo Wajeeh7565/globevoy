@@ -20,6 +20,8 @@ function themeWow(cityId) {
   return 0.6 * Math.max(...t) / 5 + 0.4 * t.filter(v => v >= 4).length / t.length;
 }
 
+function themeScore(cityId, theme) { themeWow(cityId); return Number(intel.get(cityId)?.themeScores?.[theme]) || 0; }
+
 // priceIndex: Map cityId -> summary with levelRatio (Price Index rows, PI#city).
 function buildCities(priceIndex = new Map()) {
   const cities = new Map(), excluded = { noHotelEvidence: 0, noCoordinates: 0 };
@@ -62,4 +64,4 @@ function snapshotFares(snapshot) {
   return out;
 }
 
-module.exports = { buildCities, resolveOrigin, snapshotFares, constants: { HOTEL_TAX, REGIONAL_MARGIN, DEFAULT_LEVEL, MIN_GOOD_HOTELS } };
+module.exports = { themeScore, buildCities, resolveOrigin, snapshotFares, constants: { HOTEL_TAX, REGIONAL_MARGIN, DEFAULT_LEVEL, MIN_GOOD_HOTELS } };

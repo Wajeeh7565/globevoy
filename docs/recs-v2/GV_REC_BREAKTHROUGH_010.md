@@ -1,0 +1,199 @@
+# GV-REC-BREAKTHROUGH-010: check trips before the customer asks
+
+22 December 2026. Branch `claude/rec-breakthrough-010`, built on 009. Everything new is **off by default**. Nothing was pushed, merged or
+deployed. Production and staging were not touched.
+
+## In simple English
+
+GlobeVoy guesses trips from old saved prices and finds out whether they are real **while the customer waits**. More than half of the guesses
+fail. We kept improving the guessing. The better idea is to stop guessing: check trips quietly **beforehand**, keep the ones that pass, and
+start every search from them. I call it the **trip bank**. The final live check before a trip is shown stays exactly as it is.
+
+A working prototype exists. In a simulation built from our own recorded supplier prices, 72 searches gave:
+
+| 72 searches (36 requests, 2 sets of visitors) | V55 today | V55 + trip bank |
+|---|---|---|
+| Trips shown | 105 | **151** |
+| Pages with three trips | 11 | **28** |
+| Empty pages | 10 | **2** |
+| Trips with more than one country | 24 | **62** |
+| Different cities | 40 | **53** |
+| Live checks that passed | 105 of 244 | **152 of 219** |
+| First Explore click worked | 16 of 62 | **43 of 70** |
+| Typical search time | 16.4 and 15.7 s | **14.3 and 14.1 s** |
+| Supplier requests | 1,087 | 1,216 (12% more) |
+| Pages where a city appears twice | 2 | 12 (worse) |
+
+36 pages got more trips and 5 got fewer. 28 got more multi-country trips and 2 got fewer. The Explore line also includes the new Explore
+order from 009.
+
+**This is a simulation, not live proof.** The bank and the test use the same model of prices, which favours the bank. The live test that
+would settle it is prepared below and needs approval.
+
+## 1. Why GlobeVoy struggles
+
+1. **It plans with prices that are too low.** A saved fare for the exact day is 1.30 times too low in the middle, and 1.60 when the day is
+   estimated. A multi-city trip adds three or four such fares, so the error builds up.
+2. **It learns the truth too late.** A search has about 16 seconds and 20 supplier requests: three to five trips can be checked. V55 passed
+   105 of 244 checks in this simulation, and about 60% live.
+3. **It forgets what it learned.** A trip that passed for one customer passes again 15 to 21 hours later 32 times out of 33. We threw that
+   knowledge away after every search.
+4. **The catalogue built for this was never connected.** Production reads a temporary folder that AWS empties after three days, nobody
+   scheduled the builder, and when the folder is empty the search silently carries on without it. It would not have helped anyway: it held
+   unchecked trips made from the same low fares, and most broke the website's own comfort rules.
+5. **Some requests cannot be met by anybody.** With realistic prices from Toronto there is almost no comfortable multi-city trip for C$1,500, and only
+   4 to 12 a month at C$2,000 for one traveller (none for two). At C$3,000 for one there are 200 to 750 a month. No algorithm changes that.
+6. **We only add up one-way tickets.** Nobody has measured whether one multi-city ticket is cheaper. See idea 3.
+
+So yes, the architecture was limiting us: not the algorithm that ranks trips, but the moment at which trips are checked.
+
+## 2. Ideas, ranked by likely effect
+
+| # | Idea | Status | Why |
+|---|---|---|---|
+| 1 | **Trip bank:** check trips beforehand, spend each request where it teaches most, reuse every flight in several trips | Prototype works | Table above |
+| 2 | **Wider price calendar:** Ignav Calendar for more cities, above all flights *between* cities outside Europe | Needs approval (paid) | Calendar prices are 1.05 times too low, not 1.30. Today it knows 108 cities from Toronto but only 62 city pairs, mostly European |
+| 3 | **One ticket for the whole trip:** Ignav prices up to four flights in one request | Test prepared | Could replace three requests with one, and may be cheaper. Unknown until measured |
+| 4 | **Learn from every search:** put each trip that passes a customer's live check into the bank | Next step, small | Free: the check is already paid for |
+| 5 | **Tell the customer the truth about budget:** "For C$2,000 we found one-city trips; multi-country usually starts near C$2,500" | Product decision | Fixes what no algorithm can |
+| 6 | **Hub and hidden-gem strategy:** cheap hub first, short hop to a lesser-known city | Inside the bank | Every flight to a hub is reused by many trips: the full bank paid for 373 flight prices and reused them 723 times |
+| 7 | **Machine learning:** predict which trips pass, then which ones people click | Later | There are too few searches and booking clicks so far. A bank also produces the training data |
+
+**Tried and not recommended**
+
+- **Calendar prices on their own, without a bank:** 55 trips against 56, multi-country 8 against 13. Better prices without more time to check
+  do not help. The calendar is worth paying for only as food for the bank.
+- **AI agents that plan trips:** in published tests a language model alone produced a valid plan 0.6% of the time, against about 97% when a
+  solver did the planning ([paper](https://arxiv.org/html/2402.01622v4)). Use AI to understand wishes and to describe trips, never to choose
+  flights or prices.
+
+## 3. How the prototype works
+
+1. **List.** Every comfortable two- and three-city trip for a month, on calendar prices, or on saved fares raised by their measured error.
+2. **Choose.** For each need (month, budget, travellers) take the trip with the best mix of chance to fit, more than one country, appeal, new
+   cities and new parts of the world, per request spent.
+3. **Check.** Flights first; stop as soon as the trip cannot fit. Then hotels from the real landing day. Then the comfort rules again.
+4. **Keep** the route, dates, flight prices and the budgets it fitted. **No hotel price, name or rate is kept.** Trips expire after 36 hours.
+5. **Search.** Matching trips are checked live first, and their hotels are asked together with their flights, because the landing day is
+   known. V55 fills every remaining place. With no match, the V55 answer is returned unchanged.
+
+| Bank for Toronto, January to March | 100 requests | 200 | 400 (used 373) |
+|---|---|---|---|
+| Different trips | 11 | 27 | 64 |
+| Cities / countries | 14 / 11 | 34 / 23 | 63 / 37 |
+| Trips shown in 36 searches (V55: 56) | not run | 68 | 77 |
+| Multi-country shown (V55: 13) | not run | 28 | 37 |
+
+The 100 column was built before the region balance below was added. The two bank rows at the bottom were measured before the last page-order fix;
+with it the full bank shows 77 trips, 32 of them multi-country.
+
+**By budget** (both sets of visitors):
+
+| Budget | Trips, V55 | Trips, bank | Multi-country, V55 | Multi-country, bank |
+|---|---|---|---|---|
+| C$1,500 | 16 | 18 | 0 | 0 |
+| C$2,000 | 20 | 22 | 0 | 0 |
+| C$2,500 | 16 | 22 | 3 | 4 |
+| C$3,000 | 24 | 31 | 6 | 10 |
+| C$4,000 | 17 | 26 | 7 | 22 |
+| C$5,000 | 12 | 32 | 8 | 26 |
+
+**Corrected on the way:** old catalogue trips broke the comfort rules; hotels were priced from the departure day; the first bank was three
+quarters Europe only (now 34 of 64, with Africa, Asia and Latin America in the rest); one page could offer the same city twice.
+
+**Questionnaire.** The bank already orders trips by enjoyed themes (`interests=beach,food`). The website keeps those answers in the
+browser tab and does not send them, so this has no effect until the page passes them on.
+
+## 4. What our existing resources can do
+
+| Resource | Verdict |
+|---|---|
+| Ignav one-way and Calendar | Enough for the bank. Its [terms](https://ignav.com/terms) allow keeping prices |
+| Nuitée | Enough for hotels. We may not keep its rates; the bank keeps only "this trip fitted C$3,000". **Ask Nuitée to confirm that in writing** |
+| Travelpayouts saved fares | Useful to find places, not to promise prices |
+| EC2 collector | Right place to run the builder. It is small, but the work is mostly waiting for replies |
+| Existing catalogue code | Reused: storage, versions, expiry, loading |
+| Duffel | Leave as it is. Free up to 1,500 searches per booking, then US$0.005 each ([source](https://help.duffel.com/hc/en-gb/articles/4412912264466-What-is-Excess-Search)); we have far too few bookings for that ratio |
+| AeroDataBox | Not needed for this |
+
+## 5. What to buy
+
+**Nothing new.** A higher Ignav limit is the only spending I would support, and only after the live test.
+
+| Offer | Decision | Reason |
+|---|---|---|
+| Aviasales live search | No | Requires 50,000 monthly users, and only searches started by a user ([rules](https://support.travelpayouts.com/hc/en-us/articles/30565016140434-Aviasales-Flight-Search-API-real-time-and-multi-city-search)) |
+| Skyscanner | No | About 100,000 monthly users expected ([source](https://ignav.com/docs/skyscanner-api-access)) |
+| Kiwi Tequila / Nomad | Ask, do not wait | Orders cities by itself, but is for approved partners only ([source](https://www.vervotech.com/hub/integrations/tequila-api/)) |
+| Amadeus self-service | No | Closed in July 2026 ([source](https://www.phocuswire.com/amadeus-shut-down-self-service-apis-portal-developers)) |
+| Travel MCP servers (Kiwi, Ignav, Nuitée) | No | The same prices through a chat tool; slower and harder to control than the direct connection |
+| SerpAPI | No | Paid trial already done |
+
+## 6. Costs per month
+
+Ignav costs US$2 per 1,000 requests ([price list](https://ignav.com/pricing)). Customer searches use 9.8 flight requests each (175 live test searches).
+
+| Item | Requests a month | US$ |
+|---|---|---|
+| Customer searches today (estimate) | not published here | not published here |
+| Bank, half size, every day | 6,000 | 12 |
+| Bank, full size, every day | 11,200 | 22 |
+| Calendar, today's size, weekly | 2,100 | 4 |
+| Calendar, wider, weekly | 5,500 | 11 |
+
+- **Recommended start:** half-size bank and today's calendar, about **US$16 a month more**. With the customer searches this
+  is **above the present limit of 10,000 requests**, so the limit must be raised first.
+- **Hotels:** Nuitée is free on the assumption of about one booking per 5,000 searches ([source](https://docs.nuitee.com/reference/api-pricing-usage-costs)).
+  A bank adds 6,000 to 11,000 hotel requests a month. Ask Nuitée before scheduling it.
+- **AWS:** a few small files and a job on the existing machine; I expect cents, not measured.
+
+## 7. Limits
+
+- **Toronto only.** No other city has a dated calendar. Most searches start there.
+- **C$2,000 and below gain little.** That is the reason for idea 5.
+- **Exact dates and children** use the normal search.
+- **Slow hotels remain.** 22 of 126 banked checks failed because a hotel reply took over 12 seconds; without those, 100 of 104 passed. The simulation cannot show what the
+  six-second hotel limit does about that.
+- **A city can appear twice on one page** (12 of 53 pages with two or more trips). It was 24 before the page-order fix.
+- **Popular bank trips repeat** between customers. Each visitor gets a different order, but the bank is 64 trips.
+- **Explore:** with the new order it offers fewer ideas (378 against about 480 per 36 searches).
+
+**A mistake to report.** While trying the builder in practice mode, 40 requests left this computer for Ignav with a fake key. All were
+refused (401). No real key or customer data was in them. Practice mode now closes the network, and a test checks it.
+
+## 8. Live tests, prepared and not run
+
+| Test | Question | Most it can cost |
+|---|---|---|
+| **A. Ticket shape** (`ops/trip-bank/ticket-shape-test.cjs`) | Is one multi-city ticket cheaper than three one-way tickets? 24 trips, both ways, same moment | 96 requests, US$0.19 |
+| **B. Real trip bank** (`ops/trip-bank/build.cjs`), then 25 searches on V55 and the same 25 with the bank, 15 to 24 hours later | Does the gain exist with real prices? | 400 flight and 600 hotel requests, then 1,000 requests: at most US$2.80 |
+
+Spent so far: about US$2.90 of the US$10 limit. Test B needs what 009 needed: an isolated staging version, a temporary read permission for the
+two keys, an end time, and staging returned to normal afterwards. Test A needs the Ignav key, which I do not have.
+
+**Decide before looking:** go on if the bank shows at least 20% more trips *and* twice the multi-country trips, with no more empty pages. If fewer
+than 75% of banked trips pass, stop and find out why.
+
+## 9. Roadmap
+
+1. **Now:** review `release/rec-explore-hotel-limit` (six-second hotel limit and Explore order, both off).
+2. **After approval:** tests A and B.
+3. **If B passes (about a week of work):** builder on the collector, daily, half size; a permanent storage folder with its own read permission
+   and an **alarm when it is empty or old**, so it cannot fail silently again; written answer from Nuitée; Ignav limit raised.
+4. **Then:** bank on for team members only, then a share of Toronto visitors, compared with V55. One setting switches it off.
+5. **Later:** learn from every search, wider calendar, Vancouver and Montreal, questionnaire answers sent to the search, whole-trip tickets if A says
+   so, machine learning when there is enough data.
+
+## Evidence and checks
+
+- **Simulation:** 36 Toronto requests (January to March 2027, C$1,500 to C$5,000, one or two adults), production V55 settings, learned hotel prices
+  and recorded fare map. Flights use exact live prices where we have them, otherwise calendar or saved prices times the measured error. Every
+  version sees the same prices and recorded reply times. The bank sees prices from 20 hours earlier, moved by the drift we measured.
+- **Code:** `backend/services/domain/trip-bank/`, small additions in the opportunity files, `generated-tour.js` and `nuitee-live-stays.js`.
+  Settings: `FARE_MAP_TRIP_BANK`, `FARE_MAP_TRIP_BANK_BUCKET`.
+- **Tests:** repo, backend, providers, account, performance, syntax, release, frontend and web all pass. The browser group was not run; three of its
+  account tests already failed before this work.
+- **Research behind the design:** trip design as an optimisation problem ([1](https://optimization-online.org/?p=16550),
+  [2](https://pure.bit.edu.cn/en/publications/travel-itinerary-problem/)), what to refresh with a limited budget
+  ([PNAS 2018](https://www.erichorvitz.com/Crawl_1801519115.full.pdf)), recommending to people we know little about
+  ([Booking.com](https://arxiv.org/pdf/1607.07904)).

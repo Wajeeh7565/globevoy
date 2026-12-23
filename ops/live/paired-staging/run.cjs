@@ -3,7 +3,7 @@
 //   node run.cjs --csv <file> --version <n> --mode dry|live --out <ndjson> [--runs 1,2] [--dates month|fixed] [--total 1000] [--parallel 2 | --together] [--sets <json>]
 // The total cap covers every line already in the output file, reserves each search's full allowance before it starts, and a
 // search whose answer is lost is counted at its full allowance. No call is ever retried.
-const fs = require('node:fs'), https = require('node:https'), crypto = require('node:crypto'), { execSync } = require('node:child_process');
+const fs = require('node:fs');
 const argv = process.argv.slice(2), arg = (n, d) => { const i = argv.indexOf('--' + n); return i < 0 ? d : argv[i + 1]; };
 const mode = arg('mode', 'dry'), out = arg('out'), version = arg('version'), dates = arg('dates', 'month'), TOTAL = Math.min(1000, Number(arg('total', 1000))), parallel = Math.min(4, Number(arg('parallel', 2)));
 if (!out || !/^\d+$/.test(version || '') || !['dry', 'live', 'access'].includes(mode)) { console.error('see the header'); process.exit(2); }
@@ -12,22 +12,7 @@ const FLAGS = Object.fromEntries('FARE_MAP_ARRIVAL_AWARE FARE_MAP_LEG_DATES FARE
 const extra = JSON.parse(arg('extra', '{}'));
 // --sets: settings per name in the CSV's algorithm column, e.g. '{"three":{"NUITEE_SEARCH_SECONDS":"6"}}'. A name without a set runs V55.
 const sets = { '007': { ...FLAGS, ...extra }, ...JSON.parse(arg('sets', '{}')) }, together = argv.includes('--together');
-// The sign-in token lasts about 15 minutes, so it is read again when it is close to its end.
-let K = null;
-const token = () => { if (!K || (K.Expiration && Date.parse(K.Expiration) - Date.now() < 4 * 60000)) K = JSON.parse(execSync('aws configure export-credentials --format process').toString()); };
-const agent = new https.Agent({ keepAlive: true });
-const hm = (k, d, e) => crypto.createHmac('sha256', k).update(d).digest(e), sha = d => crypto.createHash('sha256').update(d).digest('hex');
-function invoke(payload) {
-  token();
-  return new Promise((ok, bad) => {
-    const host = 'lambda.us-east-2.amazonaws.com', p = '/2015-03-31/functions/globevoy-recommendations-staging/invocations', qs = 'Qualifier=' + version, d = new Date().toISOString().replace(/[-:]|\.\d+/g, ''), day = d.slice(0, 8);
-    const h = { host, 'x-amz-date': d, ...(K.SessionToken ? { 'x-amz-security-token': K.SessionToken } : {}) }, names = Object.keys(h).sort(), signed = names.join(';'), scope = day + '/us-east-2/lambda/aws4_request';
-    const canon = ['POST', p, qs, names.map(n => n + ':' + h[n] + '\n').join(''), signed, sha(payload)].join('\n');
-    const sig = hm(hm(hm(hm(hm('AWS4' + K.SecretAccessKey, day), 'us-east-2'), 'lambda'), 'aws4_request'), ['AWS4-HMAC-SHA256', d, scope, sha(canon)].join('\n'), 'hex');
-    const r = https.request({ host, path: p + '?' + qs, method: 'POST', agent, headers: { ...h, 'content-length': Buffer.byteLength(payload), authorization: `AWS4-HMAC-SHA256 Credential=${K.AccessKeyId}/${scope}, SignedHeaders=${signed}, Signature=${sig}` } }, x => { let b = ''; x.on('data', c => b += c).on('end', () => ok({ status: x.statusCode, err: x.headers['x-amz-function-error'], body: b })); });
-    r.setTimeout(190000, () => r.destroy(Error('timeout'))); r.on('error', bad); r.end(payload);
-  });
-}
+const { invoke: call, token } = require('./invoke.cjs'), invoke = payload => call(version, payload);
 token();
 const past = fs.existsSync(out) ? fs.readFileSync(out, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : [];
 let used = past.reduce((n, r) => n + (r.counted || 0), 0), held = 0, stopped = null;

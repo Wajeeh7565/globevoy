@@ -76,7 +76,14 @@ function recorded(file) {
     hotelRatios: new Map(body.memory), priceIndex: new Map(body.priceIndex.map(x => [x.cityId, x])), allowCityExpansion: true, verificationPool: true } };
 }
 
-async function run({ mode, query, flags = {}, keys = {}, cap = 20, explore = true, snapshot, settings }) {
+// GV-REC-BREAKTHROUGH-010: a trip bank packed with the test (ops/trip-bank/build.cjs), read only when FARE_MAP_TRIP_BANK is on.
+function bankLoader(folder) {
+  if (!folder || !fs.existsSync(folder)) return null;
+  const store = require(D + 'opportunities/opportunity-catalogue-store'), source = require(D + 'opportunities/opportunity-candidate-source'), { resolveOrigin } = require(D + 'opportunities/opportunity-world');
+  return require(D + 'trip-bank/trip-bank').loader(source.cachedLoader(store.catalogueStore(store.fileBackend(folder), { prefix: 'trip-bank' }), { resolveOrigin }));
+}
+
+async function run({ mode, query, flags = {}, keys = {}, cap = 20, explore = true, snapshot, settings, bank }) {
   const s = JSON.parse(fs.readFileSync(settings, 'utf8')), live = mode === 'live', realFetch = globalThis.fetch;
   if (live && !(keys.ignav && /^prod_/.test(keys.nuitee || ''))) throw Error('keys');
   const env = { ...s, ENABLE_FARE_MAP_OPTIMIZER: 'true', ENABLE_GENERATED_TOUR_651A: 'true', FARE_MAP_TABLE: 'recorded', FARE_MAP_OPPORTUNITY_CATALOGUE: 'off', FARE_MAP_REQUIRE_LIVE: 'true', FARE_MAP_SHOW_ESTIMATES: 'false', FARE_MAP_OLD_ENGINE_FALLBACK: 'false',
@@ -91,7 +98,7 @@ async function run({ mode, query, flags = {}, keys = {}, cap = 20, explore = tru
   const sends = [], phase = { now: 'search', price: () => 300 }; globalThis.fetch = gate({ mode, cap, sends, phase, realFetch });
   const { getGeneratedTour } = require(D + 'tours/generated-tour'), selective = require(D + 'discovery/selective'), map = recorded(snapshot);
   const started = Date.now(), remaining = () => 88000 - (Date.now() - started); let telemetry = null;
-  const inject = { env, dynamo: { async send() { return {}; } }, fareMap: { env, now: Date.now(), ...map.options }, fareCache: false, getRemainingTimeInMillis: remaining,
+  const inject = { env, dynamo: { async send() { return {}; } }, tripBankLoader: bankLoader(bank), fareMap: { env, now: Date.now(), ...map.options }, fareCache: false, getRemainingTimeInMillis: remaining,
     getSecretValue: async () => JSON.stringify({ apiKey: live ? keys.nuitee : 'prod_dry_run_not_a_key' }), onVerification: v => { telemetry = v; } };
   // Dry mode prices each flight from the plan's own scale, so some trips pass and some fail.
   phase.price = b => { let h = 7; for (const c of [b.origin, b.destination, b.departure_date].join('>')) h = (h * 31 + c.charCodeAt(0)) >>> 0; return 120 + h % 420; };
@@ -109,7 +116,7 @@ async function run({ mode, query, flags = {}, keys = {}, cap = 20, explore = tru
         { getRemainingTimeInMillis: () => 88000 - (Date.now() - t) }, {}, (a, b) => getGeneratedTour(a, { ...b, ...inject, getRemainingTimeInMillis: () => 88000 - (Date.now() - t) }));
       console.info = info; const b = JSON.parse(r.body); Object.assign(clicked, { result: b.ok ? 'priced' : b.reason, code: lines[0]?.code || null, status: r.statusCode, ms: Date.now() - t, total: b.tour?.displayBudget?.lineItems?.exactTotal ?? null, attempts: telemetry?.attempts || [] }); }
   } else if (explore) clicked = { offered: 0, result: 'no-ideas' };
-  return { ok: true, snapshotTakenAt: map.takenAt, reason: result?.reason || null, cards, searchMs, planMs: result?.diagnostics?.ms ?? null, pool: result?.diagnostics?.poolSize ?? null, built: result?.diagnostics?.requirementCheck || null, verification: search, explore: clicked, sends, missing: [...map.missing].slice(0, 400) };
+  return { ok: true, checkedBefore: result?.diagnostics?.checkedBeforeFirstRound ?? null, snapshotTakenAt: map.takenAt, reason: result?.reason || null, cards, searchMs, planMs: result?.diagnostics?.ms ?? null, pool: result?.diagnostics?.poolSize ?? null, built: result?.diagnostics?.requirementCheck || null, verification: search, explore: clicked, sends, missing: [...map.missing].slice(0, 400) };
 }
 function card(t, home) {
   const cc = t.stops.map(s => String(s.countryCode || '').toUpperCase()), b = t.displayBudget || {}, l = b.lineItems || {};

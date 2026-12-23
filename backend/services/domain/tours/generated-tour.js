@@ -3799,7 +3799,11 @@ async function getFareMapGeneratedTourCore(query,options) {
       optimizerOptions.calendarDiscoveryRows=loadMatrix.catch(()=>null).then(m=>m?fareCalendar.calendarRows(m,[],months,nowMs):null);
       optimizerOptions.discoveryRows=optimizerOptions.calendarDiscoveryRows;}}
   // The current engine (with the Opportunity Engine when that is on) is also V2's fallback.
-  const currentEngine={search:(q,o)=>opportunitySource.enabled(opportunityEnv)
+  const tripBank=require('../trip-bank/trip-bank');
+  // GV-REC-BREAKTHROUGH-010 (FARE_MAP_TRIP_BANK=on, off by default): start from trips checked beforehand; nothing below changes.
+  const currentEngine={search:(q,o)=>tripBank.enabled(opportunityEnv)
+    ?opportunitySource.search(q,o,{optimizer,env:opportunityEnv,liveCheckMaxSends:options.liveCheckMaxSends,loadCatalogue:options.tripBankLoader||searchOptions.tripBankLoader||tripBank.defaultLoader(opportunityEnv)})
+    :opportunitySource.enabled(opportunityEnv)
     ?opportunitySource.search(q,o,{optimizer,env:opportunityEnv,liveCheckMaxSends:options.liveCheckMaxSends,loadCatalogue:options.opportunityCatalogueLoader||searchOptions.opportunityCatalogueLoader||opportunitySource.defaultLoader(opportunityEnv)})
     :optimizer.search(q,o)};
   const result=await currentOrPlannerV2(currentEngine,query,{...optimizerOptions,publicV2:options.publicV2},opportunityEnv,options.plannerV2Mode,options.plannerV2Team);
@@ -4466,7 +4470,8 @@ async function getFareMapGeneratedTourCore(query,options) {
     const n=Math.round(Number(env.NUITEE_EARLY_STAYS_MAX));return Number.isFinite(n)?Math.max(1,Math.min(4,n)):2;})();
   let earlyStaysUsed=0;
   reliabilityArm.earlyStays=earlyStays;
-  const hotelPrefetch=v2HotelPrefetch||earlyStays>0;
+  const bankOn=tripBank.enabled(opportunityEnv)&&!options.applyNuiteeLiveStays;// trip bank: landing days are known, so stays can be asked together with the flights
+  const hotelPrefetch=v2HotelPrefetch||earlyStays>0||bankOn;
   // V53: with PLANNER_V2_HOTEL_PREFETCH=on, a V2 team search already prefetches every candidate's stays, so
   // NUITEE_EARLY_STAYS adds nothing there; recorded so a team experiment is not read as its effect.
   if(earlyStays>0&&v2HotelPrefetch)diagnostics.earlyStaysCoveredByV2Prefetch=true;
@@ -4474,8 +4479,9 @@ async function getFareMapGeneratedTourCore(query,options) {
     (Boolean(options.plannerV2Team)&&(hardened||v55QualityOn||String(env.NUITEE_ARRIVAL_AWARE_PREFETCH||'').trim().toLowerCase()==='on'));
   const withPrefetch=fn=>hotelPrefetch?(t,verification)=>{
     const early=!v2HotelPrefetch;
-    if(!early||earlyStaysUsed<earlyStays){
-      if(early){earlyStaysUsed++;reliabilityArm.earlyStaysUsed=earlyStaysUsed;}
+    const known=bankOn&&t.fareMap?.opportunity?.checkedBefore===true;
+    if(!early||known||earlyStaysUsed<earlyStays){
+      if(early&&!known){earlyStaysUsed++;reliabilityArm.earlyStaysUsed=earlyStaysUsed;}
       try{require('../live-fares/nuitee-live-stays').prefetchNuiteeStays(t,pricingQuery,{...options,rateCache,verification,requirePrivateRoom,requireRepairEvidence:hardened,arrivalAwarePrefetch,...(hardened?{prefetchLimit:2}:{})});
         if(early)diagnostics.earlyStays=(diagnostics.earlyStays||0)+1;else diagnostics.v2HotelPrefetch=(diagnostics.v2HotelPrefetch||0)+1;}catch(_){}
     }
@@ -4784,6 +4790,12 @@ async function getFareMapGeneratedTourCore(query,options) {
               :queue.filter(t=>!picks.includes(t)&&tierOf(t)===ht&&realisticFit(t)).slice(0,3).sort((a,b)=>Number(b.budgetUse)-Number(a.budgetUse)||a.poolRank-b.poolRank)[0];
             if(fits(third)){picks.push(third);left-=sendsOf(third);diagnostics.firstRoundWeakMulti=weak;}
           }
+          // GV-REC-BREAKTHROUGH-010: trips that passed the same check earlier are the most dependable ones here, so they take
+          // the first round; the picks above fill what is left. Without a trip bank this list is empty.
+          const checkedBefore=queue.filter(t=>t.fareMap?.opportunity?.checkedBefore===true).slice(0,width);
+          if(checkedBefore.length){const usual=picks.filter(t=>!checkedBefore.includes(t));picks.length=0;left=session?session.remainingSends():Infinity;
+            for(const t of [...checkedBefore,...usual])if(picks.length<width&&fits(t)){picks.push(t);left-=sendsOf(t);}
+            if(!picks.length)picks.push(head);diagnostics.checkedBeforeFirstRound=picks.filter(t=>checkedBefore.includes(t)).length;}
           // Member fill (initial): after the lead's own picks, a member page adds the most confident trips
           // projected to fit (then realistic fits), up to want + 2 in the first round, while their maximum
           // sends still fit.

@@ -57,7 +57,7 @@ function serialize({ origin, cities, groups, model, stats, inputs, now, freshnes
       let variantUntil = Infinity;
       for (const l of v.legs) { const until = l.observedAt + (l.daily ? f.dailyMaxAgeMs : f.monthlyMaxAgeMs); staleAt = Math.min(staleAt, until); variantUntil = Math.min(variantUntil, until); }
       lastValidAt = Math.max(lastValidAt, variantUntil);
-      variants.push([v.order, v.nights, v.legs.map(encodeLeg), Math.round(v.hotelUsd * 100) / 100]);
+      variants.push([v.order, v.nights, v.legs.map(encodeLeg), Math.round(v.hotelUsd * 100) / 100, ...(v.fits ? [v.fits, v.lands || null] : [])]); // last two: trip bank only
     }
     opportunities.push([g.key, g.id, g.size, g.itineraries, variants]);
   }
@@ -90,10 +90,10 @@ function deserialize(manifest, chunks, { now = Date.now() } = {}) {
   let droppedStale = 0, variants = 0;
   for (const [key, id, size, itineraries, list] of body.opportunities) {
     const vs = new Map();
-    for (const [order, nights, legs, hotelUsd] of list) {
+    for (const [order, nights, legs, hotelUsd, fits, lands] of list) {
       const L = legs.map(decodeLeg);
       if (L[0].day <= today || L.some(l => l.observedAt + (l.daily ? f.dailyMaxAgeMs : f.monthlyMaxAgeMs) < now)) { droppedStale++; continue; }
-      vs.set(legsKey(L), { order, nights, legs: L, hotelUsd, flightUsd: L.reduce((s, l) => s + l.priceUsd, 0), totalNights: nights.reduce((a, b) => a + b, 0) });
+      vs.set(legsKey(L), { order, nights, legs: L, hotelUsd, flightUsd: L.reduce((s, l) => s + l.priceUsd, 0), totalNights: nights.reduce((a, b) => a + b, 0), ...(fits ? { fits, lands } : {}) });
       variants++;
     }
     if (vs.size) groups.set(key, { key, id, size, itineraries, variants: vs });

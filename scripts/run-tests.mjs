@@ -18,6 +18,7 @@ const groups = {
     ['node', '--test', 'tests/opportunities/opportunity-integration.test.cjs'],
     ['node', '--test', 'tests/opportunities/opportunity-builder.test.cjs'],
     ['node', '--test', 'tests/opportunities/pilot-arm.test.cjs'],
+    ['node', '--test', 'tests/backend/trip-bank.test.cjs'],
     ['node', '--test', 'tests/backend/search-activity.test.cjs'],
     ['python', '-B', 'tests/backend/search_activity_reporting_test.py'],
     ['python', '-B', 'tests/backend/searches_export_test.py'],
