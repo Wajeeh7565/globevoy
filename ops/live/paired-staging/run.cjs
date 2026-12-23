@@ -1,6 +1,6 @@
 'use strict';
 // GV-REC-RELIABILITY-008 operator runner: calls one published staging version directly, in the CSV's own order.
-//   node run.cjs --csv <file> --version <n> --mode dry|live --out <ndjson> [--runs 1,2] [--dates month|fixed] [--total 1000] [--parallel 2]
+//   node run.cjs --csv <file> --version <n> --mode dry|live --out <ndjson> [--runs 1,2] [--dates month|fixed] [--total 1000] [--parallel 2 | --together] [--sets <json>]
 // The total cap covers every line already in the output file, reserves each search's full allowance before it starts, and a
 // search whose answer is lost is counted at its full allowance. No call is ever retried.
 const fs = require('node:fs'), https = require('node:https'), crypto = require('node:crypto'), { execSync } = require('node:child_process');
@@ -10,6 +10,8 @@ if (!out || !/^\d+$/.test(version || '') || !['dry', 'live', 'access'].includes(
 const CITY = { YYZ: ['Toronto (YYZ)', 'main'], YVR: ['Vancouver (YVR)', 'main'], YUL: ['Montreal (YUL)', 'ca'], YYC: ['Calgary (YYC)', 'ca'] };
 const FLAGS = Object.fromEntries('FARE_MAP_ARRIVAL_AWARE FARE_MAP_LEG_DATES FARE_MAP_ONWARD_ESTIMATES FARE_MAP_LIKELY_FIRST FARE_MAP_CHECK_MEMORY FARE_MAP_CITY_SWEEP FARE_MAP_SAFE_SLOT_VARIETY NUITEE_MARKET_NAMES'.split(' ').map(k => [k, 'on']));
 const extra = JSON.parse(arg('extra', '{}'));
+// --sets: settings per name in the CSV's algorithm column, e.g. '{"three":{"NUITEE_SEARCH_SECONDS":"6"}}'. A name without a set runs V55.
+const sets = { '007': { ...FLAGS, ...extra }, ...JSON.parse(arg('sets', '{}')) }, together = argv.includes('--together');
 const K = JSON.parse(execSync('aws configure export-credentials --format process').toString()), agent = new https.Agent({ keepAlive: true });
 const hm = (k, d, e) => crypto.createHmac('sha256', k).update(d).digest(e), sha = d => crypto.createHash('sha256').update(d).digest('hex');
 function invoke(payload) {
@@ -31,7 +33,7 @@ async function one([run, pair, origin, budget, adults, departure, back, algorith
   held += cap; const t = Date.now(); let r, counted = cap;
   const when = dates === 'fixed' ? { departureDate: departure, returnDate: back, dateMode: 'exact', flexible: 'false' } : { month: departure.slice(0, 7) };
   try {
-    const o = await invoke(JSON.stringify({ test: 'GV-008', mode, cap, snapshot: CITY[origin][1], flags: algorithm === '007' ? { ...FLAGS, ...extra } : {}, query: { origin: CITY[origin][0], budget, currency: 'CAD', adults, passengers: adults, visitorId: 'gv008-' + pair, varietySeed: 'gv008-' + pair, ...when } }));
+    const o = await invoke(JSON.stringify({ test: 'GV-008', mode, cap, snapshot: CITY[origin][1], flags: sets[algorithm] || {}, query: { origin: CITY[origin][0], budget, currency: 'CAD', adults, passengers: adults, visitorId: 'gv008-' + pair, varietySeed: 'gv008-' + pair, ...when } }));
     r = JSON.parse(o.body); if (o.err || o.status !== 200) r = { ok: false, error: 'function ' + o.status + ' ' + String(r.errorType || r.Message || o.err).slice(0, 120) };
     if (Array.isArray(r.sends)) counted = r.sends.length; else if (/^(live-closed|keys-|mode)/.test(r.error || '')) counted = 0;
   } catch (e) { r = { ok: false, error: 'client ' + e.message.slice(0, 80) }; }
@@ -43,6 +45,9 @@ async function one([run, pair, origin, budget, adults, departure, back, algorith
 }
 (async () => {
   // The two versions of a pair run side by side, so both meet the same supplier prices.
-  await Promise.all(Array.from({ length: parallel }, async () => { while (list.length && !stopped) await one(list.shift()); }));
+  // --together: every version of a pair starts at the same moment and the next pair waits for all of them, so no version is
+  // answered from what the other one has just asked the supplier.
+  if (together) while (list.length && !stopped) { const pair = list[0][1], group = list.filter(r => r[1] === pair); list.splice(0, list.length, ...list.filter(r => r[1] !== pair)); await Promise.all(group.map(one)); }
+  else await Promise.all(Array.from({ length: parallel }, async () => { while (list.length && !stopped) await one(list.shift()); }));
   console.log('finished; requests', used, 'of', TOTAL, stopped ? 'STOPPED: ' + stopped : '');
 })();
