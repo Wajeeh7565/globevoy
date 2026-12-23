@@ -175,3 +175,21 @@ test('hotel pacing: waits only when the last minute is too full, and never for e
   assert.equal(waitMs([...at(10, 50000), ...at(12, 5000)], now, 22, 40), 10001);
   assert.equal(waitMs(at(40, 61000), now, 22, 40), 0); assert.equal(waitMs([], now, 50, 40), 0); assert.equal(waitMs(at(3, 20000), now, 50, 40), 40001);
 });
+
+test('the bank summary counts combinations, countries and needs', () => {
+  const { coverage } = require('../../ops/trip-bank/coverage.cjs'), city = (name, countryCode, region) => ({ name, countryCode, region });
+  const cities = new Map([['LIS', city('Lisbon', 'PT', 'europe')], ['OPO', city('Porto', 'PT', 'europe')], ['CMN', city('Casablanca', 'MA', 'africa')]]);
+  const v = (order, fits) => ({ order, nights: order.map(() => 3), fits }), need = { month: '2027-01', budgetUsd: 1470, adults: 1 };
+  const groups = new Map([['a', { variants: new Map([['1', v(['LIS', 'OPO'], [need])], ['2', v(['OPO', 'LIS'], [need])]]) }], ['b', { variants: new Map([['1', v(['LIS', 'CMN'], [])]]) }]]);
+  const c = coverage({ cities, groups });
+  assert.deepEqual([c.combinations, c.dated, c.multiCountry, c.moreThanOneRegion, c.cities[0], c.fits], [2, 3, 1, 1, ['Lisbon', 2], { '2027-01 2000 CAD x1': 1 }]);
+});
+
+test('the comparison summary uses complete pairs only and applies the fixed rule', () => {
+  const { compare } = require('../../ops/trip-bank/compare.cjs'), card = (route, multiCountry) => ({ route, multiCity: true, multiCountry, countries: [], flightsLive: true, staysLive: true });
+  const row = (pair, algorithm, cards) => ({ pair, algorithm, ok: true, cards, counted: 5, searchMs: 1000, verification: { attempts: [] }, explore: null });
+  const a = card('Rome 3n > Oslo 3n', true), b = card('Lisbon 3n > Porto 3n', false);
+  const r = compare([row(1, 'baseline', [a]), row(1, 'bank', [a, a]), row(2, 'baseline', [b]), row(2, 'bank', [b, b]), row(3, 'bank', [a, a, a])]);
+  assert.equal(r.completePairs, 2); assert.deepEqual([r.baseline.trips, r.bank.trips], [2, 4]); assert.deepEqual(r.rule, { trips20PercentMore: true, twiceMultiCountry: true, noMoreEmptyPages: true });
+  assert.equal(compare([row(1, 'baseline', [b]), row(1, 'bank', [b])]).rule.twiceMultiCountry, false);
+});
