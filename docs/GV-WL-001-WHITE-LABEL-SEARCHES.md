@@ -15,8 +15,7 @@ airports, dates, travellers and rooms. No API is called and no price is shown.
 They are attributes on the `white-label.js` tag in `results.html` and `booking.html`:
 
 - `data-hotels="true"`: on.
-- `data-flights="false"`: off until `flights.globevoy.com` (CNAME `whitelabel.travelpayouts.com`)
-  answers over HTTPS with a valid certificate. Until then every flight link would fail.
+- `data-flights="true"` enables comparison on `flights.globevoy.com`. Set it to `false` on both pages to disable flight links independently.
 
 Changing a page also needs its new hash in `ops/frontend/page-layout.json`.
 

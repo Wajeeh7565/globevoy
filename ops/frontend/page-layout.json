@@ -879,6 +879,20 @@
       "date": "2026-12-23",
       "reason": "White Label searches: hotels on, flights off until flights.globevoy.com works; script versions bumped",
       "approvedBy": "GV-WL-001 requested by owner; release not yet approved"
+    },
+    {
+      "page": "frontend/pages/booking.html",
+      "sha256": "26d089317c9b015656711e9abe1f7ae2d5ebac9c2e83bdc639e1aea0c5e7cf1f",
+      "date": "2026-12-23",
+      "reason": "Enable flight comparison alongside hotel searches",
+      "approvedBy": "GV-WL-001 owner request to enable flights"
+    },
+    {
+      "page": "frontend/pages/results.html",
+      "sha256": "b6b99a0a645e0d928f0b278870e68f5c1080843aaac54c2eacb79ccfb6b03f35",
+      "date": "2026-12-23",
+      "reason": "Enable flight comparison alongside hotel searches",
+      "approvedBy": "GV-WL-001 owner request to enable flights"
     }
   ]
 }

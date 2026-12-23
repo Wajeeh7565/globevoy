@@ -113,8 +113,8 @@ const soon = n => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10)
 const trip = { legs: [{ from: 'YYZ', to: 'LIS', departureDate: soon(30) }, { from: 'LIS', to: 'YYZ', departureDate: soon(35) }],
   stays: [{ city: 'Lisbon', country: 'Portugal', checkin: soon(30), checkout: soon(35) }], party: { adults: 2, rooms: 1 }, currency: 'CAD' };
 
-test('hotels are on, flights wait for their address, and flights and hotels switch on separately', () => {
-  for (const file of ['results', 'booking']) assert.match(fs.readFileSync(`frontend/pages/${file}.html`, 'utf8'), /white-label\.js[^>]*data-flights="false" data-hotels="true"/);
+test('flights and hotels are enabled on both pages and switch independently', () => {
+  for (const file of ['results', 'booking']) assert.match(fs.readFileSync(`frontend/pages/${file}.html`, 'utf8'), /white-label\.js[^>]*data-flights="true" data-hotels="true"/);
   assert.equal(page(false, false).api, undefined);
   const count = (f, h) => { const p = page(f, h); p.api.render(p.host, trip); return p.links().map(a => new URL(a.href).hostname); };
   assert.deepEqual(count(true, false), Array(3).fill('flights.globevoy.com'));

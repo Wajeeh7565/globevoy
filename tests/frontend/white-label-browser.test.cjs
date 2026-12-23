@@ -133,7 +133,7 @@ test('switched off, the pages show and link exactly what they do today', { timeo
   } finally { await browser.close(); preview.server.close(); }
 });
 
-test('as released: hotel searches show, and nothing links to the flight address yet', { timeout: 40000 }, async () => {
+test('release settings show both flight and hotel searches', { timeout: 40000 }, async () => {
   const flag = name => new RegExp(`data-${name}="true"`).test(require('node:fs').readFileSync('frontend/pages/results.html', 'utf8'));
   const preview = createPreview({ flights: flag('flights'), hotels: flag('hotels') }), site = await preview.listen(0);
   const browser = await chromium.launch({ headless: true, executablePath: process.env.GLOBEVOY_TEST_BROWSER_PATH, args: ['--disable-background-networking'] });
@@ -141,9 +141,9 @@ test('as released: hotel searches show, and nothing links to the flight address 
     const page = await browser.newPage();
     await page.route('**/*', r => (new URL(r.request().url()).origin === site ? r.continue() : r.abort()));
     await page.goto(site + '/results.html?origin=Toronto%20%28YYZ%29&budget=6000&adults=3&currency=CAD');
-    await page.locator('.gv-wl a').first().waitFor({ state: 'attached' });
+    await page.locator('#gv-white-label a[href^="https://globevoy.nuitee.link/"]').first().waitFor({ state: 'attached' });
     const hosts = await page.locator('.gv-wl a').evaluateAll(links => [...new Set(links.map(a => a.hostname))].sort());
-    assert.deepEqual(hosts, ['globevoy.nuitee.link', 'www.agoda.com']);
-    assert.equal(await page.locator('.gv-wl summary').first().textContent(), 'Search other hotels');
+    assert.deepEqual(hosts, ['flights.globevoy.com', 'globevoy.nuitee.link', 'www.agoda.com']);
+    assert.equal(await page.locator('.gv-wl summary').first().textContent(), 'Search other flights and hotels');
   } finally { await browser.close(); preview.server.close(); }
 });
