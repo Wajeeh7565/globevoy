@@ -135,3 +135,21 @@ test('the first trips on a page share no city where possible, and none is lost',
   const t = (...c) => ({ stops: c.map(cityId => ({ cityId })) }), a = t('rome', 'malaga'), b = t('malaga', 'prague'), c = t('lisbon', 'madrid'), d = t('rome', 'madrid');
   assert.deepEqual(source.spread([a, b, c, d]), [a, c, b, d]); assert.deepEqual(source.spread([a, d]), [a, d]);
 });
+
+test('Explore More with a bank: every other trip once, new places first, nothing lost', () => {
+  const { varied } = require(D + 'discovery/selective'), t = (ids, checkedBefore) => ({ stops: ids.map(cityId => ({ cityId })), fareMap: { opportunity: { checkedBefore } } });
+  const page = t(['rome', 'malaga']), a = t(['rome']), b = t(['lisbon', 'madrid']), c = t(['oslo', 'cork'], true), d = t(['madrid', 'porto'], true);
+  assert.deepEqual(varied([a, b, c, d], [page]), [c, d, a, b].sort((x, y) => [c, d, a, b].indexOf(x) - [c, d, a, b].indexOf(y)));
+  assert.deepEqual(source.otherTrips([page], [t(['malaga', 'rome']), b, t(['madrid', 'lisbon']), a]), [b, a]);
+});
+
+test('the extra Explore list never reaches the customer reply and is used for Explore alone', () => {
+  const s = fs.readFileSync(path.resolve(__dirname, '../../backend/services/domain/tours/generated-tour.js'), 'utf8');
+  assert.match(s, /explorePool=\[\],\.\.\.exposedResult\}=result;/); assert.equal((s.match(/explorePool/g) || []).length, 3);
+});
+
+test('the comparison gives Explore its own allowance and still stops at it', async () => {
+  const { gate } = require('../../ops/live/paired-staging/engine.cjs'), sends = [], allowance = { cap: 1 };
+  const f = gate({ mode: 'dry', allowance, sends, phase: { now: 'search', price: () => 300 } }), ask = () => f('https://ignav.com/api/fares/one-way', { method: 'POST', body: JSON.stringify({ origin: 'YYZ', destination: 'LIS', departure_date: '2027-02-04' }) });
+  await ask(); await assert.rejects(ask(), /request cap/); allowance.cap = sends.length + 1; await ask(); await assert.rejects(ask(), /request cap/); assert.equal(sends.length, 2);
+});

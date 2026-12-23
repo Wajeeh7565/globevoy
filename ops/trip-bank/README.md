@@ -25,3 +25,11 @@ contain `ops/trip-bank/checks.cjs`. Mode `check-dry` answers with made-up replie
 - **Go on** if the bank shows at least 20% more trips and twice the multi-country trips, with no more empty pages.
 - **Stop and explain** if fewer than 75% of the banked trips checked pass.
 - The only setting that differs is `FARE_MAP_TRIP_BANK=on`. At most 400 + 600 requests for the bank and 1,000 for the searches (US$2.80).
+
+**Added on 23 December 2026 at the owner's request, before any search was compared (GV-REC-EXPLORE-011):**
+
+- Every page checks **both** parts with live flight and hotel prices: the featured trips, and a click on the first Explore More idea.
+- Explore has its own 8 requests (`--explore-cap 8`), the same for both versions, so a search that used its 20 no longer skips the check.
+- The total stays at 1,000 requests. The runner stops before passing it.
+- With the bank on, Explore also offers the other checked trips and V55's own trips. Featured trips are the same with and without this.
+- Reported beside the main rule, not part of it: ideas per page, different cities, and clicks priced live.

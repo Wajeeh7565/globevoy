@@ -44,6 +44,6 @@ exports.handler = async e => {
   const child = fork(path.join(__dirname, 'engine.cjs'), { env: { PATH: process.env.PATH, NODE_ENV: 'production', TZ: 'UTC', GV_ROOT: path.join(__dirname, '../../..') }, execArgv: ['--max-old-space-size=1400'], stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
   const row = await new Promise(ok => { let r = null; const stop = setTimeout(() => child.kill('SIGKILL'), 175000);
     child.on('message', m => { r = m; }); child.on('exit', c => { clearTimeout(stop); ok(r || { ok: false, error: 'engine-exit-' + c }); });
-    child.send({ mode: e.mode, query: e.query, flags: e.flags, keys: given, cap, explore: e.explore !== false, snapshot: path.join(__dirname, 'data', e.snapshot === 'ca' ? 'ca.json.gz' : 'main.json.gz'), settings: path.join(__dirname, 'data/settings.json'), bank: path.join(__dirname, 'data/bank') }); });
+    child.send({ mode: e.mode, query: e.query, flags: e.flags, keys: given, cap, exploreCap: Math.min(8, Math.max(0, Number(e.exploreCap) || 0)), explore: e.explore !== false, snapshot: path.join(__dirname, 'data', e.snapshot === 'ca' ? 'ca.json.gz' : 'main.json.gz'), settings: path.join(__dirname, 'data/settings.json'), bank: path.join(__dirname, 'data/bank') }); });
   return { ...row, wallMs: Date.now() - t };
 };

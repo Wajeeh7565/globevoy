@@ -121,6 +121,12 @@ function spread(trips, first = 6) {
   return [...front, ...rest];
 }
 
+// Trips whose set of cities is not in the list yet, each set once.
+function otherTrips(list, more) {
+  const key = t => (t.stops || []).map(st => st.cityId).sort().join('+'), have = new Set(list.map(key));
+  return more.filter(t => { const k = key(t); if (!k || have.has(k)) return false; have.add(k); return true; });
+}
+
 async function search(query, options = {}, deps = {}) {
   const optimizer = deps.optimizer || require('../fare-map/fare-map-optimizer');
   const I = optimizer._internal, env = deps.env || options.env || process.env;
@@ -198,7 +204,10 @@ async function search(query, options = {}, deps = {}) {
     for (const t of base.pool || []) { if (pool.length >= size) break; const id = groupIdOfRoute(tourRouteKey(t)); if (!have.has(id) && !h.excluded.includes(id)) { have.add(id); pool.push({ ...t, poolRank: pool.length + 1 }); toppedUp++; } }
     if (roleCandidates && base.roleCandidates) for (const [role, list] of Object.entries(base.roleCandidates)) roleCandidates[role] = [...(roleCandidates[role] || []), ...list.filter(t => !(roleCandidates[role] || []).some(x => tourRouteKey(x) === tourRouteKey(t)))];
   }
-  return { ...base, tours, pool, ...(roleCandidates ? { roleCandidates } : {}), reason: null, diagnostics: { ...(base.diagnostics || {}), opportunityCatalogue: { used: true, ...info, optimizerPoolReplaced: (base.pool || []).length, toppedUpFromOptimizer: toppedUp } } };
+  // GV-REC-EXPLORE-011: with a trip bank, Explore More is offered every other checked trip and the normal search's own trips as
+  // well, not only what is left of this short list. Used for Explore alone; the featured trips come from the list as before.
+  const explorePool = pool.some(banked) ? otherTrips(pool, [...states.map(s => s.tour), ...(base.pool || [])]) : null;
+  return { ...base, tours, pool, ...(explorePool?.length ? { explorePool } : {}), ...(roleCandidates ? { roleCandidates } : {}), reason: null, diagnostics: { ...(base.diagnostics || {}), opportunityCatalogue: { used: true, ...info, optimizerPoolReplaced: (base.pool || []).length, toppedUpFromOptimizer: toppedUp } } };
 }
 function opt(o) { return { MULTI_CITY_FROM_USD: Number(o.MULTI_CITY_FROM_USD) || 1500 }; }
 
@@ -234,4 +243,4 @@ function defaultLoader(env = process.env) {
   return defaultLoaderCache.load;
 }
 
-module.exports = { spread, defaultLoader,  FLAG, enabled, search, history, groupIdOfRoute, tourRouteKey, failedRoutes, faresFor, cachedLoader };
+module.exports = { spread, otherTrips, defaultLoader,  FLAG, enabled, search, history, groupIdOfRoute, tourRouteKey, failedRoutes, faresFor, cachedLoader };

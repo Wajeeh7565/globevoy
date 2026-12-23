@@ -10,6 +10,8 @@ if (!out || !/^\d+$/.test(version || '') || !['dry', 'live', 'access'].includes(
 const CITY = { YYZ: ['Toronto (YYZ)', 'main'], YVR: ['Vancouver (YVR)', 'main'], YUL: ['Montreal (YUL)', 'ca'], YYC: ['Calgary (YYC)', 'ca'] };
 const FLAGS = Object.fromEntries('FARE_MAP_ARRIVAL_AWARE FARE_MAP_LEG_DATES FARE_MAP_ONWARD_ESTIMATES FARE_MAP_LIKELY_FIRST FARE_MAP_CHECK_MEMORY FARE_MAP_CITY_SWEEP FARE_MAP_SAFE_SLOT_VARIETY NUITEE_MARKET_NAMES'.split(' ').map(k => [k, 'on']));
 const extra = JSON.parse(arg('extra', '{}'));
+// --explore-cap 8: Explore More gets its own allowance on top of the search's 20. Both count towards --total.
+const EXPLORE = Math.min(8, Math.max(0, Number(arg('explore-cap', 0)) || 0));
 // --sets: settings per name in the CSV's algorithm column, e.g. '{"three":{"NUITEE_SEARCH_SECONDS":"6"}}'. A name without a set runs V55.
 const sets = { '007': { ...FLAGS, ...extra }, ...JSON.parse(arg('sets', '{}')) }, together = argv.includes('--together');
 const { invoke: call, token } = require('./invoke.cjs'), invoke = payload => call(version, payload);
@@ -19,11 +21,11 @@ let used = past.reduce((n, r) => n + (r.counted || 0), 0), held = 0, stopped = n
 const only = arg('runs', '') ? new Set(arg('runs').split(',')) : null, done = new Set(past.filter(r => !r.notRun).map(r => String(r.run)));
 const list = fs.readFileSync(arg('csv'), 'utf8').replace(/^\uFEFF/, '').trim().split(/\r?\n/).slice(1).map(l => l.split(',')).filter(r => (!only || only.has(r[0])) && !done.has(r[0]));
 async function one([run, pair, origin, budget, adults, departure, back, algorithm, max]) {
-  const cap = Math.min(20, Number(max)); if (used + held + cap > TOTAL) { stopped = 'total request cap'; return; }
+  const search = Math.min(20, Number(max)), cap = search + EXPLORE; if (used + held + cap > TOTAL) { stopped = 'total request cap'; return; }
   held += cap; const t = Date.now(); let r, counted = cap;
   const when = dates === 'fixed' ? { departureDate: departure, returnDate: back, dateMode: 'exact', flexible: 'false' } : { month: departure.slice(0, 7) };
   try {
-    const o = await invoke(JSON.stringify({ test: 'GV-008', mode, cap, snapshot: CITY[origin][1], flags: sets[algorithm] || {}, query: { origin: CITY[origin][0], budget, currency: 'CAD', adults, passengers: adults, visitorId: 'gv008-' + pair, varietySeed: 'gv008-' + pair, ...when } }));
+    const o = await invoke(JSON.stringify({ test: 'GV-008', mode, cap: search, exploreCap: EXPLORE, snapshot: CITY[origin][1], flags: sets[algorithm] || {}, query: { origin: CITY[origin][0], budget, currency: 'CAD', adults, passengers: adults, visitorId: 'gv008-' + pair, varietySeed: 'gv008-' + pair, ...when } }));
     r = JSON.parse(o.body); if (o.err || o.status !== 200) r = { ok: false, error: 'function ' + o.status + ' ' + String(r.errorType || r.Message || o.err).slice(0, 120) };
     if (o.status === 403 && !o.err) r.notRun = true; // AWS refused the call at the door: no search, no supplier request
     if (r.notRun) counted = 0; else if (Array.isArray(r.sends)) counted = r.sends.length; else if (/^(live-closed|keys-|mode)/.test(r.error || '')) counted = 0;

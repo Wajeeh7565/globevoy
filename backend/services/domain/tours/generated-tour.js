@@ -3821,7 +3821,7 @@ async function getFareMapGeneratedTourCore(query,options) {
   // GV-AVAILABILITY-002 (FARE_MAP_AVAILABILITY_FIRST=on): the optimizer's rescue trips (any tier,
   // projected to fit at live-like prices) join the queue too.
   const availOn=availabilityFirstOn(options.env||process.env);
-  let {singleCityBackups=[],fallbackBackups=[],rescueBackups=[],...exposedResult}=result;
+  let {singleCityBackups=[],fallbackBackups=[],rescueBackups=[],explorePool=[],...exposedResult}=result;
   if(tiersOn){const key=t=>(t?.stops||[]).map(st=>String(st.cityId||st.city||'').toLowerCase()).join('>');const seen=new Set((result.pool||[]).map(key));
     singleCityBackups=[...singleCityBackups,...fallbackBackups,...(availOn?rescueBackups:[])].filter(t=>{const k=key(t);if(seen.has(k))return false;seen.add(k);return true;});}
   // GV-FLIGHT-MEM-002: one recorder per search. After each live flight check the legs' live prices
@@ -4629,8 +4629,11 @@ async function getFareMapGeneratedTourCore(query,options) {
         return checked;
       });
     }
-    if (options.discoverySnapshot && !options.publicV2 && !v2Team)
-      options.discoverySnapshot(queue);
+    if (options.discoverySnapshot && !options.publicV2 && !v2Team) {
+      // GV-REC-EXPLORE-011: explorePool exists only with a trip bank. Same exclusions as the queue; a click still runs the full live check.
+      const more=explorePool.filter(t=>eligibleShape(t)&&!excluded.has(tripKey(t))&&notFailed(t)&&(!earlyFilter||earlyFilter(t)));
+      options.discoverySnapshot([...queue,...more],{wide:more.length>0});
+    }
     if((pilot||want===1)&&env.FARE_MAP_GUEST_ARRIVAL_RISK==='on'&&preferSaferGuestStart(queue))diagnostics.guestArrivalRiskReordered=true;
     // GV-RECS-GUEST-002 (FARE_MAP_GUEST_ORDER=on, off by default): a guest sees one trip, labelled
     // Best Use, so the pool's Lowest Cost slot is checked last for guests, and after a failed
