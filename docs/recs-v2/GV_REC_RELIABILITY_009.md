@@ -1,6 +1,6 @@
 # GV-REC-RELIABILITY-009: flight prices, variety, multi-country trips and Explore
 
-22 December 2026. Built on 008. No new supplier request, no product code change, nothing deployed.
+22 December 2026. Built on 008. No product code change, nothing deployed to production.
 
 **Method.** The trip builder replayed 25 searches (four Canadian cities, C$500 to C$5,000) with the supplier prices recorded in the 75
 staging searches of 008. Flights with a real price for that exact flight and day: 71% for V55, 79% with the three settings, 97% for 007. The
@@ -8,10 +8,44 @@ others used a real price of the same route on another day, or one drawn from the
 between versions mean nothing. V55 in the replay gave 64 trips and 65 of 103 checks passed; the live website gave 61 and 61 of 103. These are
 replayed results, not live ones.
 
-## Recommendation
+## Live test, 23 December 2026 (replaces the recommendation first written here)
 
-Release three existing settings together, on V55: `NUITEE_SEARCH_SECONDS=6` (008), `FARE_MAP_ARRIVAL_AWARE=on` (005) and
-`FARE_MAP_LIKELY_FIRST=on` (006). Replay with the measured reply times:
+50 live staging searches: 25 on V55 and the same 25 on V55 with `NUITEE_SEARCH_SECONDS=6`, `FARE_MAP_ARRIVAL_AWARE=on` and
+`FARE_MAP_LIKELY_FIRST=on`. Both versions of a search started at the same moment. 690 supplier requests (494 Ignav, 196 Nuitée), about
+US$0.99. Production was not touched; staging is back on its normal version.
+
+| 25 searches each | V55 | V55 + three settings |
+|---|---|---|
+| Trips shown | 62 | 60 |
+| Pages with 3 trips / no trip | 15 / 1 | 13 / 1 |
+| Multi-country trips | 9 | 7 |
+| Different cities / countries | 32 / 15 | 33 / 16 |
+| Explore clicks that worked | 8 of 15 | 13 of 15 |
+| Checks failed on price / overnight / time | 28 / 8 / 1 | 24 / 1 / 2 |
+| Median search | 14.5 s | 11.2 s |
+| Slowest tenth of hotel replies | 9.5 s | 6.0 s |
+| Supplier requests | 353 | 337 |
+
+- **Speed:** 18 searches faster, 3 slower; 2.0 s less in the middle.
+- **Explore:** where both versions were clicked, the new one was better 7 times and worse once. Small sample.
+- **Trips:** no gain. 2 pages had one more trip, 4 had one fewer, 19 the same. The replay below expected 47 to 59. It used the slow hotel
+  replies of 22 December; on 23 December only one V55 check ran out of time.
+
+**Why the pages differ.** With simulated suppliers and the same fares, `NUITEE_SEARCH_SECONDS=6` and `FARE_MAP_LIKELY_FIRST` leave all 25
+pages identical to V55. `FARE_MAP_ARRIVAL_AWARE` changes 20 of 25 and cuts the pool of trips by 19% (244 to 197). It counts nights from an
+*assumed* landing day before the real flight is known, so it can remove trips that would pass. V55 priced Cabo San Lucas (search 4) and
+Halifax (search 23) live; the new version never checked them.
+
+### Recommendation
+
+1. Release `NUITEE_SEARCH_SECONDS=6` and `FARE_MAP_LIKELY_FIRST=on` on V55. With simulated suppliers all 25 main pages are the same as V55. In
+   the replay Explore went from 16 of 37 to 29 of 39 working clicks over three visitors. This pair was not live-tested on its own.
+2. Hold `FARE_MAP_ARRIVAL_AWARE` until it moves such trips to the back of the queue instead of removing them.
+3. Hold the other 007 settings.
+
+## Replay before the live test
+
+Measured reply times of 22 December.
 
 | 25 searches | V55 today | V55 + 6 s | V55 + three settings | 007 + 6 s |
 |---|---|---|---|---|
@@ -24,8 +58,6 @@ Release three existing settings together, on V55: `NUITEE_SEARCH_SECONDS=6` (008
 | Checks failed on price / time | 27 / 17 | 27 / 5 | 19 / 5 | 19 / 6 |
 | Median search | 16.5 s | 13.2 s | 13.1 s | 13.8 s |
 | Supplier requests | 350 | 347 | 334 | 353 |
-
-The other five 007 settings add multi-city trips but no more trips, countries or working Explore clicks here. Hold them.
 
 ## 1. Flight prices
 
@@ -68,8 +100,4 @@ the ones that take longer to check. Faster hotel replies and `FARE_MAP_ARRIVAL_A
 
 In the live tests: production 5 of 13 clicks worked, corrected 007 12 of 15. Production failures were 5 on price and 3 on an overnight
 flight. The three 007 failures were all flights costing 1.6 to 1.8 times the plan. "Not clicked" rows in the 008 files are this test's own
-20-request limit, not a customer failure. The two settings above gave 12 of 14 in the replay without time limits, against 5 of 12.
-
-## Next
-
-A live check of V55 with the three settings against V55 today, side by side in staging, before any release.
+20-request limit, not a customer failure. `FARE_MAP_ARRIVAL_AWARE` with `FARE_MAP_LIKELY_FIRST` gave 12 of 14 in the replay without time limits, against 5 of 12.
