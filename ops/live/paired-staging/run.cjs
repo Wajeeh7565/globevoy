@@ -40,7 +40,10 @@ async function one([run, pair, origin, budget, adults, departure, back, algorith
   // The two versions of a pair run side by side, so both meet the same supplier prices.
   // --together: every version of a pair starts at the same moment and the next pair waits for all of them, so no version is
   // answered from what the other one has just asked the supplier.
-  if (together) while (list.length && !stopped) { const pair = list[0][1], group = list.filter(r => r[1] === pair); list.splice(0, list.length, ...list.filter(r => r[1] !== pair)); await Promise.all(group.map(one)); }
+  if (together) while (list.length && !stopped) { const pair = list[0][1], group = list.filter(r => r[1] === pair); list.splice(0, list.length, ...list.filter(r => r[1] !== pair));
+    // A pair starts only when the request limit has room for all of its versions.
+    if (used + group.reduce((n, r) => n + Math.min(20, Number(r[8])) + EXPLORE, 0) > TOTAL) { stopped = 'total request cap'; break; }
+    await Promise.all(group.map(one)); }
   else await Promise.all(Array.from({ length: parallel }, async () => { while (list.length && !stopped) await one(list.shift()); }));
   console.log('finished; requests', used, 'of', TOTAL, stopped ? 'STOPPED: ' + stopped : '');
 })();
