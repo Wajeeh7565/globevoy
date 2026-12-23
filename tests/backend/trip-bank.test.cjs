@@ -168,3 +168,10 @@ test('the first round takes checked trips in the bank order, not in the order of
   assert.deepEqual(new Function('queue', 'width', 'return ' + line[1])(queue, 2).map(x => x.id), ['two-countries', 'other']);
   assert.deepEqual(queue.map(x => x.id), ['cheap', 'usual', 'two-countries', 'other']);
 });
+
+test('hotel pacing: waits only when the last minute is too full, and never for ever', () => {
+  const { waitMs } = require('../../ops/live/paired-staging/pace.cjs'), now = 1e9, at = (n, ago) => Array(n).fill(now - ago);
+  assert.equal(waitMs(at(100, 1000), now, 22, 0), 0); assert.equal(waitMs(at(18, 1000), now, 22, 40), 0);
+  assert.equal(waitMs([...at(10, 50000), ...at(12, 5000)], now, 22, 40), 10001);
+  assert.equal(waitMs(at(40, 61000), now, 22, 40), 0); assert.equal(waitMs([], now, 50, 40), 0); assert.equal(waitMs(at(3, 20000), now, 50, 40), 40001);
+});

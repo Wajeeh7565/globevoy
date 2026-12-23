@@ -33,3 +33,15 @@ contain `ops/trip-bank/checks.cjs`. Mode `check-dry` answers with made-up replie
 - The total stays at 1,000 requests. The runner stops before passing it.
 - With the bank on, Explore also offers the other checked trips and V55's own trips. Featured trips are the same with and without this.
 - Reported beside the main rule, not part of it: ideas per page, different cities, and clicks priced live.
+
+## The approved retest (fixed on 23 December 2026, before any new result)
+
+Same 25 searches, same rule, same caps (400 + 600 requests for the bank, 1,000 for the searches, US$2.80), searches 15 to 24 hours after the
+bank is built. The first test missed the rule (see `docs/recs-v2/GV_REC_BREAKTHROUGH_010.md`). Changed since then, and nothing else:
+
+1. The first round takes checked trips in the bank's own order, multi-country first.
+2. The new bank holds no city in more than 12 trips (`--max-per-city 12`).
+3. At most about 40 hotel requests a minute (`--hotels-per-minute 40`), for both versions. Nuitee refused at about 54.
+
+Reported beside the rule, not part of it: trips with Portugal, different cities and trips, Explore ideas and clicks. The four pairs the first
+test did not reach (C$4,500 and C$5,000) are also reported separately, because the two tests are compared on the first 21.

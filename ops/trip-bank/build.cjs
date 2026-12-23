@@ -9,6 +9,8 @@
 //       keys and closes itself at its end time. The bank is written to a local folder in the catalogue's own format, next to
 //       requests.ndjson; the same command continues an interrupted run from that file.
 //
+//       --max-per-city 12: no city in more than 12 trips (default: no limit).
+//
 // Hard caps: 400 flight requests (US$0.80 at US$0.002) and 600 hotel requests. No retry. The first refusal, or five lost
 // answers in a row, stops the run and nothing is published. Toronto only, because only Toronto has a dated price calendar today.
 const fs = require('node:fs'), path = require('node:path'), zlib = require('node:zlib');
@@ -35,7 +37,7 @@ function world({ fares, snapshot, settings }) {
 }
 
 // ask(payload) -> the wrapper's answer. Kept separate so tests can answer without a network.
-async function run({ origin, cities, rows, stayLevel, needs, ask, caps = CAPS, now = Date.now(), mode = 'check', log = () => {}, journal = {} }) {
+async function run({ origin, cities, rows, stayLevel, needs, ask, caps = CAPS, now = Date.now(), mode = 'check', maxPerCity = Infinity, log = () => {}, journal = {} }) {
   const count = { flights: 0, stays: 0 }, known = new Map(); let lost = 0; const B = require(S + 'trip-bank/trip-bank');
   // journal: every request is written down at once. A run that was interrupted continues from it: requests already sent stay
   // counted, and flight answers already paid for are used again. Hotel prices are never written, only that one was asked.
@@ -49,7 +51,7 @@ async function run({ origin, cities, rows, stayLevel, needs, ask, caps = CAPS, n
     if (fatal) throw Error(fatal); if (lost >= 5) throw Error('stopped: five answers lost in a row');
     if ((count.flights + count.stays) % 50 === 0) log(`${count.flights} flight and ${count.stays} hotel requests`); return r?.ok ? r : { retry: true };
   };
-  const built = await B.build({ origin, cities, fares: rows, stayLevel, needs, now, options: { flightRequests: Math.min(caps.flights, CAPS.flights), stayRequests: Math.min(caps.stays, CAPS.stays), fareMaxAgeMs: 30 * 86400000 },
+  const built = await B.build({ origin, cities, fares: rows, stayLevel, needs, now, options: { flightRequests: Math.min(caps.flights, CAPS.flights), stayRequests: Math.min(caps.stays, CAPS.stays), maxPerCity, fareMaxAgeMs: 30 * 86400000 },
     checkLeg: async l => { const r = await question('flights', { leg: l }); return r.retry ? { retry: true } : r.none ? null : r; },
     checkStay: async s => { const r = await question('stays', { stay: { city: s.city.name, country: s.city.countryCode, checkin: s.checkin, nights: s.nights, adults: s.adults } }); return r.retry ? { retry: true } : r.none ? null : { usd: r.usd }; } });
   return { ...built, count };
@@ -76,6 +78,6 @@ if (require.main === module) (async () => {
   const { invoke } = require('../live/paired-staging/invoke.cjs');
   const folder = path.resolve(opt('--out')), file = path.join(folder, 'requests.ndjson'); fs.mkdirSync(folder, { recursive: true });
   const past = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)) : [];
-  const r = await run({ ...w, needs, log: console.log, journal: { past, write: x => fs.appendFileSync(file, JSON.stringify(x) + '\n') }, ask: async p => { const x = await invoke(opt('--version'), JSON.stringify(p)); return x.status === 200 && !x.err ? JSON.parse(x.body) : { ok: false, error: 'function ' + x.status }; } });
+  const r = await run({ ...w, needs, maxPerCity: Number(opt('--max-per-city')) || Infinity, log: console.log, journal: { past, write: x => fs.appendFileSync(file, JSON.stringify(x) + '\n') }, ask: async p => { const x = await invoke(opt('--version'), JSON.stringify(p)); return x.status === 200 && !x.err ? JSON.parse(x.body) : { ok: false, error: 'function ' + x.status }; } });
   console.log(JSON.stringify(r.report)); console.log(await publish(folder, { origin: w.origin, cities: w.cities, groups: r.groups }));
 })().catch(e => { console.error(e.message); process.exitCode = 1; });
