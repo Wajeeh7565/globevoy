@@ -18,3 +18,10 @@ Both paid runs need the owner's approval each time.
 contain `ops/trip-bank/checks.cjs`. Mode `check-dry` answers with made-up replies and closes the network, so use it first.
 
 `ticket-shape-test.cjs --run` reads `IGNAV_API_KEY` from the environment.
+
+## The approved live test (fixed on 23 December 2026, before any real result)
+
+- `live-searches.csv`: 25 Toronto searches, each on V55 (`baseline`) and on V55 with the bank (`bank`), started at the same moment.
+- **Go on** if the bank shows at least 20% more trips and twice the multi-country trips, with no more empty pages.
+- **Stop and explain** if fewer than 75% of the banked trips checked pass.
+- The only setting that differs is `FARE_MAP_TRIP_BANK=on`. At most 400 + 600 requests for the bank and 1,000 for the searches (US$2.80).

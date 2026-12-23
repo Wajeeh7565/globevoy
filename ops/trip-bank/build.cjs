@@ -6,10 +6,11 @@
 //       plan: lists the needs, the trips on paper and the most it may spend. Sends nothing.
 //   ... --run --approved-by <name> --version <isolated staging version> --out <folder>
 //       real: every question goes to one published staging version (paired-staging/handler.cjs, mode "check"), which holds the
-//       keys and closes itself at its end time. The bank is written to a local folder in the catalogue's own format.
+//       keys and closes itself at its end time. The bank is written to a local folder in the catalogue's own format, next to
+//       requests.ndjson; the same command continues an interrupted run from that file.
 //
-// Hard caps: 400 flight requests (US$0.80 at US$0.002) and 600 hotel requests. No retry; the first refusal stops the run and
-// nothing is published from it. Toronto only, because only Toronto has a dated price calendar today.
+// Hard caps: 400 flight requests (US$0.80 at US$0.002) and 600 hotel requests. No retry. The first refusal, or five lost
+// answers in a row, stops the run and nothing is published. Toronto only, because only Toronto has a dated price calendar today.
 const fs = require('node:fs'), path = require('node:path'), zlib = require('node:zlib');
 const S = path.resolve(__dirname, '../../backend/services/domain') + '/';
 const CAPS = { flights: 400, stays: 600 }, USD_PER_FLIGHT = 0.002;
@@ -27,18 +28,28 @@ function world({ fares, snapshot, settings }) {
   for (const c of cities.keys()) codeOf[metro(c)] = c; for (const h of origin.codes) codeOf[metro(h)] = origin.homeCode;
   const code = c => codeOf[metro(c)] || c, rows = fares.map(f => ({ ...f, from: code(f.from), to: code(f.to) }));
   for (const list of Object.values(snapshot.partitions || {})) for (const f of list) if (f.priceUsd > 0) rows.push({ from: code(f.origin), to: code(f.destination), date: f.departureDate, priceUsd: f.priceUsd, observedAt: f.observedAt, source: 'travelpayouts-cached' });
-  return { origin, cities, rows };
+  // Learned hotel prices, as the website applies them: how the real price of a city compares with the plan.
+  const learned = new Map(snapshot.memory || []), stayLevel = new Map(), planned = new Map([...cities.values()].map(c => [c.cityId, c.nightlyUsd])), nightly = require(S + 'routing/global-route-graph')._internal.nightlyUsd;
+  for (const r of require(S + 'fare-map/fare-map-optimizer')._internal.rows()) { const id = r.unifiedRegistry?.cityId, m = learned.get(String(id).replace(/-/g, '_')); if (planned.has(id) && m?.n >= 3) stayLevel.set(id, Math.min(3, Math.max(0.3, nightly(r) * m.ratio / planned.get(id)))); }
+  return { origin, cities, rows, stayLevel };
 }
 
 // ask(payload) -> the wrapper's answer. Kept separate so tests can answer without a network.
-async function run({ origin, cities, rows, needs, ask, caps = CAPS, now = Date.now(), mode = 'check', log = () => {} }) {
-  const count = { flights: 0, stays: 0 }, B = require(S + 'trip-bank/trip-bank');
+async function run({ origin, cities, rows, stayLevel, needs, ask, caps = CAPS, now = Date.now(), mode = 'check', log = () => {}, journal = {} }) {
+  const count = { flights: 0, stays: 0 }, known = new Map(); let lost = 0; const B = require(S + 'trip-bank/trip-bank');
+  // journal: every request is written down at once. A run that was interrupted continues from it: requests already sent stay
+  // counted, and flight answers already paid for are used again. Hotel prices are never written, only that one was asked.
+  for (const j of journal.past || []) { count[j.kind]++; if (j.kind === 'flights' && j.answer) known.set(j.key, j.answer); }
   const question = async (kind, body) => {
+    const key = kind === 'flights' ? body.leg.from + '>' + body.leg.to + '|' + body.leg.date : null; if (known.has(key)) return known.get(key);
     if (count[kind] >= Math.min(caps[kind], CAPS[kind])) throw Error('request cap'); count[kind]++;
-    const r = await ask({ test: 'GV-008', mode, ...body }); if (!r?.ok) throw Error('stopped: ' + String(r?.error || 'no answer').slice(0, 80));
-    if ((count.flights + count.stays) % 50 === 0) log(`${count.flights} flight and ${count.stays} hotel requests`); return r;
+    let r; try { r = await ask({ test: 'GV-008', mode, ...body }); } catch (_) { r = { ok: false, error: 'no answer' }; }
+    const fatal = !r?.ok && /refused|closed|keys-|mode|function 4/.test(String(r?.error)) ? 'stopped: ' + String(r.error).slice(0, 80) : null;
+    lost = r?.ok ? 0 : lost + 1; journal.write?.({ at: new Date().toISOString(), kind, ...(key ? { key, answer: r?.ok && !r.retry ? r : null } : {}), ok: !!r?.ok, ...(r?.error || r?.reason ? { why: String(r.error || r.reason).slice(0, 60) } : {}) });
+    if (fatal) throw Error(fatal); if (lost >= 5) throw Error('stopped: five answers lost in a row');
+    if ((count.flights + count.stays) % 50 === 0) log(`${count.flights} flight and ${count.stays} hotel requests`); return r?.ok ? r : { retry: true };
   };
-  const built = await B.build({ origin, cities, fares: rows, needs, now, options: { flightRequests: Math.min(caps.flights, CAPS.flights), stayRequests: Math.min(caps.stays, CAPS.stays), fareMaxAgeMs: 30 * 86400000 },
+  const built = await B.build({ origin, cities, fares: rows, stayLevel, needs, now, options: { flightRequests: Math.min(caps.flights, CAPS.flights), stayRequests: Math.min(caps.stays, CAPS.stays), fareMaxAgeMs: 30 * 86400000 },
     checkLeg: async l => { const r = await question('flights', { leg: l }); return r.retry ? { retry: true } : r.none ? null : r; },
     checkStay: async s => { const r = await question('stays', { stay: { city: s.city.name, country: s.city.countryCode, checkin: s.checkin, nights: s.nights, adults: s.adults } }); return r.retry ? { retry: true } : r.none ? null : { usd: r.usd }; } });
   return { ...built, count };
@@ -63,6 +74,8 @@ if (require.main === module) (async () => {
   }
   if (!opt('--approved-by') || !/^\d+$/.test(opt('--version', '')) || !opt('--out')) throw Error('refused: --approved-by, --version and --out are required');
   const { invoke } = require('../live/paired-staging/invoke.cjs');
-  const r = await run({ ...w, needs, log: console.log, ask: async p => { const x = await invoke(opt('--version'), JSON.stringify(p)); return x.status === 200 && !x.err ? JSON.parse(x.body) : { ok: false, error: 'function ' + x.status }; } });
-  console.log(JSON.stringify(r.report)); console.log(await publish(path.resolve(opt('--out')), { origin: w.origin, cities: w.cities, groups: r.groups }));
+  const folder = path.resolve(opt('--out')), file = path.join(folder, 'requests.ndjson'); fs.mkdirSync(folder, { recursive: true });
+  const past = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)) : [];
+  const r = await run({ ...w, needs, log: console.log, journal: { past, write: x => fs.appendFileSync(file, JSON.stringify(x) + '\n') }, ask: async p => { const x = await invoke(opt('--version'), JSON.stringify(p)); return x.status === 200 && !x.err ? JSON.parse(x.body) : { ok: false, error: 'function ' + x.status }; } });
+  console.log(JSON.stringify(r.report)); console.log(await publish(folder, { origin: w.origin, cities: w.cities, groups: r.groups }));
 })().catch(e => { console.error(e.message); process.exitCode = 1; });

@@ -114,6 +114,11 @@ test('the builder stops at its caps and on the first refusal', async () => {
   const needs = [{ month, budgetUsd: 1500, adults: 1 }], ok = p => p.leg ? { ok: true, priceUsd: 250, stops: 0, minutes: 400, arrives: p.leg.date + 'T10:00', observedAt: new Date(now).toISOString() } : { ok: true, usd: 200 };
   const r = await b.run({ origin, cities, rows, needs, now, caps: { flights: 9, stays: 6 }, ask: async p => ok(p) });
   assert.ok(r.count.flights > 0 && r.count.flights <= 9 && r.count.stays <= 6); assert.ok(r.groups.size > 0);
+  const notes = [], cut = await b.run({ origin, cities, rows, needs, now, caps: { flights: 9, stays: 6 }, journal: { write: x => notes.push(x) }, ask: async p => ok(p) });
+  assert.equal(notes.length, cut.count.flights + cut.count.stays); assert.equal(notes.some(x => x.kind === 'stays' && (x.answer || x.usd)), false, 'no hotel price is written');
+  const flown = notes.filter(x => x.kind === 'flights').map(x => x.key), again = []; await b.run({ origin, cities, rows, needs, now, caps: { flights: 20, stays: 20 }, journal: { past: notes }, ask: async p => { if (p.leg) again.push(p.leg.from + '>' + p.leg.to + '|' + p.leg.date); return ok(p); } });
+  assert.equal(again.some(k => flown.includes(k)), false, 'a paid answer is not bought twice');
+  let gone = 0; await assert.rejects(b.run({ origin, cities, rows, needs: [1300, 1500, 1700].map(budgetUsd => ({ ...needs[0], budgetUsd })), now, ask: async () => { gone++; throw Error('socket'); } }), /five answers/); assert.equal(gone, 5);
   let n = 0; await assert.rejects(b.run({ origin, cities, rows, needs, now, ask: async () => { n++; return { ok: false, error: 'supplier refused: 429' }; } }), /429/); assert.equal(n, 1);
   // Last: after a 429 the adapter itself refuses further requests in this process.
   const refuse = async () => ({ ok: false, status: 429, headers: { get: () => null }, text: async () => '{}' });
