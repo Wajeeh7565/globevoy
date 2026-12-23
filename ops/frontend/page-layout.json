@@ -865,6 +865,20 @@
       "date": "2026-12-21",
       "reason": "Root brand navigation and applicable guide footer or consent attribution hooks",
       "approvedBy": "GV-SEO-001 December local review"
+    },
+    {
+      "page": "frontend/pages/booking.html",
+      "sha256": "a11795f76ae827bfe317db6e9b0811bdbc9b37b344c29fd605adbd900b520fd3",
+      "date": "2026-12-23",
+      "reason": "White Label searches: hotels on, flights off until flights.globevoy.com works; script versions bumped",
+      "approvedBy": "GV-WL-001 requested by owner; release not yet approved"
+    },
+    {
+      "page": "frontend/pages/results.html",
+      "sha256": "cd63dd8128f6dd03587fe67b60ecc983ede6deb33513baf19d4c7c1aad982691",
+      "date": "2026-12-23",
+      "reason": "White Label searches: hotels on, flights off until flights.globevoy.com works; script versions bumped",
+      "approvedBy": "GV-WL-001 requested by owner; release not yet approved"
     }
   ]
 }

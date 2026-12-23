@@ -731,6 +731,12 @@ window.GVChoices = function ({result, search, valid, get, all, update}) {
       flight:'Flight fares couldn’t be confirmed',timeout:'The price check took too long',capacity:'Price checks are busy right now',
       expired:'This search has expired',changed:'This trip is no longer available',invalid:'This search needs refreshing',
       service:'Live prices are unavailable right now',unconfirmed:'The full price couldn’t be confirmed'};
+    // Flight and hotel searches for an Explore idea, with this search's party and rooms.
+    function searches(host, idea, open) {
+      const wl = window.GlobeVoyWhiteLabel, party = get().tour.passengerPricing;
+      wl?.render(host, { legs: wl.ideaLegs(idea), stays: wl.ideaStays(idea), currency: idea.currency || search.currency,
+        party: party?.adults ? party : search, open });
+    }
     function itinerary(idea){
       const modal=text('dialog','','gv-itinerary gvx');
       modal.setAttribute('aria-labelledby','gvx-title');
@@ -779,6 +785,7 @@ window.GVChoices = function ({result, search, valid, get, all, update}) {
         const acts=[close];
         if(['service','timeout','capacity'].includes(reason)&&x.until>Date.now()){const r=btn('',load);r.className='gvx-btn';r.innerHTML=XI.retry+'<span>Try the price check again</span>';acts.push(r)}
         if(['expired','invalid','changed','budget'].includes(reason)){const l=text('a','','gvx-btn');l.href='./index.html';l.innerHTML=XI.search+'<span>Adjust search</span>';acts.push(l)}
+        if (!['expired','invalid','changed'].includes(reason) && valid()) searches(panel, idea, true);
         foot.replaceChildren(...acts);
       }
       const invalidate=()=>failed('expired');
@@ -808,6 +815,7 @@ window.GVChoices = function ({result, search, valid, get, all, update}) {
           location.assign(S.tripDetailsUrl(q.tour,search));
         });
         go.className='gvx-btn is-primary';go.innerHTML='<span>Continue to trip details</span>'+XI.arrow;
+        searches(panel, idea);
         foot.replaceChildren(close,go);
         clearTimeout(timer);timer=setTimeout(invalidate,q.proof.expiresAt-Date.now()+1);
       }
@@ -853,6 +861,7 @@ window.GVChoices = function ({result, search, valid, get, all, update}) {
         view.innerHTML=XI.bolt+'<span>Check live price</span>';
         view.setAttribute('aria-label','Check live price for '+idea.stops.map(s=>s.city).join(' and '));
         body.querySelector('.xactions').append(view);
+        if (valid()) searches(body, idea);
         card.append(body);results.append(card);
       }
       paintMaps(results,list);paintPhotos(results,list);

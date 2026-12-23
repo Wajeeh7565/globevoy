@@ -208,6 +208,28 @@
     return { items, cur };
   }
 
+  // GlobeVoy's own search pages take the place of the plain partner searches. Links to an
+  // exact flight, hotel or room stay first, and keep the search beside them.
+  function addWhiteLabel(tour, items, cur, full) {
+    const wl = root.GlobeVoyWhiteLabel;
+    if (!wl) return;
+    const party = tour.passengerPricing, legs = legsOf(tour);
+    if (wl.on.flights) items.filter(it => it.kind !== 'hotel').forEach((it, i) => {
+      const url = it.kind === 'flight' && wl.flightLinks([legs[i]], party, cur.code).flights[0]?.href;
+      if (!url) return;
+      const exact = legs[i]?.booking?.exactItineraryHint || legs[i]?.booking?.status === 'provider-itinerary-hint';
+      Object.assign(it, { compareUrl: url, compareLabel: exact ? 'Other flights' : 'Compare flights' }, exact ? {} : { mainUrl: url });
+    });
+    if (!wl.on.hotels) return;
+    const hotels = items.filter(it => it.kind === 'hotel');
+    for (const link of wl.hotelLinks(wl.tourStays(tour, full), party, cur.code)) {
+      const it = hotels[link.index];
+      if (!it || !link.href) continue;
+      if (it.mainLabel === 'Find a hotel') Object.assign(it, { mainUrl: link.href, compareUrl: link.compare || it.mainUrl, compareLabel: 'Compare on Agoda' });
+      else Object.assign(it, { searchUrl: link.href, searchLabel: `Other hotels in ${link.city}` });
+    }
+  }
+
   function summaryOf(tour, items, cur, selected = tour) {
     const d = tour?.displayBudget || {};
     const search = root.GlobevoyTripSearch;
@@ -339,6 +361,7 @@
           mainUrl: '', compareUrl: '', altUrl: '', mainLabel: 'Revalidation required', locked: true });
       }
     }
+    if (!locked && !opts?.historical) addWhiteLabel(tour, items, cur, opts?.selected);
     const s = summaryOf(tour, items, cur, opts?.selected || tour);
     if (s.portfolio) cur.exact = true;
     if (s.costs) {
@@ -378,6 +401,7 @@
       const side = el(doc, 'div', { class: 'step-side gvb2-right' }, [
         el(doc, 'strong', { class: 'offer-price gvb2-price', text: money(it.price, cur) }), main]);
       const extra = [];
+      if (it.searchUrl && !booked) extra.push(el(doc, 'a', { class: 'gvb2-compare', href: it.searchUrl, target: '_blank', rel: 'noopener sponsored nofollow', text: it.searchLabel }));
       if (it.altUrl) extra.push(el(doc, 'a', { class: 'gvb2-compare', href: it.altUrl, target: '_blank', rel: 'noopener nofollow', text: it.altLabel }));
       if (it.compareUrl && (it.compareUrl !== mainUrl || it.ignav && !it.links)) extra.push(el(doc, 'a', { class: 'gvb2-compare', href: it.compareUrl, target: '_blank', rel: 'noopener nofollow', text: it.compareLabel }));
       const options = it.ignav && it.links && it.links.length > 1 ? it.links.map(l => ({ ...l, url: safeUrl(l.url) })).filter(l => l.url).slice(0, 6) : [];
@@ -503,6 +527,10 @@
       draw();
     }
     draw();
+    // The hotel city list loads after the page, so hotel searches join on the second pass.
+    if (!locked && !opts?.historical && root.GlobeVoyWhiteLabel?.on.hotels && !root.GlobeVoyHotelCities) {
+      root.GlobeVoyWhiteLabel.ready.then(() => { if (state.revision === revision) { addWhiteLabel(tour, items, cur, opts?.selected); draw(); } });
+    }
     return true;
   }
 

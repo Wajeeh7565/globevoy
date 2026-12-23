@@ -1,0 +1,16 @@
+/* Flight and hotel searches under a trip, an Explore idea or a price check. */
+#gv-white-label { margin-top: 12px; }
+.gv-wl { margin: 12px 0 0; border-top: 1px solid #d5dbdd; font: 400 14px/1.45 Archivo, sans-serif; color: #0b1a26; text-align: start; }
+.gv-wl summary { padding: 12px 0; color: #0b5c68; font-weight: 600; cursor: pointer; }
+.gv-wl ul { list-style: none; margin: 0; padding: 0; }
+.gv-wl li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 12px; padding: 6px 0; border-top: 1px solid #edf0f0; }
+.gv-wl-what { flex: 1 1 130px; min-width: 0; overflow-wrap: anywhere; }
+.gv-wl-what b { display: block; font-weight: 600; }
+.gv-wl-what small { display: block; font-size: 12.5px; color: #4f5e68; }
+.gv-wl-go { display: flex; flex-wrap: wrap; gap: 0 14px; }
+.gv-wl-go a { display: inline-flex; align-items: center; min-height: 44px; color: #0b5c68; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+.gv-wl p.gv-wl-head { margin: 8px 0 4px; font-weight: 600; font-size: 13px; color: #4f5e68; }
+.gv-wl p.gv-wl-note { margin: 10px 0 12px; font-size: 12.5px; color: #4f5e68; }
+.gv-wl :is(a, summary):focus-visible { outline: 2px solid #0b5c68; outline-offset: 2px; border-radius: 3px; }
+/* An open list grows its own card only, so the other cards keep their buttons in view. */
+.explore-list:has(.gv-wl[open]) { align-items: start; }

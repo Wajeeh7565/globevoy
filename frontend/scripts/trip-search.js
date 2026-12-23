@@ -90,7 +90,7 @@
       if (!ref || !ref.sid || Date.now() - ref.at > 6 * 3600000) return;
       const host = a.hostname.replace(/^www\./, '');
       // Booking partners only: photo credits, maps and licence links are not partner clicks.
-      if (!/(^|\.)(nuitee\.link|nuitee\.com|agoda\.com|tp\.media|aviasales\.[a-z.]+|travelpayouts\.com|ignav\.com|kiwi\.com|skyscanner\.[a-z.]+|booking\.com|expedia\.[a-z.]+|hotels\.com|trip\.com)$/i.test(host)) return;
+      if (!/(^|\.)(flights\.globevoy\.com|nuitee\.link|nuitee\.com|agoda\.com|tp\.media|aviasales\.[a-z.]+|travelpayouts\.com|ignav\.com|kiwi\.com|skyscanner\.[a-z.]+|booking\.com|expedia\.[a-z.]+|hotels\.com|trip\.com)$/i.test(host)) return;
       const text = (a.textContent + ' ' + (a.closest('[data-kind],section,li,article')?.textContent || '')).slice(0, 400);
       const kind = /hotel|stay|room|nuitee|agoda/i.test(host + ' ' + a.textContent) ? 'hotel' : /flight|fly|air|aviasales|ignav|kiwi|skyscanner/i.test(host + ' ' + text) ? 'flight' : 'other';
       // Price only when the link carries it; nearby page text gave wrong amounts (e.g. per night).
