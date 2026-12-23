@@ -218,7 +218,7 @@
       const url = it.kind === 'flight' && wl.flightLinks([legs[i]], party, cur.code).flights[0]?.href;
       if (!url) return;
       const exact = legs[i]?.booking?.exactItineraryHint || legs[i]?.booking?.status === 'provider-itinerary-hint';
-      Object.assign(it, { compareUrl: url, compareLabel: exact ? 'Other flights' : 'Compare flights' }, exact ? {} : { mainUrl: url });
+      Object.assign(it, { bags: true, compareUrl: url, compareLabel: exact ? 'Other flights' : 'Compare flights' }, exact ? {} : { mainUrl: url });
     });
     if (!wl.on.hotels) return;
     const hotels = items.filter(it => it.kind === 'hotel');
@@ -408,6 +408,7 @@
       if (options.length > 1) extra.push(el(doc, 'button', { type: 'button', class: 'gvb2-compare gvb2-linkbtn', 'aria-expanded': it.open ? 'true' : 'false',
         onclick: () => { it.open = !it.open; draw(); } }, [it.open ? 'Hide other options' : `${options.length - 1} more option${options.length > 2 ? 's' : ''}`]));
       if (extra.length) side.appendChild(el(doc, 'div', { class: 'gvb2-links' }, extra));
+      if (it.bags && !booked) side.appendChild(el(doc, 'p', { class: 'gvb2-bags', text: 'Bags may cost extra' }));
       side.appendChild(el(doc, 'label', { class: 'check gvb2-tick' }, [
         el(doc, 'input', { type: 'checkbox', checked: booked, onchange: () => { state.booked[it.id] = !booked; saveBooked(key, state.booked); draw(); } }),
         ' Mark as booked'
@@ -469,7 +470,8 @@
           el(doc, 'p', { class: 'quiet', text: 'Each partner site opens in a new tab. Tick each item after you book it.' }),
           el(doc, 'button', { type: 'button', class: 'button gvb2-start', disabled: count === items.length, onclick: () => { state.guiding = true; draw(); doc.querySelector?.('.gvb2-guide')?.scrollIntoView({block:'center'}); } },
             [count === items.length ? 'All booked ✓' : (state.guiding ? 'Booking in progress' : 'Start booking')])
-        ])
+        ]),
+        items.some(it => it.bags) ? el(doc, 'p', { class: 'gvb2-bag-note', text: root.GlobeVoyWhiteLabel.BAG_NOTE }) : null
       ]);
       const list = el(doc, 'section', { class: 'booking-list gvb2-list', 'aria-label': 'Flights and stays' });
       if (guiding) {

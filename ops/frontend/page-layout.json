@@ -893,6 +893,20 @@
       "date": "2026-12-23",
       "reason": "Enable flight comparison alongside hotel searches",
       "approvedBy": "GV-WL-001 owner request to enable flights"
+    },
+    {
+      "page": "frontend/pages/booking.html",
+      "sha256": "0a04155d73c7d1b9d03672096c9eb09ba10e98578c163637a55fa902f69808f4",
+      "date": "2026-12-23",
+      "reason": "Baggage-charge notice and more hotel cities; script and style versions bumped",
+      "approvedBy": "GV-WL-001 owner asked to prepare; release not yet approved"
+    },
+    {
+      "page": "frontend/pages/results.html",
+      "sha256": "23eede1328e47e35e741cb2966066ce3b91a58a4d5cb8070bf22432e64d50e8a",
+      "date": "2026-12-23",
+      "reason": "Baggage-charge notice and more hotel cities; script and style versions bumped",
+      "approvedBy": "GV-WL-001 owner asked to prepare; release not yet approved"
     }
   ]
 }

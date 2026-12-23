@@ -7,6 +7,8 @@
   const FLIGHTS = 'https://flights.globevoy.com/';
   const HOTELS = 'https://globevoy.nuitee.link/hotels';
   const AGODA_CID = '1963873';
+  // Fare cards there can say "Baggage included" beside an amount that is charged on top.
+  const BAG_NOTE = 'Checked bags may cost extra. If you see an amount beside “Baggage included”, it is added to the fare.';
   const CURRENCIES = ['CAD', 'USD', 'EUR', 'GBP', 'AUD', 'AED'];
   const DAY = 86400000;
   const script = root.document?.currentScript;
@@ -138,7 +140,7 @@
     if (root.GlobeVoyHotelCities) return Promise.resolve();
     return loading ||= new Promise(done => {
       const tag = root.document.createElement('script');
-      tag.src = new URL('white-label-cities.js?v=wl1', script.src).href;
+      tag.src = new URL('white-label-cities.js?v=wl2', script.src).href;
       tag.onload = tag.onerror = () => done(); // Without the list, Agoda links still work.
       root.document.head.append(tag);
     });
@@ -169,7 +171,7 @@
       const list = el('ul');
       if (flights.trip) list.append(row('Whole trip', flights.trip.label, [link(flights.trip.href, 'Search flights', 'Search flights for the whole trip')]));
       for (const f of flights.flights) list.append(row(f.label, shortDay(f.day), [link(f.href, 'Search flight', 'Search the flight ' + f.label)]));
-      box.append(el('p', 'gv-wl-head', 'Flights'), list);
+      box.append(el('p', 'gv-wl-head', 'Flights'), el('p', 'gv-wl-bags', BAG_NOTE), list);
     }
     if (hotels.length) {
       const list = el('ul');
@@ -197,7 +199,7 @@
     if (on.hotels && stays.length && !root.GlobeVoyHotelCities) loadCities().then(() => { if (host.gvWhiteLabelTurn === turn) draw(); });
   }
 
-  const api = { flightLinks, hotelLinks, ideaLegs, ideaStays, tourStays, render };
+  const api = { BAG_NOTE, flightLinks, hotelLinks, ideaLegs, ideaStays, tourStays, render };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else if (on.flights || on.hotels) root.GlobeVoyWhiteLabel = { ...api, on, ready: on.hotels ? loadCities() : Promise.resolve() };
 })(globalThis);

@@ -49,6 +49,7 @@ for (const mobile of [false, true]) test(mobile ? 'mobile journeys' : 'desktop j
       }
       await page.locator('#option-0').click();
       await page.locator('#gv-white-label summary').click();
+      assert.ok(await page.locator('#gv-white-label .gv-wl-bags').isVisible());
       await snap('recommendation', '#gv-white-label');
     });
     await t.test('Explore More cards', async () => {
@@ -110,6 +111,9 @@ for (const mobile of [false, true]) test(mobile ? 'mobile journeys' : 'desktop j
       assert.match(stays[0].main, /hotels\/sample0/, 'the chosen hotel stays first');
       assert.ok(stays[0].all.some(a => /Other hotels in Lisbon/.test(a[0])));
       assert.deepEqual(stay(stays[2].main), [preview.day(9), preview.day(14)]);
+      assert.match(await page.locator('.gvb2-bag-note').textContent(), /added to the fare/);
+      assert.equal(await page.locator('.booking-step.flight .gvb2-bags').count(), 4);
+      assert.equal(await page.locator('.booking-step.stay .gvb2-bags').count(), 0);
       await snap('booking', '#step-1');
     });
     assert.deepEqual(errors, []);
@@ -127,7 +131,7 @@ test('switched off, the pages show and link exactly what they do today', { timeo
     await page.locator('#results').waitFor();
     await page.locator('.gv-switch button').nth(1).click();
     await page.locator('.xcard').first().waitFor();
-    assert.equal(await page.locator('.gv-wl').count(), 0);
+    assert.equal(await page.locator('.gv-wl, .gv-wl-bags').count(), 0);
     assert.equal(await page.locator('#gv-white-label').isVisible(), false);
     assert.ok(!asked.some(u => u.includes('white-label-cities')));
   } finally { await browser.close(); preview.server.close(); }

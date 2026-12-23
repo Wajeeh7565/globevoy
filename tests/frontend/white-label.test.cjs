@@ -91,7 +91,10 @@ test('a city without a safe place match uses Agoda only', () => {
 });
 test('city list is well formed and tells same-named places apart', () => {
   const rows = Object.entries(cities);
-  assert.equal(rows.length, 500);
+  assert.ok(rows.length > 1000);
+  // Cities a trip can visit that the first list left out.
+  for (const key of ['baku|azerbaijan', 'chisinau|moldova', 'samarkand|uzbekistan']) assert.ok(cities[key]?.[0], key);
+  assert.equal(cities['khost|afghanistan']?.[0] || '', '', 'a match 266 km away is not used');
   for (const [key, [place, agoda]] of rows) {
     assert.match(key, /^[a-z0-9 ]+\|[a-z ]+$/);
     assert.match(place, /^$|^[A-Za-z0-9_-]{20,}$/);
@@ -120,6 +123,12 @@ test('flights and hotels are enabled on both pages and switch independently', ()
   assert.deepEqual(count(true, false), Array(3).fill('flights.globevoy.com'));
   assert.deepEqual(count(false, true), ['globevoy.nuitee.link', 'www.agoda.com']);
   assert.equal(count(true, true).length, 5);
+});
+test('flight searches carry the baggage notice, hotel-only panels do not', () => {
+  const text = n => [n.textContent, ...n.children.flatMap(text)];
+  const notes = (f, h) => { const p = page(f, h); p.api.render(p.host, trip); return text(p.host).filter(x => x === p.api.BAG_NOTE).length; };
+  assert.match(wl.BAG_NOTE, /may cost extra/);
+  assert.deepEqual([notes(true, true), notes(true, false), notes(false, true)], [1, 1, 0]);
 });
 test('redrawing replaces the panel, and expiry clears it', () => {
   const { api, host, links } = page(true, true);

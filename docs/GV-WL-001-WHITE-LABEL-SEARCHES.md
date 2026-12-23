@@ -26,7 +26,8 @@ Changing a page also needs its new hash in `ops/frontend/page-layout.json`.
 - No flight link for more than nine travellers, or dates more than 330 days ahead.
 - No hotel link when children's ages or the room split are unknown.
 - The booking page keeps the exact flight and the chosen hotel first; searches come second.
-- `white-label-cities.js` maps 500 cities to Google place and Agoda ids, checked by distance.
+- Every flight search carries a baggage notice, because Travelpayouts can label a paid bag "Baggage included".
+- `white-label-cities.js` maps the 1,000-city registry and 21 newer cities to Google place and Agoda ids, checked by distance.
   Dalat and Hoi An have no safe Google match and use Agoda only.
 - Not verified: whether Travelpayouts reports can attribute a sale to a GlobeVoy page.
 
