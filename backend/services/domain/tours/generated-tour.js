@@ -4795,7 +4795,8 @@ async function getFareMapGeneratedTourCore(query,options) {
           }
           // GV-REC-BREAKTHROUGH-010: trips that passed the same check earlier are the most dependable ones here, so they take
           // the first round; the picks above fill what is left. Without a trip bank this list is empty.
-          const checkedBefore=queue.filter(t=>t.fareMap?.opportunity?.checkedBefore===true).slice(0,width);
+          // In the bank's own order (multi-country first): the queue is sorted by estimated prices, which these trips no longer need.
+          const checkedBefore=queue.filter(t=>t.fareMap?.opportunity?.checkedBefore===true).sort((a,b)=>a.poolRank-b.poolRank).slice(0,width);
           if(checkedBefore.length){const usual=picks.filter(t=>!checkedBefore.includes(t));picks.length=0;left=session?session.remainingSends():Infinity;
             for(const t of [...checkedBefore,...usual])if(picks.length<width&&fits(t)){picks.push(t);left-=sendsOf(t);}
             if(!picks.length)picks.push(head);diagnostics.checkedBeforeFirstRound=picks.filter(t=>checkedBefore.includes(t)).length;}

@@ -159,3 +159,12 @@ test('a limit per city keeps one city from filling the bank; without it nothing 
   const free = await run(), same = await run({ options: { maxPerCity: Infinity } }), capped = await run({ options: { maxPerCity: 1 } });
   assert.equal(same.groups.size, free.groups.size); assert.ok(capped.groups.size > 0); assert.ok(uses(capped) <= 1);
 });
+
+test('the first round takes checked trips in the bank order, not in the order of estimated prices', () => {
+  const s = fs.readFileSync(path.resolve(__dirname, '../../backend/services/domain/tours/generated-tour.js'), 'utf8');
+  const line = s.match(/const checkedBefore=(queue\.filter\(.*?\)\.sort\(.*?\)\.slice\(0,width\));/); assert.ok(line);
+  const t = (id, poolRank, checkedBefore = true) => ({ id, poolRank, fareMap: { opportunity: { checkedBefore } } });
+  const queue = [t('cheap', 5), t('usual', 1, false), t('two-countries', 2), t('other', 3)];
+  assert.deepEqual(new Function('queue', 'width', 'return ' + line[1])(queue, 2).map(x => x.id), ['two-countries', 'other']);
+  assert.deepEqual(queue.map(x => x.id), ['cheap', 'usual', 'two-countries', 'other']);
+});

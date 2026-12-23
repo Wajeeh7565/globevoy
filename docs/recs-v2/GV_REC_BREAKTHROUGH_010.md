@@ -197,3 +197,45 @@ than 75% of banked trips pass, stop and find out why.
   [2](https://pure.bit.edu.cn/en/publications/travel-itinerary-problem/)), what to refresh with a limited budget
   ([PNAS 2018](https://www.erichorvitz.com/Crawl_1801519115.full.pdf)), recommending to people we know little about
   ([Booking.com](https://arxiv.org/pdf/1607.07904)).
+
+## Live test, 23 December 2026
+
+These are live supplier prices. Everything above this section about the trip bank is simulation.
+
+**Result: the bank did not meet the "go on" rule fixed beforehand.** The trips it stored did hold up.
+
+| 21 paired Toronto searches | V55 | With the bank | Rule | Met |
+|---|---|---|---|---|
+| Trips shown | 50 | 57 (+14%) | +20% | No |
+| Multi-country trips | 16 | 22 (+38%) | 2 times | No |
+| Empty pages | 1 | 0 | no more | Yes |
+| Banked trips that passed the live check | - | 49 of 53 (92%) | 75% | Yes |
+| Full pages | 12 | 16 | | |
+| Multi-city trips | 20 | 50 | | |
+| All live checks passed | 50 of 73 | 57 of 63 | | |
+| Median search time | 14.5 s | 10.2 s | | |
+| Live flight price against the plan (median) | 1.38 | 1.00 | | |
+| Different trips shown | 22 | 21 | | |
+| Trips with Portugal | 4 | 30 | | |
+| Explore clicks priced live within budget | 7 of 21 | 11 of 21 | | |
+| Explore ideas per page | 18.0 | 23.7 | | |
+
+Every trip shown in both versions had live flight and live hotel prices.
+
+- **Stopped early.** Nuitée answered 429 (code 4290) twice, on the Explore click of pair 21 in the bank version. The runner stopped itself.
+  Pairs 22 to 25 (C$4,500 and C$5,000) were not run and were not retried. All featured trips of pair 21 had finished.
+- **Requests:** 740 (475 flight, 265 hotel), about US$0.95 for flights. With the bank, the whole test cost about US$1.64.
+- **Changed before the first search:** Explore got its own 8 requests; the saved fares were refreshed for January as well (see below).
+
+**Why few multi-country trips.** Of the 61 stored combinations 54 cross a border, but the page sorted its list again by estimated prices, so
+cheap one-country trips such as Fort Lauderdale and Boston went first. Corrected on this branch: the first round now follows the bank's own
+order. Offline, on the same 25 requests, multi-country trips went from 23 to 34 with 63 and 62 trips shown. Not tested live.
+At C$2,000 to C$2,200, and for two adults up to C$3,000, the bank held no multi-country trip at all.
+
+**Why so much Portugal.** 31 of the 61 stored combinations include it. The optional limit per city (`maxPerCity`) is for the next bank.
+
+### Correction to the simulation above
+
+The saved fares used in the simulation had no January date prices, because the refresh covered February to April only. V55 depends on them.
+Without January (48 searches): 68 trips against 89 (+31%), and 11 multi-country trips against 34. Use these instead of 105 against 151.
+The live result was smaller again.
