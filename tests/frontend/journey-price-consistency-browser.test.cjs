@@ -286,6 +286,55 @@ test('restored route layers, licensed media, slideshow and video work across iti
   }finally{await browser.close();}
 });
 
+test('trip arrows sit at the middle of the cards and move the row', { timeout: 60000 }, async t => {
+  const browser = await chromium.launch({ headless:true, executablePath:process.env.GLOBEVOY_TEST_BROWSER_PATH,
+    args:['--disable-background-networking'] });
+  try {
+    for (const [width, height] of [[1024,768],[1366,768],[1783,879],[390,844]]) await t.test(String(width), async () => {
+      const context = await browser.newContext({ viewport:{width,height}, reducedMotion:'reduce', serviceWorkers:'block' });
+      const { tour } = fixture({ size:3, currency:'USD', adults:1, rooms:1 });
+      try {
+        await context.route('**/*', async route => {
+          const url = new URL(route.request().url());
+          if (url.origin !== SITE) return route.abort();
+          if (url.pathname === '/runtime/config.js') return route.fulfill({ contentType:'text/javascript',
+            body:'window.GLOBEVOY_CONFIG={apiBaseUrl:"' + SITE + '",enableLiveApi:true};' });
+          if (url.pathname === '/api/generated-tour') return route.fulfill({ json:{ok:true,poolMode:true,tour,tours:[tour],poolSize:1} });
+          if (url.pathname.startsWith('/api/')) return route.fulfill({ status:204, body:'' });
+          const file = localFile(url);
+          return fs.existsSync(file) && fs.statSync(file).isFile() ? route.fulfill({ path:file }) : route.abort();
+        });
+        const page = await context.newPage();
+        await page.goto(SITE + '/results.html?origin=New%20York%20%28JFK%29&budget=2500&adults=1&currency=USD');
+        await page.locator('#results').waitFor({ state:'visible' });
+        const next = page.locator('.cards-nav.next'), prev = page.locator('.cards-nav.prev');
+        if (width < 1024) {
+          assert.equal(await next.isVisible(), false, 'phones list the stops vertically');
+          return;
+        }
+        await next.waitFor({ state:'visible' });
+        const check = async (button, side) => {
+          const card = await page.locator('#destinations .s3-stay').first().boundingBox();
+          const box = await button.boundingBox();
+          assert.ok(Math.abs(box.y + box.height / 2 - (card.y + card.height / 2)) <= 6, side + ' arrow is vertically centered');
+          assert.ok(box.x >= 0 && box.x + box.width <= await page.evaluate(() => document.documentElement.clientWidth), side + ' arrow is on screen');
+        };
+        await check(next, 'next');
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true, 'no sideways page scroll');
+        if (process.env.GV_ARROW_SHOTS) {
+          await page.locator('.s3-itin').scrollIntoViewIfNeeded();
+          await page.screenshot({ path:path.join(process.env.GV_ARROW_SHOTS, 'arrow-' + width + '.png'), fullPage:true });
+        }
+        await next.click();
+        await page.waitForFunction(() => document.querySelector('#destinations').scrollLeft > 40 && !document.querySelector('.cards-nav.prev').disabled);
+        await check(prev, 'previous');
+        await prev.click();
+        await page.waitForFunction(() => document.querySelector('#destinations').scrollLeft < 8);
+      } finally { await context.close(); }
+    });
+  } finally { await browser.close(); }
+});
+
 // Opt-in screenshot matrix. The same isolated browser and signed journey fixtures run on both trees.
 if (process.env.GV_UI_REVIEW) {
   require('./ui023-checks.cjs')({fixture,localFile,issue,verify,SECRET,SITE,origin,tripDates});

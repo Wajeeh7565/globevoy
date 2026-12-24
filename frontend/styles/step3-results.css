@@ -197,9 +197,11 @@ body.s3 .jselect.s3-onmap svg{width:15px;height:15px;fill:none;stroke:currentCol
 body.s3 .jselect.s3-onmap:hover span{text-decoration:underline;text-underline-offset:3px}
 body.s3 .jselect.s3-onmap[aria-pressed=true]{color:var(--deep);font-weight:600}
 body.s3 .s3-row-wrap{position:relative}
-body.s3 .s3-row-wrap .cards-nav{position:absolute;top:110px;z-index:5;width:44px;height:44px;border-radius:50%;background:var(--ivory);border:1px solid #c5d3d8;box-shadow:0 2px 8px #0b1a2626;font-size:24px;line-height:1;color:var(--deep);display:grid;place-items:center}
-body.s3 .s3-row-wrap .cards-nav.prev{left:-14px}
-body.s3 .s3-row-wrap .cards-nav.next{right:-14px}
+body.s3 .s3-row-wrap .cards-nav{position:absolute;top:calc(50% - 30px);z-index:5;width:44px;height:44px;border-radius:50%;background:var(--ivory);border:1px solid #c5d3d8;box-shadow:0 2px 8px #0b1a2626;font-size:24px;line-height:1;color:var(--deep);display:grid;place-items:center}
+/* Middle of the cards (the row also holds its scrollbar), in the page margin so it does not cover prices. */
+body.s3 .s3-row-wrap .cards-nav{--nav-out:max(-52px,calc((100% - 100vw)/2 + 12px))}
+body.s3 .s3-row-wrap .cards-nav.prev{left:var(--nav-out)}
+body.s3 .s3-row-wrap .cards-nav.next{right:var(--nav-out)}
 body.s3 .s3-row-wrap .cards-nav:disabled{opacity:0;pointer-events:none}
 
 /* ---------- desktop: one row, departure to return, flights between the stays ---------- */
