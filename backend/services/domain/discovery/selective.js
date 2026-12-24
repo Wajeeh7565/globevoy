@@ -28,8 +28,8 @@ function decode(kind,token){
 // The V55 shortlist changes as price caches update. Carry the offered plans privately
 // for the same ten minutes, never a reusable live price. Legacy tokens still work.
 const planKey=()=>mac('explore-plans','v1');
-function offerToken(fields,ideas,plans,until){
- const payload={until,fields,keys:ideas.map(i=>i.key)};
+function offerToken(fields,ideas,plans,until,search){
+ const payload={until,fields,keys:ideas.map(i=>i.key),cards:ideas.map(checkLog.card),search};
  const bytes=Buffer.from(JSON.stringify(plans));
  if(bytes.length<=900000){
   const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',planKey(),iv);
@@ -146,7 +146,8 @@ function plan(t,currency,fx){
    estimate:Math.round(t.estimatedTotalUsd*fx)};
 }
 const failures=require('../opportunities/verification-failure-scope');
-const liveEvidence=require('./live-evidence');
+const liveEvidence=require('./live-evidence'),checkLog=require('./check-log');
+const checked=new WeakMap();
 function canQuoteStays(live,query){
  const budget=require('../live-fares/verification-session').budgetMinor(query);
  return Number.isSafeInteger(budget)&&live?.currency===query.currency&&
@@ -168,6 +169,7 @@ async function verifyOne(pool,key,verify){
  const selected=pool.find(t=>shape(t)===key&&!t.fareMap?.expansionCandidate);
  if(!selected)return {ok:false,reason:"changed"};
  const r=await verify(selected);
+ const store=context.getStore();if(store)store.check={selected,row:r};
  if(r.reason)return {ok:false,reason:category(r)};
  if(!r.tour||r.repairedFrom||shape(r.tour)!==key)return {ok:false,reason:'changed'};
  if(!r.arrivalVerified)return {ok:false,reason:'flight'};
@@ -201,7 +203,7 @@ function enrich(result,query,store,selection){
   const until=now()+600000;
   const allowed='origin budget currency adults travellers passengers children infants rooms tripLength dateMode flexible adaptiveDuration month preferredMonth departureDate returnDate interests nights totalNights travelPace mode region hotelStyle flightPreference routeRole pickRole recommendationContract recommendationScope routeRankingCandidateLimit diversityCandidateLimit threePickRequest diversityRequest diversitySlot diversityExcludedRoutes seenRoutes failedChecks failedRoutes pool poolShow'.split(' ');
   const fields=Object.fromEntries(allowed.filter(k=>typeof query[k]==='string').map(k=>[k,query[k]]));
-  if(ideas.length)extras.explore={ideas,until,token:offerToken(fields,ideas,plans,until)};
+  if(ideas.length)extras.explore={ideas,until,token:offerToken(fields,ideas,plans,until,checkLog.searchId(query))};
  }
  // Bind by index in [tour, ...tours] after logical duplicate removal.
  extras.routes=all.map(shape);
@@ -228,6 +230,7 @@ async function run(query,fn,options){
    if(Buffer.byteLength(JSON.stringify(r))+Buffer.byteLength(JSON.stringify(extra))<4500000)r.supplement=extra;
   }
  }catch{/* Never fail Recommended. */}
+ if(store.check&&r&&typeof r==='object')checked.set(r,checkLog.outcome(store.check.selected,store.check.row,query));
  return r;
 }
 const checking=new Map();
@@ -239,10 +242,11 @@ function once(token,key,start){
 function header(event,n){return Object.entries(event.headers||{}).find(([k])=>k.toLowerCase()===n)?.[1]}
 async function handle(event,ctx,cors,generate){
  const start=now(),explore=event.rawPath==='/api/explore-selection';
+ let details={};
  const reply=(statusCode,body={ok:false})=>{
   if(explore){
    if(!body.ok&&!body.reason)body.reason=statusCode===403?'invalid':'service';
-   console.info('GV_EXPLORE_021',JSON.stringify({statusCode,reason:body.ok?'priced':body.reason,elapsedMs:now()-start}));
+   console.info('GV_EXPLORE_021',JSON.stringify({statusCode,reason:body.ok?'priced':body.reason,elapsedMs:now()-start,...details}));
   }
   return {statusCode,headers:{...cors,'Cache-Control':'no-store','Content-Type':'application/json'},body:JSON.stringify(body)};
  };
@@ -257,8 +261,11 @@ async function handle(event,ctx,cors,generate){
   const payload=decode('explore',req.token),{fields,keys,until}=payload;
   if(typeof req.key!=='string'||!keys.includes(req.key))return reply(403);
   const query={...fields,__gvRequestOrigin687B:origin};
-  const result=await once(req.token,req.key,()=>run(query,generate,{selectedDiscovery:req.key,discoveryPlan:selectedPlan(payload,req.key),anonymousWeb:!header(event,'authorization'),
+  const offeredPlan=selectedPlan(payload,req.key);
+  details=checkLog.offered(payload,req.key,offeredPlan);
+  const result=await once(req.token,req.key,()=>run(query,generate,{selectedDiscovery:req.key,discoveryPlan:offeredPlan,anonymousWeb:!header(event,'authorization'),
    getRemainingTimeInMillis:ctx.getRemainingTimeInMillis?.bind(ctx)}));
+  if(result&&typeof result==='object')details={...details,...checked.get(result)};
   const t=result?.tour,b=t?.displayBudget;
   if(now()>=until)return reply(410,{ok:false,reason:'expired'});
   if(!result?.ok||!t){
