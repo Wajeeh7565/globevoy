@@ -310,3 +310,10 @@ priced live 16 to 35.
 
 **Requests:** 965, and 17 in a first start that stopped because the temporary permission had not reached every server. 633 flight requests in
 all, about US$1.27. All live testing together: about US$7.82 of US$10, if hotel searches are free.
+
+### Two corrections to this section, after a recount on 24 December
+
+- Money: the exact sum is US$7.81 (3,907 flight requests). 7.82 came from adding rounded parts.
+- One-country banked trips: 17 were on pages where V55 had a multi-country trip; 13 of them, one for one, took the place of one.
+
+Full detail: [GV_TRIP_BANK_LIVE_TESTS.md](GV_TRIP_BANK_LIVE_TESTS.md).
