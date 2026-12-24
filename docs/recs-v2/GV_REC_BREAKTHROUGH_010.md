@@ -239,3 +239,39 @@ At C$2,000 to C$2,200, and for two adults up to C$3,000, the bank held no multi-
 The saved fares used in the simulation had no January date prices, because the refresh covered February to April only. V55 depends on them.
 Without January (48 searches): 68 trips against 89 (+31%), and 11 multi-country trips against 34. Use these instead of 105 against 151.
 The live result was smaller again.
+
+## Live retest, 24 December 2026
+
+Live supplier prices, 25 complete pairs, the bank 18.9 hours old, no refusal. Plan and rule fixed the day before in `ops/trip-bank/README.md`.
+
+**Result: better than the first test, and still short of the rule on two points.**
+
+| 25 paired Toronto searches | V55 | With the bank | Rule | Met |
+|---|---|---|---|---|
+| Trips shown | 58 | 68 (+17%) | +20% (70 trips) | No |
+| Multi-country trips | 27 | 48 (1.8 times) | 2 times (54) | No |
+| Empty pages | 0 | 0 | no more | Yes |
+| Banked trips that passed the live check | - | 58 of 64 (91%) | 75% | Yes |
+| Full pages | 12 | 18 | | |
+| Multi-city trips | 27 | 59 | | |
+| Different trips shown | 26 | 34 | | |
+| Cities, countries | 33, 20 | 40, 25 | | |
+| Trips with Portugal | 11 | 12 | | |
+| All live checks passed | 58 of 89 | 68 of 75 | | |
+| Median search time | 15.3 s | 11.9 s | | |
+| Live flight price against the plan (median) | 1.41 | 1.01 | | |
+| Explore clicks priced live within budget | 5 of 25 | 17 of 25 | | |
+| Explore ideas per page | 19.4 | 25.2 | | |
+
+Every trip shown in both versions had live flight and live hotel prices.
+
+- **By pair:** more multi-country trips on 15 pages, fewer on 2, the same on 8. More trips on 10 pages, fewer on 3, the same on 12.
+- **The first 21 pairs**, as in the first test: 48 to 56 trips, 18 to 38 multi-country. Pairs 22 to 25: 10 to 12 trips, 9 to 10 multi-country.
+- **Requests:** 921 (603 flight, about US$1.21, and 318 hotel). With the bank (400 flight, 241 hotel), about US$2.01.
+- **Hotel requests** stayed at 33 or fewer a minute, counted by the minute a search started. One got no answer.
+
+**What kept it below the rule.** Seven bank pages showed two trips. On each, one of the first three trips failed its check, and the page had
+taken 11.7 to 14.8 seconds by then, mostly waiting for hotels, so no replacement was checked. The six-second hotel limit
+(`NUITEE_SEARCH_SECONDS`, off by default) aims at this wait. It has not been tested together with the bank.
+
+**Still weak:** two adults (the bank held 0 to 4 trips a month for each budget), C$2,000 to C$2,200, and Boston, which was in 14 of 68 trips.

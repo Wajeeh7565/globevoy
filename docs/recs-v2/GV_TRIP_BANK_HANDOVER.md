@@ -1,6 +1,6 @@
 # Trip bank: handover for review and further work
 
-23 December 2026. Branch `claude/trip-bank-codex-review`. Not merged, not deployed. Everything new is off by default.
+24 December 2026. Branch `claude/trip-bank-codex-review`. Not merged, not deployed. Everything new is off by default.
 
 This repository is public. Keep supplier replies, keys, customer data, private addresses and account names out of it.
 
@@ -27,24 +27,25 @@ Settings: `FARE_MAP_TRIP_BANK=on` and `FARE_MAP_TRIP_BANK_BUCKET`. Without them 
 
 - **First live test (21 pairs): the rule was not met.** Trips 50 to 57 (+20% needed), multi-country 16 to 22 (double needed). 49 of 53 banked
   trips passed their live check.
-- **Changed since, not tested live:** bank order kept in the first round; at most 12 trips per city; hotel requests paced.
-- **Retest running.** A new Toronto bank is being built on 23 December and the same 25 searches follow on 24 December. The plan and the rule are
-  fixed in [ops/trip-bank/README.md](../../ops/trip-bank/README.md). Its results are **not** on this branch.
+- **Then changed:** bank order kept in the first round; at most 12 trips per city; hotel requests paced.
+- **Retest (25 pairs, 24 December): better, still short of the rule.** Trips 58 to 68 (+17%, 20% needed), multi-country 27 to 48 (1.8 times, 2
+  needed), no empty pages, 58 of 64 banked trips passed. Explore clicks priced live: 5 to 17. Do not turn the bank on.
 
 ## Please do not
 
-- Start another live run, or change the rule, the 25 searches or the bank settings before the retest is reported. Both would use the same supplier keys and quotas.
+- Start a live run without the owner's approval. It uses paid requests and the same supplier keys and quotas as customers.
 - Commit the bank itself, `requests.ndjson` or the pairs file. They hold supplier replies and stay on the owner's computer.
 - Turn the bank on in staging or production, or weaken the live check, the price evidence or the expiry times.
 
 ## Known problems, good places to start
 
-1. **Low budgets.** At C$2,000 to C$2,200, and for two adults up to C$3,000, the first bank had no multi-country trip.
-2. **Same places.** 31 of the first bank's 61 combinations include Portugal. The limit is per city; there is none per country.
-3. **March pages show few banked trips** even when 10 or more fit. Only two reached the page list in several searches; `engine.retrieve` is the first place to look (not confirmed).
-4. **Toronto only.** Other cities have no dated price calendar.
-5. **Hotel supplier limit.** Nuitee's limit is per minute and not published. It refused at about 54 requests a minute.
-6. **No schedule, storage or monitoring** for a daily bank. The monthly flight request limit must be raised first.
+1. **Slow hotel replies.** Seven retest pages stopped at two trips because no time was left to replace a failed one. `NUITEE_SEARCH_SECONDS=6` has not been tested with the bank.
+2. **Low budgets and two adults.** At C$2,000 to C$2,200, and for two adults up to C$3,000, the first bank had no multi-country trip.
+3. **Same places.** 31 of the first bank's 61 combinations include Portugal; in the second, 24 of 62 include Spain. The limit is per city; there is none per country.
+4. **March pages show few banked trips** even when 10 or more fit. Only two reached the page list in several searches; `engine.retrieve` is the first place to look (not confirmed).
+5. **Toronto only.** Other cities have no dated price calendar.
+6. **Hotel supplier limit.** Nuitee's limit is per minute and not published. It refused at about 54 requests a minute.
+7. **No schedule, storage or monitoring** for a daily bank. The monthly flight request limit must be raised first.
 
 ## Before merging
 
