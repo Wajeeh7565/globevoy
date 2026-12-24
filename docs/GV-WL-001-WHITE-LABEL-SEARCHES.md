@@ -1,8 +1,17 @@
 # GV-WL-001: White Label flight and hotel searches
 
-Adds "Search other flights and hotels" to the three recommendations, Explore More cards, live
-price checks (opened when a check fails) and booking options. Links are filled in with the
-airports, dates, travellers and rooms. No API is called and no price is shown.
+One booking flow. GlobeVoy's checklist is the main path and partner searches support it:
+
+- Booking page: each flight has its own booking button and "Compare flights". The trip summary has
+  one "Compare all flights", which searches the whole route. Hotels keep Nuitée first, then Agoda.
+- "Book this flight" appears only when GlobeVoy has a direct link for that flight. Otherwise the
+  button says "Find this flight", because it opens a search.
+- Recommendations and Explore More cards have no partner links, so each has one next step.
+- A failed live price check offers one search: the whole route, or each city's hotels if it was
+  the hotel rates that failed.
+
+Links are filled in with the airports, dates, travellers and rooms. No API is called for them and
+no price is shown.
 
 | Partner | Used for | Link |
 |---|---|---|
@@ -26,7 +35,8 @@ Changing a page also needs its new hash in `ops/frontend/page-layout.json`.
 - No flight link for more than nine travellers, or dates more than 330 days ahead.
 - No hotel link when children's ages or the room split are unknown.
 - The booking page keeps the exact flight and the chosen hotel first; searches come second.
-- Every flight search carries a baggage notice, because Travelpayouts can label a paid bag "Baggage included".
+- Direct flight links (Ignav) pay no commission; the comparison searches can.
+- The booking page carries one baggage notice, because Travelpayouts can label a paid bag "Baggage included".
 - `white-label-cities.js` maps the 1,000-city registry and 21 newer cities to Google place and Agoda ids, checked by distance.
   Dalat and Hoi An have no safe Google match and use Agoda only.
 - Not verified: whether Travelpayouts reports can attribute a sale to a GlobeVoy page.

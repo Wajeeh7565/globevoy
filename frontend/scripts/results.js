@@ -255,9 +255,6 @@
     $('#summary-line').textContent = 'Your budget includes the spending reserve.';
     $('#summary-budget').textContent = amount(total) + ' ' + v.cur;
     $('#summary-note').textContent = [...S.portfolioNotes(portfolio), 'Confirm taxes and final prices with each partner. Nothing is held or booked.'].join(' ');
-    const wl = window.GlobeVoyWhiteLabel;
-    wl?.render($('#gv-white-label'), verified && !savedView ? { legs: v.legs, stays: wl.tourStays(tour), currency: v.cur,
-      party: tour.passengerPricing?.adults ? tour.passengerPricing : search } : {});
     $('#summary-origin').textContent = v.origin.name;
     $('#book').href = S.tripDetailsUrl(tour, search);
     $('#book').onclick = () => feedback('book_click');
@@ -969,7 +966,6 @@
         if (trips[active] !== entry || fresh()) return;
         $('#summary-currency').textContent = 'Previous total · verification required · '+entry.view.cur;
         $$('.s3-hotel-price em,.s3-fly-price em').forEach(n=>n.textContent='Expired');
-        window.GlobeVoyWhiteLabel?.render($('#gv-white-label'));
         $('#live-note').textContent = 'Previous prices · verification required';
         $$('#summary-list .tag, .mobile-breakdown .tag, #destinations .jprice em').forEach(label => {
           label.textContent = 'Estimate';

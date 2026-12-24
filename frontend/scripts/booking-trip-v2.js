@@ -210,6 +210,12 @@
 
   // GlobeVoy's own search pages take the place of the plain partner searches. Links to an
   // exact flight, hotel or room stay first, and keep the search beside them.
+  // One search for every flight in the trip, or '' when the White Label cannot hold the route.
+  function wholeTripSearch(tour, cur) {
+    const wl = root.GlobeVoyWhiteLabel;
+    return wl?.on.flights ? wl.flightLinks(legsOf(tour), tour.passengerPricing, cur.code).trip?.href || '' : '';
+  }
+
   function addWhiteLabel(tour, items, cur, full) {
     const wl = root.GlobeVoyWhiteLabel;
     if (!wl) return;
@@ -218,7 +224,8 @@
       const url = it.kind === 'flight' && wl.flightLinks([legs[i]], party, cur.code).flights[0]?.href;
       if (!url) return;
       const exact = legs[i]?.booking?.exactItineraryHint || legs[i]?.booking?.status === 'provider-itinerary-hint';
-      Object.assign(it, { bags: true, compareUrl: url, compareLabel: exact ? 'Other flights' : 'Compare flights' }, exact ? {} : { mainUrl: url });
+      // Both open a search with this flight's dates, so neither says "Book".
+      Object.assign(it, { bags: true, mainLabel: 'Find this flight', compareUrl: url, compareLabel: 'Compare flights' }, exact ? {} : { mainUrl: url });
     });
     if (!wl.on.hotels) return;
     const hotels = items.filter(it => it.kind === 'hotel');
@@ -362,6 +369,7 @@
       }
     }
     if (!locked && !opts?.historical) addWhiteLabel(tour, items, cur, opts?.selected);
+    const compareAll = !locked && !opts?.historical ? wholeTripSearch(tour, cur) : '';
     const s = summaryOf(tour, items, cur, opts?.selected || tour);
     if (s.portfolio) cur.exact = true;
     if (s.costs) {
@@ -391,7 +399,7 @@
         : it.mainLabel;
       const main = it.ignav && !it.links
         ? el(doc, 'button', { type: 'button', class: 'button primary gvb2-main gvb2-linkbtn', disabled: it.loadingLinks,
-          onclick: () => loadLinks(it), text: it.loadingLinks ? 'Checking booking options…' : 'See booking options' })
+          onclick: () => loadLinks(it), text: it.loadingLinks ? 'Finding this flight…' : 'Book this flight' })
         : mainUrl
         ? el(doc, 'a', { class: 'button primary gvb2-main', href: mainUrl, target: '_blank', rel: 'noopener nofollow',
           onclick: it.checkoutExpiresAt ? event => {
@@ -408,7 +416,7 @@
       if (options.length > 1) extra.push(el(doc, 'button', { type: 'button', class: 'gvb2-compare gvb2-linkbtn', 'aria-expanded': it.open ? 'true' : 'false',
         onclick: () => { it.open = !it.open; draw(); } }, [it.open ? 'Hide other options' : `${options.length - 1} more option${options.length > 2 ? 's' : ''}`]));
       if (extra.length) side.appendChild(el(doc, 'div', { class: 'gvb2-links' }, extra));
-      if (it.bags && !booked) side.appendChild(el(doc, 'p', { class: 'gvb2-bags', text: 'Bags may cost extra' }));
+      if (it.noDirect && !booked) side.appendChild(el(doc, 'p', { class: 'gvb2-nodirect', role: 'status', text: 'No direct booking link right now. Search for it instead.' }));
       side.appendChild(el(doc, 'label', { class: 'check gvb2-tick' }, [
         el(doc, 'input', { type: 'checkbox', checked: booked, onchange: () => { state.booked[it.id] = !booked; saveBooked(key, state.booked); draw(); } }),
         ' Mark as booked'
@@ -471,7 +479,7 @@
           el(doc, 'button', { type: 'button', class: 'button gvb2-start', disabled: count === items.length, onclick: () => { state.guiding = true; draw(); doc.querySelector?.('.gvb2-guide')?.scrollIntoView({block:'center'}); } },
             [count === items.length ? 'All booked ✓' : (state.guiding ? 'Booking in progress' : 'Start booking')])
         ]),
-        items.some(it => it.bags) ? el(doc, 'p', { class: 'gvb2-bag-note', text: root.GlobeVoyWhiteLabel.BAG_NOTE }) : null
+        items.some(it => it.bags) ? el(doc, 'p', { class: 'quiet gvb2-bag-note', text: root.GlobeVoyWhiteLabel.BAG_NOTE }) : null
       ]);
       const list = el(doc, 'section', { class: 'booking-list gvb2-list', 'aria-label': 'Flights and stays' });
       if (guiding) {
@@ -506,6 +514,12 @@
           s.payAtHotel ? 'Includes ' + cardMoney(s.payAtHotel) + ' in local taxes paid at hotels.' : '',
           s.extras ? 'Includes ' + cardMoney(s.extras) + ' in estimated transfers and extras.' : ''
         ].filter(Boolean).join(' ')}),
+        compareAll ? el(doc, 'div', { class: 'gvb2-all' }, [
+          el(doc, 'a', { class: 'button gvb2-all-go', href: compareAll, target: '_blank', rel: 'noopener sponsored nofollow',
+            'aria-label': 'Compare all flights, powered by Travelpayouts (opens in a new tab)' }, [
+            el(doc, 'b', { text: 'Compare all flights ↗' }), el(doc, 'small', { text: 'Powered by Travelpayouts' })]),
+          el(doc, 'p', { class: 's3-sub', text: 'Searches your whole route together. Prices there can differ from this trip.' })
+        ]) : null,
         el(doc, 'details', { class: 's3-budget' }, [el(doc, 'summary', { text: s.budget != null ? 'How this fits your '+cardMoney(s.budget)+' budget' : 'Cost breakdown' }), bar,
           el(doc, 'dl', {}, [
             s.reserve ? line('Spending reserve', cardMoney(s.reserve)) : null,
@@ -525,7 +539,7 @@
       const result = await handoffs()?.fetchLinks(it.ignav);
       it.links = Array.isArray(result?.links) ? result.links : [];
       it.loadingLinks = false;
-      if (!bestLink(it.links)) it.ignav = null;
+      if (!bestLink(it.links)) { it.ignav = null; it.noDirect = true; }
       draw();
     }
     draw();

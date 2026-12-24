@@ -145,61 +145,37 @@
       root.document.head.append(tag);
     });
   }
-  const shortDay = day => new Date(day + 'T12:00:00Z').toLocaleDateString('en-CA', { month: 'short', day: 'numeric', timeZone: 'UTC' });
-
-  function build(doc, legs, stays, party, currency, open) {
-    const flights = on.flights ? flightLinks(legs, party, currency) : { trip: null, flights: [] };
-    const hotels = on.hotels ? hotelLinks(stays, party, currency) : [];
-    if (!flights.flights.length && !hotels.length) return null;
-    const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
-    const link = (href, text, name) => {
-      const a = el('a', '', text + ' ↗');
-      a.href = href; a.target = '_blank'; a.rel = 'noopener sponsored nofollow';
-      a.setAttribute('aria-label', name + ' (opens in a new tab)');
-      return a;
+  // One way forward when GlobeVoy cannot confirm a price: the whole route on the flight
+  // search, or each stop's hotels when it was the hotels that failed.
+  function fallback(host, { legs = [], stays = [], party, currency, hotels = false } = {}) {
+    const doc = host.ownerDocument;
+    const add = (links, bags = '') => {
+      if (!links.length) return false;
+      const box = doc.createElement('div');
+      box.className = 'gv-wl';
+      for (const [href, text] of links) {
+        const a = doc.createElement('a');
+        a.className = 'gv-wl-go'; a.textContent = text + ' ↗';
+        a.href = href; a.target = '_blank'; a.rel = 'noopener sponsored nofollow';
+        a.setAttribute('aria-label', text + ' (opens in a new tab)');
+        box.append(a);
+      }
+      const note = doc.createElement('p');
+      note.textContent = bags + 'Your dates and travellers are filled in. We may earn a commission.';
+      box.append(note); host.append(box);
+      return true;
     };
-    const row = (title, sub, links) => {
-      const li = el('li'), what = el('span', 'gv-wl-what'), go = el('span', 'gv-wl-go');
-      what.append(el('b', '', title), el('small', '', sub)); go.append(...links); li.append(what, go);
-      return li;
+    const flights = () => {
+      const url = on.flights && flightLinks(legs, party, currency).trip?.href;
+      return add(url ? [[url, 'Compare all flights']] : [], 'Checked bags may cost extra. ');
     };
-    const box = el('details', 'gv-wl');
-    box.open = Boolean(open);
-    box.append(el('summary', '', flights.flights.length && hotels.length ? 'Search other flights and hotels'
-      : hotels.length ? 'Search other hotels' : 'Search other flights'));
-    if (flights.flights.length) {
-      const list = el('ul');
-      if (flights.trip) list.append(row('Whole trip', flights.trip.label, [link(flights.trip.href, 'Search flights', 'Search flights for the whole trip')]));
-      for (const f of flights.flights) list.append(row(f.label, shortDay(f.day), [link(f.href, 'Search flight', 'Search the flight ' + f.label)]));
-      box.append(el('p', 'gv-wl-head', 'Flights'), el('p', 'gv-wl-bags', BAG_NOTE), list);
-    }
-    if (hotels.length) {
-      const list = el('ul');
-      for (const h of hotels) list.append(row(h.city, `${shortDay(h.checkin)} – ${shortDay(h.checkout)}`, [
-        ...(h.href ? [link(h.href, 'Search hotels', 'Search hotels in ' + h.city)] : []),
-        ...(h.compare ? [link(h.compare, 'Agoda', 'Compare hotels in ' + h.city + ' on Agoda')] : [])]));
-      box.append(el('p', 'gv-wl-head', 'Hotels'), list);
-    }
-    box.append(el('p', 'gv-wl-note', 'Your dates and travellers are filled in. Prices there can differ from this trip. We may earn a commission.'));
-    return box;
-  }
-  // Draws the panel at the end of host, replacing any earlier one. Pass nothing to clear it.
-  function render(host, { legs = [], stays = [], party, currency, open } = {}) {
-    if (!host) return;
-    const draw = () => {
-      const old = host.querySelector('.gv-wl');
-      const box = build(host.ownerDocument, legs, stays, party, currency, old ? old.open : open);
-      old?.remove();
-      if (box) host.append(box);
-      if (host.id === 'gv-white-label') host.hidden = !box;
-    };
-    const turn = host.gvWhiteLabelTurn = (host.gvWhiteLabelTurn || 0) + 1;
-    host.querySelector('.gv-wl')?.remove();
-    draw();
-    if (on.hotels && stays.length && !root.GlobeVoyHotelCities) loadCities().then(() => { if (host.gvWhiteLabelTurn === turn) draw(); });
+    if (!hotels || !on.hotels) return Promise.resolve(flights());
+    const page = host.firstChild; // A newer price check replaces the content while the list loads.
+    return loadCities().then(() => host.firstChild === page && (add(hotelLinks(stays, party, currency)
+      .map(h => [h.href || h.compare, 'Hotels in ' + h.city])) || flights()));
   }
 
-  const api = { BAG_NOTE, flightLinks, hotelLinks, ideaLegs, ideaStays, tourStays, render };
+  const api = { BAG_NOTE, flightLinks, hotelLinks, ideaLegs, ideaStays, tourStays, fallback };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
-  else if (on.flights || on.hotels) root.GlobeVoyWhiteLabel = { ...api, on, ready: on.hotels ? loadCities() : Promise.resolve() };
+  else if (on.flights || on.hotels) root.GlobeVoyWhiteLabel = { ...api, on, get ready() { return on.hotels ? loadCities() : Promise.resolve(); } };
 })(globalThis);

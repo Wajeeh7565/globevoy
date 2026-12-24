@@ -1,18 +1,13 @@
-/* Flight and hotel searches under a trip, an Explore idea or a price check. */
-#gv-white-label { margin-top: 12px; }
-.gv-wl { margin: 12px 0 0; border-top: 1px solid #d5dbdd; font: 400 14px/1.45 Archivo, sans-serif; color: #0b1a26; text-align: start; }
-.gv-wl summary { padding: 12px 0; color: #0b5c68; font-weight: 600; cursor: pointer; }
-.gv-wl ul { list-style: none; margin: 0; padding: 0; }
-.gv-wl li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 12px; padding: 6px 0; border-top: 1px solid #edf0f0; }
-.gv-wl-what { flex: 1 1 130px; min-width: 0; overflow-wrap: anywhere; }
-.gv-wl-what b { display: block; font-weight: 600; }
-.gv-wl-what small { display: block; font-size: 12.5px; color: #4f5e68; }
-.gv-wl-go { display: flex; flex-wrap: wrap; gap: 0 14px; }
-.gv-wl-go a { display: inline-flex; align-items: center; min-height: 44px; color: #0b5c68; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
-.gv-wl p.gv-wl-head { margin: 8px 0 4px; font-weight: 600; font-size: 13px; color: #4f5e68; }
-.gv-wl p.gv-wl-note { margin: 10px 0 12px; font-size: 12.5px; color: #4f5e68; }
-.gv-wl :is(a, summary):focus-visible { outline: 2px solid #0b5c68; outline-offset: 2px; border-radius: 3px; }
-.gv-wl p.gv-wl-bags, .gvb2-bag-note { margin: 4px 0 8px; padding: 8px 10px; border-radius: 6px; background: #fff4e0; color: #0b1a26; font-size: 13px; line-height: 1.45; }
-.gvb2-bags { margin: 2px 0 0; color: #4f5e68; font-size: 12.5px; }
-/* An open list grows its own card only, so the other cards keep their buttons in view. */
-.explore-list:has(.gv-wl[open]) { align-items: start; }
+/* Partner searches: the one offered after a failed price check, and the booking page's. */
+.gv-wl { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+.gv-wl-go, .gvb2-all-go { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 18px; border: 1.5px solid #0b5c68; border-radius: 999px; background: #fff; color: #0b5c68; font: 600 14px/1.3 Archivo, sans-serif; text-align: center; text-decoration: none; }
+.gv-wl-go:hover, .gvb2-all-go:hover { background: #eaf3f1; }
+.gv-wl-go:focus-visible, .gvb2-all-go:focus-visible { outline: 2px solid #0b5c68; outline-offset: 2px; }
+.gv-wl p { flex-basis: 100%; margin: 0; font-size: 12.5px; color: #4f5e68; }
+.gvb2-all { margin: 18px 0 16px; }
+.gvb2-all-go { display: flex; flex-direction: column; border-radius: 14px; padding-block: 10px; }
+.gvb2-all-go b { font-size: 15px; font-weight: 600; }
+.gvb2-all-go small { font-size: 12px; font-weight: 400; color: #4f5e68; }
+.gvb2-all p { margin: 8px 0 0; }
+.gvb2-bag-note { margin: 8px 0 0; font-size: 12.5px; }
+.gvb2-nodirect { margin: 0; max-width: 24ch; font-size: 12.5px; color: #4f5e68; }

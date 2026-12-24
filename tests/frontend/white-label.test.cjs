@@ -102,41 +102,48 @@ test('city list is well formed and tells same-named places apart', () => {
   }
 });
 
-function page(flightsOn, hotelsOn) {
-  const el = tag => ({ tag, children: [], className: '', textContent: '', attrs: {}, append(...n) { n.forEach(x => { x.parent = this; }); this.children.push(...n); },
-    remove() { this.parent.children = this.parent.children.filter(x => x !== this); }, setAttribute(k, v) { this.attrs[k] = v; } });
-  const doc = { currentScript: { dataset: { flights: String(flightsOn), hotels: String(hotelsOn) }, src: 'https://globevoy.com/scripts/white-label.js' }, createElement: el, head: el('head') };
-  const ctx = { document: doc, btoa, atob, URL, URLSearchParams, Date, GlobeVoyHotelCities: cities };
+function page(flightsOn, hotelsOn, loaded = true) {
+  const el = tag => ({ tag, children: [], className: '', textContent: '', attrs: {}, append(...n) { this.children.push(...n); }, get firstChild() { return this.children[0] || null; },
+    setAttribute(k, v) { this.attrs[k] = v; } });
+  const head = el('head');
+  const doc = { currentScript: { dataset: { flights: String(flightsOn), hotels: String(hotelsOn) }, src: 'https://globevoy.com/scripts/white-label.js' }, createElement: el, head };
+  const ctx = { document: doc, btoa, atob, URL, URLSearchParams, Date, ...(loaded ? { GlobeVoyHotelCities: cities } : {}) };
   vm.runInNewContext(fs.readFileSync(require.resolve('../../frontend/scripts/white-label'), 'utf8'), ctx);
-  const host = Object.assign(el('div'), { id: 'gv-white-label', ownerDocument: doc, hidden: true, querySelector() { return this.children.find(x => x.className === 'gv-wl') || null; } });
+  const host = Object.assign(el('div'), { ownerDocument: doc });
+  host.append(el('p'));
   const links = (n = host) => [...(n.tag === 'a' ? [n] : []), ...n.children.flatMap(links)];
-  return { api: ctx.GlobeVoyWhiteLabel, host, links };
+  return { api: ctx.GlobeVoyWhiteLabel, host, links, head, ctx, el };
 }
 const soon = n => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
 const trip = { legs: [{ from: 'YYZ', to: 'LIS', departureDate: soon(30) }, { from: 'LIS', to: 'YYZ', departureDate: soon(35) }],
   stays: [{ city: 'Lisbon', country: 'Portugal', checkin: soon(30), checkout: soon(35) }], party: { adults: 2, rooms: 1 }, currency: 'CAD' };
 
-test('flights and hotels are enabled on both pages and switch independently', () => {
+test('flights and hotels are enabled on both pages and switch independently', async () => {
   for (const file of ['results', 'booking']) assert.match(fs.readFileSync(`frontend/pages/${file}.html`, 'utf8'), /white-label\.js[^>]*data-flights="true" data-hotels="true"/);
   assert.equal(page(false, false).api, undefined);
-  const count = (f, h) => { const p = page(f, h); p.api.render(p.host, trip); return p.links().map(a => new URL(a.href).hostname); };
-  assert.deepEqual(count(true, false), Array(3).fill('flights.globevoy.com'));
-  assert.deepEqual(count(false, true), ['globevoy.nuitee.link', 'www.agoda.com']);
-  assert.equal(count(true, true).length, 5);
+  const shown = async (f, h, hotels) => { const p = page(f, h); await p.api.fallback(p.host, { ...trip, hotels }); return p.links().map(a => new URL(a.href).hostname); };
+  assert.deepEqual(await shown(true, true, false), ['flights.globevoy.com']);
+  assert.deepEqual(await shown(true, true, true), ['globevoy.nuitee.link']);
+  assert.deepEqual(await shown(true, false, true), ['flights.globevoy.com'], 'flights stand in when hotels are off');
+  assert.deepEqual(await shown(false, true, false), []);
 });
-test('flight searches carry the baggage notice, hotel-only panels do not', () => {
-  const text = n => [n.textContent, ...n.children.flatMap(text)];
-  const notes = (f, h) => { const p = page(f, h); p.api.render(p.host, trip); return text(p.host).filter(x => x === p.api.BAG_NOTE).length; };
-  assert.match(wl.BAG_NOTE, /may cost extra/);
-  assert.deepEqual([notes(true, true), notes(true, false), notes(false, true)], [1, 1, 0]);
+test('the fallback opens in a new tab as a sponsored link, and nothing shows without a search', async () => {
+  const p = page(true, true);
+  await p.api.fallback(p.host, trip);
+  const [a] = p.links();
+  assert.equal(a.target, '_blank'); assert.match(a.rel, /noopener sponsored nofollow/);
+  assert.match(p.host.children.at(-1).children.at(-1).textContent, /^Checked bags may cost extra\./);
+  const none = page(true, true);
+  await none.api.fallback(none.host, { ...trip, party: {} });
+  assert.equal(none.host.children.length, 1);
 });
-test('redrawing replaces the panel, and expiry clears it', () => {
-  const { api, host, links } = page(true, true);
-  api.render(host, trip); api.render(host, trip);
-  assert.equal(host.children.length, 1);
-  assert.equal(host.hidden, false);
-  for (const a of links()) { assert.equal(a.target, '_blank'); assert.match(a.rel, /noopener sponsored nofollow/); }
-  api.render(host);
-  assert.equal(host.children.length, 0);
-  assert.equal(host.hidden, true);
+test('the city list loads only when hotels are needed, and a newer price check wins', async () => {
+  const p = page(true, true, false);
+  assert.equal(p.head.children.length, 0);
+  const waiting = p.api.fallback(p.host, { ...trip, hotels: true });
+  assert.equal(p.head.children.length, 1);
+  p.host.children = [p.el('p')];
+  p.ctx.GlobeVoyHotelCities = cities; p.head.children[0].onload();
+  await waiting;
+  assert.equal(p.links().length, 0);
 });

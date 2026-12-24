@@ -36,7 +36,9 @@ function makeTour(codes, role, party, currency) {
   const legs = nodes.slice(0, -1).map((from, i) => ({ from, to: nodes[i + 1], mode: 'flight', departureDate: day(at[i]), liveFareVerified: true,
     estimatedTransportUsd: Math.round(420 * fx),
     // The first flight has an exact partner link; the others are ordinary partner searches.
-    booking: { url: `https://www.aviasales.com/search/sample${i}`, status: i ? 'prefilled-comparison-link' : 'provider-itinerary-hint', exactItineraryHint: !i },
+    // The second can be booked directly, and the third one's direct link has gone.
+    booking: { url: `https://www.aviasales.com/search/sample${i}`, status: i ? 'prefilled-comparison-link' : 'provider-itinerary-hint', exactItineraryHint: !i,
+      ...(i === 1 || i === 2 ? { liveBookingLinks: { ignavId: 'sampleflight' + i, bookingProof: 'sample-proof' } } : {}) },
     providerDateEvidence: { sourceType: 'LIVE', productionEligible: true, exactDateMatch: true, departureDate: day(at[i]), providerPartyTotalAmount: 420, providerCurrency: currency, observedAt } }));
   const flights = legs.reduce((n, l) => n + l.estimatedTransportUsd, 0), hotels = cities.reduce((n, c) => n + c.hotel.estimatedStayUsd, 0);
   const tour = attachTourPresentation({ tourId: 'preview-' + codes.join('-'), title: cities.map(c => c.city).join(' + '), tourRole: role,
@@ -79,6 +81,9 @@ function createPreview({ flights = true, hotels = true } = {}) {
         return json(search);
       }
       if (url.pathname === '/api/booking-evidence') { const quote = verify(body.token, SECRET); return json({ ...quote, ok: Boolean(quote) }); }
+      if (url.pathname === '/api/flight-booking-links') return json({ ok: true, links: body.ignavId !== 'sampleflight1' ? [] : [
+        { url: 'https://airline.example.test/fare', providerName: 'Sample Air', providerType: 'airline', specificity: 'exact_flight', amount: 420, currency: 'CAD' },
+        { url: 'https://agency.example.test/fare', providerName: 'Sample Agency', providerType: 'ota', specificity: 'exact_flight', amount: 431, currency: 'CAD' }] });
       if (url.pathname === '/api/explore-selection') return FAILURES[body.key] || !search ? json({ reason: FAILURES[body.key] || 'service' }, 503) : json({ ok: true, tour: search.tours[0] });
       return json({ ok: false }, 404);
     }

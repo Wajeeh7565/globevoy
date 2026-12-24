@@ -42,13 +42,13 @@ test('the booking page waits for a click, joins rapid repeats, and labels search
     for (const file of ['booking-ignav-links.js', 'booking-trip-v2.js']) {
       await page.addScriptTag({ path: path.resolve(__dirname, '../../frontend/scripts', file) });
     }
-    const action = page.getByRole('button', { name: 'See booking options' });
+    const action = page.getByRole('button', { name: 'Book this flight' });
     await action.waitFor();
     assert.equal(await page.evaluate(() => window.lookups), 0);
     assert.equal(await page.evaluate(() => window.attestations), 1);
     await action.evaluate(button => { button.click(); button.click(); });
     assert.equal(await page.evaluate(() => window.lookups), 1);
-    assert.equal(await page.getByRole('button', { name: 'Checking booking options…' }).isDisabled(), true);
+    assert.equal(await page.getByRole('button', { name: 'Finding this flight…' }).isDisabled(), true);
     await page.evaluate(() => window.releaseLookup());
     await page.getByRole('link', { name: /Compare on Example Airline/ }).waitFor();
     assert.equal(await page.getByRole('link', { name: /Book on Example Airline/ }).count(), 0);
@@ -89,7 +89,7 @@ test('a trip reopened from Saved Trips opens no partner links until its prices a
     await page.locator('#gv-booking-v2 .gvb2-item').first().waitFor();
     assert.equal(await page.locator('#gv-booking-v2 .gvb2-item').count(), 3);
     assert.equal(await page.locator('#gv-booking-v2 a[target]').count(), 0, 'no partner link is offered');
-    assert.equal(await page.getByRole('button', { name: 'See booking options' }).count(), 0, 'no live link lookup is offered');
+    assert.equal(await page.getByRole('button', { name: 'Book this flight' }).count(), 0, 'no live link lookup is offered');
     assert.equal(await page.locator('#gv-booking-v2').getByText('Revalidation required', { exact: true }).count(), 3);
     assert.match(await page.locator('#gv-booking-v2').innerText(), /Saved account snapshot — verification required/);
     assert.equal(await page.evaluate(() => window.calls), 0, 'no quote check or provider request');

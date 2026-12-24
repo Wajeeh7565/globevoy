@@ -907,6 +907,18 @@
       "date": "2026-12-23",
       "reason": "Baggage-charge notice and more hotel cities; script and style versions bumped",
       "approvedBy": "GV-WL-001 owner asked to prepare; release not yet approved"
+    },
+    {
+      "page": "frontend/pages/results.html",
+      "sha256": "b74453c29c64656666586da9a8f47d94715b884311f47c9f140fe301b63684dc",
+      "date": "2026-12-23",
+      "reason": "GV-WL-001: one booking flow, with partner searches kept to the booking page"
+    },
+    {
+      "page": "frontend/pages/booking.html",
+      "sha256": "b8243d71e546e193467ec924cb21f9d8064a0b6bdd3d39bff40037b5c7711862",
+      "date": "2026-12-23",
+      "reason": "GV-WL-001: one booking flow, with partner searches kept to the booking page"
     }
   ]
 }
