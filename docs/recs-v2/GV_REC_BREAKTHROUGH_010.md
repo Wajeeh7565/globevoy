@@ -275,3 +275,38 @@ taken 11.7 to 14.8 seconds by then, mostly waiting for hotels, so no replacement
 (`NUITEE_SEARCH_SECONDS`, off by default) aims at this wait. It has not been tested together with the bank.
 
 **Still weak:** two adults (the bank held 0 to 4 trips a month for each budget), C$2,000 to C$2,200, and Boston, which was in 14 of 68 trips.
+
+## Third live test, 24 December 2026: bank with the six-second hotel limit
+
+Live supplier prices, 25 new searches (`ops/trip-bank/live-searches-2.csv`), 25 complete pairs, same bank as the retest. Rule fixed beforehand.
+
+**Result: the rule was not met.** The gain is real and repeats, and it is smaller than the rule asks for.
+
+| 25 paired Toronto searches | V55 | Bank + six seconds | Rule | Met |
+|---|---|---|---|---|
+| Trips shown | 62 | 70 (+13%) | +20% (75 trips) | No |
+| Multi-country trips | 27 | 43 (1.6 times) | 2 times (54) | No |
+| Empty pages | 0 | 0 | no more | Yes |
+| Banked trips that passed the live check | - | 53 of 61 (87%) | 75% | Yes |
+| Full pages | 13 | 20 | | |
+| Different trips shown | 21 | 31 | | |
+| Cities, countries | 30, 21 | 38, 23 | | |
+| All live checks passed | 62 of 93 | 70 of 81 | | |
+| Median search time | 14.1 s | 8.9 s | | |
+| Slowest tenth of hotel replies, from | 9.6 s | 6.4 s | | |
+| Explore clicks priced live within budget | 11 of 25 | 18 of 25 | | |
+| Explore ideas per page | 19.6 | 24.3 | | |
+
+**Both tests of this bank together (50 pairs):** trips 120 to 138 (+15%), multi-country 54 to 91 (1.7 times), full pages 25 to 38, Explore clicks
+priced live 16 to 35.
+
+- **The trips target was close to the ceiling here.** A page shows three trips at most, so 25 pages hold 75. V55 showed 62, and 62 plus 20% is 75:
+  every page would have had to be full. That is a remark about the rule, not a reason to count this as a pass.
+- **One-country banked trips push out better ones.** All banked trips go before V55's own, also when they stay in one country and V55 has a
+  multi-country trip ready. In the 50 pairs, 17 one-country banked trips were shown on pages where V55 had a multi-country trip.
+- **Two adults gain nothing in variety.** One adult: 45 to 84 multi-country trips (40 pages). Two adults: 9 to 7 (10 pages).
+- **Hotel wait:** short pages fell from 7 to 5 against the retest, on other searches. Two of the five had a trip without live hotel prices.
+- The split by adults and the one-country finding were looked for after the results were known. They are leads to test, not proof.
+
+**Requests:** 965, and 17 in a first start that stopped because the temporary permission had not reached every server. 633 flight requests in
+all, about US$1.27. All live testing together: about US$7.82 of US$10, if hotel searches are free.

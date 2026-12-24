@@ -29,7 +29,9 @@ Settings: `FARE_MAP_TRIP_BANK=on` and `FARE_MAP_TRIP_BANK_BUCKET`. Without them 
   trips passed their live check.
 - **Then changed:** bank order kept in the first round; at most 12 trips per city; hotel requests paced.
 - **Retest (25 pairs, 24 December): better, still short of the rule.** Trips 58 to 68 (+17%, 20% needed), multi-country 27 to 48 (1.8 times, 2
-  needed), no empty pages, 58 of 64 banked trips passed. Explore clicks priced live: 5 to 17. Do not turn the bank on.
+  needed), no empty pages, 58 of 64 banked trips passed. Explore clicks priced live: 5 to 17.
+- **Third test (25 new searches, bank with `NUITEE_SEARCH_SECONDS=6`): rule not met.** Trips 62 to 70 (+13%), multi-country 27 to 43 (1.6 times), 53 of
+  61 banked trips passed, median search 14.1 to 8.9 s. Do not turn the bank on.
 
 ## Please do not
 
@@ -39,7 +41,8 @@ Settings: `FARE_MAP_TRIP_BANK=on` and `FARE_MAP_TRIP_BANK_BUCKET`. Without them 
 
 ## Known problems, good places to start
 
-1. **Slow hotel replies.** Seven retest pages stopped at two trips because no time was left to replace a failed one. `NUITEE_SEARCH_SECONDS=6` has not been tested with the bank.
+1. **One-country banked trips go before V55's multi-country trips.** 17 were shown on pages where V55 had a multi-country trip (50 pairs). The order is
+   set in `opportunity-candidate-source.js` and in the first round of `generated-tour.js`.
 2. **Low budgets and two adults.** At C$2,000 to C$2,200, and for two adults up to C$3,000, the first bank had no multi-country trip.
 3. **Same places.** 31 of the first bank's 61 combinations include Portugal; in the second, 24 of 62 include Spain. The limit is per city; there is none per country.
 4. **March pages show few banked trips** even when 10 or more fit. Only two reached the page list in several searches; `engine.retrieve` is the first place to look (not confirmed).
