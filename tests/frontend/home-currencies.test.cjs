@@ -8,6 +8,10 @@ test('the homepage offers every currency a search supports, CAD first',()=>{
   assert.deepEqual(listed,supported);
   assert.equal(listed[0],'CAD');
 });
+test('the budget label does not name one currency',()=>{
+  const label=read('pages/index.html').match(/<label for="budget">(.*?)<\/label>/)[1];
+  assert.ok(!listed.some(currency=>label.includes(currency)),label);
+});
 test('departure cities suggest a currency the homepage offers',()=>{
   const window={};require('node:vm').runInNewContext(read('runtime/supported-origins.js'),{window});
   const O=Object.values(window).find(x=>x?.currencyFor);

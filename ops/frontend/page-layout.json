@@ -937,6 +937,12 @@
       "sha256": "21cbec211993c33b0227041604cddc51fe8b6658a4e0fe4334642586b2ea1c62",
       "date": "2026-12-23",
       "reason": "Homepage currency list restored: CAD, USD, EUR, GBP, AUD"
+    },
+    {
+      "page": "frontend/pages/index.html",
+      "sha256": "a36217b7e11026ddb8f2aa7248cb855681cc6b01c1579b8c00e2ae86990e26fc",
+      "date": "2026-12-23",
+      "reason": "Homepage budget label no longer names one currency"
     }
   ]
 }
