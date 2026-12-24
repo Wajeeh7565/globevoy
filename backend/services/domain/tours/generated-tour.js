@@ -3986,6 +3986,7 @@ async function getFareMapGeneratedTourCore(query,options) {
     ignavSummary=checked?.summary||{applied:false,reason:'provider-invalid-response'};
     verificationSummaries[attemptIndex]=ignavSummary;
     if(checked?.summary?.applied&&!verification?.signal.aborted)flightRecorder.observe(candidateTour,checked.tour,flightParty);
+    if(checked?.summary?.applied)options.discoveryFares?.(checked.tour);
     if(verification){
       const currency=String(query.currency).toUpperCase();
       const floor=confirmedFlightFloorMinor(candidateTour,checked?.tour,currency);

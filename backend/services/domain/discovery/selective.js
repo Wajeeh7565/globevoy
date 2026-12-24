@@ -146,6 +146,7 @@ function plan(t,currency,fx){
    estimate:Math.round(t.estimatedTotalUsd*fx)};
 }
 const failures=require('../opportunities/verification-failure-scope');
+const liveEvidence=require('./live-evidence');
 function canQuoteStays(live,query){
  const budget=require('../live-fares/verification-session').budgetMinor(query);
  return Number.isSafeInteger(budget)&&live?.currency===query.currency&&
@@ -195,10 +196,19 @@ function enrich(result,query,store,selection){
  if(!selection&&store.pool?.length&&all[0]){
   const shown=new Set(all.map(shape)),b=all[0].displayBudget;
   const ideas=[],plans=[];
-  for(const candidate of store.wide?varied(store.pool,all):store.pool){
+  let offered=store.wide?varied(store.pool,all):store.pool;const priced=new Map();
+  if(store.live){
+   for(const t of offered)priced.set(t,liveEvidence.reprice(t,store.live.fares,b.exchangeRateFromUsd,b.usableTripBudget));
+   offered=offered.filter(t=>!priced.get(t).drop);
+   offered=[...offered.filter(t=>!priced.get(t).unlikely),...offered.filter(t=>priced.get(t).unlikely)];
+  }
+  for(const candidate of offered){
    if(ideas.length>=32)break;
    const idea=plan(candidate,b.currency,b.exchangeRateFromUsd);
    if(!idea||store.rejected.has(failures.candidateKey(candidate,query))||idea.estimate>b.usableTripBudget||shown.has(idea.key))continue;
+   // The estimate shown uses the live flight prices of this search; it can now be above the budget, and the card says so.
+   const update=priced.get(candidate);
+   if(update?.known){idea.estimate=Math.round(idea.estimate+update.delta);idea.liveFlights=update.all?'all':'some'}
    shown.add(idea.key);ideas.push(idea);plans.push(candidate);
   }
   const until=now()+600000;
@@ -212,8 +222,9 @@ function enrich(result,query,store,selection){
 }
 async function run(query,fn,options){
  if(!enabled()||query.pool!=='1'||!origins.has(query.__gvRequestOrigin687B)||options.plannerV2Team||options.publicV2||query.__gvProviderCanary683K)return fn(query,options);
- const store={proof:new WeakMap(),stays:[],rejected:new Set()};
+ const store={proof:new WeakMap(),stays:[],rejected:new Set(),live:!options.selectedDiscovery&&liveEvidence.enabled()?liveEvidence.collector():null};
  const r=await context.run(store,()=>fn(query,{...options,discoverySnapshot:(list,{wide=false}={})=>{store.pool=list.slice();store.wide=wide},
+  ...(store.live?{discoveryFares:t=>{try{store.live.observe(t,query.currency)}catch{/* Optional gallery data. */}}}:{}),
   discoveryOutcome:(t,row)=>{
    // Scope to this search, party, airports, dates and stays. Transient failures are never exclusions.
    try{
