@@ -45,3 +45,14 @@ bank is built. The first test missed the rule (see `docs/recs-v2/GV_REC_BREAKTHR
 
 Reported beside the rule, not part of it: trips with Portugal, different cities and trips, Explore ideas and clicks. The four pairs the first
 test did not reach (C$4,500 and C$5,000) are also reported separately, because the two tests are compared on the first 21.
+
+## The approved third test (fixed on 24 December 2026, before any of its results)
+
+The retest missed two points of the rule (see `docs/recs-v2/GV_REC_BREAKTHROUGH_010.md`). Now `bank` means the bank **and** the six-second hotel limit
+(`FARE_MAP_TRIP_BANK=on`, `NUITEE_SEARCH_SECONDS=6`), against V55 as it is.
+
+- `live-searches-2.csv`: 25 **new** searches, pairs 101 to 125, so the result does not depend on the 25 used twice. Same number per month, party
+  size and budget level; month, party and exact budget were dealt again by a seeded shuffle. No search repeats an earlier one.
+- Same rule. Same bank as the retest, still 15 to 24 hours old. At most 1,000 requests (US$2.00), and at most about 40 hotel requests a minute.
+- Two things differ at once, so the result cannot say how much each one gave.
+- This is the third test of the same idea. A pass on one of three should be read with that in mind.
