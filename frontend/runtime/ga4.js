@@ -110,6 +110,23 @@
     return true;
   }
 
+  // Lifts the question above any button pinned to the bottom of the screen, such as
+  // "Continue booking" on phones, so it never has to be answered to go on.
+  const BARS = '.book-bar, .s3-bar, .cx-savebar, #gv-personalize.float, #gq-edit';
+  function clearOfBars(w, d, el) {
+    const GAP = 16, own = el.getBoundingClientRect();
+    let bottom = GAP;
+    const bars = Array.from(d.querySelectorAll(BARS)).map(n => n.getBoundingClientRect())
+      .filter(r => r.height && r.top < w.innerHeight && r.bottom > w.innerHeight / 2 && r.left < own.right && r.right > own.left)
+      .sort((a, b) => b.top - a.top);
+    for (const r of bars) if (w.innerHeight - r.bottom < bottom + own.height + 8) bottom = Math.max(bottom, w.innerHeight - r.top + 8);
+    bottom = Math.max(GAP, Math.min(bottom, w.innerHeight - own.height - 8));
+    if (el.style.bottom !== bottom + 'px') el.style.bottom = bottom + 'px';
+    // Room to scroll the end of the page, such as footer links, out from under the question.
+    const room = Math.ceil(bottom + own.height + GAP) + 'px';
+    if (d.documentElement.style.paddingBottom !== room) d.documentElement.style.paddingBottom = room;
+  }
+
   function banner(w, d) {
     if (d.getElementById('gv-consent')) return;
     const el = d.createElement('div');
@@ -118,16 +135,23 @@
     el.setAttribute('aria-label', 'Analytics choice');
     el.style.cssText = 'position:fixed;left:16px;right:16px;bottom:16px;z-index:2147483000;max-width:560px;margin:0 auto;padding:14px 16px;background:#0f172a;color:#f8fafc;border-radius:12px;font:14px/1.45 system-ui,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.3)';
     el.innerHTML = 'GlobeVoy would like to use Google Analytics cookies to count visits and see which pages help. No ads, and we never send your email or trip details. <a href="/privacy.html" style="color:#93c5fd">Privacy</a>' +
-      '<div style="margin-top:10px;display:flex;gap:8px;justify-content:flex-end"><button type="button" data-v="denied" style="padding:6px 14px;border-radius:8px;border:1px solid #64748b;background:transparent;color:inherit;cursor:pointer">Decline</button>' +
-      '<button type="button" data-v="granted" style="padding:6px 14px;border-radius:8px;border:0;background:#38bdf8;color:#0f172a;font-weight:600;cursor:pointer">Allow</button></div>';
+      '<div style="margin-top:10px;display:flex;gap:8px;justify-content:flex-end"><button type="button" data-v="denied" style="min-height:44px;padding:6px 14px;border-radius:8px;border:1px solid #64748b;background:transparent;color:inherit;cursor:pointer">Decline</button>' +
+      '<button type="button" data-v="granted" style="min-height:44px;padding:6px 14px;border-radius:8px;border:0;background:#38bdf8;color:#0f172a;font-weight:600;cursor:pointer">Allow</button></div>';
+    let timer;
     el.addEventListener('click', e => {
       const v = e.target && e.target.getAttribute && e.target.getAttribute('data-v');
       if (!v) return;
       writeConsent(w, v);
       el.remove();
+      if (timer) { clearInterval(timer); d.documentElement.style.paddingBottom = ''; }
       if (v === 'granted') loadTag(w, d);
     });
     (d.body || d.documentElement).appendChild(el);
+    // Booking bars appear, move and hide as a page loads, so check until there is an answer.
+    if (el.getBoundingClientRect && d.querySelectorAll) {
+      clearOfBars(w, d, el);
+      timer = setInterval(() => clearOfBars(w, d, el), 400);
+    }
   }
 
   function start(w, d) {

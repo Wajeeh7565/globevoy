@@ -731,11 +731,14 @@ window.GVChoices = function ({result, search, valid, get, all, update}) {
       flight:'Flight fares couldn’t be confirmed',timeout:'The price check took too long',capacity:'Price checks are busy right now',
       expired:'This search has expired',changed:'This trip is no longer available',invalid:'This search needs refreshing',
       service:'Live prices are unavailable right now',unconfirmed:'The full price couldn’t be confirmed'};
-    // After a failed price check only: one partner search with this idea's dates and party.
-    function searchInstead(host, idea, reason) {
-      const wl = window.GlobeVoyWhiteLabel, party = get().tour.passengerPricing;
-      wl?.fallback(host, { legs: wl.ideaLegs(idea), stays: wl.ideaStays(idea), currency: idea.currency || search.currency,
-        party: party?.adults ? party : search, hotels: reason === 'hotel' });
+    // Partner searches for this itinerary, on links the visitor chooses to follow. Dates come
+    // from the checked trip when there is one, so check-in follows the real arrival day.
+    function partnerSearches(idea, tour, lead) {
+      const box = text('div', ''), wl = window.GlobeVoyWhiteLabel, party = (tour || get().tour).passengerPricing;
+      wl?.alternatives(box, { lead, currency: idea.currency || search.currency, party: party?.adults ? party : search,
+        legs: tour ? (tour.backendLegs?.length ? tour.backendLegs : tour.legs) : wl.ideaLegs(idea),
+        stays: tour ? wl.tourStays(tour, { cities: idea.stops }) : wl.ideaStays(idea) });
+      return box;
     }
     function itinerary(idea){
       const modal=text('dialog','','gv-itinerary gvx');
@@ -750,12 +753,13 @@ window.GVChoices = function ({result, search, valid, get, all, update}) {
           <h2 id="gvx-title">${idea.stops.map(s=>`<span>${flag(code(s))}${esc(s.city)}</span>`).join('<i aria-hidden="true">→</i>')}</h2>
           <p class="gvx-chips"><span>${XI.pin}${plural(idea.stops.length,'city','cities')} · ${plural(nations,'country','countries')}</span><span>${XI.moon}${plural(idea.nights,'night','nights')}</span><span>${XI.cal}${esc(span(idea))}</span></p>
           <section class="gvx-price" role="status" aria-live="polite"></section>
+          <div class="gvx-alt"></div>
           <h3 class="gvx-sub">Your route</h3>
           <ol class="gvx-steps"></ol>
           <p class="gvx-note">${XI.info}<span>Prices and availability can change. Nothing is held or booked.</span></p>
         </div>
         <footer class="gvx-foot"></footer>`;
-      const panel=modal.querySelector('.gvx-price'),foot=modal.querySelector('.gvx-foot'),steps=modal.querySelector('.gvx-steps');
+      const panel=modal.querySelector('.gvx-price'),foot=modal.querySelector('.gvx-foot'),steps=modal.querySelector('.gvx-steps'),alt=modal.querySelector('.gvx-alt');
       const legs=[],stays=[];
       const row=(cls,icon,title,sub,amount)=>{
         const li=document.createElement('li');li.className='gvx-step '+cls;
@@ -775,17 +779,19 @@ window.GVChoices = function ({result, search, valid, get, all, update}) {
       modal.addEventListener('click',e=>{if(e.target===modal)modal.close()});
       let timer;
       const reset=()=>{
+        alt.replaceChildren();
         stays.forEach(li=>{li.querySelector('.gvx-hotel').textContent='Hotel to be confirmed';li.classList.remove('is-checked')});
         legs.forEach(li=>{li.querySelector('.gvx-amt').textContent='';li.classList.remove('is-checked')});
       };
       function failed(reason){
         reset();
         panel.className='gvx-price is-error';
-        panel.innerHTML=`<div class="gvx-alert">${XI.alert}<div><b>${esc(TITLES[reason]||TITLES.service)}</b><p>${esc(messages[reason]||messages.service)}</p></div></div>${estimate}`;
+        panel.innerHTML=`<div class="gvx-alert">${XI.alert}<div><b>${esc(TITLES[reason]||TITLES.service)}</b><p>${esc(messages[reason]||messages.service)}</p></div></div>${estimate.replace('Estimated total','Estimated total, not confirmed')}`;
         const acts=[close];
         if(['service','timeout','capacity'].includes(reason)&&x.until>Date.now()){const r=btn('',load);r.className='gvx-btn';r.innerHTML=XI.retry+'<span>Try the price check again</span>';acts.push(r)}
         if(['expired','invalid','changed','budget'].includes(reason)){const l=text('a','','gvx-btn');l.href='./index.html';l.innerHTML=XI.search+'<span>Adjust search</span>';acts.push(l)}
-        if (!['expired','invalid','changed'].includes(reason) && valid()) searchInstead(panel, idea, reason);
+        if(!['expired','invalid'].includes(reason)&&x.until>Date.now()&&valid())
+          alt.append(partnerSearches(idea,null,'You can still explore flights and hotels for this itinerary.'));
         foot.replaceChildren(...acts);
       }
       const invalidate=()=>failed('expired');
@@ -809,6 +815,13 @@ window.GVChoices = function ({result, search, valid, get, all, update}) {
           if(v)el.querySelector('.gvx-amt').textContent=cash(Number(v.room||0)+Number(v.mandatoryFees||0));
           el.classList.add('is-checked');
         });
+        alt.replaceChildren();
+        if(window.GlobeVoyWhiteLabel){
+          const more=text('details','','gvx-more');
+          more.append(text('summary','Compare other flights and hotels'));
+          more.addEventListener('toggle',()=>more.append(partnerSearches(idea,q.tour,'Partner prices may differ from the checked price above.')),{once:true});
+          alt.append(more);
+        }
         const go=btn('',()=>{
           if(!valid()||q.proof.expiresAt<=Date.now())return invalidate();
           window.gvMeasure?.('explore_itinerary',idea.stops.length>1);

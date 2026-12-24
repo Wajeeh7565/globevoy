@@ -170,12 +170,12 @@
     };
   }
 
-  // Prefer the airline itself, then an exact-flight booking site, then the cheapest.
+  // Prefer a link to this exact flight (the airline's own first), then the airline, then the cheapest.
   function bestLink(links) {
     const ok = (Array.isArray(links) ? links : []).map(l => ({ ...l, url: safeUrl(l.url) })).filter(l => l.url);
     if (!ok.length) return null;
     const price = l => (num(l.amount) == null ? Infinity : num(l.amount));
-    const rank = l => (l.providerType === 'airline' ? 0 : l.specificity === 'exact_flight' ? 1 : 2);
+    const rank = l => (l.specificity === 'exact_flight' ? 0 : 2) + (l.providerType === 'airline' ? 0 : 1);
     return ok.slice().sort((a, b) => rank(a) - rank(b) || price(a) - price(b))[0];
   }
 
@@ -214,6 +214,12 @@
   function wholeTripSearch(tour, cur) {
     const wl = root.GlobeVoyWhiteLabel;
     return wl?.on.flights ? wl.flightLinks(legsOf(tour), tour.passengerPricing, cur.code).trip?.href || '' : '';
+  }
+
+  // Other hotels for every overnight stop, or null until the city list has loaded.
+  function hotelSearches(doc, tour, cur, full) {
+    const wl = root.GlobeVoyWhiteLabel;
+    return wl?.on.hotels && root.GlobeVoyHotelCities ? wl.hotelRows(doc, wl.tourStays(tour, full), tour.passengerPricing, cur.code) : null;
   }
 
   function addWhiteLabel(tour, items, cur, full) {
@@ -399,7 +405,7 @@
         : it.mainLabel;
       const main = it.ignav && !it.links
         ? el(doc, 'button', { type: 'button', class: 'button primary gvb2-main gvb2-linkbtn', disabled: it.loadingLinks,
-          onclick: () => loadLinks(it), text: it.loadingLinks ? 'Finding this flight…' : 'Book this flight' })
+          onclick: () => loadLinks(it), text: it.loadingLinks ? 'Checking booking options…' : 'See booking options' })
         : mainUrl
         ? el(doc, 'a', { class: 'button primary gvb2-main', href: mainUrl, target: '_blank', rel: 'noopener nofollow',
           onclick: it.checkoutExpiresAt ? event => {
@@ -493,6 +499,7 @@
       const left = el(doc, 'div', {}, [progress, list, el(doc, 'p', { class: 'quiet disclosure gvb2-legal',
         text: "You book each part on the partner's site, and the final price is shown there before you pay. GlobeVoy doesn't take payments; it may earn a referral fee from partners." })]);
 
+      const hotelRows = !locked && !opts?.historical ? hotelSearches(doc, tour, cur, opts?.selected) : null;
       const denominator = Math.max(num(s.budget) || 0, s.flights + s.hotels + (s.payAtHotel || 0) + (s.reserve || 0), 1);
       const bar = el(doc, 'div', { class: 'allocation', 'aria-hidden': 'true' }, [s.flights, s.hotels + (s.payAtHotel || 0), s.reserve || 0]
         .map(v => el(doc, 'i', { style: `width:${Math.max(0, v) / denominator * 100}%` })));
@@ -514,11 +521,15 @@
           s.payAtHotel ? 'Includes ' + cardMoney(s.payAtHotel) + ' in local taxes paid at hotels.' : '',
           s.extras ? 'Includes ' + cardMoney(s.extras) + ' in estimated transfers and extras.' : ''
         ].filter(Boolean).join(' ')}),
-        compareAll ? el(doc, 'div', { class: 'gvb2-all' }, [
-          el(doc, 'a', { class: 'button gvb2-all-go', href: compareAll, target: '_blank', rel: 'noopener sponsored nofollow',
+        compareAll || hotelRows ? el(doc, 'div', { class: 'gvb2-all' }, [
+          compareAll ? el(doc, 'a', { class: 'button gvb2-all-go', href: compareAll, target: '_blank', rel: 'noopener sponsored nofollow',
             'aria-label': 'Compare all flights, powered by Travelpayouts (opens in a new tab)' }, [
-            el(doc, 'b', { text: 'Compare all flights ↗' }), el(doc, 'small', { text: 'Powered by Travelpayouts' })]),
-          el(doc, 'p', { class: 's3-sub', text: 'Searches your whole route together. Prices there can differ from this trip.' })
+            el(doc, 'b', { text: 'Compare all flights ↗' }), el(doc, 'small', { text: 'Powered by Travelpayouts' })]) : null,
+          hotelRows ? el(doc, 'button', { type: 'button', class: 'button gvb2-all-go gvb2-hotels-go', 'aria-expanded': state.hotels ? 'true' : 'false', 'aria-controls': 'gvb2-hotels',
+            onclick: () => { state.hotels = !state.hotels; draw(); doc.querySelector('.gvb2-hotels-go')?.focus(); } }, [
+            el(doc, 'b', { text: 'Compare hotels' }), el(doc, 'small', { text: 'For every overnight stop' })]) : null,
+          hotelRows ? el(doc, 'div', { id: 'gvb2-hotels', class: 'gv-wl', hidden: !state.hotels }, [hotelRows]) : null,
+          el(doc, 'p', { class: 's3-sub', text: 'Prices there can differ from this trip.' })
         ]) : null,
         el(doc, 'details', { class: 's3-budget' }, [el(doc, 'summary', { text: s.budget != null ? 'How this fits your '+cardMoney(s.budget)+' budget' : 'Cost breakdown' }), bar,
           el(doc, 'dl', {}, [

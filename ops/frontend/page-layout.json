@@ -919,6 +919,18 @@
       "sha256": "b8243d71e546e193467ec924cb21f9d8064a0b6bdd3d39bff40037b5c7711862",
       "date": "2026-12-23",
       "reason": "GV-WL-001: one booking flow, with partner searches kept to the booking page"
+    },
+    {
+      "page": "frontend/pages/booking.html",
+      "sha256": "4a6238f20a09c8d879e9ef2f2017a97af4dae1c21f05813ee067bfab9c9d6968",
+      "date": "2026-12-23",
+      "reason": "Flight button wording and flight and hotel comparisons: asset versions bumped"
+    },
+    {
+      "page": "frontend/pages/results.html",
+      "sha256": "af2ecf41220332c2361b1826220bba46006e92b9b71f792ffc40d72eb8986e3d",
+      "date": "2026-12-23",
+      "reason": "Flight button wording and flight and hotel comparisons: asset versions bumped"
     }
   ]
 }

@@ -90,6 +90,7 @@
   function hotelLinks(stays, party, currency, cities = root.GlobeVoyHotelCities || {}, today = localToday()) {
     const rows = rooms(party), cur = money(currency);
     if (!rows || !Array.isArray(stays)) return [];
+    const ages = rows.flatMap(r => r.children);
     return stays.map((stay, index) => {
       const checkin = isoDay(stay?.checkin), checkout = isoDay(stay?.checkout), city = String(stay?.city || '').trim();
       const nights = (Date.parse(checkout) - Date.parse(checkin)) / DAY;
@@ -101,8 +102,8 @@
         occupancies: root.btoa(JSON.stringify(rows)), currency: cur })}`;
       if (Number.isSafeInteger(agodaId) && agodaId > 0) link.compare = `https://www.agoda.com/search?${new URLSearchParams({
         city: agodaId, checkIn: checkin, checkOut: checkout, rooms: rows.length,
-        adults: rows.reduce((n, r) => n + r.adults, 0), children: rows.reduce((n, r) => n + r.children.length, 0),
-        currency: cur, cid: AGODA_CID })}`;
+        adults: rows.reduce((n, r) => n + r.adults, 0), children: ages.length,
+        ...(ages.length ? { childages: ages.join(',') } : {}), currency: cur, cid: AGODA_CID })}`;
       return link.href || link.compare ? link : null;
     }).filter(Boolean);
   }
@@ -145,37 +146,72 @@
       root.document.head.append(tag);
     });
   }
-  // One way forward when GlobeVoy cannot confirm a price: the whole route on the flight
-  // search, or each stop's hotels when it was the hotels that failed.
-  function fallback(host, { legs = [], stays = [], party, currency, hotels = false } = {}) {
-    const doc = host.ownerDocument;
-    const add = (links, bags = '') => {
-      if (!links.length) return false;
-      const box = doc.createElement('div');
-      box.className = 'gv-wl';
-      for (const [href, text] of links) {
-        const a = doc.createElement('a');
-        a.className = 'gv-wl-go'; a.textContent = text + ' ↗';
-        a.href = href; a.target = '_blank'; a.rel = 'noopener sponsored nofollow';
-        a.setAttribute('aria-label', text + ' (opens in a new tab)');
-        box.append(a);
-      }
-      const note = doc.createElement('p');
-      note.textContent = bags + 'Your dates and travellers are filled in. We may earn a commission.';
-      box.append(note); host.append(box);
-      return true;
+  function partnerLink(doc, href, text, label) {
+    const a = doc.createElement('a');
+    a.className = 'gv-wl-go'; a.textContent = text + ' ↗';
+    a.href = href; a.target = '_blank'; a.rel = 'noopener sponsored nofollow';
+    a.setAttribute('aria-label', label + ' (opens in a new tab)');
+    return a;
+  }
+  const dayText = iso => new Date(iso + 'T12:00:00Z').toLocaleDateString('en-CA', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  function row(doc, title, detail, links) {
+    const li = doc.createElement('li'), what = doc.createElement('div'), name = doc.createElement('b'), small = doc.createElement('small');
+    name.textContent = title; small.textContent = detail;
+    what.append(name, small); li.append(what);
+    if (links.length) { const go = doc.createElement('span'); go.className = 'gv-wl-links'; go.append(...links); li.append(go); }
+    return li;
+  }
+  function list(doc, rows) {
+    const ul = doc.createElement('ul');
+    ul.className = 'gv-wl-rows'; ul.append(...rows);
+    return ul;
+  }
+  // One row per overnight stop: GlobeVoy's hotel search first, then Agoda. A stop without a
+  // safe match says so. Null when no stop can be searched. Needs the city list (see ready).
+  function hotelRows(doc, stays, party, currency) {
+    const links = new Map(hotelLinks(stays, party, currency).map(link => [link.index, link]));
+    if (!on.hotels || !links.size) return null;
+    return list(doc, stays.map((stay, i) => {
+      const link = links.get(i);
+      if (!link) return row(doc, String(stay?.city || 'This stop'), 'We can’t fill in a hotel search for this stop.', []);
+      const sameMonth = link.checkin.slice(0, 7) === link.checkout.slice(0, 7);
+      const dates = `${dayText(link.checkin)} – ${sameMonth ? Number(link.checkout.slice(8)) : dayText(link.checkout)}`, where = `in ${link.city}, ${dates}`;
+      return row(doc, link.city, dates, [
+        link.href && partnerLink(doc, link.href, 'Search hotels', 'Search hotels ' + where),
+        link.compare && partnerLink(doc, link.compare, 'Agoda', 'Agoda hotels ' + where)].filter(Boolean));
+    }));
+  }
+  function flightRows(doc, legs, party, currency) {
+    const { trip, flights } = flightLinks(legs, party, currency);
+    if (!on.flights || !flights.length) return null;
+    if (trip) return list(doc, [row(doc, 'Your whole route', 'Powered by Travelpayouts', [
+      partnerLink(doc, trip.href, 'Compare all flights', 'Compare all flights, powered by Travelpayouts')])]);
+    return list(doc, flights.map(f => row(doc, f.label, dayText(f.day), [
+      partnerLink(doc, f.href, 'Compare flights', `Compare flights ${f.label}, ${dayText(f.day)}, powered by Travelpayouts`)])));
+  }
+  // Flight and hotel searches for one itinerary, shown after a price check. Resolves to false,
+  // adding nothing, when the details are not complete enough for a single search.
+  async function alternatives(host, { legs = [], stays = [], party, currency, lead = '' } = {}) {
+    const doc = host.ownerDocument, box = doc.createElement('div');
+    box.className = 'gv-wl';
+    const part = (title, rows) => {
+      if (!rows) return;
+      const section = doc.createElement('section'), head = doc.createElement('h3');
+      head.textContent = title; section.append(head, rows); box.append(section);
     };
-    const flights = () => {
-      const url = on.flights && flightLinks(legs, party, currency).trip?.href;
-      return add(url ? [[url, 'Compare all flights']] : [], 'Checked bags may cost extra. ');
-    };
-    if (!hotels || !on.hotels) return Promise.resolve(flights());
-    const page = host.firstChild; // A newer price check replaces the content while the list loads.
-    return loadCities().then(() => host.firstChild === page && (add(hotelLinks(stays, party, currency)
-      .map(h => [h.href || h.compare, 'Hotels in ' + h.city])) || flights()));
+    if (on.hotels) await loadCities();
+    part('Flights', flightRows(doc, legs, party, currency));
+    const flights = Boolean(box.firstChild);
+    part('Hotels', hotelRows(doc, stays, party, currency));
+    if (!box.firstChild) return false;
+    if (lead) { const p = doc.createElement('p'); p.className = 'gv-wl-lead'; p.textContent = lead; box.prepend(p); }
+    const note = doc.createElement('p');
+    note.textContent = (flights ? 'Checked bags may cost extra. ' : '') + 'Your dates and travellers are filled in. We may earn a commission.';
+    box.append(note); host.append(box);
+    return true;
   }
 
-  const api = { BAG_NOTE, flightLinks, hotelLinks, ideaLegs, ideaStays, tourStays, fallback };
+  const api = { BAG_NOTE, flightLinks, hotelLinks, ideaLegs, ideaStays, tourStays, hotelRows, alternatives };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else if (on.flights || on.hotels) root.GlobeVoyWhiteLabel = { ...api, on, get ready() { return on.hotels ? loadCities() : Promise.resolve(); } };
 })(globalThis);

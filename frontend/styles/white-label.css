@@ -1,13 +1,30 @@
-/* Partner searches: the one offered after a failed price check, and the booking page's. */
-.gv-wl { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+/* Partner searches: the ones offered with a price check, and the booking page's. */
 .gv-wl-go, .gvb2-all-go { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 18px; border: 1.5px solid #0b5c68; border-radius: 999px; background: #fff; color: #0b5c68; font: 600 14px/1.3 Archivo, sans-serif; text-align: center; text-decoration: none; }
 .gv-wl-go:hover, .gvb2-all-go:hover { background: #eaf3f1; }
 .gv-wl-go:focus-visible, .gvb2-all-go:focus-visible { outline: 2px solid #0b5c68; outline-offset: 2px; }
-.gv-wl p { flex-basis: 100%; margin: 0; font-size: 12.5px; color: #4f5e68; }
-.gvb2-all { margin: 18px 0 16px; }
-.gvb2-all-go { display: flex; flex-direction: column; border-radius: 14px; padding-block: 10px; }
+.gv-wl .gv-wl-go { padding-inline: 14px; white-space: nowrap; }
+.gv-wl h3 { margin: 14px 0 2px; font: 600 14px/1.3 Archivo, sans-serif; letter-spacing: 0; color: #0b1a26; }
+.gv-wl p { margin: 10px 0 0; font-size: 12.5px; line-height: 1.45; color: #4f5e68; }
+.gv-wl .gv-wl-lead { margin: 0; font-size: 14px; color: #0b1a26; }
+.gv-wl-rows { list-style: none; margin: 0; padding: 0; }
+.gv-wl-rows li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 8px 0; }
+.gv-wl-rows li + li { border-top: 1px solid #e1ebe8; }
+.gv-wl-rows b { display: block; font-size: 14.5px; font-weight: 600; line-height: 1.3; color: #0b1a26; }
+.gv-wl-rows small { display: block; margin-top: 2px; font-size: 12.5px; line-height: 1.4; color: #4f5e68; }
+.gv-wl-links { display: flex; flex-wrap: wrap; gap: 8px; }
+.gvx-alt > div > .gv-wl { margin-top: 12px; padding: 14px 16px; border: 1px solid #e1ebe8; border-radius: 16px; }
+.gvx-more { margin-top: 12px; border: 1px solid #e1ebe8; border-radius: 16px; padding: 0 16px; }
+.gvx-more summary { min-height: 48px; padding: 13px 0; box-sizing: border-box; cursor: pointer; font: 600 14.5px/1.5 Archivo, sans-serif; color: #0b5c68; }
+.gvx-more summary:focus-visible { outline: 2px solid #0b5c68; outline-offset: 2px; border-radius: 8px; }
+.gvx-more .gv-wl { padding: 0 0 14px; }
+.gvb2-all { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 16px; }
+.gvb2-all-go { display: flex; flex: 1 1 190px; flex-direction: column; border-radius: 14px; padding-block: 10px; cursor: pointer; }
+.gvb2-hotels-go b::after { content: ' ▾' / ''; }
+.gvb2-hotels-go[aria-expanded=true] b::after { content: ' ▴' / ''; }
+.gvb2-all .gv-wl { flex-basis: 100%; }
+.gvb2-all .gv-wl[hidden] { display: none; }
 .gvb2-all-go b { font-size: 15px; font-weight: 600; }
 .gvb2-all-go small { font-size: 12px; font-weight: 400; color: #4f5e68; }
-.gvb2-all p { margin: 8px 0 0; }
+.gvb2-all p { flex-basis: 100%; margin: 0; }
 .gvb2-bag-note { margin: 8px 0 0; font-size: 12.5px; }
 .gvb2-nodirect { margin: 0; max-width: 24ch; font-size: 12.5px; color: #4f5e68; }

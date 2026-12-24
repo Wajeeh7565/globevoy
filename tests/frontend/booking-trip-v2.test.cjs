@@ -70,7 +70,15 @@ test('Ignav evidence in canonicalPricing/providerVerification shows as live with
   assert.equal(items[2].mainLabel, 'Compare flights');
 });
 
-test('bestLink prefers the airline, then exact flight, then cheapest; drops non-https', () => {
+test('bestLink prefers a link to the exact flight, the airline first', () => {
+  const link = (providerName, providerType, specificity, amount) => ({ providerName, providerType, specificity, amount, url: `https://${providerName}.example/${amount}` });
+  const cheap = link('air', 'airline', 'unknown', 100), exact = link('air', 'airline', 'exact_flight', null), agency = link('agency', 'ota', 'exact_flight', 90);
+  assert.equal(v2.bestLink([cheap, agency, exact]).url, exact.url);
+  assert.equal(v2.bestLink([cheap, agency]).url, agency.url);
+  assert.equal(v2.bestLink([link('ota', 'ota', 'unknown', 50), cheap]).url, cheap.url);
+});
+
+test('bestLink without exact links prefers the airline, then cheapest; drops non-https', () => {
   const pick = v2.bestLink([
     { providerName: 'Waya', providerType: 'ota', amount: 250, url: 'https://waya.example/x' },
     { providerName: 'Evil', providerType: 'airline', amount: 1, url: 'http://evil.example' },
