@@ -142,7 +142,7 @@ const groups = {
   ],
 
   frontend: [
-    ['node', '--test', 'tests/frontend/white-label.test.cjs'],
+    ['node', '--test', 'tests/frontend/white-label.test.cjs', 'tests/frontend/home-currencies.test.cjs'],
     ['node', 'tests/frontend/validate-fixture-paths.mjs'],
     ['node', '--test', 'tests/frontend/page-layout.test.mjs'],
     ['node', '--test', 'tests/frontend/seo-dec.test.mjs'],
