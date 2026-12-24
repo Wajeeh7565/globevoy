@@ -931,6 +931,12 @@
       "sha256": "af2ecf41220332c2361b1826220bba46006e92b9b71f792ffc40d72eb8986e3d",
       "date": "2026-12-23",
       "reason": "Flight button wording and flight and hotel comparisons: asset versions bumped"
+    },
+    {
+      "page": "frontend/pages/index.html",
+      "sha256": "21cbec211993c33b0227041604cddc51fe8b6658a4e0fe4334642586b2ea1c62",
+      "date": "2026-12-23",
+      "reason": "Homepage currency list restored: CAD, USD, EUR, GBP, AUD"
     }
   ]
 }
