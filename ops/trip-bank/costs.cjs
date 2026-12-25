@@ -25,12 +25,14 @@
   // One customer search, everything included: page, retries, Explore More clicks.
   const SEARCH = {
     v55: { flights: 8.3, stays: 4.8, seconds: 12.4 },      // MEASURED   the live site, December 2026; seconds SIMULATED
-    change: { flights: 1, stays: 1, seconds: 1 },          // SIMULATED  with the bank, as a share of V55 (benchmark versions F and A)
-    click: { flights: 2.9, stays: 1.9 },                   // SIMULATED  one Explore More price check
+    // With the bank, as a share of V55. Flights and stays MEASURED in the live tests of the first bank (50 pairs, an Explore click on every
+    // page); the benchmark says 0.88 and 1.43. More stays, because more trips are shown and more of them have two cities. Seconds SIMULATED.
+    change: { flights: 0.93, stays: 1.3, seconds: 0.8 },
+    click: { flights: 2.8, stays: 1.7 },                   // SIMULATED  one Explore More price check
   };
   // The checker: at most this a day; each flight request goes with so many hotel requests. SIMULATED on recorded data: a run waits 30 to 52
   // seconds for suppliers, computes up to 18, uses under 650 MB, and writes 25 rows; rounded up here, and reads are taken as 24 MB a run.
-  const CHECKER = { flightsADay: 75, staysPerFlight: 0.6, runsADay: 6, secondsARun: 120, memoryGb: 1769 / 1024, reads: 6000, writes: 60 };
+  const CHECKER = { flightsADay: 75, staysPerFlight: 0.75, runsADay: 6, secondsARun: 120, memoryGb: 1769 / 1024, reads: 6000, writes: 60 };
   const CALENDAR = 1050; // MEASURED  the price calendar V55 already pays for, requests a month
   const RESERVE = 0.05;  // the checker leaves this much of the month unused (build-job.js)
   const LIMITS = { flights: 10000, stays: 6000 }; // GlobeVoy's own limits in the spending guard today
