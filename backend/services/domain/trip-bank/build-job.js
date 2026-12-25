@@ -1,109 +1,95 @@
 'use strict';
-// GV-TRIP-BANK-PROD-001: rebuilds the Toronto trip bank once a day. DISABLED: it refuses unless TRIP_BANK_BUILD=on and
+// GV-TRIP-BANK-PROD-002: the background checker of the trip bank. DISABLED: it refuses unless TRIP_BANK_BUILD=on and
 // TRIP_BANK_BUILD_APPROVED=true, and nothing schedules it (ops/trip-bank/infra/template.yml creates the schedule disabled).
 //
-// It runs in its own Lambda function, never in the one that answers customers: own role, own capacity, own time limit.
-// The schedule calls it every 15 minutes in a morning window. One build needs about 40 minutes, longer than one run may last,
-// so each call works until it is nearly out of time, writes down where it is and the next call goes on. When the day's bank is
-// done the later calls end at once.
+// It runs in its own small Lambda function, never in the one that answers customers. The schedule starts it every few hours, for a
+// minute or two. Each run looks at what customers asked for lately and at the trips still in the memory, customers' own checks
+// included, and checks the few trips that add most (refresh.js). Every result is written at once. So there is no bank to publish,
+// nothing half built, and nothing lost when a run is cut off: the next run goes on from what is there.
 //
-//   RUN.json    today's run: lease, requests spent, progress. Conditional writes, so two calls can never work side by side.
-//   BRAKE.json  { on: true } sends every search back to V55 within a minute. Set by an alarm or by hand; only a person clears it.
-//
-// What protects the bank in use: a new one is written under its own name, must pass gate(), is read back from storage and
-// compared, and only then becomes current, in one write. Anything less leaves the current bank in place until its prices are
-// 36 hours old; after that searches use V55.
+// What limits its spending; each of these is enough to stop it:
+//   - an allowance of its own in the spending guard (purpose "trip-bank"), so it can never use up what customers' searches need
+//   - a number of requests a day, spread over the day's runs
+//   - the month: it only gets what customers' searches, the price calendar and a 5% reserve are expected to leave
+//   - the emergency brake: nothing is asked while it is on
+//   - a refusal by a supplier, or five answers lost in a row, ends the run
 // In its own function: the same non-secret settings file as the website, before anything reads a setting.
 if (/trip-bank-builder$/.test(process.env.AWS_LAMBDA_FUNCTION_NAME || '')) require('../../shared/settings-file').apply();
-const B = require('./trip-bank'), { CONTROL, PREFIX, HOLD_MS } = require('./rollout');
+const { randomUUID } = require('node:crypto');
+const M = require('./memory'), P = require('./plan'), R = require('./refresh');
 
-const HARD = { flights: 400, stays: 600 }, MARGIN_MS = 75000, LEASE_MS = 16 * 60000;
-const GATE = { trips: 30, multiCountry: 20, cities: 20, ofPrevious: 0.6 };
-// The needs the tested bank was built for: budgets in C$ and how much each counts.
-const BUDGETS = { 2000: 200, 2500: 130, 3000: 60, 4000: 60, 5000: 40 }, CAD_USD = 0.735;
-const needsFor = months => months.flatMap(month => Object.entries(BUDGETS).flatMap(([b, w]) => [1, 2].map(adults => ({ month, budgetUsd: b * CAD_USD, adults, weight: w * (adults === 1 ? 0.8 : 0.2) }))));
-const on = v => String(v || '').trim().toLowerCase() === 'on';
-const cap = (v, hard) => /^\d+$/.test(String(v ?? '').trim()) ? Math.min(hard, Number(v)) : hard;
+const HARD = Object.freeze({ flights: 400, stays: 600 }), DAILY = Object.freeze({ flights: 75, stays: 60 }), RESERVE = 0.05, PRIOR_DAYS = 5;
+const MARGIN_MS = 75000, LEASE_MS = 16 * 60000, EVERY_HOURS = 4;
+const on = v => String(v || '').trim().toLowerCase() === 'on', number = (v, usual, hard) => /^\d+$/.test(String(v ?? '').trim()) ? Math.min(hard, Number(v)) : usual;
 const monthsFrom = (now, n = 3) => Array.from({ length: n }, (_, i) => { const d = new Date(now); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1 + i, 1)).toISOString().slice(0, 7); });
-const key = name => CONTROL + '/YTO/' + name;
-const isTripBankEvent = e => !!e && !e.rawPath && !e.requestContext && ['trip-bank', 'trip-bank-brake'].includes(e.globevoyJob);
+const isTripBankEvent = e => !!e && !e.rawPath && !e.requestContext && e.globevoyJob === 'trip-bank';
+const iso = ms => new Date(ms).toISOString().slice(0, 10);
 
-function measure(groups, cities) {
-  const all = [...groups.values()], abroad = g => new Set([...g.variants.values()][0].order.map(c => cities.get(c)?.countryCode)).size > 1;
-  return { trips: all.length, multiCountry: all.filter(abroad).length, cities: new Set(all.flatMap(g => [...g.variants.values()][0].order)).size };
+// How many requests a day the month still has for the builder. u: the guard's own counters (provider-quota.js usage()). Customers'
+// use is measured in this billing period; for its first days an expected number helps.
+function monthShare(u, now, expectedADay) {
+  const own = u.purposes['trip-bank']?.used || 0, calendar = u.purposes.calendar || { used: 0, limit: 0 }, gone = Math.max(0, (now - u.start) / M.DAY), left = Math.max(0.5, (u.end - now) / M.DAY);
+  const customers = (u.used - own - calendar.used + expectedADay * PRIOR_DAYS) / (gone + PRIOR_DAYS);
+  const free = u.limit * (1 - RESERVE) - u.used - Math.max(0, calendar.limit - calendar.used) - customers * left;
+  return { aDay: Math.max(0, Math.floor(free / left)), customersADay: Math.round(customers), usedPercent: Math.round(100 * u.used / u.limit), own };
 }
+// Today's part for this run: what is left of the day, over the runs still to come.
+const runShare = (aDay, spent, runsLeft) => Math.max(0, Math.ceil((aDay - spent) / Math.max(1, runsLeft)));
 
-// Is this build good enough to replace what customers get now? Returns the reasons it is not.
-function gate({ groups, cities, now, previous = null, limits = GATE }) {
-  const m = measure(groups, cities), bad = [];
-  for (const k of ['trips', 'multiCountry', 'cities']) if (m[k] < limits[k]) bad.push(`too-few-${k}`);
-  if (previous && m.trips < previous.trips * limits.ofPrevious) bad.push('much-smaller-than-before');
-  const today = Math.floor(now / 86400000);
-  const broken = v => !(v.legs.length === v.order.length + 1 && v.nights.length === v.order.length && v.lands?.length === v.order.length && v.fits?.length > 0 && v.order.every(c => cities.has(c)) && v.legs[0].day > today
-    && v.legs.every((l, i) => l.priceUsd > 0 && now - l.observedAt <= 12 * 3600000 && l.observedAt <= now + 300000 && (!i || (l.day > v.legs[i - 1].day && l.from === v.legs[i - 1].to))) && v.legs[0].from === v.legs.at(-1).to);
-  let n = 0; for (const g of groups.values()) { if (!g.variants.size) n++; for (const v of g.variants.values()) if (broken(v)) n++; }
-  if (n) bad.push('broken-trips'); return { ...m, bad };
-}
-
-async function setBrake(backend, value, now) {
-  await backend.put(key('BRAKE.json'), Buffer.from(JSON.stringify({ ...value, at: new Date(now).toISOString() }))); return { ok: true, brake: value.on };
-}
-
-// deps (tests): backend, env, now, loadInputs, checkLeg, checkStay, log
+// deps (tests and the benchmark): env, dynamo, clock, loadInputs, checkLeg, checkStay, usage, log, options
 async function handler(event, context = {}, deps = {}) {
-  const env = deps.env || process.env, clock = deps.clock || Date.now, log = deps.log || (x => console.info(JSON.stringify({ event: 'gv-trip-bank-build', ...x })));
-  const alarm = event?.source === 'aws.cloudwatch' && event.alarmData; if (!alarm && !isTripBankEvent(event)) return { ok: false, reason: 'not-a-trip-bank-event' };
-  const bucket = String(env.FARE_MAP_TRIP_BANK_BUCKET || '').trim(); if (!bucket && !deps.backend) return { ok: false, reason: 'no-bucket' };
-  const S = require('../opportunities/opportunity-catalogue-store'), backend = deps.backend || S.s3Backend({ bucket });
-  // An alarm can only stop the bank. Starting it again needs a person: { globevoyJob: 'trip-bank-brake', on: false, by: '<name>' }.
-  if (alarm) { if (alarm.state?.value !== 'ALARM') return { ok: true, brake: 'unchanged' }; const r = await setBrake(backend, { on: true, why: String(alarm.alarmName || 'alarm').slice(0, 120) }, clock()); log({ brake: true, why: alarm.alarmName }); return r; }
-  if (event.globevoyJob === 'trip-bank-brake') { if (event.on === false && !event.by) return { ok: false, reason: 'name-needed-to-release' }; const r = await setBrake(backend, { on: event.on !== false, why: String(event.why || 'by hand').slice(0, 120), ...(event.by ? { by: String(event.by).slice(0, 60) } : {}) }, clock()); log({ brake: event.on !== false }); return r; }
-
+  const env = deps.env || process.env, clock = deps.clock || Date.now, options = { env, dynamo: deps.dynamo, clock }, log = deps.log || (x => console.info(JSON.stringify({ event: 'gv-trip-bank-build', ...x })));
+  if (!isTripBankEvent(event)) return { ok: false, reason: 'not-a-trip-bank-event' };
   if (!on(env.TRIP_BANK_BUILD) || env.TRIP_BANK_BUILD_APPROVED !== 'true') return { ok: false, reason: 'not-approved' };
-  // The builder may only spend from an allowance of its own, so it can never use up what customers' searches need.
-  if (!deps.checkLeg) { const q = require('../../providers/flights/ignav/ignav-quota')._internal.config(env); if (env.IGNAV_QUOTA_ENABLED !== 'on' || !q?.purposeCaps['trip-bank']) return { ok: false, reason: 'no-flight-allowance' };
-    const h = require('../../providers/stays/nuitee/nuitee-quota').config(env); if (env.NUITEE_QUOTA_ENABLED === 'on' && !h?.purposeCaps['trip-bank']) return { ok: false, reason: 'no-hotel-allowance' }; }
-  const now = clock(), day = new Date(now).toISOString().slice(0, 10), caps = { flights: cap(env.TRIP_BANK_MAX_FLIGHTS, HARD.flights), stays: cap(env.TRIP_BANK_MAX_STAYS, HARD.stays) };
+  if (!M.table(options)) return { ok: false, reason: 'no-table' };
+  const flightGuard = require('../../providers/flights/ignav/ignav-quota'), hotelGuard = require('../../providers/stays/nuitee/nuitee-quota');
+  if (!deps.checkLeg && (env.IGNAV_QUOTA_ENABLED !== 'on' || !flightGuard._internal.config(env)?.purposeCaps['trip-bank'])) return { ok: false, reason: 'no-flight-allowance' };
+  if (!deps.checkStay && (env.NUITEE_QUOTA_ENABLED !== 'on' || !hotelGuard.config(env)?.purposeCaps['trip-bank'])) return { ok: false, reason: 'no-hotel-allowance' };
+  const now = clock(), day = iso(now), origin = require('../opportunities/opportunity-world').resolveOrigin('Toronto (YYZ)'), home = origin.homeCode, me = randomUUID();
+  if ((await M.readOne('TBCTRL', 'BRAKE', options))?.v?.on === true) { log({ state: 'brake', day }); return { ok: true, state: 'brake' }; }
 
-  const kept = await backend.get(key('RUN.json')), before = kept && JSON.parse(kept.body.toString('utf8')), same = before?.day === day;
-  if (same && before.state !== 'running') return { ok: true, state: before.state, note: 'done for today' };
-  if (before && before.leaseUntil > now) return { ok: true, state: 'running', note: 'another call is working' };
-  // A call that was cut off left its progress; each trip in work at that moment may be asked again, within the same caps.
-  const run = { ...(same ? before : { day, startedAt: new Date(now).toISOString(), state: 'running', calls: 0, progress: null }), leaseUntil: now + LEASE_MS }; run.calls++;
-  let etag = kept?.etag; const save = async () => { etag = (await backend.put(key('RUN.json'), Buffer.from(JSON.stringify(run)), etag ? { ifMatch: etag } : { ifNoneMatch: '*' })).etag; };
-  try { await save(); } catch (e) { if (e.code === 'PreconditionFailed') return { ok: true, state: 'running', note: 'another call is working' }; throw e; }
-  const end = async (state, extra) => { Object.assign(run, { state, leaseUntil: 0, finishedAt: new Date(clock()).toISOString(), progress: null, ...extra }); await save(); log({ state, day, calls: run.calls, spent: run.spent, ...extra }); return { ok: state === 'published', state, ...extra }; };
-  if (run.calls > 8) return end('stopped', { why: 'too-many-calls' });
+  // One run at a time. The row also keeps what was spent today; a run that was cut off left its count there.
+  const before = await M.readOne('TBCTRL', 'RUN#' + home, options), run = before?.v?.day === day ? { ...before.v } : { day, flights: 0, stays: 0, runs: 0, checked: 0, passed: 0 }; run.runs++;
+  const save = until => M.send(options, 'PutItemCommand', { TableName: M.table(options), Item: { ...M.row('TBCTRL', 'RUN#' + home, run, clock()), owner: { S: me }, until: { N: String(until) } },
+    ConditionExpression: 'attribute_not_exists(pk) OR #until < :now OR #owner = :own', ExpressionAttributeNames: { '#until': 'until', '#owner': 'owner' }, ExpressionAttributeValues: { ':now': { N: String(clock()) }, ':own': { S: me } } });
+  try { await save(now + LEASE_MS); } catch (e) { if (e.name === 'ConditionalCheckFailedException') return { ok: true, state: 'running', note: 'another run is working' }; throw e; }
+  const end = async (state, extra = {}) => { await save(0).catch(() => {}); const out = { state, day, today: { flights: run.flights, stays: run.stays, runs: run.runs }, ...extra }; log(out); return { ok: state === 'done', ...out }; };
 
   try {
-    const months = monthsFrom(now), world = await (deps.loadInputs || require('./inputs').load)({ env, months, now });
-    if (world.stats && !(world.stats.usableCells >= 1000)) return await end('stopped', { why: 'price-calendar-too-old', inputs: world.stats }); // nothing was spent
-    let lost = 0; const ask = f => async x => { const r = await f(x); lost = r.retry ? lost + 1 : 0; if (lost >= 5) throw Error('five answers lost in a row'); return r; };
-    const checks = require('./supplier-checks'), hotelKey = deps.checkStay ? null : await require('../../providers/stays/nuitee/nuitee-hotel-708c').getApiKey(env);
-    const leg = ask(deps.checkLeg || (l => checks.checkLeg(l, { env, key: env.IGNAV_API_KEY }))), stay = ask(deps.checkStay || (s => checks.checkStay(s, { env, key: hotelKey })));
-    const left = () => context.getRemainingTimeInMillis ? context.getRemainingTimeInMillis() : Infinity;
-    const built = await B.build({ origin: world.origin, cities: world.cities, fares: world.rows, stayLevel: world.stayLevel, needs: needsFor(months), now,
-      checkLeg: async l => { const r = await leg(l); return r.retry ? { retry: true } : r.none ? null : { priceUsd: r.priceUsd, stops: r.stops, minutes: r.minutes, arrives: r.arrives, observedAt: r.observedAt }; },
-      checkStay: async s => { const r = await stay({ city: s.city.name, country: s.city.countryCode, checkin: s.checkin, nights: s.nights, adults: s.adults }); return r.retry ? { retry: true } : r.none ? null : { usd: r.usd }; },
-      options: { flightRequests: caps.flights, stayRequests: caps.stays, maxPerCity: 12, fareMaxAgeMs: 30 * 86400000, resume: run.progress, pause: () => left() < MARGIN_MS,
-        onStep: async state => { run.progress = state(); run.spent = { ...run.progress.spent }; await save(); } } });
-    if (built.paused) { run.progress = built.state; run.spent = { ...built.state.spent }; run.leaseUntil = 0; await save(); log({ state: 'running', day, calls: run.calls, spent: run.spent }); return { ok: true, state: 'running', spent: run.spent }; }
+    const usage = deps.usage || (p => (p === 'flights' ? flightGuard : hotelGuard).usage({ env, dynamo: deps.dynamo, clock })), every = Number(event.everyHours) > 0 ? Number(event.everyHours) : EVERY_HOURS;
+    const runsLeft = Math.floor((Date.parse(day) + M.DAY - 1 - now) / (every * M.HOUR)) + 1, limits = {}, month = {};
+    for (const [p, name, expected] of [['flights', 'FLIGHTS', 230], ['stays', 'STAYS', 130]]) {
+      const u = await usage(p); if (!u) return await end('stopped', { why: `no-${p}-counter` }); // not knowing what was used means asking nothing
+      month[p] = monthShare(u, now, number(env['TRIP_BANK_CUSTOMER_' + name], expected, 1e5));
+      limits[p] = runShare(Math.min(number(env['TRIP_BANK_DAILY_' + name], DAILY[p], HARD[p]), month[p].aDay), run[p], runsLeft);
+    }
+    if (run.runs === 1) await sweep(home, now, options).catch(() => {});
+    if (limits.flights < 1 || limits.stays < 1) return await end('done', { why: 'nothing-left-for-now', month });
 
-    run.spent = { ...built.report.spent };
-    const at = clock(), store = S.catalogueStore(backend, { prefix: PREFIX }), old = await store.load('YTO', { now: at }).catch(() => null);
-    const g = gate({ groups: built.groups, cities: built.cities, now: at, previous: old && !old.expired && at - Date.parse(old.manifest.builtAt) <= HOLD_MS ? measure(old.groups, old.cities) : null });
-    const result = { trips: g.trips, multiCountry: g.multiCountry, cities: g.cities, checked: built.report.checked, passed: built.report.passed };
-    if (g.bad.length) return await end('rejected', { ...result, why: g.bad.join(',') });
-    const body = S.serialize({ origin: world.origin, cities: built.cities, groups: built.groups, now: at, stats: { gate: 'passed', ...result }, inputs: { source: PREFIX, day }, freshness: { dailyMaxAgeMs: HOLD_MS, monthlyMaxAgeMs: HOLD_MS } });
-    const p = await store.publish(body, { now: at, verify: true });
-    return p.published ? await end('published', { ...result, version: p.version }) : await end('rejected', { ...result, why: p.reason });
+    const months = monthsFrom(now), [world, asked, trips, legs] = await Promise.all([(deps.loadInputs || require('./inputs').load)({ env, dynamo: deps.dynamo, origin, months, now }), M.asked(home, options),
+      Promise.all(M.recentDays(now).map(d => M.readDay(`TBPASS#${home}#${d}`, options))), Promise.all(Array.from({ length: 15 }, (_, i) => M.readDay('TBLEG#' + iso(now - i * M.DAY), options)))]);
+    const needs = P.needsOf(asked, months, deps.options), stock = R.stockOf(M.toGroups(trips.flat().map(r => r.v), world.cities, now)), book = M.toLegs(legs.flat(), now, 15 * M.DAY), rules = P.comfort(origin);
+    const all = Object.fromEntries(months.map(month => [month, P.listTrips({ origin, cities: world.cities, fares: world.rows, month, capUsd: P.spend(P.LIST_STEP), now, rules, options: deps.options }).trips]));
+    const lists = P.candidates(all, { steps: [...new Set(needs.map(n => n.step))], book, level: world.stayLevel, now, rules, options: deps.options });
+
+    let lost = 0; const ask = (p, f) => async x => { run[p]++; const r = await f(x); lost = r.retry ? lost + 1 : 0; if (lost >= 5) throw Error('five answers lost in a row'); return r; };
+    const checks = require('./supplier-checks'), hotelKey = deps.checkStay ? null : await require('../../providers/stays/nuitee/nuitee-hotel-708c').getApiKey(env), left = () => context.getRemainingTimeInMillis ? context.getRemainingTimeInMillis() : Infinity;
+    const { spent, report } = await R.refresh({ lists, needs, stock, book, level: world.stayLevel, now, until: now + (every + 1) * M.HOUR, rules, limits, clock, options: deps.options, pause: () => left() < MARGIN_MS,
+      checkLeg: ask('flights', deps.checkLeg || (l => checks.checkLeg(l, { env, key: env.IGNAV_API_KEY }))),
+      checkStay: ask('stays', deps.checkStay || (s => checks.checkStay({ ...s, city: s.city.name, country: s.city.countryCode }, { env, key: hotelKey }))),
+      keep: async ({ trip, legs: learned }) => { const at = clock(); if (trip) run.passed++; run.checked++; await Promise.all([M.write([...learned.map(l => M.legRow(l, at)), trip && M.passRow(home, trip, at)], options), save(at + LEASE_MS)]); } });
+    return await end('done', { spent, checked: report.checked, passed: report.passed, failed: report.failed, reusedLegs: report.reusedLegs, multiCountry: report.trips.filter(t => t.countries > 1).length, couples: report.trips.filter(t => t.adults > 1).length, enough: !!report.enough, inputs: world.stats, month });
   } catch (e) {
-    if (e.code === 'PreconditionFailed') { log({ state: 'lost-lease', day }); return { ok: false, reason: 'another call took over' }; }
-    // A refusal, five lost answers or a closed allowance ends today's build. The bank in use stays until it is 36 hours old.
-    if (/^(supplier refused: \d+|closed: [\w :-]{1,60}|five answers lost in a row|inputs: [\w ]{1,40})$/.test(e.message)) return end('stopped', { why: e.message });
-    // Anything else (storage, network, a bug): the next call goes on from the last trip written down, eight calls a day at most.
-    run.leaseUntil = 0; await save(); const why = 'error-' + String(e.name || 'unknown').slice(0, 40); log({ state: 'interrupted', day, calls: run.calls, spent: run.spent, why }); return { ok: false, state: 'running', why };
+    if (e.name === 'ConditionalCheckFailedException') { log({ state: 'lost-lease', day }); return { ok: false, reason: 'another run took over' }; }
+    return end('stopped', { why: /^(supplier refused: \d+|closed: [\w :-]{1,60}|five answers lost in a row|inputs: [\w ]{1,40})$/.test(e.message) ? e.message : 'error-' + String(e.name || 'unknown').slice(0, 40) });
   }
 }
 
-module.exports = { handler, gate, measure, needsFor, monthsFrom, isTripBankEvent, GATE, HARD, BUDGETS };
+// Rows are kept 15 days for planning. The table's own expiry is off, so the first run of a day removes what is older.
+async function sweep(home, now, options) {
+  for (let i = 16; i <= 18; i++) for (const pk of [`TBPASS#${home}#`, 'TBLEG#', 'TBASK#'].map(p => p + iso(now - i * M.DAY))) {
+    const rows = await M.readDay(pk, options); for (let n = 0; n < rows.length; n += 25) await M.send(options, 'BatchWriteItemCommand', { RequestItems: { [M.table(options)]: rows.slice(n, n + 25).map(r => ({ DeleteRequest: { Key: { pk: { S: pk }, sk: { S: r.sk } } } })) } });
+  }
+}
+
+module.exports = { handler, monthShare, runShare, monthsFrom, isTripBankEvent, sweep, HARD, DAILY };

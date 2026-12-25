@@ -1,7 +1,8 @@
 'use strict';
-// GV-REC-BREAKTHROUGH-010 (moved here from ops/trip-bank/checks.cjs by GV-TRIP-BANK-PROD-001): the two questions the trip bank builder asks a supplier, through the website's own adapters and
-// offer rules: one adult's cheapest usable flight for a day, and the room the website would choose for a stay.
-// One request per call, no retry. Returned: numbers, stops and times. No offer, hotel name, link or identifier.
+// GV-REC-BREAKTHROUGH-010, for whole parties since GV-TRIP-BANK-PROD-002: the two questions the background checker asks a
+// supplier, through the website's own adapters and offer rules: the cheapest usable flight of a day for this party, and the room
+// the website would choose for a stay. One request per call, no retry. Returned: whole-party price, stops and times. No offer,
+// hotel name, link or identifier.
 const S = require('node:path').resolve(__dirname, '../..') + '/';
 const FARE = 'https://ignav.com/api/fares/one-way', RATES = 'https://api.liteapi.travel/v3.0/hotels/rates';
 const REFUSED = new Set([401, 402, 403, 429]);
@@ -12,15 +13,16 @@ function one(url, send) { // exactly one request, to exactly one address
 }
 const refusal = s => { if (REFUSED.has(s)) throw Error('supplier refused: ' + s); };
 
-async function checkLeg({ from, to, date }, { env, key, fetch: send = globalThis.fetch }) {
+async function checkLeg({ from, to, date, adults }, { env, key, fetch: send = globalThis.fetch }) {
   // City codes such as YTO or LON return no fares: ask for the main airport, as the live check does.
   const main = c => require(S + 'domain/live-fares/ignav-live-fares').endpointCode({ code: c });
   const g = one(FARE, send), ignav = require(S + 'providers/flights/ignav/ignav'), usd = require(S + 'domain/pricing/budget-presentation').currencyToUsdRate;
-  const r = await ignav.searchOneWay({ origin: main(from), destination: main(to), departureDate: date, adults: 1, children: 0, currency: 'CAD' }, { env: { ...env, ENABLE_IGNAV_FLIGHTS: 'true', IGNAV_API_KEY: key }, fetchFn: g.fetch, skipFareJoin: true, timeoutMs: 20000, quotaPurpose: 'trip-bank' });
+  const r = await ignav.searchOneWay({ origin: main(from), destination: main(to), departureDate: date, adults, children: 0, currency: 'CAD' }, { env: { ...env, ENABLE_IGNAV_FLIGHTS: 'true', IGNAV_API_KEY: key }, fetchFn: g.fetch, skipFareJoin: true, timeoutMs: 20000, quotaPurpose: 'trip-bank' });
   refusal(g.seen.status); if (!g.seen.sent) throw Error('closed: the request did not pass the gate');
   if (!r.ok) return { sent: g.seen.sent, retry: true, reason: String(r.reason || '').slice(0, 60) };
   const c = r.cheapest; if (!c) return { sent: g.seen.sent, none: true };
-  return { sent: g.seen.sent, priceUsd: Math.round(c.partyTotalAmount * usd(c.currency) * 100) / 100, stops: c.stops, minutes: c.durationMinutes, arrives: String(c.segments.at(-1)?.arriveLocal || '').slice(0, 16) || null, observedAt: r.observedAt };
+  const lands = Math.round((Date.parse(String(c.segments.at(-1)?.arriveLocal || '').slice(0, 10)) - Date.parse(date)) / 86400000);
+  return { sent: g.seen.sent, usd: Math.round(c.partyTotalAmount * usd(c.currency) * 100) / 100, stops: c.stops, minutes: c.durationMinutes, lands: lands >= 0 ? lands : 1, observedAt: Date.parse(r.observedAt) || Date.now() };
 }
 
 async function checkStay({ city, country, checkin, nights, adults }, { env, key, fetch: send = globalThis.fetch }) {

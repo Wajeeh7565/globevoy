@@ -23,5 +23,5 @@ const IGNAV_SPEC = {
 };
 
 const guard = createProviderQuota(IGNAV_SPEC);
-module.exports = { reserve: guard.reserve, IGNAV_SPEC,
+module.exports = { reserve: guard.reserve, usage: guard.usage, IGNAV_SPEC,
   _internal: { config: guard.config, billingWindow: guard.billingWindow, ...guard._internal } };

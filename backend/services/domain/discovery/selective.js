@@ -175,19 +175,6 @@ async function verifyOne(pool,key,verify){
  if(!r.arrivalVerified)return {ok:false,reason:'flight'};
  return {ok:true,tour:r.tour};
 }
-// GV-REC-EXPLORE-011 (trip bank only): places not on the page yet come first, then trips that passed a check earlier, then the
-// given order. Every trip stays in the list.
-function varied(list,shown){
- const ids=t=>(t.stops||[]).map(c=>String(c.cityId||c.city||'')),used=new Map(),use=t=>ids(t).forEach(c=>used.set(c,(used.get(c)||0)+1));
- shown.forEach(use);
- const rest=list.slice(),out=[];
- while(rest.length){
-  let best=0,score=Infinity;
-  rest.forEach((t,i)=>{const n=2*Math.max(0,...ids(t).map(c=>used.get(c)||0))+(t.fareMap?.opportunity?.checkedBefore===true?0:1);if(n<score){score=n;best=i}});
-  const t=rest.splice(best,1)[0];use(t);out.push(t);
- }
- return out;
-}
 function enrich(result,query,store,selection){
  const all=[...new Set([result.tour,...(result.tours||[])].filter(Boolean))];
  const hotels=[];
@@ -198,8 +185,13 @@ function enrich(result,query,store,selection){
  if(!selection&&store.pool?.length&&all[0]){
   const shown=new Set(all.map(shape)),b=all[0].displayBudget;
   const ideas=[],plans=[];
-  let offered=store.wide?varied(store.pool,all):store.pool;const priced=new Map();
-  if(store.live){
+  let offered=store.pool;const priced=new Map();
+  // GV-TRIP-BANK-PROD-002: with the bank's memory at hand, the trips most likely to pass and least like the page come first, and
+  // each estimate uses the live prices seen lately (this search's own included). Trips known not to exist or fit are left out.
+  if(store.bank){
+   offered=store.bank.gallery(store.pool,all);
+   for(const t of offered){const e=store.bank.estimate(t);priced.set(t,{total:e.usd*b.exchangeRateFromUsd,known:e.known,fitted:e.fitted})}
+  }else if(store.live){
    for(const t of offered)priced.set(t,liveEvidence.reprice(t,store.live.fares,b.exchangeRateFromUsd,b.usableTripBudget));
    offered=offered.filter(t=>!priced.get(t).drop);
    offered=[...offered.filter(t=>!priced.get(t).unlikely),...offered.filter(t=>priced.get(t).unlikely)];
@@ -207,10 +199,11 @@ function enrich(result,query,store,selection){
   for(const candidate of offered){
    if(ideas.length>=32)break;
    const idea=plan(candidate,b.currency,b.exchangeRateFromUsd);
-   if(!idea||store.rejected.has(failures.candidateKey(candidate,query))||idea.estimate>b.usableTripBudget||shown.has(idea.key))continue;
+   if(!idea||store.rejected.has(failures.candidateKey(candidate,query))||(idea.estimate>b.usableTripBudget&&!priced.get(candidate)?.fitted)||shown.has(idea.key))continue;
    // The estimate shown uses the live flight prices of this search; it can now be above the budget, and the card says so.
    const update=priced.get(candidate);
-   if(update?.known){idea.estimate=Math.round(idea.estimate+update.delta);idea.liveFlights=update.all?'all':'some'}
+   if(update?.total){idea.estimate=Math.round(update.total);if(update.known)idea.liveFlights=update.known}
+   else if(update?.known){idea.estimate=Math.round(idea.estimate+update.delta);idea.liveFlights=update.all?'all':'some'}
    shown.add(idea.key);ideas.push(idea);plans.push(candidate);
   }
   const until=now()+600000;
@@ -225,7 +218,7 @@ function enrich(result,query,store,selection){
 async function run(query,fn,options){
  if(!enabled()||query.pool!=='1'||!origins.has(query.__gvRequestOrigin687B)||options.plannerV2Team||options.publicV2||query.__gvProviderCanary683K)return fn(query,options);
  const store={proof:new WeakMap(),stays:[],rejected:new Set(),live:!options.selectedDiscovery&&liveEvidence.enabled()?liveEvidence.collector():null};
- const r=await context.run(store,()=>fn(query,{...options,discoverySnapshot:(list,{wide=false}={})=>{store.pool=list.slice();store.wide=wide},
+ const r=await context.run(store,()=>fn(query,{...options,discoverySnapshot:(list,{bank=null}={})=>{store.pool=list.slice();store.bank=bank},
   ...(store.live?{discoveryFares:t=>{try{store.live.observe(t,query.currency)}catch{/* Optional gallery data. */}}}:{}),
   discoveryOutcome:(t,row)=>{
    // Scope to this search, party, airports, dates and stays. Transient failures are never exclusions.
@@ -297,4 +290,4 @@ async function handle(event,ctx,cors,generate){
   return ['invalid','oversize'].includes(err.message)?reply(403):reply(503);
  }
 }
-module.exports={varied,selectedQueue,canQuoteStays,run,handle,observe,capture,verifyOne,shape};
+module.exports={selectedQueue,canQuoteStays,run,handle,observe,capture,verifyOne,shape};

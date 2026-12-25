@@ -114,19 +114,6 @@ function stateFor(sel, v, ctx) {
 
 // query: the request as generated-tour.js receives it. options: the optimizer options.
 // deps: {optimizer, loadCatalogue(originText) -> catalogue|null|{expired}, env}
-// Same trips, with the first ones sharing no city where possible; the given order decides everything else.
-function spread(trips, first = 6) {
-  const rest = trips.slice(), front = [], ids = t => (t.stops || []).map(st => st.cityId);
-  while (rest.length && front.length < first) { const used = new Set(front.flatMap(ids)), i = rest.findIndex(t => !ids(t).some(x => used.has(x))); front.push(rest.splice(Math.max(0, i), 1)[0]); }
-  return [...front, ...rest];
-}
-
-// Trips whose set of cities is not in the list yet, each set once.
-function otherTrips(list, more) {
-  const key = t => (t.stops || []).map(st => st.cityId).sort().join('+'), have = new Set(list.map(key));
-  return more.filter(t => { const k = key(t); if (!k || have.has(k)) return false; have.add(k); return true; });
-}
-
 async function search(query, options = {}, deps = {}) {
   const optimizer = deps.optimizer || require('../fare-map/fare-map-optimizer');
   const I = optimizer._internal, env = deps.env || options.env || process.env;
@@ -135,13 +122,13 @@ async function search(query, options = {}, deps = {}) {
   const base = await optimizer.search(query, options);
   const fallback = (reason, extra = {}) => { base.diagnostics = { ...(base.diagnostics || {}), opportunityCatalogue: { used: false, reason, ...extra } }; return base; };
   if (!base?.requested) return fallback('optimizer-returned-no-request');
-  const spendable = Number(base.requested.usableTripBudgetUsd), budgetUsd = Math.round(spendable / 0.9);
-  const p = normalizeParty(query), party = { adults: p.flightFareUnits || p.adults || 1, rooms: p.rooms || 1 };
   let catalogue;
-  try { catalogue = await deps.loadCatalogue(query.origin || query.originCode, query, { budgetUsd, adults: party.adults, now: options.now || Date.now() }); } catch (e) { return fallback('catalogue-load-error:' + (e.code || e.message)); }
+  try { catalogue = await deps.loadCatalogue(query.origin || query.originCode); } catch (e) { return fallback('catalogue-load-error:' + (e.code || e.message)); }
   if (!catalogue) return fallback('no-catalogue-for-origin');
   if (catalogue.expired) return fallback('catalogue-expired');
+  const spendable = Number(base.requested.usableTripBudgetUsd), budgetUsd = Math.round(spendable / 0.9);
   if (!(spendable > 0)) return fallback('invalid-budget');
+  const p = normalizeParty(query), party = { adults: p.flightFareUnits || p.adults || 1, rooms: p.rooms || 1 };
   const h = history(query), groups = setting(env, 'FARE_MAP_OPPORTUNITY_GROUPS', DEFAULT_GROUPS, 3, 200);
   const priceTiers = catalogue.manifest?.priceTiers || (catalogue.model ? 'experimental-unvalidated' : 'uncalibrated');
   // Price-sensitivity tiers are experimental until validated against live outcomes: selection
@@ -163,27 +150,13 @@ async function search(query, options = {}, deps = {}) {
   // band 1: >= 0.4; band 2: the rest. The pool's membership is unchanged.
   const band = t => { const p = t.fareMap?.opportunity?.verificationPriority?.score; return p == null ? 1 : p >= 0.6 ? 0 : p >= 0.4 ? 1 : 2; };
   pool.sort((a, b) => band(a) - band(b) || (a.poolRank || 0) - (b.poolRank || 0));
-  // Trip bank: trips that passed a full check go first, those covering more than one country before the rest. Among equals
-  // each visitor gets their own stable order, so the same few trips are not shown to everybody.
-  const banked = t => t.fareMap?.opportunity?.checkedBefore === true;
-  if (pool.some(banked)) {
-    const seed = require('../live-fares/verification-session').stableVisitorSeed(query) || '', turn = t => engine._internal.hash(seed + '|' + tourRouteKey(t));
-    const lands = t => new Set((t.stops || []).map(st => st.countryCode)).size > 1 ? 0 : 1;
-    // What the traveller said they enjoy (query.interests, e.g. "beach,food"): the average score of the trip's cities for those
-    // themes, in whole points, so near-equal trips still rotate.
-    const themes = String(query.interests || '').toLowerCase().split(',').map(x => x.trim()).filter(Boolean).slice(0, 6), score = require('./opportunity-world').themeScore;
-    const taste = t => themes.length ? Math.round((t.stops || []).reduce((n, st) => n + themes.reduce((m, k) => m + score(st.cityId, k), 0) / themes.length, 0) / t.stops.length) : 0;
-    pool.sort((a, b) => (banked(a) ? 0 : 1) - (banked(b) ? 0 : 1) || (banked(a) ? lands(a) - lands(b) || taste(b) - taste(a) || turn(a).localeCompare(turn(b)) : 0));
-    // The first ones share no city with each other where possible, so one page does not offer the same trip twice in other words.
-    const others = pool.filter(t => !banked(t)); pool.splice(0, pool.length, ...spread(pool.filter(banked)), ...others);
-  }
   // Verification Stage 1 (Toronto pilot: one shared send cap per page): after the lead, put
   // first the candidates whose checks fit what the cap leaves for the remaining cards, so the
   // meter is not spent on one 3-city check and leaves no room for the next card.
   const vs = require('../live-fares/verification-session');
   // Also for any page under the shared budget (FARE_MAP_VERIFICATION_BUDGET).
   const shared = vs.verificationBudget(env), pilotPage = options.verificationPool && vs.torontoPolicy(query, base.requested?.origin, env);
-  if (!pool.some(banked) && (pilotPage || (shared && /^(1|true|yes)$/i.test(String(query.pool || ''))))) {
+  if (pilotPage || (shared && /^(1|true|yes)$/i.test(String(query.pool || '')))) {
     const cap = Number(deps.liveCheckMaxSends ?? options.liveCheckMaxSends) || shared?.sends || Number(vs.DEFAULT_MAX_SENDS) || 20, want = 3;
     const sendsOf = t => t.fareMap?.opportunity?.verificationPriority?.sends ?? ((t.legs || []).length + (t.stops || []).length);
     const head = pool.splice(0, 1), per = (cap - (head[0] ? sendsOf(head[0]) : 0)) / (want - 1);
@@ -204,10 +177,7 @@ async function search(query, options = {}, deps = {}) {
     for (const t of base.pool || []) { if (pool.length >= size) break; const id = groupIdOfRoute(tourRouteKey(t)); if (!have.has(id) && !h.excluded.includes(id)) { have.add(id); pool.push({ ...t, poolRank: pool.length + 1 }); toppedUp++; } }
     if (roleCandidates && base.roleCandidates) for (const [role, list] of Object.entries(base.roleCandidates)) roleCandidates[role] = [...(roleCandidates[role] || []), ...list.filter(t => !(roleCandidates[role] || []).some(x => tourRouteKey(x) === tourRouteKey(t)))];
   }
-  // GV-REC-EXPLORE-011: with a trip bank, Explore More is offered every other checked trip and the normal search's own trips as
-  // well, not only what is left of this short list. Used for Explore alone; the featured trips come from the list as before.
-  const explorePool = pool.some(banked) ? otherTrips(pool, [...states.map(s => s.tour), ...(base.pool || [])]) : null;
-  return { ...base, tours, pool, ...(explorePool?.length ? { explorePool } : {}), ...(roleCandidates ? { roleCandidates } : {}), reason: null, diagnostics: { ...(base.diagnostics || {}), opportunityCatalogue: { used: true, ...info, optimizerPoolReplaced: (base.pool || []).length, toppedUpFromOptimizer: toppedUp } } };
+  return { ...base, tours, pool, ...(roleCandidates ? { roleCandidates } : {}), reason: null, diagnostics: { ...(base.diagnostics || {}), opportunityCatalogue: { used: true, ...info, optimizerPoolReplaced: (base.pool || []).length, toppedUpFromOptimizer: toppedUp } } };
 }
 function opt(o) { return { MULTI_CITY_FROM_USD: Number(o.MULTI_CITY_FROM_USD) || 1500 }; }
 
@@ -243,4 +213,4 @@ function defaultLoader(env = process.env) {
   return defaultLoaderCache.load;
 }
 
-module.exports = { spread, otherTrips, defaultLoader,  FLAG, enabled, search, history, groupIdOfRoute, tourRouteKey, failedRoutes, faresFor, cachedLoader };
+module.exports = { stateFor, defaultLoader,  FLAG, enabled, search, history, groupIdOfRoute, tourRouteKey, failedRoutes, faresFor, cachedLoader };

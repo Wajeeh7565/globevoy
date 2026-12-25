@@ -10,4 +10,4 @@ const quota = createProviderQuota({
   record: (_options, event, fields) => console.info(JSON.stringify({ component: 'nuitee-quota', event, ...fields }))
 });
 
-module.exports = { reserve: options => quota.reserve('post', options), config: quota.config };
+module.exports = { reserve: options => quota.reserve('post', options), usage: quota.usage, config: quota.config };
