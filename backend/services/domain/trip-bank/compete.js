@@ -11,10 +11,11 @@ const ids = t => (t?.stops || []).map(s => String(s.cityId || s.city || '').toLo
 const lands = t => new Set((t?.stops || []).map(s => String(s.countryCode || '').toUpperCase()));
 
 // ---- how likely a trip is to pass its live check ----------------------------------------------------------------------
-// Fitted on the two paired live tests of 22-24 December 2026. The bank's trips passed 111 of 125 checks. For V55's trips (227
+// Fitted on the two paired live tests of 22-24 December 2026. The bank's trips passed 111 of 125 checks: all 40 that were planned at
+// no more than 80% of the budget, 28 of 34 that were closer to it (74 with the same dates as in the bank). For V55's trips (227
 // checks) live flights cost 1.3 times the plan for one city and 1.65 times for more; the rule below puts a passing trip above a
 // failing one in 86% of pairs (V55's own confidence: 85%; for couples 85% against 81%, for low budgets 91% against 87%).
-const BANKED = 0.89, FAILED_BEFORE = 0.05, PLAN = Object.freeze({ one: 1.3, more: 1.65, flightSpread: 0.4, stays: 0.95, staySpread: 0.3, seenSpread: 0.08, oneOther: 0.97, moreOther: 0.85 });
+const BANKED = Object.freeze({ usual: 0.89, best: 0.97, lead: 0.35, stays: 0.3, flights: 0.08 }), FAILED_BEFORE = 0.05, PLAN = Object.freeze({ one: 1.3, more: 1.65, flightSpread: 0.4, stays: 0.95, staySpread: 0.3, seenSpread: 0.08, oneOther: 0.97, moreOther: 0.85 });
 function normal(z) { const t = 1 / (1 + 0.2316419 * Math.abs(z)), d = 0.3989423 * Math.exp(-z * z / 2), p = d * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429)))); return z > 0 ? 1 - p : p; }
 // No flight was offered, or it lands too late for the next one: the live check asks for two days in every place.
 const impossible = (all, i, seen) => !(seen.usd > 0) || (!!all[i + 1] && engine._internal.dayNum(all[i + 1].departureDate) - engine._internal.dayNum(all[i].departureDate) - (seen.lands || 0) < 2);
@@ -27,8 +28,12 @@ function odds({ legs = null, own = null, fails = null, budgetCad = 0, adults = 1
   const know = l => { const k = legKeyOf(l, adults); return own?.get(k) || legs?.get(k); };
   return t => {
     if (fails?.size && fails.get(keyOf(t, adults)) >= budgetCad) return FAILED_BEFORE;
-    if (banked(t)) return BANKED;
-    const limit = Number(t?.usableTripBudgetUsd), stays = Number(t?.totalHotelEstimateUsd), all = t?.legs || [], one = (t?.stops || []).length < 2; if (!(limit > 0) || !(stays >= 0) || !all.length) return 0.3;
+    const limit = Number(t?.usableTripBudgetUsd), stays = Number(t?.totalHotelEstimateUsd), all = t?.legs || [], one = (t?.stops || []).length < 2;
+    if (banked(t)) {
+      const flights = all.reduce((n, l) => n + Number(l.estimatedTransportUsd), 0), total = Math.min(flights + stays, t.fareMap.opportunity.fittedUsd || Infinity), spread = Math.hypot(stays * BANKED.stays, flights * BANKED.flights);
+      return limit > 0 && total > 0 && spread > 0 ? BANKED.best * normal(BANKED.lead + (limit - total) / spread) : BANKED.usual;
+    }
+    if (!(limit > 0) || !(stays >= 0) || !all.length) return 0.3;
     let open = 0, sure = 0, spread = (stays * PLAN.staySpread) ** 2;
     for (let i = 0; i < all.length; i++) {
       const seen = know(all[i]), usd = Number(all[i].estimatedTransportUsd);
