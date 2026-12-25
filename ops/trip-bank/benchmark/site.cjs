@@ -23,6 +23,9 @@ function createSite({ root, world: worldFile, snapshot, settings, cache, seed = 
   const info = console.info; console.info = (...a) => { logs.push(a); }; console.warn = () => {}; // the product's own log lines are data here
   const { getGeneratedTour } = require(D + 'tours/generated-tour'), selective = require(D + 'discovery/selective'), optimizer = require(D + 'fare-map/fare-map-optimizer');
 
+  // How sure the new version was of each Explore idea, for measuring only.
+  const sure = new Map(), ideaKey = x => x.dates.join() + x.stops.map(s => s.code).join(); let C = null; try { C = require(D + 'trip-bank/compete'); } catch (_) { /* older version */ }
+  if (C?.join) { const join = C.join; C.join = (...a) => { const r = join(...a); sure.clear(); if (r?.tripBank) { const g = r.tripBank.gallery; r.tripBank.gallery = (...b) => { const l = g(...b); for (const t of l) sure.set(ideaKey({ dates: t.legs.map(x => x.departureDate), stops: t.stops.map(s => ({ code: s.airportCode || s.code })) }), { p: r.tripBank.chance(t), bank: C.banked(t) }); return l; }; } return r; }; }
   // V55, worked out once per request.
   const real = optimizer.search, memo = new Map(), stamp = short(JSON.stringify([fs.statSync(snapshot).size, planNow, Object.entries(env).filter(([k]) => /^(FARE_MAP|PRICE_INDEX|HOTEL)/.test(k) && !/TRIP_BANK/.test(k)).sort()]));
   optimizer.search = async (q, o) => {
@@ -75,7 +78,7 @@ function createSite({ root, world: worldFile, snapshot, settings, cache, seed = 
     const out = await clock.until(kill ? Promise.race([run, new Promise(z => { setTimeout(() => z({ ok: false, state: 'killed' }), kill); })]) : run);
     logs.length = mark; const mine = sent.slice(from); return { ...out, ms: clock.now() - t0, flights: mine.filter(s => s.provider === 'flights').length, hotels: mine.filter(s => s.provider === 'hotels').length };
   }
-  return { root, D, env: process.env, build, table, world, sent, clock, search, click, net, setClosed: v => { closed = v; }, setPhase: v => { phase = v; }, restore: () => { console.info = info; } };
+  return { root, D, env: process.env, sureOf: idea => sure.get(ideaKey(idea)) || null, build, table, world, sent, clock, search, click, net, setClosed: v => { closed = v; }, setPhase: v => { phase = v; }, restore: () => { console.info = info; } };
 }
 // The page shows ideas of several cities first, otherwise in the order given (frontend/scripts/customer-choices.js).
 const pageOrder = ideas => [...ideas.filter(i => i.stops.length > 1), ...ideas.filter(i => i.stops.length < 2)];

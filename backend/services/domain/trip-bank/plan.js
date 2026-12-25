@@ -131,4 +131,4 @@ function needsOf(asked, months, { usual = USUAL, couples = null } = {}) {
   return list;
 }
 
-module.exports = { ERROR, SAVED, savedFare, PAIR, OTHER, LANDS, DEFAULTS, LIST_STEP, VALUE, USUAL, cost, passAt, comfort, listTrips, tripOf, shortlist, candidates, quality, needsOf, mixOf, legId, tripId, spend, _internal: { normal } };
+module.exports = { landing, ERROR, SAVED, savedFare, PAIR, OTHER, LANDS, DEFAULTS, LIST_STEP, VALUE, USUAL, cost, passAt, comfort, listTrips, tripOf, shortlist, candidates, quality, needsOf, mixOf, legId, tripId, spend, _internal: { normal } };
