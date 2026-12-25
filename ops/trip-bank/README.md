@@ -1,11 +1,15 @@
 # Trip bank: operator tools
 
-Prototype for GV-REC-BREAKTHROUGH-010. Report: `docs/recs-v2/GV_REC_BREAKTHROUGH_010.md`. Nothing here is scheduled or used by the website.
+Prototype for GV-REC-BREAKTHROUGH-010 (report: `docs/recs-v2/GV_REC_BREAKTHROUGH_010.md`), prepared for production in GV-TRIP-BANK-PROD-001
+(`docs/releases/GV-TRIP-BANK-PROD-001.md`). Nothing here is scheduled or deployed. The daily job itself is
+`backend/services/domain/trip-bank/build-job.js`; `build.cjs` is the tool of the live tests.
 
 | File | What it does |
 |---|---|
 | `build.cjs` | Checks multi-city trips beforehand and writes the ones that pass. Without `--run` it only prints its plan |
 | `checks.cjs` | The two supplier questions the builder asks, through the website's own adapters: one request each, no retry |
+| `costs.cjs` | Monthly cost for each refresh plan. No network |
+| `infra/template.yml` | Bucket, builder, disabled schedule, alarms and brake. Not deployed |
 | `ticket-shape-test.cjs` | Compares one multi-city ticket with the separate one-way tickets for 24 trips. Without `--run` it only prints its plan |
 
 Both paid runs need the owner's approval each time.

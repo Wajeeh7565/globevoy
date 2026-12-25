@@ -5,7 +5,7 @@
 # What it creates
 #   - a private, encrypted bucket (TLS only, no public access); old bank versions are removed after 7 days
 #   - read access to that bucket for the existing recommendations role: GetObject and ListBucket on two prefixes, no write
-#   - a separate builder function (same package) with its own role and one run at a time, so it can never use the customers' capacity
+#   - a separate builder function (same package) with its own role and its own small share of capacity, so it can never use the customers' capacity
 #   - a schedule, every 15 minutes 07:00-09:45 UTC; the job itself stops once the day's bank is published
 #   - alarms, sized for a few eligible searches a day, so they look at a whole day. Three set the brake (searches go back to V55 within a minute), one only sends an e-mail. Clearing the brake is manual.
 AWSTemplateFormatVersion: '2010-09-09'
@@ -95,7 +95,8 @@ Resources:
       Role: !GetAtt BuilderRole.Arn
       Timeout: 900
       MemorySize: 2048
-      ReservedConcurrentExecutions: 1
+      # Two, not one: an alarm must be able to set the brake while a build is running. The lease in RUN.json keeps it to one build.
+      ReservedConcurrentExecutions: 2
       LoggingConfig: { LogGroup: !Ref BuilderLogs }
       Environment:
         Variables:
@@ -130,7 +131,7 @@ Resources:
   # A failed call is not repeated by Lambda itself: the next scheduled call goes on from the saved progress.
   BuilderNoRetry:
     Type: AWS::Lambda::EventInvokeConfig
-    Properties: { FunctionName: !Ref Builder, Qualifier: $LATEST, MaximumRetryAttempts: 0, MaximumEventAgeInSeconds: 300 }
+    Properties: { FunctionName: !Ref Builder, Qualifier: $LATEST, MaximumRetryAttempts: 0, MaximumEventAgeInSeconds: 3600 }
   ScheduleRole:
     Type: AWS::IAM::Role
     Properties:

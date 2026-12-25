@@ -1,5 +1,7 @@
 # Trip bank: handover for review and further work
 
+> Production preparation of this bank: [GV-TRIP-BANK-PROD-001](../releases/GV-TRIP-BANK-PROD-001.md). This handover describes commit `16b667f`.
+
 24 December 2026. Branch `claude/trip-bank-codex-review`. Not merged, not deployed. Everything new is off by default.
 
 This repository is public. Keep supplier replies, keys, customer data, private addresses and account names out of it.

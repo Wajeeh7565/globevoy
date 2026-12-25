@@ -3804,7 +3804,7 @@ async function getFareMapGeneratedTourCore(query,options) {
   const bankRollout=require('../trip-bank/rollout'),bankSettings=bankRollout.settings(opportunityEnv);
   const currentEngine=!bankSettings.on||options.selectedDiscovery||options.applyNuiteeLiveStays?{search:v55Search}:{search:(q,o)=>{const once=bankRollout.onceOnly(optimizer);
     return bankRollout.search(q,o,{env:opportunityEnv,trace:options.bankTrace,load:options.tripBankSource||searchOptions.tripBankSource,v55Search:(a,b)=>v55Search(a,b,once),
-      bankSearch:(a,b,loadCatalogue)=>opportunitySource.search(a,b,{optimizer:once,env:opportunityEnv,liveCheckMaxSends:options.liveCheckMaxSends,loadCatalogue,protectV55:bankSettings.protect})});}};
+      bankSearch:(a,b,loadCatalogue)=>opportunitySource.search(a,b,{optimizer:once,env:opportunityEnv,liveCheckMaxSends:options.liveCheckMaxSends,loadCatalogue})});}};
   const result=await currentOrPlannerV2(currentEngine,query,{...optimizerOptions,publicV2:options.publicV2},opportunityEnv,options.plannerV2Mode,options.plannerV2Team);
   if(hybridTeam&&result&&typeof result==='object')result.diagnostics={...(result.diagnostics||{}),plannerV2Hybrid:{serpapi:serpTeamPilot,calendar:!!(calendarMatrix||calendarLoaderFor(inputEnv))}};
   if(discoveryInfo&&result&&typeof result==='object'){result.diagnostics={...(result.diagnostics||{}),serpapiDiscovery:{plan:discoveryInfo.plan,stats:discoveryInfo.stats}};}
@@ -4772,11 +4772,8 @@ async function getFareMapGeneratedTourCore(query,options) {
           // the first round; the picks above fill what is left. Without a trip bank this list is empty.
           // In the bank's own order (multi-country first): the queue is sorted by estimated prices, which these trips no longer need.
           const checkedBefore=queue.filter(t=>t.fareMap?.opportunity?.checkedBefore===true).sort((a,b)=>a.poolRank-b.poolRank).slice(0,width);
-          // FARE_MAP_TRIP_BANK_ORDER=protect (new, not live tested): V55's trips through more than one country go before
-          // one-country banked trips. poolRank already has them in that order (opportunity-candidate-source.js).
-          const firstUp=bankSettings.protect&&checkedBefore.length?queue.filter(t=>banked(t)||t.fareMap?.protectedV55===true).sort((a,b)=>a.poolRank-b.poolRank).slice(0,width):checkedBefore;
-          if(firstUp.length){const usual=picks.filter(t=>!firstUp.includes(t));picks.length=0;left=session?session.remainingSends():Infinity;
-            for(const t of [...firstUp,...usual])if(picks.length<width&&fits(t)){picks.push(t);left-=sendsOf(t);}
+          if(checkedBefore.length){const usual=picks.filter(t=>!checkedBefore.includes(t));picks.length=0;left=session?session.remainingSends():Infinity;
+            for(const t of [...checkedBefore,...usual])if(picks.length<width&&fits(t)){picks.push(t);left-=sendsOf(t);}
             if(!picks.length)picks.push(head);diagnostics.checkedBeforeFirstRound=picks.filter(banked).length;}
           // Member fill (initial): after the lead's own picks, a member page adds the most confident trips
           // projected to fit (then realistic fits), up to want + 2 in the first round, while their maximum

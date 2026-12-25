@@ -2,7 +2,7 @@
 // GV-TRIP-BANK-PROD-001: rebuilds the Toronto trip bank once a day. DISABLED: it refuses unless TRIP_BANK_BUILD=on and
 // TRIP_BANK_BUILD_APPROVED=true, and nothing schedules it (ops/trip-bank/infra/template.yml creates the schedule disabled).
 //
-// It runs in its own Lambda function, never in the one that answers customers: own role, own concurrency of 1, own time limit.
+// It runs in its own Lambda function, never in the one that answers customers: own role, own capacity, own time limit.
 // The schedule calls it every 15 minutes in a morning window. One build needs about 40 minutes, longer than one run may last,
 // so each call works until it is nearly out of time, writes down where it is and the next call goes on. When the day's bank is
 // done the later calls end at once.
@@ -28,7 +28,6 @@ const monthsFrom = (now, n = 3) => Array.from({ length: n }, (_, i) => { const d
 const key = name => CONTROL + '/YTO/' + name;
 const isTripBankEvent = e => !!e && !e.rawPath && !e.requestContext && ['trip-bank', 'trip-bank-brake'].includes(e.globevoyJob);
 
-const lands = v => v.order.map(c => c); // city codes
 function measure(groups, cities) {
   const all = [...groups.values()], abroad = g => new Set([...g.variants.values()][0].order.map(c => cities.get(c)?.countryCode)).size > 1;
   return { trips: all.length, multiCountry: all.filter(abroad).length, cities: new Set(all.flatMap(g => [...g.variants.values()][0].order)).size };

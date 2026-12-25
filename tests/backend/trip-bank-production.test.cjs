@@ -146,11 +146,6 @@ test('the spending guard counts the builder apart from customers and keeps exist
   keys.length = 0; await ignav.reserve('fare', o); await nuitee.reserve(o); assert.equal(keys.some(k => k.startsWith('purpose#')), false);
 });
 
-test('protect: V55 trips through two countries go before one-country banked trips, only when asked', async () => {
-  // Checked on the real search code in ops/live/paired-staging; here only that the setting is read once and is off by default.
-  assert.equal(R.settings(env).protect, false); assert.equal(R.settings({ ...env, FARE_MAP_TRIP_BANK_ORDER: 'protect' }).protect, true); assert.equal(R.settings({ ...env, FARE_MAP_TRIP_BANK_ORDER: 'x' }).protect, false);
-});
-
 test('the cost calculator uses the measured consumption and never treats hotel requests as free without saying so', () => {
   const C = require('../../ops/trip-bank/costs.cjs'), m = C.month('daily'); assert.equal(Math.round(m.flights.build), 12175); assert.equal(Math.round(m.hotels.build), 12571);
   assert.ok(m.usd.badCase > m.usd.expected + 70); assert.equal(m.bookingsForFreeHotels, 3); assert.equal(C.month('alternate').covered, 0.75);
@@ -159,6 +154,6 @@ test('the cost calculator uses the measured consumption and never treats hotel r
 
 test('the infrastructure file is off as delivered, and the search can only read', () => {
   const t = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../ops/trip-bank/infra/template.yml'), 'utf8');
-  assert.match(t, /BuildApproved: \{ Type: String, Default: 'false'/); assert.match(t, /ScheduleState: \{ Type: String, Default: DISABLED/); assert.match(t, /ReservedConcurrentExecutions: 1/);
+  assert.match(t, /BuildApproved: \{ Type: String, Default: 'false'/); assert.match(t, /ScheduleState: \{ Type: String, Default: DISABLED/); assert.match(t, /ReservedConcurrentExecutions: 2/);
   const read = t.slice(t.indexOf('SearchReadPolicy:'), t.indexOf('BuilderLogs:')); assert.doesNotMatch(read, /Put|Delete|\*'\s*,\s*Resource: '\*'/); assert.doesNotMatch(t, /Resource: '\*'/); assert.doesNotMatch(t, /\b\d{12}\b/);
 });

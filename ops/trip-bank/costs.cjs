@@ -32,7 +32,7 @@ function month(strategy, { searches = 0, percent = 0 } = {}) {
   const again = s.refresh || { flights: 0, hotels: 0, builds: 0 }, banked = searches * percent / 100 * s.covered;
   const flights = { build: s.builds * BUILD.flights + again.builds * again.flights, calendar: CALENDAR.flights, searches: searches * SEARCH.v55.flights + banked * (SEARCH.bank.flights - SEARCH.v55.flights), searchChange: banked * (SEARCH.bank.flights - SEARCH.v55.flights) };
   const hotels = { build: s.builds * BUILD.hotels + again.builds * again.hotels, searches: searches * SEARCH.v55.hotels + banked * (SEARCH.bank.hotels - SEARCH.v55.hotels), searchChange: banked * (SEARCH.bank.hotels - SEARCH.v55.hotels) };
-  const runs = s.builds + again.builds * 0.36, awsNoFree = runs * BUILD.seconds * BUILD.memoryGb * PRICES.lambdaGbSecond + DAYS * BUILD.calls * PRICES.lambdaPerMillion / 1e6 + 15 * PRICES.metric + 4 * PRICES.alarm + PRICES.secret + 0.1 * PRICES.logsGb
+  const runs = s.builds + again.builds * 0.36, awsNoFree = runs * BUILD.seconds * BUILD.memoryGb * PRICES.lambdaGbSecond + DAYS * BUILD.calls * PRICES.lambdaPerMillion / 1e6 + 15 * PRICES.metric + 7 * PRICES.alarm + PRICES.secret + 0.1 * PRICES.logsGb
     + (runs * 100 * PRICES.s3Put) + (searches * 2 * PRICES.s3Get) + (flights.build + hotels.build) * 8 * PRICES.dynamoWrite;
   const extraFlights = flights.build + flights.calendar + flights.searchChange, extraHotels = hotels.build + hotels.searchChange;
   return { strategy, covered: s.covered, status: s.status, flights, hotels, banked, extraFlights, extraHotels,

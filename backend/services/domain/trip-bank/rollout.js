@@ -10,7 +10,6 @@
 //   FARE_MAP_TRIP_BANK_PERCENT         0-100, share of eligible visitors. Unset or invalid: 0, nobody.
 //   FARE_MAP_TRIP_BANK_ADULTS          party sizes that may get it: "1" (default) or "1,2"
 //   FARE_MAP_TRIP_BANK_MIN_CAD         smallest budget that may get it (default 2500)
-//   FARE_MAP_TRIP_BANK_ORDER=protect   NEW, not part of the live tests: V55's own multi-country trips go before one-country banked trips
 //   FARE_MAP_TRIP_BANK_COMPARE=on      with PERCENT=0: record eligible searches as the comparison group, change nothing
 const { createHash } = require('node:crypto');
 
@@ -23,7 +22,7 @@ function settings(env = process.env) {
   const percent = number(env.FARE_MAP_TRIP_BANK_PERCENT, 0), adults = String(env.FARE_MAP_TRIP_BANK_ADULTS || '1').split(',').map(x => x.trim());
   return { on: on(env.FARE_MAP_TRIP_BANK), bucket: String(env.FARE_MAP_TRIP_BANK_BUCKET || '').trim(), percent: percent <= 100 ? percent : 0,
     adults: new Set(adults.every(x => /^[12]$/.test(x)) ? adults.map(Number) : [1]), minCad: number(env.FARE_MAP_TRIP_BANK_MIN_CAD, 2500),
-    protect: String(env.FARE_MAP_TRIP_BANK_ORDER || '').trim().toLowerCase() === 'protect', compare: on(env.FARE_MAP_TRIP_BANK_COMPARE) };
+    compare: on(env.FARE_MAP_TRIP_BANK_COMPARE) };
 }
 
 // Why this search may not use the bank, or null when it may. Only what the live tests covered is let in.

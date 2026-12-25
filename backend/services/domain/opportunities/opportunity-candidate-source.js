@@ -199,14 +199,6 @@ async function search(query, options = {}, deps = {}) {
   // own trips so the page never has fewer candidates than without the catalogue.
   const minGroups = setting(env, 'FARE_MAP_OPPORTUNITY_MIN_GROUPS', 8, 0, 50), size = Number(options.poolSize) || 20;
   let toppedUp = 0;
-  // GV-TRIP-BANK-PROD-001 (FARE_MAP_TRIP_BANK_ORDER=protect; not part of the live tests): the normal search's best trips through
-  // more than one country go ahead of banked trips that stay in one country, so a surer trip does not push out a richer one.
-  const abroad = t => new Set((t.stops || []).map(st => st.countryCode)).size > 1;
-  if (deps.protectV55 && pool.some(banked) && pool.filter(t => banked(t) && abroad(t)).length < 3) {
-    const richer = otherTrips(pool, (base.pool || []).filter(t => abroad(t) && !h.excluded.includes(groupIdOfRoute(tourRouteKey(t))))).slice(0, 3).map(t => ({ ...t, fareMap: { ...t.fareMap, protectedV55: true } }));
-    const at = pool.findIndex(t => !(banked(t) && abroad(t))); pool.splice(at < 0 ? pool.length : at, 0, ...richer);
-    pool.forEach((t, i) => { t.poolRank = i + 1; }); info.protectedV55 = richer.length;
-  }
   if (states.length < minGroups) {
     const have = new Set(pool.map(t => groupIdOfRoute(tourRouteKey(t))));
     for (const t of base.pool || []) { if (pool.length >= size) break; const id = groupIdOfRoute(tourRouteKey(t)); if (!have.has(id) && !h.excluded.includes(id)) { have.add(id); pool.push({ ...t, poolRank: pool.length + 1 }); toppedUp++; } }

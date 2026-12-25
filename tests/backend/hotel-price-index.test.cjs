@@ -177,7 +177,10 @@ test('the trip search only READS summaries (off by default); nothing live uses t
   const users = r.stdout.trim().split('\n').filter(Boolean).filter(f => !f.includes('/hotel-price-index/') && !f.endsWith('nuitee-price-index.js'));
   assert.deepEqual(users, []);
   const readers = spawnSync('git', ['grep', '-l', '-e', 'hotel-price-index/summary', '-e', 'hotel-price-index/store', '--', 'backend'], { encoding: 'utf8' }).stdout.trim().split('\n').filter(f => f && !f.includes('/hotel-price-index/'));
-  assert.deepEqual(readers.sort(), ['backend/services/domain/fare-map/fare-map-optimizer.js', 'backend/services/domain/tours/generated-tour.js']);
+  // GV-TRIP-BANK-PROD-001: the daily trip bank builder (its own function, off by default) reads the same summaries and writes none.
+  assert.deepEqual(readers.sort(), ['backend/services/domain/fare-map/fare-map-optimizer.js', 'backend/services/domain/tours/generated-tour.js', 'backend/services/domain/trip-bank/inputs.js']);
+  const used = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../backend/services/domain/trip-bank/inputs.js'), 'utf8').match(/hotel-price-index\/\w+'\)\.\w+/g);
+  assert.deepEqual(used, ["hotel-price-index/store').loadAll"]);
 });
 
 test('representative sample: 50 hotels across affordable, mid, upper-mid and high bands', () => {
