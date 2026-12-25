@@ -14,17 +14,17 @@ function stockOf(groups) {
 // lists: { [adults]: trips } from plan.shortlist. checkLeg({ from, to, date, adults }) -> { usd (whole party), stops, minutes, lands,
 // observedAt } | { none: true } | { retry: true }. checkStay({ city, checkin, nights, adults, rooms }) -> { usd } | { none } | { retry }.
 // keep({ trip | legs }): writes what was learned, after every trip, so an interruption loses nothing.
-async function refresh({ lists, needs, stock, book, level, now, until, rules, checkLeg, checkStay, keep = async () => {}, limits, pause = () => false, clock = () => now, options = {} }) {
+async function refresh({ lists, needs, stock, fails = new Map(), book, level, now, until, rules, checkLeg, checkStay, keep = async () => {}, limits, pause = () => false, clock = () => now, options = {} }) {
   const o = { ...P.DEFAULTS, ...P.VALUE, ...options }, ctx = { book, level, now, rules, options: o }, spent = { flights: 0, stays: 0 }, report = { checked: 0, passed: 0, failed: {}, reusedLegs: 0, trips: [] }, use = new Map(), tried = new Set(), valid = stock.filter(h => h.until > until);
   const open = needs.map(n => ({ ...n, held: new Set(valid.filter(h => holds(h, n)).map(h => h.groupKey)) }));
   for (const key of new Set(valid.map(h => h.groupKey))) for (const id of key.split('+')) use.set(id, (use.get(id) || 0) + 1);
   const byParty = new Map(); for (const n of open) { const k = n.month + '|' + n.adults; if (!byParty.has(k)) byParty.set(k, []); byParty.get(k).push(n); }
-  const all = Object.entries(lists).flatMap(([a, trips]) => trips.map(t => ({ t, adults: Number(a), needs: byParty.get(t.month + '|' + a) || [], id: P.tripId(t) + '|' + a }))).filter(x => x.needs.length);
+  const all = Object.entries(lists).flatMap(([a, trips]) => trips.map(t => ({ t, adults: Number(a), needs: byParty.get(t.month + '|' + a) || [], id: P.tripId(t) + '|' + a, failed: fails.size ? fails.get(M.tripKey(t.cities.map(c => c.cityId), t.legs.map(l => isoDay(l.day)), Number(a))) || 0 : 0 }))).filter(x => x.needs.length); // failed: the largest budget it failed at lately
   // What a pass would add: the share of customers it serves, less the more trips they already have, times what kind of trip it is
   // and how rare its places are; divided by the requests it needs.
   function score(x) {
     if (tried.has(x.id)) return null; const c = P.cost(x.t, x.adults, ctx); if (!c) return null;
-    let gain = 0, best = 0; for (const n of x.needs) { if (c.mean < P.spend(n.step) * M.MIN_USE || n.held.has(x.t.groupKey)) continue; const p = P.passAt(c, n.step); if (p < o.minChance) continue; best = Math.max(best, p); gain += p * n.weight * P.quality(x.t, o, n.step / x.adults) / (1 + n.held.size / o.enough) ** 2; }
+    let gain = 0, best = 0; for (const n of x.needs) { if (n.step <= x.failed || c.mean < P.spend(n.step) * M.MIN_USE || n.held.has(x.t.groupKey)) continue; const p = P.passAt(c, n.step); if (p < o.minChance) continue; best = Math.max(best, p); gain += p * n.weight * P.quality(x.t, o, n.step / x.adults) / (1 + n.held.size / o.enough) ** 2; }
     if (!gain) return null; const places = x.t.cities.map(k => use.get(k.cityId) || 0); if (places.some(k => k >= o.maxPerCity)) return null;
     return { x, c, best, value: gain * c.life * (places.reduce((n, k) => n + 1 / (1 + k), 0) / places.length) ** o.rare / (0.5 + c.fresh + o.stayCost * x.t.cities.length) };
   }
@@ -59,10 +59,11 @@ async function refresh({ lists, needs, stock, book, level, now, until, rules, ch
     }
     const total = why ? 0 : t.legs.reduce((n, l) => n + live(l).usd, 0) + hotels; if (!why && total > P.spend(top)) why = 'too-dear';
     if (why) fail(why);
+    const failed = why === 'comfort-rules' && lands.length ? M.ANY_BUDGET : why === 'too-dear' && hotels > 0 ? top : 0;
     const trip = why ? null : { cities: t.cities.map(c => c.cityId), adults, lands, totalUsd: total, budgetUsd: 0, legs: t.legs.map(l => ({ from: l.from, to: l.to, date: isoDay(l.day), ...live(l) })) };
     if (trip) { report.passed++; report.trips.push({ groupKey: t.groupKey, month: t.month, adults, countries: t.countries, cities: t.cities.length, steps: M.stepsFor(total) });
       const h = { groupKey: t.groupKey, month: t.month, adults, steps: M.stepsFor(total) }; for (const n of open) if (holds(h, n)) n.held.add(t.groupKey); for (const c of t.cities) use.set(c.cityId, (use.get(c.cityId) || 0) + 1); }
-    await keep({ trip, legs: learned, spent });
+    await keep({ trip, legs: learned, spent, fail: failed ? { cities: t.cities.map(c => c.cityId), dates: t.legs.map(l => isoDay(l.day)), adults, budgetCad: failed } : null });
     if (learned.length) { const again = new Set(learned.flatMap(l => byLeg.get(M.legKey(l.from, l.to, l.date, adults)) || [])); if (again.size) { ranked = ranked.filter(r => !again.has(r.x)); ranked.push(...[...again].map(score).filter(Boolean)); ranked.sort((a, b) => b.value - a.value); } }
   }
   return { spent, report, needs: open.map(n => ({ month: n.month, step: n.step, adults: n.adults, weight: n.weight, held: n.held.size })) };

@@ -68,16 +68,16 @@ async function handler(event, context = {}, deps = {}) {
 
     const months = monthsFrom(now), [world, asked, trips, legs] = await Promise.all([(deps.loadInputs || require('./inputs').load)({ env, dynamo: deps.dynamo, origin, months, now }), M.asked(home, options),
       Promise.all(M.recentDays(now).map(d => M.readDay(`TBPASS#${home}#${d}`, options))), Promise.all(Array.from({ length: 15 }, (_, i) => M.readDay('TBLEG#' + iso(now - i * M.DAY), options)))]);
-    const needs = P.needsOf(asked, months, deps.options), stock = R.stockOf(M.toGroups(trips.flat().map(r => r.v), world.cities, now)), book = M.toLegs(legs.flat(), now, 15 * M.DAY), rules = P.comfort(origin);
+    const needs = P.needsOf(asked, months, deps.options), stock = R.stockOf(M.toGroups(trips.flat().map(r => r.v), world.cities, now)), fails = M.toFails(trips.flat(), now), book = M.toLegs(legs.flat(), now, 15 * M.DAY), rules = P.comfort(origin);
     const all = Object.fromEntries(months.map(month => [month, P.listTrips({ origin, cities: world.cities, fares: world.rows, month, capUsd: P.spend(P.LIST_STEP), now, rules, options: deps.options }).trips]));
     const lists = P.candidates(all, { steps: [...new Set(needs.map(n => n.step))], book, level: world.stayLevel, now, rules, options: deps.options });
 
     let lost = 0; const ask = (p, f) => async x => { run[p]++; const r = await f(x); lost = r.retry ? lost + 1 : 0; if (lost >= 5) throw Error('five answers lost in a row'); return r; };
     const checks = require('./supplier-checks'), hotelKey = deps.checkStay ? null : await require('../../providers/stays/nuitee/nuitee-hotel-708c').getApiKey(env), left = () => context.getRemainingTimeInMillis ? context.getRemainingTimeInMillis() : Infinity;
-    const { spent, report } = await R.refresh({ lists, needs, stock, book, level: world.stayLevel, now, until: now + (every + 1) * M.HOUR, rules, limits, clock, options: deps.options, pause: () => left() < MARGIN_MS,
+    const { spent, report } = await R.refresh({ lists, needs, stock, fails, book, level: world.stayLevel, now, until: now + (every + 1) * M.HOUR, rules, limits, clock, options: deps.options, pause: () => left() < MARGIN_MS,
       checkLeg: ask('flights', deps.checkLeg || (l => checks.checkLeg(l, { env, key: env.IGNAV_API_KEY }))),
       checkStay: ask('stays', deps.checkStay || (s => checks.checkStay({ ...s, city: s.city.name, country: s.city.countryCode }, { env, key: hotelKey }))),
-      keep: async ({ trip, legs: learned }) => { const at = clock(); if (trip) run.passed++; run.checked++; await Promise.all([M.write([...learned.map(l => M.legRow(l, at)), trip && M.passRow(home, trip, at)], options), save(at + LEASE_MS)]); } });
+      keep: async ({ trip, legs: learned, fail }) => { const at = clock(); if (trip) run.passed++; run.checked++; await Promise.all([M.write([...learned.map(l => M.legRow(l, at)), trip && M.passRow(home, trip, at), fail && M.failRow(home, fail, at)], options), save(at + LEASE_MS)]); } });
     return await end('done', { spent, checked: report.checked, passed: report.passed, failed: report.failed, reusedLegs: report.reusedLegs, multiCountry: report.trips.filter(t => t.countries > 1).length, couples: report.trips.filter(t => t.adults > 1).length, enough: !!report.enough, inputs: world.stats, month });
   } catch (e) {
     if (e.name === 'ConditionalCheckFailedException') { log({ state: 'lost-lease', day }); return { ok: false, reason: 'another run took over' }; }

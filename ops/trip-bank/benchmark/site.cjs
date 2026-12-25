@@ -56,7 +56,7 @@ function createSite({ root, world: worldFile, snapshot, settings, cache, seed = 
   }
   // One run of the background checker, through the website's own supplier adapters. saved: which fares it may plan with.
   let inputs = null, listed = null, only = null;
-  async function build({ everyHours = 4, settings: more = {}, options, calendar = true, usage, context, only: part = null } = {}) {
+  async function build({ everyHours = 4, settings: more = {}, options, calendar = true, usage, context, kill = 0, only: part = null } = {}) {
     phase = 'builder'; only = part; const P = require(D + 'trip-bank/plan');
     // The fares do not change during a benchmark, so the trips that exist on them are listed once.
     if (!listed) { listed = new Map(); const list = P.listTrips; P.listTrips = a => { if (!listed.has(a.month)) listed.set(a.month, list(a)); const r = listed.get(a.month); return only ? { ...r, trips: r.trips.filter(only) } : r; }; }
@@ -69,8 +69,10 @@ function createSite({ root, world: worldFile, snapshot, settings, cache, seed = 
     }
     const loadInputs = async ({ origin: o, now }) => { const k = String(calendar) + (options?.ids?.length || ''); if (!inputs.world.has(k)) inputs.world.set(k, I.world({ origin: o, saved: inputs.savedRows, calendar: calendar ? inputs.cells : [], ...inputs.args, ...(options?.ids ? { ids: options.ids } : {}) })); const w = inputs.world.get(k), at = new Date(now - DAY).toISOString(); for (const f of w.rows) f.observedAt = at; return { ...w, stayLevel: new Map(w.stayLevel) }; };
     // The first departure day every version may plan is the same: ten days after planNow.
-    const minLeadDays = Math.round((planNow - clock.now()) / DAY) + 10, out = await clock.until(J.handler({ globevoyJob: 'trip-bank', everyHours }, context, { env: e, dynamo: table.dynamo, clock: clock.now, loadInputs, log: () => {}, options: { ...options, minLeadDays }, usage: usage || (async () => ({ start: clock.now() - DAY, end: clock.now() + 30 * DAY, limit: 1e6, used: 0, purposes: {} })),
-      checkLeg: l => checks.checkLeg(l, { env: e, key: 'none', fetch: net }), checkStay: x => checks.checkStay({ ...x, city: x.city.name, country: x.city.countryCode }, { env: e, key: 'none', fetch: net }) }));
+    const minLeadDays = Math.round((planNow - clock.now()) / DAY) + 10, run = J.handler({ globevoyJob: 'trip-bank', everyHours }, context, { env: e, dynamo: table.dynamo, clock: clock.now, loadInputs, log: () => {}, options: { ...options, minLeadDays }, usage: usage || (async () => ({ start: clock.now() - DAY, end: clock.now() + 30 * DAY, limit: 1e6, used: 0, purposes: {} })),
+      checkLeg: l => checks.checkLeg(l, { env: e, key: 'none', fetch: net }), checkStay: x => checks.checkStay({ ...x, city: x.city.name, country: x.city.countryCode }, { env: e, key: 'none', fetch: net }) });
+    // kill: the function is stopped after so many ms, in the middle of whatever it was doing.
+    const out = await clock.until(kill ? Promise.race([run, new Promise(z => { setTimeout(() => z({ ok: false, state: 'killed' }), kill); })]) : run);
     logs.length = mark; const mine = sent.slice(from); return { ...out, ms: clock.now() - t0, flights: mine.filter(s => s.provider === 'flights').length, hotels: mine.filter(s => s.provider === 'hotels').length };
   }
   return { root, D, env: process.env, build, table, world, sent, clock, search, click, net, setClosed: v => { closed = v; }, setPhase: v => { phase = v; }, restore: () => { console.info = info; } };

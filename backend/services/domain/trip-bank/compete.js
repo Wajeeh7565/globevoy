@@ -14,16 +14,19 @@ const lands = t => new Set((t?.stops || []).map(s => String(s.countryCode || '')
 // Fitted on the two paired live tests of 22-24 December 2026. The bank's trips passed 111 of 125 checks. For V55's trips (227
 // checks) live flights cost 1.3 times the plan for one city and 1.65 times for more; the rule below puts a passing trip above a
 // failing one in 86% of pairs (V55's own confidence: 85%; for couples 85% against 81%, for low budgets 91% against 87%).
-const BANKED = 0.89, PLAN = Object.freeze({ one: 1.3, more: 1.65, flightSpread: 0.4, stays: 0.95, staySpread: 0.3, seenSpread: 0.08, oneOther: 0.97, moreOther: 0.85 });
+const BANKED = 0.89, FAILED_BEFORE = 0.05, PLAN = Object.freeze({ one: 1.3, more: 1.65, flightSpread: 0.4, stays: 0.95, staySpread: 0.3, seenSpread: 0.08, oneOther: 0.97, moreOther: 0.85 });
 function normal(z) { const t = 1 / (1 + 0.2316419 * Math.abs(z)), d = 0.3989423 * Math.exp(-z * z / 2), p = d * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429)))); return z > 0 ? 1 - p : p; }
 // No flight was offered, or it lands too late for the next one: the live check asks for two days in every place.
 const impossible = (all, i, seen) => !(seen.usd > 0) || (!!all[i + 1] && engine._internal.dayNum(all[i + 1].departureDate) - engine._internal.dayNum(all[i].departureDate) - (seen.lands || 0) < 2);
 const legKeyOf = (l, adults) => { const p = l?.providerDateEvidence; return p?.origin && p.destination ? M.legKey(p.origin, p.destination, String(l.departureDate || '').slice(0, 10), adults) : null; };
 // legs: live flight prices seen in the last 36 hours for this party (memory.toLegs); own: those of this very search. A V55 trip
 // whose real flight prices are already known to be too dear, or whose flight is known not to exist, is not worth asking again.
-function odds({ legs = null, own = null, adults = 1 } = {}) {
+// fails: trips that failed the whole check lately at this budget or a larger one (memory.toFails), budgetCad: this customer's.
+const keyOf = (t, adults) => M.tripKey((t?.stops || []).map(s => s.cityId), (t?.legs || []).map(l => String(l.departureDate || '').slice(0, 10)), adults);
+function odds({ legs = null, own = null, fails = null, budgetCad = 0, adults = 1 } = {}) {
   const know = l => { const k = legKeyOf(l, adults); return own?.get(k) || legs?.get(k); };
   return t => {
+    if (fails?.size && fails.get(keyOf(t, adults)) >= budgetCad) return FAILED_BEFORE;
     if (banked(t)) return BANKED;
     const limit = Number(t?.usableTripBudgetUsd), stays = Number(t?.totalHotelEstimateUsd), all = t?.legs || [], one = (t?.stops || []).length < 2; if (!(limit > 0) || !(stays >= 0) || !all.length) return 0.3;
     let open = 0, sure = 0, spread = (stays * PLAN.staySpread) ** 2;
@@ -64,12 +67,13 @@ function otherTrips(list, more) {
 
 // The bank's trips that suit a request: this party, a month, a budget they fitted that is no larger than the customer's and at
 // least 60% of it, and flight prices less than 36 hours old.
-function fitting(groups, { month = null, budgetUsd, adults, now }) {
+function fitting(groups, { month = null, budgetUsd, adults, now, fails = null }) {
   const limit = budgetUsd / M.CAD_USD, today = Math.floor(now / M.DAY), out = new Map();
   for (const [key, g] of groups || []) {
     const variants = new Map();
     for (const [k, v] of g.variants) {
       if (v.adults !== adults || v.until <= now || v.legs[0].day <= today + 1 || (month && engine._internal.isoDay(v.legs[0].day).slice(0, 7) !== month) || !v.steps.some(s => s <= limit * 1.001 && s >= limit * M.MIN_USE)) continue;
+      if (fails?.size && fails.get(M.tripKey(v.ids, v.legs.map(l => engine._internal.isoDay(l.day)), adults)) >= limit * 0.999) continue; // it failed since, at this budget or a larger one
       // The whole trip fitted its smallest step, so its stays cost no more than what the flights left of that.
       const left = (v.steps[0] * M.CAD_USD * M.SPEND * 0.995 - v.flightUsd * adults) / Math.ceil(adults / 2);
       variants.set(k, { ...v, hotelUsd: Math.max(0, Math.min(v.hotelUsd, left)), passed: true });
@@ -92,8 +96,8 @@ function join(base, query, options, memory, { own = null, optimizer = require('.
   const themes = String(query.interests || '').toLowerCase().split(',').map(x => x.trim()).filter(Boolean).slice(0, 6), score = require('../opportunities/opportunity-world').themeScore, mean = (t, f) => t.stops.length ? ids(t).reduce((n, id) => n + f(id), 0) / t.stops.length : 0;
   const value = (t, home) => worth(t, home) * (0.9 + 0.2 * mean(t, id => { const c = byId.get(id); return 0.5 * (c?.wow ?? 0.5) + 0.5 * (c?.quality ?? 0.35); })) * (1 + 0.06 * (themes.length ? mean(t, id => themes.reduce((m, k) => m + score(id, k), 0) / themes.length) : 0))
     * (0.85 + 0.3 * turn(t)) / (1 + 2 * mean(t, id => memory.shown?.get(id) || 0));
-  const known = { legs: memory.legs, own, adults: party.adults }, chance = odds(known), home = String(base.requested?.origin?.countryCode || '').toUpperCase();
-  const groups = fitting(memory.groups, { month: query.month || query.departureMonth || null, budgetUsd, adults: party.adults, now }), trips = [];
+  const known = { legs: memory.legs, own, fails: memory.fails, budgetCad: budgetUsd / M.CAD_USD * 0.999, adults: party.adults }, chance = odds(known), home = String(base.requested?.origin?.countryCode || '').toUpperCase();
+  const groups = fitting(memory.groups, { month: query.month || query.departureMonth || null, budgetUsd, adults: party.adults, now, fails: memory.fails }), trips = [];
   if (groups.size) {
     const pick = engine.retrieve({ cities: memory.cities, groups, model: null }, { budgetUsd, party, seen: h.shown, failed: h.failed, pageSize: 60, minUnseen: 0 }), not = new Set(h.excluded);
     const ctx = { I, origin: require('../routing/global-route-graph').resolveAnyOrigin(query.origin || query.originCode), budgetUsd, query, options: options || {}, party, now, priceTiers: 'uncalibrated', spendable, guard, guardRejected: [] };
@@ -112,14 +116,14 @@ function join(base, query, options, memory, { own = null, optimizer = require('.
 const TYPICAL = Object.freeze({ flights: { 1: 1.24, 2: 1.68, 3: 1.6 }, stays: 0.85 });
 // Once the flights are known, a trip that leaves less than this share of its planned stays almost never fits (1 of 30 did).
 const STAY_SHARE = 0.6;
-function explore({ legs, own, adults, chance, value, home }) {
+function explore({ legs, own, fails, budgetCad, adults, chance, value, home }) {
   const look = t => { const all = t?.legs || []; return all.map((l, i) => { const k = legKeyOf(l, adults), seen = own?.get(k) || legs?.get(k); return seen && { usd: seen.usd, never: impossible(all, i, seen) }; }); };
   const estimate = t => {
     const seen = look(t), known = seen.filter(Boolean).length, stays = Number(t.totalHotelEstimateUsd) || 0, factor = TYPICAL.flights[Math.min(3, (t.stops || []).length)] || 1;
     if (banked(t)) return { usd: Math.min(t.legs.reduce((n, l) => n + Number(l.estimatedTransportUsd), 0) + stays, t.fareMap.opportunity.fittedUsd || Infinity), known: 'all', fitted: true };
     return { usd: t.legs.reduce((n, l, i) => n + (seen[i]?.usd ?? Number(l.estimatedTransportUsd) * factor), 0) + stays * TYPICAL.stays, known: known === t.legs.length ? 'all' : known ? 'some' : null };
   };
-  const gone = t => { if (banked(t)) return false; const seen = look(t); return seen.some(x => x?.never) || (seen.length > 0 && seen.every(Boolean) && Number(t.usableTripBudgetUsd) - seen.reduce((n, x) => n + x.usd, 0) < STAY_SHARE * Number(t.totalHotelEstimateUsd)); };
+  const gone = t => { if (fails?.size && fails.get(keyOf(t, adults)) >= budgetCad) return true; if (banked(t)) return false; const seen = look(t); return seen.some(x => x?.never) || (seen.length > 0 && seen.every(Boolean) && Number(t.usableTripBudgetUsd) - seen.reduce((n, x) => n + x.usd, 0) < STAY_SHARE * Number(t.totalHotelEstimateUsd)); };
   return { estimate, gallery: (pool, shown) => { const left = pool.filter(t => !gone(t)); return first(left, left.length, { home, chance, value, shown }); } };
 }
 

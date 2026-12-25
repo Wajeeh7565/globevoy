@@ -3,6 +3,8 @@
 //
 //   TBPASS#<origin>#<day>   a trip that passed the full live check: places, dates, party, whole-party flight prices with the time
 //                           each was seen, landing days, and which round budgets the whole trip fitted
+//                           ... and, as "x" rows, a trip that failed it: a code of the trip and the budget it did not fit (rounded),
+//                           so that the next customer's requests are not spent on the same failure
 //   TBLEG#<day>             one live flight price: route, date, party, whole-party price and time; price 0 = no flight was offered
 //   TBASK#<day>             one search: origin, month, budget step, party, the places shown, and how the bank's trips did in its
 //                           live checks
@@ -55,6 +57,13 @@ async function write(items, options) {
   }
 }
 
+// A failed check that says something about the trip itself: the stays or the whole trip cost too much for this budget (then for every
+// smaller one too), or its flights and nights do not fit together (then for every budget). No answer in time says nothing.
+const ANY_BUDGET = 1e6, FAILED = Object.freeze({ 'fare-map-live-hotels-exceed-protected-budget': 'budget', 'fare-map-live-total-exceeds-protected-budget': 'budget', 'fare-map-final-business-or-date-guard': 'any', 'fare-map-live-arrival-or-stay-conflict': 'any' });
+const tripKey = (ids, dates, adults) => short([ids.map(x => String(x).toLowerCase()), dates, adults]);
+const failRow = (home, { cities, dates, adults, budgetCad }, now) => /^[A-Z]{3}$/.test(home || '') && cities?.length && dates?.length === cities.length + 1 && dates.every(d => /^\d{4}-\d{2}-\d{2}$/.test(d)) && budgetCad > 0
+  ? row(`TBPASS#${home}#${iso(now)}`, 'x' + tripKey(cities, dates, adults), { x: Math.min(ANY_BUDGET, Math.ceil(budgetCad / 50) * 50) }, now) : null;
+
 // ---- one search -----------------------------------------------------------------------------------------------------
 // Writes start at once, next to the checks still running; flush() waits at most 300 ms. A failed write never matters to a search.
 function recorder({ query, options = {}, clock = Date.now }) {
@@ -76,11 +85,12 @@ function recorder({ query, options = {}, clock = Date.now }) {
       const good = out.filter(x => /^[A-Z]{3}$/.test(x.from || '') && /^[A-Z]{3}$/.test(x.to || '')); for (const x of good) seen.set(legKey(x.from, x.to, x.date, adults), { ...x, lands: x.lands || 0 });
       stats.legs += put(good.map(x => legRow(x, now))); } catch (_) { /* best effort */ } },
     // planned: the trip as proposed. result: its complete live check.
-    keep(planned, result) { if (!usable) return false; try {
+    keep(planned, result) { if (!usable) return false; try { if (result?.reason) return this.failed(planned, result.reason);
       const now = clock(), t = result?.tour, stops = t?.stops || [], legs = t?.legs || [], plan = planned?.legs || [], seen = result?.verification?.attempt?.live;
       if (result?.reason || !stops.length || legs.length !== stops.length + 1 || plan.length !== legs.length || !legs.every((l, i) => live(l) && l.departureDate === plan[i].departureDate)) return false;
       const totalUsd = Number(seen?.totalMinor) / 100 * pricing.currencyToUsdRate(seen?.currency || 'CAD'), l = legs.map((x, i) => facts(plan[i], x)); if (!(totalUsd <= budgetUsd * SPEND * 1.001)) return false;
       stats.trips += put([passRow(home, { cities: stops.map(s => String(s.cityId)), legs: l, lands: stops.map((s, i) => l[i].lands || Math.max(0, dayNum(s.arrivalDate || l[i].date) - dayNum(l[i].date))), adults, totalUsd, budgetUsd }, now)]); return true; } catch (_) { return false; } },
+    failed(planned, reason) { const kind = Object.hasOwn(FAILED, String(reason)) && FAILED[reason]; if (kind) put([failRow(home, { cities: (planned?.stops || []).map(s => String(s.cityId)), dates: (planned?.legs || []).map(l => String(l.departureDate || '').slice(0, 10)), adults, budgetCad: kind === 'any' ? ANY_BUDGET : budgetUsd / CAD_USD }, clock())]); return false; },
     asked({ trips = 0, checks = 0, passed = 0, places = [] } = {}) { if (!usable) return; try { const now = clock(), month = query.month || query.departureMonth || ''; put([row('TBASK#' + iso(now), randomUUID(), { o: home, m: /^\d{4}-\d{2}$/.test(month) ? month : null, b: stepFor(budgetUsd), a: adults, n: trips, c: checks, p: passed, s: [...new Set(places)].slice(0, 12) }, now)]); } catch (_) { /* counting never fails a search */ } },
     async flush(ms = FLUSH_MS) { if (!writes.length) return; let t; await Promise.race([Promise.allSettled(writes), new Promise(r => { t = setTimeout(r, ms); })]); clearTimeout(t); } };
 }
@@ -106,10 +116,15 @@ function toGroups(rows, cities, now) {
     if (!groups.has(key)) groups.set(key, { key, id: engine._internal.hash(key), size: cs.length, itineraries: 0, variants: new Map() });
     const g = groups.get(key), old = g.variants.get(k), steps = [...new Set([...(old?.steps || []), ...x.f])].sort((a, b) => a - b);
     if (old && old.until >= until) { old.steps = steps; continue; }
-    g.variants.set(k, { order: cs.map(c => c.code), nights, legs, adults: x.a, steps, lands: x.d, until, flightUsd: legs.reduce((s, l) => s + l.priceUsd, 0), hotelUsd: cs.reduce((s, c, i) => s + c.nightlyUsd * nights[i], 0), totalNights: nights.reduce((a, b) => a + b, 0) });
+    g.variants.set(k, { ids: cs.map(c => c.cityId), order: cs.map(c => c.code), nights, legs, adults: x.a, steps, lands: x.d, until, flightUsd: legs.reduce((s, l) => s + l.priceUsd, 0), hotelUsd: cs.reduce((s, c, i) => s + c.nightlyUsd * nights[i], 0), totalNights: nights.reduce((a, b) => a + b, 0) });
     g.itineraries = g.variants.size;
   }
   return groups;
+}
+// Map tripKey -> the largest budget (C$) the trip failed at in the last 36 hours and has not passed since.
+function toFails(rows, now) {
+  const out = new Map(), passed = new Map(); for (const { at, v } of rows) if (Array.isArray(v?.l) && Array.isArray(v.c)) { const k = tripKey(v.c, v.l.map(l => l[2]), v.a); passed.set(k, Math.max(at, passed.get(k) || 0)); }
+  for (const { sk, at, v } of rows) { if (!(v?.x > 0) || !(now - at < HOLD_MS)) continue; const k = String(sk).slice(1); if (at > (passed.get(k) || 0)) out.set(k, Math.max(v.x, out.get(k) || 0)); } return out;
 }
 // Map "from>to|date|adults" -> { usd (whole party; 0: no flight), stops, minutes, lands, observedAt }, newest first.
 function toLegs(rows, now, maxAge = HOLD_MS) {
@@ -136,7 +151,7 @@ const recentDays = now => [...new Set([now, now - DAY, now - HOLD_MS].map(iso))]
 async function readAll(home, options, now) {
   const days = recentDays(now), [cities, brake, trips, legs, asks] = await Promise.all([citiesNow(options, now), readOne('TBCTRL', 'BRAKE', options),
     Promise.all(days.map(d => readDay(`TBPASS#${home}#${d}`, options))), Promise.all(days.map(d => readDay('TBLEG#' + d, options))), Promise.all(days.slice(0, 2).map(d => readDay('TBASK#' + d, options)))]);
-  return { why: brake?.v?.on === true ? 'brake' : healthy(asks.flat(), now) ? null : 'failing-checks', shown: exposure(asks.flat(), home, now), cities, groups: toGroups(trips.flat().map(r => r.v), cities, now), legs: toLegs(legs.flat(), now) };
+  return { why: brake?.v?.on === true ? 'brake' : healthy(asks.flat(), now) ? null : 'failing-checks', shown: exposure(asks.flat(), home, now), cities, groups: toGroups(trips.flat().map(r => r.v), cities, now), fails: toFails(trips.flat(), now), legs: toLegs(legs.flat(), now) };
 }
 // Everything one search needs, at most a minute old. Never throws and never waits longer than a second; a failed read is
 // remembered for that minute, so a storage fault cannot slow every search. { why } without groups: use V55 alone.
@@ -154,5 +169,5 @@ async function asked(home, options = {}, days = 14) {
 }
 async function setBrake(on, note, options = {}) { const now = (options.clock || Date.now)(); await write([row('TBCTRL', 'BRAKE', { on: !!on, ...note }, now + 3650 * DAY)], options); return { ok: true, brake: !!on }; }
 
-module.exports = { recorder, load, asked, setBrake, write, readDay, readOne, passRow, legRow, legKey, row, toGroups, toLegs, healthy, exposure, stepFor, stepsFor, recentDays, citiesNow, table, send,
+module.exports = { recorder, load, asked, setBrake, write, readDay, readOne, passRow, legRow, legKey, tripKey, failRow, row, toGroups, toFails, toLegs, FAILED, ANY_BUDGET, healthy, exposure, stepFor, stepsFor, recentDays, citiesNow, table, send,
   STEPS, CAD_USD, SPEND, MIN_USE, HOLD_MS, DAY, HOUR, _internal: { reset: () => { held.clear(); world = null; } } };

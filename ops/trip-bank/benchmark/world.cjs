@@ -36,8 +36,9 @@ function createWorld(file, { seed = 1, faults = {} } = {}) {
     const id = W.hotel.names[slug(city) + '|' + String(country).toUpperCase()], n = Math.round((Date.parse(checkout) - Date.parse(checkin)) / DAY); if (!id || !(n > 0)) return null;
     const t = W.hotel.tight ?? 1, night = W.hotel.night[id] ?? W.hotel.plan[id] * Math.pow(pick(W.hotel.planRatio, 'plan' + id), t); return night * Math.pow(pick(W.hotel.spread, 'stay' + id + checkin), t) * level(W.hotel.drift, 'h' + id + checkin, at) * n * (W.hotel.scale ?? 1) * (fault(at).hotels || 1);
   }
+  const where = (city, country) => W.hotel.where?.[W.hotel.names[slug(city) + '|' + String(country).toUpperCase()]] || [];
   const answer = (provider, k, at) => { const f = fault(at), x = provider + k + Math.floor(at / 60000), lost = provider === 'flights' ? W.lost.flights + (f.lostFlights || 0) : W.lost.hotels + (f.lostHotels || 0); return { ms: pick(W.ms[provider], x) * (provider === 'hotels' ? f.slowHotels || 1 : 1), lost: share('lost' + x) < lost }; };
-  return { flight, lands, stay, answer, seed, metro: m, calendar: W.calendar, saved: W.saved };
+  return { flight, lands, stay, where, answer, seed, metro: m, calendar: W.calendar, saved: W.saved };
 }
 
 // The two supplier addresses in their own reply format, so the website's real adapters and rules are used. Every request is counted.
@@ -61,8 +62,9 @@ function flights(world, b, at) {
 }
 function hotels(world, b, at) {
   const usd = world.stay({ city: b.cityName, country: b.countryCode, checkin: b.checkin, checkout: b.checkout }, at); if (!usd) return { data: [], hotels: [] };
+  const [latitude, longitude] = world.where(b.cityName, b.countryCode); // the website checks for some cities that the hotel really is there
   const amount = Math.round(usd / (b.currency === 'CAD' ? CAD : 1) * 100) / 100;
   return { data: [{ hotelId: 'b1', roomTypes: [{ offerId: 'benchmark', offerRetailRate: { amount: amount * b.occupancies.length, currency: b.currency }, rates: b.occupancies.map((o, i) => ({ occupancyNumber: i + 1, name: 'Double Room', boardName: 'Room Only', adultCount: o.adults, childCount: 0,
-    retailRate: { total: [{ amount, currency: b.currency }], taxesAndFees: [] }, cancellationPolicies: { refundableTag: 'RFN' } })) }] }], hotels: [{ id: 'b1', name: 'Benchmark Hotel', rating: 8.1, city: b.cityName, country: b.countryCode }] };
+    retailRate: { total: [{ amount, currency: b.currency }], taxesAndFees: [] }, cancellationPolicies: { refundableTag: 'RFN' } })) }] }], hotels: [{ id: 'b1', name: 'Benchmark Hotel', rating: 8.1, city: b.cityName, country: b.countryCode, latitude, longitude }] };
 }
 module.exports = { createWorld, suppliers, hash, DAY, CAD };

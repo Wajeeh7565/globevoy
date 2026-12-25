@@ -3,8 +3,8 @@
 //   node bench.cjs <version> <seed> [days] [warm-up days]      versions: see VERSIONS. One line per search goes to BENCH_OUT.
 //   node bench.cjs banks <seed> [days] [warm-up days]          the daily banks of GV-TRIP-BANK-PROD-001, needed once per seed
 // Private inputs, never in this repository: BENCH_DATA (world.json.gz, main4.json.gz, settings.json, demand.json).
-// OLD_ROOT: a checkout of GV-TRIP-BANK-PROD-001 (548842c), for the versions B and C. FAULTS: see faults.cjs.
-const fs = require('node:fs'), path = require('node:path'), { createSite, pageOrder } = require('./site.cjs'), { hash } = require('./world.cjs');
+// OLD_ROOT: a checkout of GV-TRIP-BANK-PROD-001 (548842c), for the versions B and C. FAULT=<name>: a bad day, see faults.cjs.
+const fs = require('node:fs'), path = require('node:path'), { createSite, pageOrder } = require('./site.cjs'), { hash } = require('./world.cjs'), { fault } = require('./faults.cjs');
 const HOUR = 3600000, DAY = 24 * HOUR, data = process.env.BENCH_DATA, out = process.env.BENCH_OUT, NEW = path.resolve(__dirname, '../../..'), OLD = process.env.OLD_ROOT;
 const START = Date.parse('2026-12-14T00:00:00Z'), PLAN = Date.parse('2026-12-25T00:00:00Z'), MONTHS = ['2027-01', '2027-02', '2027-03'];
 const old = more => ({ FARE_MAP_TRIP_BANK: 'on', FARE_MAP_TRIP_BANK_PERCENT: '100', ...more }), hybrid = { FARE_MAP_TRIP_BANK: 'on' };
@@ -46,25 +46,28 @@ async function oldBanks(seed, days) {
   fs.writeFileSync(path.join(banksDir(seed), 'days.json'), JSON.stringify(rows)); return rows;
 }
 
-function open(v, seed) {
-  return createSite({ root: v.root === 'old' ? OLD : NEW, world: data + '/world.json.gz', snapshot: data + '/main4.json.gz', settings: data + '/settings.json', cache: path.join(data, '..', 'v55'), seed, start: START, planNow: PLAN, flags: { ...v.flags, ...JSON.parse(process.env.FLAGS || '{}') }, faults: process.env.FAULTS ? require('./faults.cjs')(process.env.FAULTS, START) : undefined });
+function open(v, seed, faults) {
+  return createSite({ root: v.root === 'old' ? OLD : NEW, world: data + '/world.json.gz', snapshot: data + '/main4.json.gz', settings: data + '/settings.json', cache: path.join(data, '..', 'v55'), seed, start: START, planNow: PLAN, flags: { ...v.flags, ...JSON.parse(process.env.FLAGS || '{}') }, faults });
 }
 
 async function run(id, seed, days, warm) {
-  const v = VERSIONS[id], site = open(v, seed), { list, u, mix } = customers(seed, warm + days, Number(process.env.PER_DAY || 0) || JSON.parse(fs.readFileSync(data + '/demand.json', 'utf8')).perDay), events = [], lines = [], end = START + (warm + days) * DAY; void mix;
+  const v = VERSIONS[id], F = fault(process.env.FAULT || 'none', START + warm * DAY), site = open(v, seed, F.world), { list, u, mix } = customers(seed, warm + days, Number(process.env.PER_DAY || 0) || JSON.parse(fs.readFileSync(data + '/demand.json', 'utf8')).perDay), events = [], lines = [], end = START + (warm + days) * DAY; void mix;
   const usual = v.builder ? list : list.filter(c => c.at >= START + warm * DAY); events.push(...usual, ...(process.env.PROBES === 'off' ? [] : probes(seed, warm, days, u)));
   if (v.builder && DAILY.flights > 0) for (let t = START, turn = 0; t < end; t += v.builder.everyHours * HOUR, turn++) events.push({ kind: 'builder', at: t + 60000, turn });
   events.sort((a, b) => a.at - b.at);
 
   let oldLog = null, load = null; const write = process.stdout.write.bind(process.stdout); process.stdout.write = (t, ...a) => { if (/"event":"gv-trip-bank"/.test(t)) { oldLog = JSON.parse(t); return true; } return write(t, ...a); };
   if (v.root === 'old') {
-    const S = require(site.D + 'opportunities/opportunity-catalogue-store'), R = require(site.D + 'trip-bank/rollout'), built = JSON.parse(fs.readFileSync(path.join(banksDir(seed), 'days.json'), 'utf8')).filter(b => b.ok); let held = null;
-    load = async () => { const now = site.clock.now(), b = built.filter(x => x.at <= now).pop(); if (!b) return { bank: null, why: 'missing' }; if (held?.day !== b.day) held = { day: b.day, bank: await S.catalogueStore(S.fileBackend(path.join(banksDir(seed), String(b.day))), { prefix: 'trip-bank' }).load('YTO', { now }) }; const why = R.unusable(held.bank, now); return why ? { bank: null, why } : { bank: held.bank, why: null }; };
+    const S = require(site.D + 'opportunities/opportunity-catalogue-store'), R = require(site.D + 'trip-bank/rollout'), built = JSON.parse(fs.readFileSync(path.join(banksDir(seed), 'days.json'), 'utf8')).filter(b => b.ok), usable = built.filter(b => !F.builder(b.at) || (F.builder(b.at) === 'killed' && b.day % 2 === 0)); let held = null; // PROD-001 publishes a whole bank or nothing
+    load = async () => { const now = site.clock.now(), b = usable.filter(x => x.at <= now).pop(); if (F.brake(now)) return { bank: null, why: 'brake' }; if (F.storage(now) === 'down') return { bank: null, why: 'storage-error' }; if (!b || (F.damages && b.at < START + warm * DAY && now >= START + warm * DAY)) return { bank: null, why: 'missing' }; if (held?.day !== b.day) held = { day: b.day, bank: await S.catalogueStore(S.fileBackend(path.join(banksDir(seed), String(b.day))), { prefix: 'trip-bank' }).load('YTO', { now }) }; const why = R.unusable(held.bank, now); return why ? { bank: null, why } : { bank: held.bank, why: null }; };
   }
   const half = turn => t => t.cities.filter(c => hash('half' + c.cityId) % 2 === turn % 2).length * 2 >= t.cities.length, customersTeach = v.own ? null : pk => /^TB(PASS|LEG)/.test(pk);
+  let hit = false, braked = false; const M = v.root === 'old' ? null : require(site.D + 'trip-bank/memory'), own = { env: process.env, dynamo: site.table.dynamo, clock: site.clock.now };
   for (const c of events) {
-    if (c.at > site.clock.now()) site.clock.jump(c.at); site.table.mute(null);
-    if (c.kind === 'builder') { const r = await site.build({ everyHours: v.builder.everyHours, settings: { TRIP_BANK_DAILY_FLIGHTS: String(DAILY.flights), TRIP_BANK_DAILY_STAYS: String(DAILY.stays), ...JSON.parse(process.env.BUILDER || '{}') }, options: JSON.parse(process.env.OPTIONS || '{}'), only: v.builder.halves ? half(c.turn) : null }); lines.push({ kind: 'builder', at: c.at - START, state: r.state, why: r.why, flights: r.flights, stays: r.hotels, checked: r.checked, passed: r.passed, failed: r.failed }); continue; }
+    if (c.at > site.clock.now()) site.clock.jump(c.at); site.table.mute(null); const storage = F.storage(c.at); site.setClosed(F.closed(c.at)); site.table.fail(storage === 'down');
+    if (storage === 'damaged' && !hit) { hit = true; for (const [pk, list] of site.table.rows) if (/^TB(PASS|LEG|ASK)/.test(pk)) for (const r of list.values()) r.v = { S: r.v.S.slice(0, 9) }; }
+    if (M && F.brake(c.at) !== braked) { braked = F.brake(c.at); await M.setBrake(braked, { by: 'benchmark' }, own); }
+    if (c.kind === 'builder') { const bad = F.builder(c.at); if (bad === 'stopped') continue; const began = site.clock.now(), r = await site.build({ kill: bad === 'killed' && c.turn % 2 ? 9000 : 0, context: bad === 'short' ? { getRemainingTimeInMillis: () => 82000 - (site.clock.now() - began) } : undefined, everyHours: v.builder.everyHours, settings: { TRIP_BANK_DAILY_FLIGHTS: String(DAILY.flights), TRIP_BANK_DAILY_STAYS: String(DAILY.stays), ...JSON.parse(process.env.BUILDER || '{}') }, options: JSON.parse(process.env.OPTIONS || '{}'), only: v.builder.halves ? half(c.turn) : null }); lines.push({ kind: 'builder', at: c.at - START, state: r.state, why: r.why, flights: r.flights, stays: r.hotels, checked: r.checked, passed: r.passed, failed: r.failed }); continue; }
     site.table.mute(c.kind === 'probe' ? () => true : customersTeach); oldLog = null;
     const { result, out: o } = await site.search({ month: c.month, budget: c.budget, adults: c.adults, visitor: c.id }, load ? { tripBankSource: load } : {}), ideas = pageOrder(result.supplement?.explore?.ideas || []);
     const idea = ideas[c.position - 1], click = idea ? await site.click(result, idea) : null; if (c.at < START + warm * DAY) continue;

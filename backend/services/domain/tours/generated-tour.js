@@ -4609,10 +4609,12 @@ async function getFareMapGeneratedTourCore(query,options) {
       // Await here so the enclosing finally does not close the supplier session mid-check.
       return await require('../discovery/selective').verifyOne(queue, options.selectedDiscovery, async source => {
         const checked = await shareVerification(source);
-        if (checked.reason) return checked;
+        if (checked.reason) { options.bankMemory?.keep(source,checked); return checked; }
         if (!checked.tour || !verifiedStays(checked.tour, source)) return {reason:'fare-map-hotels-not-all-live'};
-        if (pilot ? !withinPilotBudget(checked.tour) : overWithProtectedDisplayBudget(checked.tour))
+        if (pilot ? !withinPilotBudget(checked.tour) : overWithProtectedDisplayBudget(checked.tour)) {
+          options.bankMemory?.failed(source,'fare-map-live-total-exceeds-protected-budget');
           return {reason:'fare-map-live-total-exceeds-protected-budget'};
+        }
         options.bankMemory?.keep(source,checked);
         return checked;
       });
