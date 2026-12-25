@@ -1,7 +1,28 @@
 # GV-TRIP-BANK-PROD-002: the 61-city trip bank for every customer
 
-25 December 2026. Branch `release/trip-bank-prod-002`, on top of `548842c` (PROD-001) and `main` at `3bff9f3`. Local work only: nothing deployed or
-pushed, no AWS change, no supplier request, no spending limit changed. The switch is off, and off means V55 exactly as today.
+25 December 2026. Branch `release/trip-bank-prod-002`, on top of `548842c` (PROD-001) and `main` at `3bff9f3`. **Live since that day.** The text from
+"Answer" on is the release plan as it was approved. Without the switch the website is V55 exactly as before.
+
+## Live since 25 December 2026, 14:18 UTC: on for every customer
+
+Everything else in this guide was written before the release and is simulated unless it says otherwise. These are the live results.
+
+- **Released:** the website's code is `506fbac` (package `ca563e29...`), first with the switch off, then `FARE_MAP_TRIP_BANK=on` for everybody. No other
+  setting changed. The checker runs every 4 hours.
+- **The checking cycle:** 16 trips checked, **15 passed (94%)**; one failed a comfort rule. 38 flight and 24 hotel requests, no refusal, no error. 18 cities
+  in 11 countries, 9 multi-city, 8 multi-country, 3 for couples. All 39 stored flights carry their own price check; nothing outlives 36 hours.
+- **Six searches with free dates** (Toronto for one at three budgets, Toronto for two at two budgets, Vancouver): 16 trips, all priced live and inside the
+  protected budget, 7 of them multi-country. Four pages had three trips, two had two.
+- **Fixed dates go to V55,** as planned. The first pair of dates found nothing; the version before this release finds nothing for them either. A second
+  pair found a trip.
+- **Explore:** 4 of 6 live checks gave a price. One failed on the flight times and one on the budget.
+- **Too few searches to prove an improvement over V55.** They show that the release works.
+- **The sample is small.** Step 5 below asked for 20 checked trips after a day; the owner replaced that with one cycle, and it checked 16.
+- **Vancouver** started with an empty memory: 25.6 s, above the 25 s of the table below. The version before this release needed 24.3 s for the same
+  search and found one trip. Asked again, the live version gave three trips in 3.1 s from what the first search had checked. One comparison, not proof.
+
+**Seen on the first day:** the checker prepares trips from Toronto; other departures start empty and learn from their own searches. The `empty-pages` alarm counts fixed-date searches, so a
+few of them on a quiet day can set it off. It did, during these tests.
 
 ## Answer
 
