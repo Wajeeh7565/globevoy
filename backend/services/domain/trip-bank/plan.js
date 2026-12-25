@@ -118,15 +118,17 @@ function candidates(all, { steps, ...ctx }) {
 // What kind of trip it is. Where hardly any trip with two cities exists, one city abroad is worth as much as anything.
 const quality = (t, o = VALUE, eachCad = Infinity) => (t.countries > 1 ? o.manyCountries : t.cities.length > 1 ? o.manyCities : eachCad < o.lowBudget ? 1 : o.oneCity) * (0.8 + 0.4 * t.appeal);
 
-// needs: what customers ask for, [{ month, step, adults, weight }], weights adding up to 1. asked: memory.asked(). usual: the shape
-// assumed until enough is known; every supported budget and both party sizes keep a small share, so none is ever forgotten.
-const USUAL = Object.freeze({ months: [0.45, 0.33, 0.22], couples: 0.2, steps: { 500: 1, 750: 2, 1000: 3, 1250: 3, 1500: 8, 1750: 8, 2000: 18, 2250: 8, 2500: 20, 3000: 10, 3500: 5, 4000: 5, 5000: 5, 6000: 4 }, trust: 60 });
+// needs: what customers ask for, [{ month, step, adults, weight }], weights adding up to 1. asked: memory.toAsked(). usual: the shape
+// assumed until enough is known; every supported budget and both party sizes keep a small share, so none is ever forgotten. Couples count
+// for at least 30%, however few ask: at the same cost that had three trips ready for 5 to 8 more couples in a hundred, and for solo
+// travellers only 3 fewer under C$1,500 and none less above (simulation, four seeds). couples: an exact share, for experiments.
+const USUAL = Object.freeze({ months: [0.45, 0.33, 0.22], couples: 0.2, couplesAtLeast: 0.3, steps: { 500: 1, 750: 2, 1000: 3, 1250: 3, 1500: 8, 1750: 8, 2000: 18, 2250: 8, 2500: 20, 3000: 10, 3500: 5, 4000: 5, 5000: 5, 6000: 4 }, trust: 60 });
 function needsOf(asked, months, { usual = USUAL, couples = null } = {}) {
   const sum = Object.values(usual.steps).reduce((a, b) => a + b, 0), out = new Map(), add = (month, step, adults, w) => { const k = month + '|' + step + '|' + adults; const n = out.get(k) || { month, step, adults, weight: 0 }; n.weight += w; out.set(k, n); };
   const mine = asked.filter(a => a.adults <= 2 && (!a.month || months.includes(a.month))), real = mine.length / (mine.length + usual.trust), top = Math.max(...Object.keys(usual.steps).map(Number));
   months.forEach((m, i) => { for (const [s, w] of Object.entries(usual.steps)) for (const adults of [1, 2]) add(m, Number(s), adults, (1 - real) * usual.months[i] * w / sum * (adults === 2 ? usual.couples : 1 - usual.couples)); });
   for (const a of mine) months.forEach((m, i) => { if (!a.month || a.month === m) add(m, Math.min(a.step, top), a.adults, real / mine.length * (a.month ? 1 : usual.months[i])); });
-  const list = [...out.values()];
+  const list = [...out.values()], all = list.reduce((n, x) => n + x.weight, 0) || 1, two = list.reduce((n, x) => n + (x.adults === 2 ? x.weight : 0), 0) / all; if (couples == null && two < usual.couplesAtLeast) couples = usual.couplesAtLeast;
   if (couples != null) for (const adults of [1, 2]) { const part = list.filter(n => n.adults === adults), total = part.reduce((n, x) => n + x.weight, 0) || 1; for (const n of part) n.weight *= (adults === 2 ? couples : 1 - couples) / total; }
   return list;
 }

@@ -69,7 +69,7 @@ const sharedPlaces = (t, others) => { const own = ids(t); return others.length ?
 // The best trips of both systems together, each next one with fewer places in common with those before it. chance: see odds();
 // value: worth and taste (join() returns one made for the request); shown: trips that already have a place on the page.
 function first(candidates, width, { fits = () => true, home = '', chance = passChance, value = worth, shown = [] } = {}) {
-  const rest = [...new Set(candidates)].map(t => ({ t, base: chance(t) * value(t, home) })), out = [];
+  const rest = [...new Set(candidates)].map(t => ({ t, base: chance(t) * value(t, home) || 0 })), out = [];
   while (rest.length && out.length < width) {
     let best = -1, top = -Infinity; const before = [...shown, ...out];
     rest.forEach(({ t, base }, i) => { if (base <= top || !fits(t, out)) return; const score = base * (1 - 0.6 * sharedPlaces(t, before)); if (score > top + 1e-9) { top = score; best = i; } });
@@ -110,7 +110,7 @@ function join(base, query, options, memory, { own = null, optimizer = require('.
   const party = { adults: p.flightFareUnits || p.adults || 1, rooms: p.rooms || 1 }, budgetUsd = Math.round(spendable / 0.9), h = source.history(query), byId = new Map([...memory.cities.values()].map(c => [String(c.cityId).toLowerCase(), c]));
   // What this visitor enjoys (query.interests), how much a place is liked, how often it was shown lately, and an order of the
   // visitor's own, so that the same few trips are not offered to everybody.
-  const seed = require('../live-fares/verification-session').stableVisitorSeed(query) || '', turn = t => parseInt(engine._internal.hash(seed + '|' + ids(t).join('>')).slice(0, 6), 16) / 0xffffff;
+  const seed = require('../live-fares/verification-session').stableVisitorSeed(query) || '', turn = t => parseInt(engine._internal.hash(seed + '|' + ids(t).join('>')), 36) / 2 ** 32;
   const themes = String(query.interests || '').toLowerCase().split(',').map(x => x.trim()).filter(Boolean).slice(0, 6), score = require('../opportunities/opportunity-world').themeScore, mean = (t, f) => t.stops.length ? ids(t).reduce((n, id) => n + f(id), 0) / t.stops.length : 0;
   const value = (t, home) => worth(t, home) * (0.9 + 0.2 * mean(t, id => { const c = byId.get(id); return 0.5 * (c?.wow ?? 0.5) + 0.5 * (c?.quality ?? 0.35); })) * (1 + 0.06 * (themes.length ? mean(t, id => themes.reduce((m, k) => m + score(id, k), 0) / themes.length) : 0))
     * (0.85 + 0.3 * turn(t)) / (1 + 2 * mean(t, id => memory.shown?.get(id) || 0));

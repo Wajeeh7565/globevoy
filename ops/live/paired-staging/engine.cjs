@@ -76,12 +76,15 @@ function recorded(file) {
     hotelRatios: new Map(body.memory), priceIndex: new Map(body.priceIndex.map(x => [x.cityId, x])), allowCityExpansion: true, verificationPool: true } };
 }
 
-// A trip bank packed with the test (ops/trip-bank/build.cjs), read through the same checks as in production (trip-bank/rollout.js):
-// gate passed, not expired, no brake. Settings for the tested behaviour: FARE_MAP_TRIP_BANK=on, _PERCENT=100, _ADULTS=1,2, _MIN_CAD=0.
-function bankLoader(folder) {
-  if (!folder || !fs.existsSync(folder)) return null;
-  const store = require(D + 'opportunities/opportunity-catalogue-store'), backend = store.fileBackend(folder);
-  return require(D + 'trip-bank/rollout').guardedLoader({ backend, store: store.catalogueStore(backend, { prefix: 'trip-bank' }) });
+// The trip bank for a test: its rows as they stand in the table ([{ pk, sk, at, v }], pk TBPASS#, TBLEG#, TBASK# or TBCTRL), read by the
+// product's own memory module with every rule of production (36 hours, brake, failing checks). Nothing is written back. The December
+// tests used the bank files of GV-TRIP-BANK-PROD-001; that reader and its builder are on branch release/trip-bank-prod-001.
+function bankLoader(file, fareMap) {
+  if (!file || !fs.existsSync(file)) return null;
+  const rows = JSON.parse(fs.readFileSync(file, 'utf8')), item = r => ({ pk: { S: r.pk }, sk: { S: r.sk }, at: { N: String(r.at) }, v: { S: JSON.stringify(r.v) } });
+  const dynamo = { async send(c) { const q = c?.input?.ExpressionAttributeValues?.[':pk']?.S, key = c?.input?.Key;
+    if (/^TB/.test(q || '')) return { Items: rows.filter(r => r.pk === q).map(item) }; if (/^TB/.test(key?.pk?.S || '')) { const r = rows.find(x => x.pk === key.pk.S && x.sk === key.sk.S); return r ? { Item: item(r) } : {}; } return fareMap.send(c); } };
+  return (home, options) => require(D + 'trip-bank/memory').load(home, { ...options, dynamo });
 }
 
 async function run({ mode, query, flags = {}, keys = {}, cap = 20, exploreCap = 0, explore = true, snapshot, settings, bank }) {
@@ -99,7 +102,7 @@ async function run({ mode, query, flags = {}, keys = {}, cap = 20, exploreCap = 
   const sends = [], phase = { now: 'search', price: () => 300 }; const allowance = { cap }; globalThis.fetch = gate({ mode, allowance, sends, phase, realFetch });
   const { getGeneratedTour } = require(D + 'tours/generated-tour'), selective = require(D + 'discovery/selective'), map = recorded(snapshot);
   const started = Date.now(), remaining = () => 88000 - (Date.now() - started); let telemetry = null;
-  const inject = { env, dynamo: { async send() { return {}; } }, tripBankSource: bankLoader(bank), fareMap: { env, now: Date.now(), ...map.options }, fareCache: false, getRemainingTimeInMillis: remaining,
+  const inject = { env, dynamo: { async send() { return {}; } }, tripBankLoad: bankLoader(bank, map.options.dynamo) || undefined, fareMap: { env, now: Date.now(), ...map.options }, fareCache: false, getRemainingTimeInMillis: remaining,
     getSecretValue: async () => JSON.stringify({ apiKey: live ? keys.nuitee : 'prod_dry_run_not_a_key' }), onVerification: v => { telemetry = v; } };
   // Dry mode prices each flight from the plan's own scale, so some trips pass and some fail.
   phase.price = b => { let h = 7; for (const c of [b.origin, b.destination, b.departure_date].join('>')) h = (h * 31 + c.charCodeAt(0)) >>> 0; return 120 + h % 420; };

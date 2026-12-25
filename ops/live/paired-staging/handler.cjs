@@ -24,7 +24,7 @@ exports.handler = async e => {
     const pretend = async (u, i) => ({ ok: true, status: 200, headers: { get: () => null }, text: async () => JSON.stringify(require('./engine.cjs').pretend('nuitee', JSON.parse(i.body))) });
     try { return await require('./hotel-limit.cjs').run({ live, stays: e.stays, key, settings: path.join(__dirname, 'data/settings.json'), ...(live ? {} : { fetch: pretend }) }); } catch (x) { return { ok: false, error: String(x.message).slice(0, 80) }; }
   }
-  // GV-REC-BREAKTHROUGH-010, trip bank builder: one supplier request per call, asked by ops/trip-bank/build.cjs.
+  // GV-REC-BREAKTHROUGH-010, trip bank builder: one supplier request per call, asked by the builder of the December tests (branch release/trip-bank-prod-001).
   if (['check', 'check-dry'].includes(e.mode)) {
     const live = e.mode === 'check'; if (live && !(until() > Date.now())) return { ok: false, error: 'live-closed' };
     if (!e.leg === !e.stay) return { ok: false, error: 'one leg or one stay' };
@@ -44,6 +44,6 @@ exports.handler = async e => {
   const child = fork(path.join(__dirname, 'engine.cjs'), { env: { PATH: process.env.PATH, NODE_ENV: 'production', TZ: 'UTC', GV_ROOT: path.join(__dirname, '../../..') }, execArgv: ['--max-old-space-size=1400'], stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
   const row = await new Promise(ok => { let r = null; const stop = setTimeout(() => child.kill('SIGKILL'), 175000);
     child.on('message', m => { r = m; }); child.on('exit', c => { clearTimeout(stop); ok(r || { ok: false, error: 'engine-exit-' + c }); });
-    child.send({ mode: e.mode, query: e.query, flags: e.flags, keys: given, cap, exploreCap: Math.min(8, Math.max(0, Number(e.exploreCap) || 0)), explore: e.explore !== false, snapshot: path.join(__dirname, 'data', e.snapshot === 'ca' ? 'ca.json.gz' : 'main.json.gz'), settings: path.join(__dirname, 'data/settings.json'), bank: path.join(__dirname, 'data/bank') }); });
+    child.send({ mode: e.mode, query: e.query, flags: e.flags, keys: given, cap, exploreCap: Math.min(8, Math.max(0, Number(e.exploreCap) || 0)), explore: e.explore !== false, snapshot: path.join(__dirname, 'data', e.snapshot === 'ca' ? 'ca.json.gz' : 'main.json.gz'), settings: path.join(__dirname, 'data/settings.json'), bank: path.join(__dirname, 'data/bank.json') }); });
   return { ...row, wallMs: Date.now() - t };
 };

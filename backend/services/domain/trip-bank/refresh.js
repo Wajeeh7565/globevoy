@@ -5,21 +5,21 @@
 const engine = require('../opportunities/opportunity-engine'), M = require('./memory'), P = require('./plan');
 const isoDay = engine._internal.isoDay;
 
-// stock: trips already in the memory, [{ groupKey, month, adults, steps, ids, until }]; one that expires before `until` is not counted.
+// stock: trips already in the memory, [{ groupKey, month, adults, steps, places, until, trip }]; one that expires before `until` is not counted.
 const holds = (h, n) => h.adults === n.adults && h.month === n.month && h.steps.some(s => s <= n.step && s >= n.step * M.MIN_USE);
 function stockOf(groups) {
-  const out = []; for (const g of groups.values()) for (const v of g.variants.values()) out.push({ groupKey: g.key, month: isoDay(v.legs[0].day).slice(0, 7), adults: v.adults, steps: v.steps, places: g.key.split('+'), until: v.until }); return out;
+  const out = []; for (const g of groups.values()) for (const v of g.variants.values()) out.push({ groupKey: g.key, month: isoDay(v.legs[0].day).slice(0, 7), adults: v.adults, steps: v.steps, places: g.key.split('+'), until: v.until, trip: M.tripKey(v.ids, v.legs.map(l => isoDay(l.day)), v.adults) }); return out;
 }
 
 // lists: { [adults]: trips } from plan.shortlist. checkLeg({ from, to, date, adults }) -> { usd (whole party), stops, minutes, lands,
 // observedAt } | { none: true } | { retry: true }. checkStay({ city, checkin, nights, adults, rooms }) -> { usd } | { none } | { retry }.
 // keep({ trip | legs }): writes what was learned, after every trip, so an interruption loses nothing.
 async function refresh({ lists, needs, stock, fails = new Map(), book, level, now, until, rules, checkLeg, checkStay, keep = async () => {}, limits, pause = () => false, clock = () => now, options = {} }) {
-  const o = { ...P.DEFAULTS, ...P.VALUE, ...options }, ctx = { book, level, now, rules, options: o }, spent = { flights: 0, stays: 0 }, report = { checked: 0, passed: 0, failed: {}, reusedLegs: 0, trips: [] }, use = new Map(), tried = new Set(), valid = stock.filter(h => h.until > until);
+  const o = { ...P.DEFAULTS, ...P.VALUE, ...options }, ctx = { book, level, now, rules, options: o }, spent = { flights: 0, stays: 0 }, report = { checked: 0, passed: 0, failed: {}, reusedLegs: 0, trips: [] }, use = new Map(), tried = new Set(), valid = stock.filter(h => h.until > until), have = new Set(valid.map(h => h.trip)); // asked again, those would only answer the same
   const open = needs.map(n => ({ ...n, held: new Set(valid.filter(h => holds(h, n)).map(h => h.groupKey)) }));
   for (const key of new Set(valid.map(h => h.groupKey))) for (const id of key.split('+')) use.set(id, (use.get(id) || 0) + 1);
   const byParty = new Map(); for (const n of open) { const k = n.month + '|' + n.adults; if (!byParty.has(k)) byParty.set(k, []); byParty.get(k).push(n); }
-  const all = Object.entries(lists).flatMap(([a, trips]) => trips.map(t => ({ t, adults: Number(a), needs: byParty.get(t.month + '|' + a) || [], id: P.tripId(t) + '|' + a, failed: fails.size ? fails.get(M.tripKey(t.cities.map(c => c.cityId), t.legs.map(l => isoDay(l.day)), Number(a))) || 0 : 0 }))).filter(x => x.needs.length); // failed: the largest budget it failed at lately
+  const all = Object.entries(lists).flatMap(([a, trips]) => trips.map(t => ({ t, adults: Number(a), needs: byParty.get(t.month + '|' + a) || [], id: P.tripId(t) + '|' + a, key: M.tripKey(t.cities.map(c => c.cityId), t.legs.map(l => isoDay(l.day)), Number(a)) }))).filter(x => x.needs.length && !have.has(x.key)).map(x => ({ ...x, failed: fails.get(x.key) || 0 })); // failed: the largest budget it failed at lately
   // What a pass would add: the share of customers it serves, less the more trips they already have, times what kind of trip it is
   // and how rare its places are; divided by the requests it needs.
   function score(x) {

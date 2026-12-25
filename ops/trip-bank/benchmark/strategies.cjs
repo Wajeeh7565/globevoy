@@ -42,8 +42,8 @@ function measure(groups, needs, t) {
 }
 
 async function run(name, { seed = 1, flightsADay = 75, options = {}, couples = null, calendar, ids, keepBase, asked = [], hours: length = HOURS } = {}) {
-  const S = STRATEGIES[name] || STRATEGIES.adaptive, base = keepBase || setup({ seed, calendar, ids }), { world, rules, all, w } = base, needs = P.needsOf(asked, MONTHS, { couples }), judge = P.needsOf([], MONTHS), o = { ...P.DEFAULTS, ...options, ...S.options };
-  const plan = S.flat ? needs.map(n => ({ ...n, weight: 1 / needs.length })) : needs, rows = [], book = new Map(), count = { flights: 0, stays: 0 }, level = new Map(w.stayLevel), hours = []; let runs = 0, passed = 0, checked = 0, owed = 0, first = null; const failed = {};
+  const S = STRATEGIES[name] || STRATEGIES.adaptive, base = keepBase || setup({ seed, calendar, ids }), { world, rules, all, w } = base, needs = P.needsOf(asked, MONTHS, { couples }), judge = P.needsOf([], MONTHS, { couples: P.USUAL.couples }), o = { ...P.DEFAULTS, ...options, ...S.options };
+  const plan = S.flat ? needs.map(n => ({ ...n, weight: 1 / needs.length })) : needs, rows = [], history = [], book = new Map(), count = { flights: 0, stays: 0 }, level = new Map(w.stayLevel), hours = []; let runs = 0, passed = 0, checked = 0, owed = 0, first = null; const failed = {};
   let share = S.share; const trips = Object.values(all).flat();
   if (typeof share === 'string') { // three other ways to split the 61 cities in two halves of about the same size
     const cities = [...w.cities.values()], half = new Map(), weight = new Map(cities.map(c => [c.cityId, 0]));
@@ -60,7 +60,7 @@ async function run(name, { seed = 1, flightsADay = 75, options = {}, couples = n
       const groups = M.toGroups(rows, w.cities, now); const only = f => Object.fromEntries(Object.entries(list).map(([m, l]) => [m, l.filter(f)])); let list = all; if (share) list = only(t => share(t, turn));
       if (S.again && first) { const old = new Set(rows.filter(x => !S.late || x.l.reduce((m, l) => Math.min(m, l[6]), Infinity) + M.HOLD_MS - now < (S.every + 1) * HOUR).map(x => x.c.slice().sort().join('+'))); list = only(t => old.has(t.groupKey)); }
       const ctx = S.fresh ? new Map() : book, lists = P.candidates(list, { steps: base.top, book: ctx, level, now, rules, options: o }), use = S.fresh ? [] : R.stockOf(groups);
-      const r = await R.refresh({ lists, needs: plan, stock: use, book: ctx, level, now, until: now + (S.fresh ? 0 : (S.every + 1) * HOUR), rules, limits, clock: () => now, options: o, ...answers(world, now, count), keep: async ({ trip }) => { const x = trip && M.passRow('YTO', trip, now); if (x) rows.push(JSON.parse(x.v.S)); } });
+      const r = await R.refresh({ lists, needs: plan, stock: use, fails: S.fresh ? new Map() : M.toFails(history, now), book: ctx, level, now, until: now + (S.fresh ? 0 : (S.every + 1) * HOUR), rules, limits, clock: () => now, options: o, ...answers(world, now, count), keep: async ({ trip, fail }) => { const x = trip ? M.passRow('YTO', trip, now) : fail ? M.failRow('YTO', fail, now) : null; if (!x) return; const v = JSON.parse(x.v.S); history.push({ sk: x.sk.S, at: now, v }); if (trip) rows.push(v); } });
       runs++; passed += r.report.passed; checked += r.report.checked; first ||= true; for (const [k, n] of Object.entries(r.report.failed)) failed[k] = (failed[k] || 0) + n;
     }
     if (h >= WARM) hours.push(measure(M.toGroups(rows, w.cities, now), judge, now));
@@ -69,4 +69,4 @@ async function run(name, { seed = 1, flightsADay = 75, options = {}, couples = n
   return { name, seed, flightsADay: count.flights / days, staysADay: count.stays / days, checked: checked / days, passRate: passed / Math.max(1, checked), three: mean(x => x.three), some: mean(x => x.some), country: mean(x => x.country), city: mean(x => x.city), choice: mean(x => x.choice), worstHour: Math.min(1, ...hours.map(x => x.three)), lowHours: hours.filter(x => x.three < 0.5 * mean(y => y.three)).length / hours.length, trips: mean(x => x.trips), cities: mean(x => x.cities), reach: mean(x => x.reach), kinds, failed };
 }
 module.exports = { run, setup, STRATEGIES, KINDS };
-if (require.main === module) { const [name, seed, flights] = process.argv.slice(2); run(name, { seed: Number(seed) || 1, flightsADay: Number(flights) || 75, options: JSON.parse(process.env.OPTIONS || '{}'), calendar: process.env.CALENDAR, ...(process.env.HOURS ? { hours: Number(process.env.HOURS) } : {}), ...(process.env.IDS === 'all' ? { ids: [] } : {}) }).then(r => console.log(JSON.stringify(r))); }
+if (require.main === module) { const [name, seed, flights] = process.argv.slice(2); run(name, { seed: Number(seed) || 1, flightsADay: Number(flights) || 75, options: JSON.parse(process.env.OPTIONS || '{}'), calendar: process.env.CALENDAR, couples: process.env.COUPLES ? Number(process.env.COUPLES) : null, ...(process.env.HOURS ? { hours: Number(process.env.HOURS) } : {}), ...(process.env.IDS === 'all' ? { ids: [] } : {}) }).then(r => console.log(JSON.stringify(r))); }

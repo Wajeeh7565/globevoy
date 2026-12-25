@@ -19,7 +19,7 @@ const { randomUUID } = require('node:crypto');
 const M = require('./memory'), P = require('./plan'), R = require('./refresh');
 
 const HARD = Object.freeze({ flights: 400, stays: 600 }), DAILY = Object.freeze({ flights: 75, stays: 60 }), RESERVE = 0.05, PRIOR_DAYS = 5;
-const MARGIN_MS = 75000, LEASE_MS = 16 * 60000, EVERY_HOURS = 4;
+const MARGIN_MS = 75000, LEASE_MS = 16 * 60000, EVERY_HOURS = 4, NEARLY = 90;
 const on = v => String(v || '').trim().toLowerCase() === 'on', number = (v, usual, hard) => /^\d+$/.test(String(v ?? '').trim()) ? Math.min(hard, Number(v)) : usual;
 const monthsFrom = (now, n = 3) => Array.from({ length: n }, (_, i) => { const d = new Date(now); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1 + i, 1)).toISOString().slice(0, 7); });
 const isTripBankEvent = e => !!e && !e.rawPath && !e.requestContext && e.globevoyJob === 'trip-bank';
@@ -53,22 +53,26 @@ async function handler(event, context = {}, deps = {}) {
   const save = until => M.send(options, 'PutItemCommand', { TableName: M.table(options), Item: { ...M.row('TBCTRL', 'RUN#' + home, run, clock()), owner: { S: me }, until: { N: String(until) } },
     ConditionExpression: 'attribute_not_exists(pk) OR #until < :now OR #owner = :own', ExpressionAttributeNames: { '#until': 'until', '#owner': 'owner' }, ExpressionAttributeValues: { ':now': { N: String(clock()) }, ':own': { S: me } } });
   try { await save(now + LEASE_MS); } catch (e) { if (e.name === 'ConditionalCheckFailedException') return { ok: true, state: 'running', note: 'another run is working' }; throw e; }
-  const end = async (state, extra = {}) => { await save(0).catch(() => {}); const out = { state, day, today: { flights: run.flights, stays: run.stays, runs: run.runs }, ...extra }; log(out); return { ok: state === 'done', ...out }; };
+  // attention: what a person should look at; the alarm sends an e-mail when the line holds this word.
+  const attention = new Set(), end = async (state, extra = {}) => { await save(0).catch(() => {}); if (state !== 'done') attention.add(extra.why || state);
+    const out = { state, day, today: { flights: run.flights, stays: run.stays, runs: run.runs }, ...extra, ...(attention.size ? { attention: [...attention] } : {}) }; log(out); return { ok: state === 'done', ...out }; };
 
   try {
     const usage = deps.usage || (p => (p === 'flights' ? flightGuard : hotelGuard).usage({ env, dynamo: deps.dynamo, clock })), every = Number(event.everyHours) > 0 ? Number(event.everyHours) : EVERY_HOURS;
     const runsLeft = Math.floor((Date.parse(day) + M.DAY - 1 - now) / (every * M.HOUR)) + 1, limits = {}, month = {};
     for (const [p, name, expected] of [['flights', 'FLIGHTS', 230], ['stays', 'STAYS', 130]]) {
       const u = await usage(p); if (!u) return await end('stopped', { why: `no-${p}-counter` }); // not knowing what was used means asking nothing
-      month[p] = monthShare(u, now, number(env['TRIP_BANK_CUSTOMER_' + name], expected, 1e5));
+      month[p] = monthShare(u, now, number(env['TRIP_BANK_CUSTOMER_' + name], expected, 1e5)); if (month[p].usedPercent >= NEARLY) attention.add(`${p}-month-nearly-used`);
       limits[p] = runShare(Math.min(number(env['TRIP_BANK_DAILY_' + name], DAILY[p], HARD[p]), month[p].aDay), run[p], runsLeft);
     }
+    // How the last day went for customers: the search itself already steps back to V55 when too many checks fail (memory.healthy).
+    const pages = await M.pages(options), customers = M.lastDay(pages, now); if (!M.healthy(pages, now)) attention.add('failing-checks'); if (customers.empty >= 4 && customers.empty >= 0.2 * customers.searches) attention.add('empty-pages');
     if (run.runs === 1) await sweep(home, now, options).catch(() => {});
-    if (limits.flights < 1 || limits.stays < 1) return await end('done', { why: 'nothing-left-for-now', month });
+    if (limits.flights < 1 || limits.stays < 1) return await end('done', { why: 'nothing-left-for-now', customers, month });
 
-    const months = monthsFrom(now), [world, asked, trips, legs] = await Promise.all([(deps.loadInputs || require('./inputs').load)({ env, dynamo: deps.dynamo, origin, months, now }), M.asked(home, options),
+    const months = monthsFrom(now), [world, trips, legs] = await Promise.all([(deps.loadInputs || require('./inputs').load)({ env, dynamo: deps.dynamo, origin, months, now }),
       Promise.all(M.recentDays(now).map(d => M.readDay(`TBPASS#${home}#${d}`, options))), Promise.all(Array.from({ length: 15 }, (_, i) => M.readDay('TBLEG#' + iso(now - i * M.DAY), options)))]);
-    const needs = P.needsOf(asked, months, deps.options), stock = R.stockOf(M.toGroups(trips.flat().map(r => r.v), world.cities, now)), fails = M.toFails(trips.flat(), now), book = M.toLegs(legs.flat(), now, 15 * M.DAY), rules = P.comfort(origin);
+    const needs = P.needsOf(M.toAsked(pages, home), months, deps.options), stock = R.stockOf(M.toGroups(trips.flat().map(r => r.v), world.cities, now)), fails = M.toFails(trips.flat(), now), book = M.toLegs(legs.flat(), now, 15 * M.DAY), rules = P.comfort(origin);
     const all = Object.fromEntries(months.map(month => [month, P.listTrips({ origin, cities: world.cities, fares: world.rows, month, capUsd: P.spend(P.LIST_STEP), now, rules, options: deps.options }).trips]));
     const lists = P.candidates(all, { steps: [...new Set(needs.map(n => n.step))], book, level: world.stayLevel, now, rules, options: deps.options });
 
@@ -78,7 +82,7 @@ async function handler(event, context = {}, deps = {}) {
       checkLeg: ask('flights', deps.checkLeg || (l => checks.checkLeg(l, { env, key: env.IGNAV_API_KEY }))),
       checkStay: ask('stays', deps.checkStay || (s => checks.checkStay({ ...s, city: s.city.name, country: s.city.countryCode }, { env, key: hotelKey }))),
       keep: async ({ trip, legs: learned, fail }) => { const at = clock(); if (trip) run.passed++; run.checked++; await Promise.all([M.write([...learned.map(l => M.legRow(l, at)), trip && M.passRow(home, trip, at), fail && M.failRow(home, fail, at)], options), save(at + LEASE_MS)]); } });
-    return await end('done', { spent, checked: report.checked, passed: report.passed, failed: report.failed, reusedLegs: report.reusedLegs, multiCountry: report.trips.filter(t => t.countries > 1).length, couples: report.trips.filter(t => t.adults > 1).length, enough: !!report.enough, inputs: world.stats, month });
+    return await end('done', { spent, checked: report.checked, passed: report.passed, failed: report.failed, reusedLegs: report.reusedLegs, multiCountry: report.trips.filter(t => t.countries > 1).length, couples: report.trips.filter(t => t.adults > 1).length, enough: !!report.enough, customers, inputs: world.stats, month });
   } catch (e) {
     if (e.name === 'ConditionalCheckFailedException') { log({ state: 'lost-lease', day }); return { ok: false, reason: 'another run took over' }; }
     return end('stopped', { why: /^(supplier refused: \d+|closed: [\w :-]{1,60}|five answers lost in a row|inputs: [\w ]{1,40})$/.test(e.message) ? e.message : 'error-' + String(e.name || 'unknown').slice(0, 40) });

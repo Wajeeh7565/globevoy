@@ -133,7 +133,8 @@ function toLegs(rows, now, maxAge = HOLD_MS) {
   return out;
 }
 // The bank steps aside by itself when, over a day, fewer than half of its trips passed the live check (they passed 89% in tests).
-function healthy(rows, now) { let checks = 0, passed = 0; for (const { at, v } of rows) if (now - at < DAY) { checks += v.c || 0; passed += v.p || 0; } return checks < HEALTH.checks || passed >= checks * HEALTH.passShare; }
+const lastDay = (rows, now) => rows.filter(r => now - r.at < DAY).reduce((s, { v }) => ({ searches: s.searches + 1, empty: s.empty + (v.n > 0 ? 0 : 1), checks: s.checks + (v.c || 0), passed: s.passed + (v.p || 0) }), { searches: 0, empty: 0, checks: 0, passed: 0 });
+function healthy(rows, now) { const { checks, passed } = lastDay(rows, now); return checks < HEALTH.checks || passed >= checks * HEALTH.passShare; }
 
 // Share of this origin's recent pages that showed each place, so that a few places cannot fill every page.
 function exposure(rows, home, now) {
@@ -162,12 +163,10 @@ async function load(home, options = {}) {
   let t; const value = await Promise.race([read, new Promise(z => { t = setTimeout(() => z({ why: 'slow-storage' }), options.waitMs || WAIT_MS); })]); clearTimeout(t);
   return value;
 }
-// What was asked for lately from one departure city: [{ month, step, adults }].
-async function asked(home, options = {}, days = 14) {
-  const now = (options.clock || Date.now)(), lists = await Promise.all(Array.from({ length: days }, (_, i) => readDay('TBASK#' + iso(now - i * DAY), options).catch(() => [])));
-  return lists.flat().filter(r => r.v.o === home && r.v.b > 0 && r.v.a >= 1).map(r => ({ month: r.v.m || null, step: r.v.b, adults: r.v.a }));
-}
+// The search counts of the last two weeks, and what they say was asked for from one departure city: [{ month, step, adults }].
+async function pages(options = {}, days = 14) { const now = (options.clock || Date.now)(); return (await Promise.all(Array.from({ length: days }, (_, i) => readDay('TBASK#' + iso(now - i * DAY), options).catch(() => [])))).flat(); }
+const toAsked = (rows, home) => rows.filter(r => r.v.o === home && r.v.b > 0 && r.v.a >= 1).map(r => ({ month: r.v.m || null, step: r.v.b, adults: r.v.a }));
 async function setBrake(on, note, options = {}) { const now = (options.clock || Date.now)(); await write([row('TBCTRL', 'BRAKE', { on: !!on, ...note }, now + 3650 * DAY)], options); return { ok: true, brake: !!on }; }
 
-module.exports = { recorder, load, asked, setBrake, write, readDay, readOne, passRow, legRow, legKey, tripKey, failRow, row, toGroups, toFails, toLegs, FAILED, ANY_BUDGET, healthy, exposure, stepFor, stepsFor, recentDays, citiesNow, table, send,
+module.exports = { recorder, load, pages, toAsked, lastDay, setBrake, write, readDay, readOne, passRow, legRow, legKey, tripKey, failRow, row, toGroups, toFails, toLegs, FAILED, ANY_BUDGET, healthy, exposure, stepFor, stepsFor, recentDays, citiesNow, table, send,
   STEPS, CAD_USD, SPEND, MIN_USE, HOLD_MS, DAY, HOUR, _internal: { reset: () => { held.clear(); world = null; } } };
