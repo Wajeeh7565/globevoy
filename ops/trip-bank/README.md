@@ -1,27 +1,39 @@
 # Trip bank: operator tools
 
-Prototype for GV-REC-BREAKTHROUGH-010 (report: `docs/recs-v2/GV_REC_BREAKTHROUGH_010.md`), prepared for production in GV-TRIP-BANK-PROD-001
-(`docs/releases/GV-TRIP-BANK-PROD-001.md`). Nothing here is scheduled or deployed. The daily job itself is
-`backend/services/domain/trip-bank/build-job.js`; `build.cjs` is the tool of the live tests.
+The trip bank remembers trips that passed live flight and hotel checks in the last 36 hours, and the search tries those first. Release document,
+settings and costs: `docs/releases/GV-TRIP-BANK-PROD-002.md`. The code is in `backend/services/domain/trip-bank/`. Nothing here is scheduled or
+deployed.
 
 | File | What it does |
 |---|---|
-| `build.cjs` | Checks multi-city trips beforehand and writes the ones that pass. Without `--run` it only prints its plan |
-| `checks.cjs` | The two supplier questions the builder asks, through the website's own adapters: one request each, no retry |
-| `costs.cjs` | Monthly cost for each refresh plan. No network |
-| `infra/template.yml` | Bucket, builder, disabled schedule, alarms and brake. Not deployed |
-| `ticket-shape-test.cjs` | Compares one multi-city ticket with the separate one-way tickets for 24 trips. Without `--run` it only prints its plan |
+| `brake.cjs` | **Emergency stop** and state of the bank: `status`, `on --by <name>`, `off --by <name>`. Uses your AWS sign-in and touches one row |
+| `costs.cjs` | Supplier requests, monthly cost, limits and hotel bookings for any number of searches. No network |
+| `infra/template.yml` | The background checker: one small function, a schedule (disabled) and two e-mail alarms. Not deployed |
+| `benchmark/` | The offline benchmark; see its own README |
+| `compare.cjs` | Adds up a paired live test by the original rule below |
+| `checks.cjs` | The two supplier questions of the live tests, used by `ops/live/paired-staging` |
+| `ticket-shape-test.cjs` | Compares one multi-city ticket with the separate one-way tickets for 24 trips, 96 flight requests (US$0.19). Without `--run` it only prints its plan. Needs the owner's approval each time; reads `IGNAV_API_KEY` from the environment |
 
-Both paid runs need the owner's approval each time.
+## When an alarm sends an e-mail
 
-- **Trip bank:** at most 400 flight requests (US$0.80) and 600 hotel requests.
-- **Ticket shape:** 96 flight requests (US$0.19).
+| Alarm | What to look at | What customers notice |
+|---|---|---|
+| `globevoy-trip-bank-not-running` | The checker has not finished a run for a day. Its log group `/aws/lambda/globevoy-trip-bank-builder` | Nothing at first. After 36 hours only trips found by customers' own searches are left, then V55 alone |
+| `globevoy-trip-bank-attention` | The word after `attention` in the log line, see below | Usually nothing |
 
-**Where the keys are.** `build.cjs --run` never sees a key. It calls one published version of the staging function
-(`ops/live/paired-staging/handler.cjs`, mode `check`), which reads the key itself and stops answering at its end time. The package must also
-contain `ops/trip-bank/checks.cjs`. Mode `check-dry` answers with made-up replies and closes the network, so use it first.
+| Word | Meaning | Do |
+|---|---|---|
+| `failing-checks` | Fewer than half of the bank's trips passed today. Searches ignore the bank by themselves until it is better | Read `brake.cjs status`; if it lasts a day, brake on |
+| `empty-pages` | Many searches without a trip in the last day | Compare with the usual number; brake on if it began with the bank |
+| `flights-month-nearly-used`, `stays-month-nearly-used` | 90% of the month is used. The checker has stopped or nearly stopped by itself | Nothing for the bank. Look at customers' use |
+| `no-flights-counter`, `no-stays-counter` | The spending guard's counter could not be read, so nothing was asked | Compare the guard's settings with the website's |
+| `supplier refused: <number>`, `closed: <reason>`, `five answers lost in a row` | A supplier said no, or did not answer. The run ended | Look at the supplier's status; the next run tries again |
+| `error-<name>` | The table did not answer, or a fault | Read the log |
 
-`ticket-shape-test.cjs --run` reads `IGNAV_API_KEY` from the environment.
+## The live tests of December 2026
+
+The tools that built the banks of these tests (`build.cjs`, `coverage.cjs`, the bank file) were replaced in GV-TRIP-BANK-PROD-002. They are kept in
+commit `548842c`, with the results in `docs/recs-v2/GV_TRIP_BANK_LIVE_TESTS.md`. The rules below stay as they were written before each test.
 
 ## The approved live test (fixed on 23 December 2026, before any real result)
 
