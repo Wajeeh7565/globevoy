@@ -55,9 +55,12 @@ function createSite({ root, world: worldFile, snapshot, settings, cache, seed = 
     return { ok: b.ok === true, why: b.ok ? null : b.reason, code: note ? JSON.parse(note[1]).code || null : null, total: b.tour?.displayBudget?.lineItems?.exactTotal ?? null, ms: clock.now() - t0, flights: mine.filter(s => s.provider === 'flights').length, stays: mine.filter(s => s.provider === 'hotels').length };
   }
   // One run of the background checker, through the website's own supplier adapters. saved: which fares it may plan with.
-  let inputs = null;
-  async function build({ everyHours = 4, settings: more = {}, options, calendar = true, usage, context } = {}) {
-    phase = 'builder'; const I = require(D + 'trip-bank/inputs'), J = require(D + 'trip-bank/build-job'), checks = require(D + 'trip-bank/supplier-checks'), mark = logs.length, from = sent.length, t0 = clock.now(), e = { ...process.env, TRIP_BANK_BUILD: 'on', TRIP_BANK_BUILD_APPROVED: 'true', IGNAV_QUOTA_ENABLED: 'off', NUITEE_QUOTA_ENABLED: 'off', ...more };
+  let inputs = null, listed = null, only = null;
+  async function build({ everyHours = 4, settings: more = {}, options, calendar = true, usage, context, only: part = null } = {}) {
+    phase = 'builder'; only = part; const P = require(D + 'trip-bank/plan');
+    // The fares do not change during a benchmark, so the trips that exist on them are listed once.
+    if (!listed) { listed = new Map(); const list = P.listTrips; P.listTrips = a => { if (!listed.has(a.month)) listed.set(a.month, list(a)); const r = listed.get(a.month); return only ? { ...r, trips: r.trips.filter(only) } : r; }; }
+    const I = require(D + 'trip-bank/inputs'), J = require(D + 'trip-bank/build-job'), checks = require(D + 'trip-bank/supplier-checks'), mark = logs.length, from = sent.length, t0 = clock.now(), e = { ...process.env, TRIP_BANK_BUILD: 'on', TRIP_BANK_BUILD_APPROVED: 'true', IGNAV_QUOTA_ENABLED: 'off', NUITEE_QUOTA_ENABLED: 'off', ...more };
     if (!inputs) {
       const savedRows = []; for (const [k, p] of Object.entries(table.body.packedDates || {})) { const [pair, m] = k.split('|'), [from_, to] = pair.split('>'); if (m >= '2027-01' && m <= '2027-04') for (const x of p.d.split(';')) { const [date, usd, stops, minutes] = x.split(','); if (Number(usd) > 0) savedRows.push({ from: from_, to, date, priceUsd: Number(usd), stops: stops === '' || stops == null ? null : Number(stops), durationMinutes: Number(minutes) || null, source: 'travelpayouts-month-matrix' }); } }
       for (const [k, list] of Object.entries(table.body.partitions)) { const [from_, m] = k.split('|'); if (m >= '2027-01' && m <= '2027-04') for (const r of list) if (r.departureDate) savedRows.push({ from: from_, to: r.destination, date: r.departureDate, priceUsd: r.priceUsd, stops: r.stops, durationMinutes: r.durationMinutes, source: r.source }); }

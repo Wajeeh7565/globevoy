@@ -15,10 +15,16 @@ function createWorld(file, { seed = 1, faults = {} } = {}) {
   // Prices move between days as they did in the records: half of them not at all. Each day has its own level, so that two days
   // in a row differ as much as recorded and prices do not drift away over a week.
   const level = (spread, k, at) => Math.pow(pick(spread, 'day' + k + Math.floor(at / DAY)), Math.SQRT1_2);
+  // A saved fare that is low for its distance is further from the live price (583 recorded pairs), so its ratio comes from its kind.
+  const lowness = (a, b, usd) => { const x = W.at[a], y = W.at[b]; if (!x || !y) return 2; const d = km(x, y), low = usd / W.typical.find(([max]) => d < max)[1]; return W.low.findIndex(v => low < v); };
+  // The days of one route are alike: a route whose saved fare is too low on one day is too low on the others (correlation between
+  // 0.42 and 0.8 in 93 routes recorded on several days). Without this a bank could find a lucky day on every route.
+  const bell = k => Math.sqrt(-2 * Math.log(Math.max(1e-9, share('a' + k)))) * Math.cos(2 * Math.PI * share('b' + k)), ALIKE = 0.55;
+  const alike = (list, route, day) => { const z = Math.sqrt(ALIKE) * bell('route' + route) + Math.sqrt(1 - ALIKE) * bell('day' + day), t = 1 / (1 + 0.2316419 * Math.abs(z)), q = 0.3989423 * Math.exp(-z * z / 2) * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429)))); return list[Math.min(list.length - 1, Math.floor((z > 0 ? 1 - q : q) * list.length))]; };
   function flight({ from, to, date, adults }, at) { // whole party, US$; null: no flight
     const a = m(from), b = m(to), k = `${a}|${b}|${date}`, f = fault(at); if (none.has(k) || (f.noRoutes && share('route' + a + b) < f.noRoutes)) return null;
     const month = date.slice(0, 7); let one = W.exact[1][k] ?? (W.exact[2][k] ? W.exact[2][k] / 2 : null);
-    one ??= W.calendar[k] ? W.calendar[k] * pick(W.ratio.calendar, k) : W.saved[k] ? W.saved[k] * pick(W.ratio.savedDay, k) : W.saved[`${a}|${b}|${month}`] ? W.saved[`${a}|${b}|${month}`] * pick(W.ratio.savedMonth, k) : W.saved[`${b}|${a}|${month}`] ? W.saved[`${b}|${a}|${month}`] * pick(W.ratio.savedMonth, k) : null;
+    one ??= W.calendar[k] ? W.calendar[k] * pick(W.ratio.calendar, k) : W.saved[k] ? W.saved[k] * alike(W.ratio.savedDay[lowness(a, b, W.saved[k])], a + b, k) : W.saved[`${a}|${b}|${month}`] ? W.saved[`${a}|${b}|${month}`] * alike(W.ratio.savedMonth, a + b, k) : W.saved[`${b}|${a}|${month}`] ? W.saved[`${b}|${a}|${month}`] * alike(W.ratio.savedMonth, a + b, k) : null;
     if (!one) return null; const party = adults === 2 && W.exact[2][k] ? W.exact[2][k] : one * adults * (adults > 1 ? pick(W.pair, k) : 1);
     return party * level(W.drift, k, at) * (f.flights || 1);
   }

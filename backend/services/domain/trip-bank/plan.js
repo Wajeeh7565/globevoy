@@ -8,7 +8,12 @@ const engine = require('../opportunities/opportunity-engine'), M = require('./me
 
 const DAY = M.DAY, isoDay = engine._internal.isoDay, dayNum = engine._internal.dayNum;
 // How far each kind of evidence was from the live price in the recorded observations: median ratio and spread of its log.
-const ERROR = Object.freeze({ live: { mid: 1, sd: 0.08 }, seen: { mid: 1, sd: 0.15 }, calendar: { mid: 1.05, sd: 0.15 }, saved: { mid: 1.36, sd: 0.33 }, hotel: { sd: 0.3 } });
+const ERROR = Object.freeze({ live: { mid: 1, sd: 0.08 }, seen: { mid: 1, sd: 0.15 }, calendar: { mid: 1.05, sd: 0.15 }, hotel: { sd: 0.3 } });
+// A saved fare is the less to be trusted the lower it is for its distance (583 saved fares asked live the same week): one under half
+// of what is usual turned out 1.6 times dearer, in one case out of ten more than 4.7 times. [below this share of usual, ratio, spread]
+const SAVED = Object.freeze([[0.5, 1.61, 0.59], [0.75, 1.56, 0.4], [1.1, 1.37, 0.28], [Infinity, 1.19, 0.24]]);
+const USUAL_FARE = Object.freeze([[800, 57], [1300, 66], [2000, 76], [3000, 110], [4500, 155], [6000, 252], [7500, 345], [9000, 400], [12000, 462], [Infinity, 667]]); // median saved one-way fare up to this many km, US$
+function savedFare(usd, km) { const low = usd / USUAL_FARE.find(([max]) => km < max)[1], [, mid, sd] = SAVED.find(([share]) => low < share); return { usd: usd * mid * Math.exp(sd * sd / 2), sd }; }
 // Two seats together cost twice one seat on nine of ten recorded flights (119 flights asked both ways within 12 hours), more on
 // the rest. Only used to guess: a couple's trip is always checked and kept with a price for two.
 const PAIR = Object.freeze({ mid: 1.01, sd: 0.06 });
@@ -43,7 +48,7 @@ function cost(trip, adults, { book, level, now, rules, options = DEFAULTS }) {
     if (age < M.HOLD_MS && !(own.usd > 0)) return null;
     if (live) { life = Math.min(life, 1 - age / M.HOLD_MS); any = true; } else fresh++;
     let usd, sd; if (own?.usd > 0) { usd = own.usd; sd = ERROR[live ? 'live' : 'seen'].sd; }
-    else { const one = adults > 1 ? book.get(f.one[i]) : null; if (one?.usd > 0) { usd = one.usd * adults * PAIR.mid; sd = Math.hypot(PAIR.sd, ERROR.live.sd); } else { usd = l.priceUsd * adults * (adults > 1 ? PAIR.mid : 1); sd = ERROR[l.kind === 'saved' ? 'saved' : 'calendar'].sd; } }
+    else { const one = adults > 1 ? book.get(f.one[i]) : null; if (one?.usd > 0) { usd = one.usd * adults * PAIR.mid; sd = Math.hypot(PAIR.sd, ERROR.live.sd); } else { usd = l.priceUsd * adults * (adults > 1 ? PAIR.mid : 1); sd = l.sd; } }
     mean += usd; spread += (usd * sd) ** 2; risk.push(live ? -1 : usd * sd); known.push(live ? own : null);
   }
   const rooms = Math.ceil(adults / 2); for (let i = 0; i < trip.cities.length; i++) { const c = trip.cities[i], usd = c.nightlyUsd * trip.nights[i] * rooms * (level.get(c.cityId) ?? 1); mean += usd; spread += (usd * ERROR.hotel.sd) ** 2; }
@@ -79,19 +84,19 @@ function comfort(origin, km = engine._internal.km) {
 // fares: [{ from, to, date, priceUsd (one adult), observedAt, source }]; saved fares only where no better evidence exists.
 function listTrips({ origin, cities, fares, month, capUsd, now, options = {}, rules = comfort(origin) }) {
   const o = { ...DEFAULTS, ...options }, homes = new Set(origin.codes), start = month + '-01', last = isoDay(dayNum(start) + 31 + o.tailDays), saved = f => f.source === 'travelpayouts-cached' || f.source === 'travelpayouts-month-matrix';
-  const rows = fares.filter(f => f.date >= start && f.date <= last && (!homes.has(f.from) || f.date.slice(0, 7) === month)), kind = new Map(), k = f => `${f.from}>${f.to}|${dayNum(f.date)}`;
-  for (const f of rows) if (!saved(f) || !kind.has(k(f))) kind.set(k(f), saved(f) ? 'saved' : 'calendar');
-  // Plan on what each kind of fare usually turns out to cost, not on what it says.
-  const usable = rows.filter(f => !saved(f) || kind.get(k(f)) === 'saved').map(f => ({ origin: f.from, destination: f.to, departureDate: f.date, observedAt: f.observedAt, stops: f.stops, durationMinutes: f.durationMinutes, source: 'trip-bank', priceUsd: f.priceUsd * ERROR[saved(f) ? 'saved' : f.source === 'live' ? 'seen' : 'calendar'].mid }));
+  const rows = fares.filter(f => f.date >= start && f.date <= last && (!homes.has(f.from) || f.date.slice(0, 7) === month)), at = c => homes.has(c) ? origin : cities.get(c), best = new Map(), k = f => `${f.from}>${f.to}|${dayNum(f.date)}`;
+  // Plan on what each kind of fare usually turns out to cost, not on what it says; a saved fare only where nothing better is known.
+  for (const f of rows) { const s = saved(f), x = s ? savedFare(f.priceUsd, engine._internal.km(at(f.from), at(f.to)) || 0) : { usd: f.priceUsd * ERROR[f.source === 'live' ? 'seen' : 'calendar'].mid, sd: ERROR[f.source === 'live' ? 'seen' : 'calendar'].sd }, old = best.get(k(f)); if (!old || (old.saved && (!s || x.usd < old.usd)) || (!old.saved && !s && x.usd < old.usd)) best.set(k(f), { ...x, saved: s, f }); }
+  const usable = [...best.values()].map(({ usd, f }) => ({ origin: f.from, destination: f.to, departureDate: f.date, observedAt: f.observedAt, stops: f.stops, durationMinutes: f.durationMinutes, source: 'trip-bank', priceUsd: usd }));
   const legIndex = engine.buildLegIndex(usable, { now, maxAgeMs: o.fareMaxAgeMs, dailyMaxAgeMs: o.fareMaxAgeMs }), ask = (min, max, more = {}) => engine.enumerate({ origin, cities, legIndex, capUsd, now, options: { maxStatesVisited: o.maxStates, acceptRoute: rules.planned, minCities: min, maxCities: max, ...more } });
   // Listed apart, so that trips of three cities can never crowd out the pairs.
   const parts = [ask(1, 1), ask(2, 2), ask(3, 3, { maxNightsPerCity: 5 })], trips = [];
-  for (const p of parts) for (const g of p.groups.values()) for (const v of new Set(g.variants.values())) trips.push(tripOf(g.key, v, cities, origin, month, l => kind.get(`${l.from}>${l.to}|${l.day}`)));
+  for (const p of parts) for (const g of p.groups.values()) for (const v of new Set(g.variants.values())) trips.push(tripOf(g.key, v, cities, origin, month, l => best.get(`${l.from}>${l.to}|${l.day}`)?.sd));
   return { trips, stats: { trips: trips.length, stoppedAtLimit: parts.some(p => p.stats.stoppedAtLimit) } };
 }
-function tripOf(groupKey, v, cities, origin, month, kindOf = () => 'calendar') {
+function tripOf(groupKey, v, cities, origin, month, spreadOf = () => ERROR.calendar.sd) {
   const cs = v.order.map(c => cities.get(c)), places = [origin, ...cs]; if (cs.some(c => !c)) return null;
-  return { groupKey, month, order: v.order, nights: v.nights, cities: cs, legs: v.legs.map(l => ({ from: l.from, to: l.to, day: l.day, priceUsd: l.priceUsd, kind: kindOf(l) })), hops: places.map((c, i) => engine._internal.km(c, places[i + 1] || origin) || 0).slice(0, cs.length + 1), east: places.map((c, i) => (places[i + 1] || origin).lon > c.lon), countries: new Set(cs.map(c => c.countryCode)).size,
+  return { groupKey, month, order: v.order, nights: v.nights, cities: cs, legs: v.legs.map(l => ({ from: l.from, to: l.to, day: l.day, priceUsd: l.priceUsd, sd: spreadOf(l) ?? ERROR.calendar.sd })), hops: places.map((c, i) => engine._internal.km(c, places[i + 1] || origin) || 0).slice(0, cs.length + 1), east: places.map((c, i) => (places[i + 1] || origin).lon > c.lon), countries: new Set(cs.map(c => c.countryCode)).size,
     appeal: cs.reduce((n, c) => n + 0.5 * (c.wow ?? 0.5) + 0.5 * (c.quality ?? 0.35), 0) / cs.length };
 }
 
@@ -126,4 +131,4 @@ function needsOf(asked, months, { usual = USUAL, couples = null } = {}) {
   return list;
 }
 
-module.exports = { ERROR, PAIR, OTHER, LANDS, DEFAULTS, LIST_STEP, VALUE, USUAL, cost, passAt, comfort, listTrips, tripOf, shortlist, candidates, quality, needsOf, mixOf, legId, tripId, spend, _internal: { normal } };
+module.exports = { ERROR, SAVED, savedFare, PAIR, OTHER, LANDS, DEFAULTS, LIST_STEP, VALUE, USUAL, cost, passAt, comfort, listTrips, tripOf, shortlist, candidates, quality, needsOf, mixOf, legId, tripId, spend, _internal: { normal } };
