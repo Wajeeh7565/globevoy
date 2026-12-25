@@ -136,6 +136,18 @@ test('the AWS file is off as delivered, changes nothing of the website, and hold
   assert.equal(JSON.parse(template.match(/Input: '(\{.*?\})'/)[1]).everyHours, 4); assert.match(template, /cron\(17 0\/4 \* \* \? \*\)/);
 });
 
+test('the website alarms count the log lines the search really writes', () => {
+  const { summary } = require(D + 'trip-bank/search'), pattern = name => JSON.parse('"' + template.match(new RegExp(`\\n  ${name}:[\\s\\S]*?FilterPattern: '([^\\n]*)'`))[1].replace(/\\?"/g, m => m === '"' ? '\\u0001' : '\\u0002') + '"');
+  const hits = (name, line) => { const terms = [...pattern(name).matchAll(/([?-]?)\u0001(.*?)\u0001/g)].map(m => [m[1], m[2].replace(/\u0002/g, '"')]), any = terms.filter(t => t[0] === '?'); assert.ok(terms.length); return terms.every(([k, x]) => k === '?' || line.includes(x) === (k !== '-')) && (!any.length || any.some(([, x]) => line.includes(x))); };
+  const trip = { stops: [{ cityId: 'a', countryCode: 'PT' }] }, line = (result, reason = 'used', attempts = []) => JSON.stringify(summary({ trace: { reason, banked: new Set() }, query: { adults: 1 }, result, telemetry: { attempts }, ms: 9 }).line);
+  const good = line({ tour: trip }), empty = line({}), aside = line({ tour: trip }, 'storage-error'), refused = line({}, 'used', [{ reason: 'ignav-quota-exhausted' }]);
+  const table = { SiteSearches: [good, empty, aside, refused], SiteEmpty: [empty, refused], SiteAside: [aside], SiteRefused: [refused] };
+  for (const [name, expected] of Object.entries(table)) assert.deepEqual([good, empty, aside, refused].filter(l => hits(name, l)), expected, name);
+  const warn = (threshold, window = 'billing') => JSON.stringify({ event: 'ignav-usage', action: 'quota-warning', endpoint: 'fare', window, used: 1, allowance: 1, threshold });
+  assert.equal(hits('SiteLimits', warn(80)), true); assert.equal(hits('SiteLimits', warn(50)), false); assert.equal(hits('SiteLimits', warn(80, 'daily')), false);
+  assert.doesNotMatch(template, /FunctionName: !Ref WebsiteFunction|AWS::Lambda::Permission/); assert.match(template, /AlertEmail: \{ Type: String, Default: ''/);
+});
+
 test('the checker\'s role reaches exactly the rows it reads and writes', async () => {
   const lists = [...template.matchAll(/'dynamodb:LeadingKeys': \[([^\]]*)\]/g)].map(m => m[1].match(/[^', ]+/g)), allowed = (list, pk) => list.some(p => p.endsWith('*') ? pk.startsWith(p.slice(0, -1)) : pk === p), [reads, writes] = lists, seen = { read: new Set(), write: new Set() };
   const s = setup(), real = s.table.dynamo; s.deps.dynamo = { send: c => { const i = c.input; if (i.RequestItems) for (const r of Object.values(i.RequestItems).flat()) seen.write.add((r.PutRequest?.Item || r.DeleteRequest.Key).pk.S); if (i.Item) seen.write.add(i.Item.pk.S); const q = i.ExpressionAttributeValues?.[':pk']?.S || i.Key?.pk?.S; if (q) seen.read.add(q); return real.send(c); } };

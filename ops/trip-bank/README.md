@@ -8,7 +8,7 @@ deployed.
 |---|---|
 | `brake.cjs` | **Emergency stop** and state of the bank: `status`, `on --by <name>`, `off --by <name>`. Uses your AWS sign-in and touches one row |
 | `costs.cjs` | Supplier requests, monthly cost, limits and hotel bookings for any number of searches. No network |
-| `infra/template.yml` | The background checker: one small function, a schedule (disabled) and two e-mail alarms. Not deployed |
+| `infra/template.yml` | The background checker: one small function and a schedule, off by default. Also the alarms for the checker and the website, and an optional AWS budget |
 | `benchmark/` | The offline benchmark; see its own README |
 | `compare.cjs` | Adds up a paired live test by the original rule below |
 | `checks.cjs` | The two supplier questions of the live tests, used by `ops/live/paired-staging` |
@@ -20,6 +20,10 @@ deployed.
 |---|---|---|
 | `globevoy-trip-bank-not-running` | The checker has not finished a run for a day. Its log group `/aws/lambda/globevoy-trip-bank-builder` | Nothing at first. After 36 hours only trips found by customers' own searches are left, then V55 alone |
 | `globevoy-trip-bank-attention` | The word after `attention` in the log line, see below | Usually nothing |
+| `globevoy-trip-bank-empty-pages` | More than one search in five without a trip in six hours. Brake on if it began with the bank | Fewer or no trips |
+| `globevoy-trip-bank-stepped-aside` | Failing live checks or slow storage; searches use V55 by themselves | Pages as before the bank |
+| `globevoy-trip-bank-supplier-refusals`, `-monthly-limit`, `-flights-a-day` | The spending guard and its counters. The checker stops first; customers keep the 5% reserve | Fewer trips once a limit is reached |
+| `globevoy-trip-bank-website-errors`, `-website-slow` | The website function itself; it can also have a cause outside the bank | Errors or long waits |
 
 | Word | Meaning | Do |
 |---|---|---|

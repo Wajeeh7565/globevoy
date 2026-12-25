@@ -23,6 +23,20 @@ No limit has to change to start. When traffic comes near **900 searches a month*
 | Cheapest plan that holds | The checker looks every 4 hours and refreshes only what adds most |
 | Cities of the 61 that reach a page | 58 in the simulation (V55: 42 of the same 61) |
 
+## The owner's decision, 25 December 2026
+
+Approved: merge, deploy with the switch off, **one complete checking cycle at once instead of 24 to 36 hours**, then on for everybody when at least
+75% of its trips pass and nothing critical is seen. All limits stay as they are. Changes made for it, after the commit approved for the website's code
+(`506fbac`; no file under `backend/` changed since):
+
+- **The package must hold the schedule file production uses.** `SCHEDULE_STATS_PATH` points to `data/globevoy-derived-schedules-v2.json`, which is not in
+  the repository. Step 2 below now takes it from the running package. Without it the release would have removed that file from the live site.
+- **More alarms:** empty pages, bank stepped aside, supplier limits and refusals, flight requests a day, website errors and slow answers, and an optional
+  AWS budget. At list price they add up to US$2.50 a month to the cost tables below; ten metrics and ten alarms an account are free.
+- **The e-mail address is optional.** Without one the alarms show in CloudWatch only.
+- **Two hotel worst cases, one price.** Without any booking and at the assumed US$0.00585: 5,700 requests with today's limit of 6,000 are US$33.34; 6,703
+  requests with a limit of 8,000 are US$39.21. The tables below use 8,000. **The limit stays 6,000, so US$33.34 is the number that applies.**
+
 ## What customers get (simulation)
 
 Six versions, 24 random seeds never used for tuning, 8 days each: **7,200 searches for each version, 43,200 in all**. The same customers, prices,
@@ -292,7 +306,7 @@ The website's spending guard needs **no** change. The checker's own part (`trip-
 own function and is not part of the numbers both functions must share. Account, period start, daily and monthly numbers must be the same in both.
 
 **AWS resources, all new, all in one stack** (`ops/trip-bank/infra/template.yml`): the checker function (1,769 MB, Node 24, no public address), its
-own role, a schedule every four hours, a log group, one e-mail topic, two log counters and two alarms. No new table, no bucket, and no new right for
+own role, a schedule every four hours, a log group, one alert topic, eight log counters, nine alarms and an optional AWS budget. No new table, no bucket, and no new right for
 the website function.
 
 | Template parameter | Value |
@@ -325,11 +339,11 @@ Download that version's ZIP to `.cache/prod-rollback/` and check its hash agains
 **2. Package and deploy with the switch off.** Customers see no change.
 
 ```powershell
-node ops/release/package-backend.cjs --output gv-trip-bank-prod-002 --enable-production-accounts
+node ops/release/package-backend.cjs --output gv-trip-bank-prod-002 --enable-production-accounts --schedule-stats <data/globevoy-derived-schedules-v2.json from the running package>
 aws lambda update-function-code --function-name globevoy-recommendations --region us-east-2 --zip-file fileb://.cache/gv-trip-bank-prod-002.zip --revision-id <revision read just before>
 ```
 
-Wait for `LastUpdateStatus=Successful`, compare `CodeSha256`, make one search as a guest and one signed in.
+Compare the new package with the running one file by file first: nothing may be missing. Wait for `LastUpdateStatus=Successful`, compare `CodeSha256`, make one search as a guest and one signed in.
 
 **3. Create the checker, still stopped.** The same ZIP, from the release bucket.
 
