@@ -1,0 +1,222 @@
+# GV-TRIP-BANK-PROD-001: storage, daily builder, alarms and brake for the Toronto trip bank. NOT DEPLOYED.
+# Deploying it is an infrastructure change and needs the owner's approval (docs/releases/GV-TRIP-BANK-PROD-001.md).
+# As written it spends nothing: the schedule is DISABLED and the builder refuses until BuildApproved=true.
+#
+# What it creates
+#   - a private, encrypted bucket (TLS only, no public access); old bank versions are removed after 7 days
+#   - read access to that bucket for the existing recommendations role: GetObject and ListBucket on two prefixes, no write
+#   - a separate builder function (same package) with its own role and one run at a time, so it can never use the customers' capacity
+#   - a schedule, every 15 minutes 07:00-09:45 UTC; the job itself stops once the day's bank is published
+#   - alarms, sized for a few eligible searches a day, so they look at a whole day. Three set the brake (searches go back to V55 within a minute), one only sends an e-mail. Clearing the brake is manual.
+AWSTemplateFormatVersion: '2010-09-09'
+Description: GlobeVoy trip bank (storage, daily builder, alarms) - schedule disabled by default
+Parameters:
+  BucketName: { Type: String, AllowedPattern: '^[a-z0-9][a-z0-9.-]{2,62}$' }
+  SearchRoleName: { Type: String, AllowedPattern: '^[A-Za-z0-9+=,.@_-]{1,64}$', Description: Name of the globevoy-recommendations execution role }
+  CodeBucket: { Type: String, Description: Bucket holding the reviewed backend package }
+  CodeKey: { Type: String }
+  FareMapTable: { Type: String, Default: globevoy-fare-map }
+  ControlTable: { Type: String, Description: DynamoDB table of the spending guard (IGNAV_CONTROL_TABLE) }
+  CalendarBucketName: { Type: String, Description: Bucket of the fare calendar (read only) }
+  IgnavSecretArn: { Type: String, Description: Secret whose value is the Ignav key }
+  NuiteeSecretArn: { Type: String, Description: Secret already used by the website for hotel prices }
+  AlertEmail: { Type: String }
+  # The spending guard settings must be the same as on globevoy-recommendations, or the shared ledger refuses every request.
+  IgnavQuotaAccount: { Type: String }
+  IgnavQuotaPeriodStart: { Type: String }
+  IgnavQuotaDaily: { Type: Number }
+  IgnavQuotaBilling: { Type: Number }
+  IgnavQuotaWarnPercent: { Type: String }
+  IgnavPurposeCaps: { Type: String, Description: 'Must hold trip-bank, e.g. calendar:2500,trip-bank:12500' }
+  MaxFlights: { Type: Number, Default: 400, MinValue: 50, MaxValue: 400 }
+  MaxStays: { Type: Number, Default: 600, MinValue: 50, MaxValue: 600 }
+  BuildApproved: { Type: String, Default: 'false', AllowedValues: ['false', 'true'] }
+  ScheduleState: { Type: String, Default: DISABLED, AllowedValues: [DISABLED, ENABLED] }
+Resources:
+  BankBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Ref BucketName
+      BucketEncryption: { ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 } }] }
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      OwnershipControls: { Rules: [{ ObjectOwnership: BucketOwnerEnforced }] }
+      LifecycleConfiguration:
+        Rules:
+          - { Id: remove-old-banks, Status: Enabled, Prefix: trip-bank/, ExpirationInDays: 7, AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 } }
+      Tags: [{ Key: project, Value: globevoy }, { Key: component, Value: trip-bank }]
+  BankBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref BankBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - { Sid: TlsOnly, Effect: Deny, Principal: '*', Action: 's3:*', Resource: [!GetAtt BankBucket.Arn, !Sub '${BankBucket.Arn}/*'], Condition: { Bool: { 'aws:SecureTransport': 'false' } } }
+  SearchReadPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: globevoy-recommendations reads the trip bank and the brake. No write.
+      Roles: [!Ref SearchRoleName]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - { Sid: ReadBank, Effect: Allow, Action: 's3:GetObject', Resource: [!Sub '${BankBucket.Arn}/trip-bank/*', !Sub '${BankBucket.Arn}/trip-bank-control/YTO/BRAKE.json'] }
+          - { Sid: MissingIsNotFound, Effect: Allow, Action: 's3:ListBucket', Resource: !GetAtt BankBucket.Arn, Condition: { StringLike: { 's3:prefix': ['trip-bank/*', 'trip-bank-control/*'] } } }
+  BuilderLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: /aws/lambda/globevoy-trip-bank-builder, RetentionInDays: 30 }
+  BuilderRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument: { Version: '2012-10-17', Statement: [{ Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: 'sts:AssumeRole' }] }
+      Policies:
+        - PolicyName: trip-bank-builder
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - { Sid: Bank, Effect: Allow, Action: ['s3:GetObject', 's3:PutObject'], Resource: [!Sub '${BankBucket.Arn}/trip-bank/*', !Sub '${BankBucket.Arn}/trip-bank-control/*'] }
+              - { Sid: BankList, Effect: Allow, Action: 's3:ListBucket', Resource: !GetAtt BankBucket.Arn, Condition: { StringLike: { 's3:prefix': ['trip-bank/*', 'trip-bank-control/*'] } } }
+              - { Sid: CalendarRead, Effect: Allow, Action: 's3:GetObject', Resource: !Sub 'arn:${AWS::Partition}:s3:::${CalendarBucketName}/fare-calendar/*' }
+              - { Sid: SavedPricesRead, Effect: Allow, Action: ['dynamodb:Query', 'dynamodb:GetItem'], Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${FareMapTable}' }
+              # TransactWriteItems is authorised as its parts: a condition check on the stop row and updates of the counters.
+              - { Sid: SpendingGuard, Effect: Allow, Action: ['dynamodb:ConditionCheckItem', 'dynamodb:UpdateItem', 'dynamodb:GetItem'], Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ControlTable}', Condition: { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['IGNAV#*', 'IGNAVSTOP#*', 'NUITEE#*', 'NUITEESTOP#*'] } } }
+              - { Sid: HotelKey, Effect: Allow, Action: 'secretsmanager:GetSecretValue', Resource: !Ref NuiteeSecretArn }
+              - { Sid: Logs, Effect: Allow, Action: ['logs:CreateLogStream', 'logs:PutLogEvents'], Resource: !Sub '${BuilderLogs.Arn}' }
+  Builder:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: globevoy-trip-bank-builder
+      Description: Rebuilds the Toronto trip bank once a day. Never answers customers.
+      Runtime: nodejs22.x
+      Handler: services/domain/trip-bank/build-job.handler
+      Code: { S3Bucket: !Ref CodeBucket, S3Key: !Ref CodeKey }
+      Role: !GetAtt BuilderRole.Arn
+      Timeout: 900
+      MemorySize: 2048
+      ReservedConcurrentExecutions: 1
+      LoggingConfig: { LogGroup: !Ref BuilderLogs }
+      Environment:
+        Variables:
+          TRIP_BANK_BUILD: 'on'
+          TRIP_BANK_BUILD_APPROVED: !Ref BuildApproved
+          TRIP_BANK_MAX_FLIGHTS: !Ref MaxFlights
+          TRIP_BANK_MAX_STAYS: !Ref MaxStays
+          FARE_MAP_TRIP_BANK_BUCKET: !Ref BankBucket
+          FARE_MAP_TABLE: !Ref FareMapTable
+          FARE_MAP_CITY_EXPANSION: 'on'
+          FARE_MAP_DYNAMIC_DESTINATIONS: 'on'
+          PRICE_INDEX_STORAGE: 'on'
+          PRICE_INDEX_PLANNING: 'on'
+          NUITEE_HOTEL_CLASS: 'on'
+          NUITEE_REQUIRE_FEE_EVIDENCE: 'on'
+          NUITEE_SECRET_ID: !Ref NuiteeSecretArn
+          IGNAV_CALENDAR_BUCKET: !Ref CalendarBucketName
+          IGNAV_CALENDAR_PREFIX: fare-calendar
+          IGNAV_API_KEY: !Sub '{{resolve:secretsmanager:${IgnavSecretArn}}}'
+          IGNAV_CONTROL_TABLE: !Ref ControlTable
+          IGNAV_QUOTA_ENABLED: 'on'
+          IGNAV_QUOTA_APPROVED: 'true'
+          IGNAV_QUOTA_ACCOUNT: !Ref IgnavQuotaAccount
+          IGNAV_QUOTA_PERIOD: monthly
+          IGNAV_QUOTA_PERIOD_START: !Ref IgnavQuotaPeriodStart
+          IGNAV_QUOTA_DAILY: !Ref IgnavQuotaDaily
+          IGNAV_QUOTA_BILLING: !Ref IgnavQuotaBilling
+          IGNAV_QUOTA_FARE_UNITS: '1'
+          IGNAV_QUOTA_LINK_UNITS: '1'
+          IGNAV_QUOTA_WARN_PERCENT: !Ref IgnavQuotaWarnPercent
+          IGNAV_QUOTA_PURPOSE_CAPS: !Ref IgnavPurposeCaps
+  # A failed call is not repeated by Lambda itself: the next scheduled call goes on from the saved progress.
+  BuilderNoRetry:
+    Type: AWS::Lambda::EventInvokeConfig
+    Properties: { FunctionName: !Ref Builder, Qualifier: $LATEST, MaximumRetryAttempts: 0, MaximumEventAgeInSeconds: 300 }
+  ScheduleRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument: { Version: '2012-10-17', Statement: [{ Effect: Allow, Principal: { Service: scheduler.amazonaws.com }, Action: 'sts:AssumeRole', Condition: { StringEquals: { 'aws:SourceAccount': !Ref AWS::AccountId } } }] }
+      Policies: [{ PolicyName: start-builder, PolicyDocument: { Version: '2012-10-17', Statement: [{ Effect: Allow, Action: 'lambda:InvokeFunction', Resource: !GetAtt Builder.Arn }] } }]
+  Schedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Description: Daily trip bank build, 07:00-09:45 UTC
+      ScheduleExpression: cron(0/15 7-9 * * ? *)
+      ScheduleExpressionTimezone: UTC
+      FlexibleTimeWindow: { Mode: 'OFF' }
+      State: !Ref ScheduleState
+      Target: { Arn: !GetAtt Builder.Arn, RoleArn: !GetAtt ScheduleRole.Arn, Input: '{"globevoyJob":"trip-bank"}', RetryPolicy: { MaximumRetryAttempts: 0 } }
+  Alerts:
+    Type: AWS::SNS::Topic
+    Properties: { Subscription: [{ Protocol: email, Endpoint: !Ref AlertEmail }] }
+  AlarmMaySetBrake:
+    Type: AWS::Lambda::Permission
+    Properties: { FunctionName: !Ref Builder, Action: 'lambda:InvokeFunction', Principal: lambda.alarms.cloudwatch.amazonaws.com, SourceAccount: !Ref AWS::AccountId, SourceArn: !Sub 'arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:globevoy-trip-bank-*' }
+  PassRateLow:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: globevoy-trip-bank-pass-rate
+      AlarmDescription: Fewer than half of the banked trips passed the live check (at least 10 checks in a day). Live tests - 111 of 125. Sets the brake.
+      ComparisonOperator: LessThanThreshold
+      Threshold: 0.5
+      EvaluationPeriods: 1
+      TreatMissingData: notBreaching
+      AlarmActions: [!GetAtt Builder.Arn, !Ref Alerts]
+      Metrics:
+        - { Id: rate, Expression: 'IF(checks >= 10, passed / checks, 1)', ReturnData: true }
+        - { Id: checks, ReturnData: false, MetricStat: { Metric: { Namespace: GlobeVoy/TripBank, MetricName: BankChecks, Dimensions: [{ Name: arm, Value: bank }] }, Period: 86400, Stat: Sum } }
+        - { Id: passed, ReturnData: false, MetricStat: { Metric: { Namespace: GlobeVoy/TripBank, MetricName: BankPassed, Dimensions: [{ Name: arm, Value: bank }] }, Period: 86400, Stat: Sum } }
+  EmptyPages:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: globevoy-trip-bank-empty-pages
+      AlarmDescription: At least 2 empty pages and more than 10% of trip bank searches in a day. Live tests - none in 50. Sets the brake.
+      ComparisonOperator: GreaterThanThreshold
+      Threshold: 0.1
+      EvaluationPeriods: 1
+      TreatMissingData: notBreaching
+      AlarmActions: [!GetAtt Builder.Arn, !Ref Alerts]
+      Metrics:
+        - { Id: rate, Expression: 'IF(empty >= 2, empty / searches, 0)', ReturnData: true }
+        - { Id: empty, ReturnData: false, MetricStat: { Metric: { Namespace: GlobeVoy/TripBank, MetricName: Empty, Dimensions: [{ Name: arm, Value: bank }] }, Period: 86400, Stat: Sum } }
+        - { Id: searches, ReturnData: false, MetricStat: { Metric: { Namespace: GlobeVoy/TripBank, MetricName: Searches, Dimensions: [{ Name: arm, Value: bank }] }, Period: 86400, Stat: Sum } }
+  SlowSearches:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: globevoy-trip-bank-slow
+      AlarmDescription: The slowest tenth of trip bank searches took over 22 seconds (a day with at least 5 searches). Live tests - 14.4 s. Sets the brake.
+      ComparisonOperator: GreaterThanThreshold
+      Threshold: 22000
+      EvaluationPeriods: 1
+      TreatMissingData: notBreaching
+      AlarmActions: [!GetAtt Builder.Arn, !Ref Alerts]
+      Metrics:
+        - { Id: rate, Expression: 'IF(searches >= 5, slow, 0)', ReturnData: true }
+        - { Id: slow, ReturnData: false, MetricStat: { Metric: { Namespace: GlobeVoy/TripBank, MetricName: Ms, Dimensions: [{ Name: arm, Value: bank }] }, Period: 86400, Stat: p90 } }
+        - { Id: searches, ReturnData: false, MetricStat: { Metric: { Namespace: GlobeVoy/TripBank, MetricName: Searches, Dimensions: [{ Name: arm, Value: bank }] }, Period: 86400, Stat: Sum } }
+  NotPublished:
+    # E-mail only: an old bank needs no brake, searches return to V55 by themselves when it is 36 hours old.
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref BuilderLogs
+      FilterPattern: '"gv-trip-bank-build" "published"'
+      MetricTransformations: [{ MetricNamespace: GlobeVoy/TripBank, MetricName: Published, MetricValue: '1', DefaultValue: 0 }]
+  NotPublishedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: globevoy-trip-bank-not-published
+      AlarmDescription: No new trip bank in a day. Searches return to V55 when the last one is 36 hours old.
+      Namespace: GlobeVoy/TripBank
+      MetricName: Published
+      Statistic: Sum
+      Period: 86400
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      ActionsEnabled: !If [Scheduled, true, false]
+      AlarmActions: [!Ref Alerts]
+Conditions:
+  Scheduled: !Equals [!Ref ScheduleState, ENABLED]
+Outputs:
+  BucketName: { Value: !Ref BankBucket }
+  BuilderName: { Value: !Ref Builder }

@@ -122,6 +122,7 @@ function enumerate({ origin, cities, legIndex, capUsd, now, options = {} }) {
   function record(path, legs) {
     const ids = path.map(c => c.cityId), key = [...ids].sort().join('+');
     const nights = []; for (let i = 0; i < path.length; i++) nights.push(legs[i + 1].day - legs[i].day);
+    if (o.acceptRoute && !o.acceptRoute(path, nights)) return; // caller's own route rules, before a variant can displace a usable one
     const flightUsd = legs.reduce((s, l) => s + l.priceUsd, 0), hotelUsd = path.reduce((s, c, i) => s + c.nightlyUsd * nights[i], 0);
     const total = nights.reduce((a, b) => a + b, 0);
     let g = groups.get(key);

@@ -172,6 +172,19 @@ async function verifyOne(pool,key,verify){
  if(!r.arrivalVerified)return {ok:false,reason:'flight'};
  return {ok:true,tour:r.tour};
 }
+// GV-REC-EXPLORE-011 (trip bank only): places not on the page yet come first, then trips that passed a check earlier, then the
+// given order. Every trip stays in the list.
+function varied(list,shown){
+ const ids=t=>(t.stops||[]).map(c=>String(c.cityId||c.city||'')),used=new Map(),use=t=>ids(t).forEach(c=>used.set(c,(used.get(c)||0)+1));
+ shown.forEach(use);
+ const rest=list.slice(),out=[];
+ while(rest.length){
+  let best=0,score=Infinity;
+  rest.forEach((t,i)=>{const n=2*Math.max(0,...ids(t).map(c=>used.get(c)||0))+(t.fareMap?.opportunity?.checkedBefore===true?0:1);if(n<score){score=n;best=i}});
+  const t=rest.splice(best,1)[0];use(t);out.push(t);
+ }
+ return out;
+}
 function enrich(result,query,store,selection){
  const all=[...new Set([result.tour,...(result.tours||[])].filter(Boolean))];
  const hotels=[];
@@ -182,7 +195,7 @@ function enrich(result,query,store,selection){
  if(!selection&&store.pool?.length&&all[0]){
   const shown=new Set(all.map(shape)),b=all[0].displayBudget;
   const ideas=[],plans=[];
-  for(const candidate of store.pool){
+  for(const candidate of store.wide?varied(store.pool,all):store.pool){
    if(ideas.length>=32)break;
    const idea=plan(candidate,b.currency,b.exchangeRateFromUsd);
    if(!idea||store.rejected.has(failures.candidateKey(candidate,query))||idea.estimate>b.usableTripBudget||shown.has(idea.key))continue;
@@ -200,7 +213,7 @@ function enrich(result,query,store,selection){
 async function run(query,fn,options){
  if(!enabled()||query.pool!=='1'||!origins.has(query.__gvRequestOrigin687B)||options.plannerV2Team||options.publicV2||query.__gvProviderCanary683K)return fn(query,options);
  const store={proof:new WeakMap(),stays:[],rejected:new Set()};
- const r=await context.run(store,()=>fn(query,{...options,discoverySnapshot:list=>{store.pool=list.slice()},
+ const r=await context.run(store,()=>fn(query,{...options,discoverySnapshot:(list,{wide=false}={})=>{store.pool=list.slice();store.wide=wide},
   discoveryOutcome:(t,row)=>{
    // Scope to this search, party, airports, dates and stays. Transient failures are never exclusions.
    try{
@@ -266,4 +279,4 @@ async function handle(event,ctx,cors,generate){
   return ['invalid','oversize'].includes(err.message)?reply(403):reply(503);
  }
 }
-module.exports={selectedQueue,canQuoteStays,run,handle,observe,capture,verifyOne,shape};
+module.exports={varied,selectedQueue,canQuoteStays,run,handle,observe,capture,verifyOne,shape};

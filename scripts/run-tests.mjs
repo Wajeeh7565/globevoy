@@ -14,6 +14,8 @@ const groups = {
   browser: [['node', '--test', 'tests/frontend/white-label-browser.test.cjs'], ['node', '--test', 'tests/frontend/consent-browser.test.cjs'], ['node', '--test', 'tests/frontend/classic-save-browser.test.cjs'], ['node', '--test', 'tests/frontend/account-lifecycle-browser.test.cjs'], ['node', '--test', 'tests/frontend/booking-cost-browser.test.cjs'], ['node', '--test', 'tests/frontend/journey-price-consistency-browser.test.cjs'], ['node', '--test', 'tests/frontend/shuffle-recovery-browser.test.cjs']],
 
   backend: [
+    ['node', '--test', 'tests/backend/trip-bank.test.cjs'],
+    ['node', '--test', 'tests/backend/trip-bank-production.test.cjs'],
     ['node', '--test', 'tests/opportunities/opportunity-engine.test.cjs'],
     ['node', '--test', 'tests/opportunities/opportunity-integration.test.cjs'],
     ['node', '--test', 'tests/opportunities/opportunity-builder.test.cjs'],

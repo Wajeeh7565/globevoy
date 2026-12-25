@@ -16,9 +16,9 @@ const IGNAV_SPEC = {
   counterPrefix: 'IGNAV#', stopPrefix: 'IGNAVSTOP#', logEnv: 'IGNAV_USAGE_LOG', record,
   // Order matters for the fingerprint: fare, then link (as before).
   endpoints: { fare: { unitsEnv: 'FARE_UNITS', limitKey: 'fare' }, 'booking-link': { unitsEnv: 'LINK_UNITS', limitKey: 'link' } },
-  purposes: ['live', 'calendar', 'booking-link'],
+  purposes: ['live', 'calendar', 'booking-link', 'trip-bank'],
   // Fare requests are live checks unless the caller says otherwise (options.quotaPurpose = 'calendar').
-  purposeOf: (endpoint, options) => endpoint === 'booking-link' ? 'booking-link' : options.quotaPurpose === 'calendar' ? 'calendar' : 'live',
+  purposeOf: (endpoint, options) => endpoint === 'booking-link' ? 'booking-link' : ['calendar', 'trip-bank'].includes(options.quotaPurpose) ? options.quotaPurpose : 'live',
   defaultUnitMicroUsd: 2000
 };
 

@@ -3614,10 +3614,12 @@ function verificationBackups(queue, summaries) {
 async function getFareMapGeneratedTour(query,options) {
   const flightRecorder=require('../live-fares/flight-price-memory').createRecorder({...(options||{}),env:(options&&options.env)||process.env});
   let verificationTelemetry;
-  const capture=options?.onVerification;
+  // GV-TRIP-BANK-PROD-001: what the rollout decided for this search, for one log line. Absent while the bank is off.
+  const bankRollout=require('../trip-bank/rollout'),bankTrace=bankRollout.settings((options?.fareMap||options)?.env||options?.env||process.env).on&&!options?.selectedDiscovery?{}:null,bankStarted=Date.now();
+  const capture=options?.onVerification||(bankTrace?()=>{}:undefined);
   let result, stats;
   try {
-    result=await getFareMapGeneratedTourCore(query,{...options,flightRecorder,
+    result=await getFareMapGeneratedTourCore(query,{...options,flightRecorder,...(bankTrace?{bankTrace}:{}),
       ...(capture?{onVerification:telemetry=>{verificationTelemetry=telemetry;}}:{})});
   } finally {
     stats=await flightRecorder.flush().catch(()=>undefined);
@@ -3625,6 +3627,7 @@ async function getFareMapGeneratedTour(query,options) {
       try { capture({...verificationTelemetry,flightMemory:stats}); } catch (_) { /* Telemetry is best effort. */ }
     }
   }
+  if(bankTrace?.arm){try{bankRollout.publishLine(bankRollout.line({trace:bankTrace,query,result,telemetry:verificationTelemetry,ms:Date.now()-bankStarted}),options?.bankLog);}catch(_){/* best effort */}}
   if(stats?.observed&&result&&typeof result==='object')result.diagnostics={...(result.diagnostics||{}),flightMemory:stats};
   return result;
 }
@@ -3793,9 +3796,15 @@ async function getFareMapGeneratedTourCore(query,options) {
       optimizerOptions.calendarDiscoveryRows=loadMatrix.catch(()=>null).then(m=>m?fareCalendar.calendarRows(m,[],months,nowMs):null);
       optimizerOptions.discoveryRows=optimizerOptions.calendarDiscoveryRows;}}
   // The current engine (with the Opportunity Engine when that is on) is also V2's fallback.
-  const currentEngine={search:(q,o)=>opportunitySource.enabled(opportunityEnv)
-    ?opportunitySource.search(q,o,{optimizer,env:opportunityEnv,liveCheckMaxSends:options.liveCheckMaxSends,loadCatalogue:options.opportunityCatalogueLoader||searchOptions.opportunityCatalogueLoader||opportunitySource.defaultLoader(opportunityEnv)})
-    :optimizer.search(q,o)};
+  const v55Search=(q,o,using=optimizer)=>opportunitySource.enabled(opportunityEnv)
+    ?opportunitySource.search(q,o,{optimizer:using,env:opportunityEnv,liveCheckMaxSends:options.liveCheckMaxSends,loadCatalogue:options.opportunityCatalogueLoader||searchOptions.opportunityCatalogueLoader||opportunitySource.defaultLoader(opportunityEnv)})
+    :using.search(q,o);
+  // GV-TRIP-BANK-PROD-001 (FARE_MAP_TRIP_BANK=on, off by default): an eligible search in the rollout share starts from the
+  // trip bank. Every other search, and every fault, runs v55Search above exactly as before (trip-bank/rollout.js).
+  const bankRollout=require('../trip-bank/rollout'),bankSettings=bankRollout.settings(opportunityEnv);
+  const currentEngine=!bankSettings.on||options.selectedDiscovery||options.applyNuiteeLiveStays?{search:v55Search}:{search:(q,o)=>{const once=bankRollout.onceOnly(optimizer);
+    return bankRollout.search(q,o,{env:opportunityEnv,trace:options.bankTrace,load:options.tripBankSource||searchOptions.tripBankSource,v55Search:(a,b)=>v55Search(a,b,once),
+      bankSearch:(a,b,loadCatalogue)=>opportunitySource.search(a,b,{optimizer:once,env:opportunityEnv,liveCheckMaxSends:options.liveCheckMaxSends,loadCatalogue,protectV55:bankSettings.protect})});}};
   const result=await currentOrPlannerV2(currentEngine,query,{...optimizerOptions,publicV2:options.publicV2},opportunityEnv,options.plannerV2Mode,options.plannerV2Team);
   if(hybridTeam&&result&&typeof result==='object')result.diagnostics={...(result.diagnostics||{}),plannerV2Hybrid:{serpapi:serpTeamPilot,calendar:!!(calendarMatrix||calendarLoaderFor(inputEnv))}};
   if(discoveryInfo&&result&&typeof result==='object'){result.diagnostics={...(result.diagnostics||{}),serpapiDiscovery:{plan:discoveryInfo.plan,stats:discoveryInfo.stats}};}
@@ -3811,7 +3820,7 @@ async function getFareMapGeneratedTourCore(query,options) {
   // GV-AVAILABILITY-002 (FARE_MAP_AVAILABILITY_FIRST=on): the optimizer's rescue trips (any tier,
   // projected to fit at live-like prices) join the queue too.
   const availOn=availabilityFirstOn(options.env||process.env);
-  let {singleCityBackups=[],fallbackBackups=[],rescueBackups=[],...exposedResult}=result;
+  let {singleCityBackups=[],fallbackBackups=[],rescueBackups=[],explorePool=[],...exposedResult}=result;
   if(tiersOn){const key=t=>(t?.stops||[]).map(st=>String(st.cityId||st.city||'').toLowerCase()).join('>');const seen=new Set((result.pool||[]).map(key));
     singleCityBackups=[...singleCityBackups,...fallbackBackups,...(availOn?rescueBackups:[])].filter(t=>{const k=key(t);if(seen.has(k))return false;seen.add(k);return true;});}
   // GV-FLIGHT-MEM-002: one recorder per search. After each live flight check the legs' live prices
@@ -4447,7 +4456,10 @@ async function getFareMapGeneratedTourCore(query,options) {
     const n=Math.round(Number(env.NUITEE_EARLY_STAYS_MAX));return Number.isFinite(n)?Math.max(1,Math.min(4,n)):2;})();
   let earlyStaysUsed=0;
   reliabilityArm.earlyStays=earlyStays;
-  const hotelPrefetch=v2HotelPrefetch||earlyStays>0;
+  // Trip bank: landing days are known, so stays can be asked together with the flights. Only for a search that holds banked trips.
+  const banked=t=>t?.fareMap?.opportunity?.checkedBefore===true;
+  const bankOn=bankSettings.on&&!options.applyNuiteeLiveStays&&((result.pool||[]).some(banked)||banked(options.discoveryPlan));
+  const hotelPrefetch=v2HotelPrefetch||earlyStays>0||bankOn;
   // V53: with PLANNER_V2_HOTEL_PREFETCH=on, a V2 team search already prefetches every candidate's stays, so
   // NUITEE_EARLY_STAYS adds nothing there; recorded so a team experiment is not read as its effect.
   if(earlyStays>0&&v2HotelPrefetch)diagnostics.earlyStaysCoveredByV2Prefetch=true;
@@ -4455,8 +4467,9 @@ async function getFareMapGeneratedTourCore(query,options) {
     (Boolean(options.plannerV2Team)&&(hardened||v55QualityOn||String(env.NUITEE_ARRIVAL_AWARE_PREFETCH||'').trim().toLowerCase()==='on'));
   const withPrefetch=fn=>hotelPrefetch?(t,verification)=>{
     const early=!v2HotelPrefetch;
-    if(!early||earlyStaysUsed<earlyStays){
-      if(early){earlyStaysUsed++;reliabilityArm.earlyStaysUsed=earlyStaysUsed;}
+    const known=bankOn&&banked(t);
+    if(!early||known||earlyStaysUsed<earlyStays){
+      if(early&&!known){earlyStaysUsed++;reliabilityArm.earlyStaysUsed=earlyStaysUsed;}
       try{require('../live-fares/nuitee-live-stays').prefetchNuiteeStays(t,pricingQuery,{...options,rateCache,verification,requirePrivateRoom,requireRepairEvidence:hardened,arrivalAwarePrefetch,...(hardened?{prefetchLimit:2}:{})});
         if(early)diagnostics.earlyStays=(diagnostics.earlyStays||0)+1;else diagnostics.v2HotelPrefetch=(diagnostics.v2HotelPrefetch||0)+1;}catch(_){}
     }
@@ -4593,8 +4606,11 @@ async function getFareMapGeneratedTourCore(query,options) {
         return checked;
       });
     }
-    if (options.discoverySnapshot && !options.publicV2 && !v2Team)
-      options.discoverySnapshot(queue);
+    if (options.discoverySnapshot && !options.publicV2 && !v2Team) {
+      // GV-REC-EXPLORE-011: explorePool exists only with a trip bank. Same exclusions as the queue; a click still runs the full live check.
+      const more=explorePool.filter(t=>eligibleShape(t)&&!excluded.has(tripKey(t))&&notFailed(t)&&(!earlyFilter||earlyFilter(t)));
+      options.discoverySnapshot([...queue,...more],{wide:more.length>0});
+    }
     if((pilot||want===1)&&env.FARE_MAP_GUEST_ARRIVAL_RISK==='on'&&preferSaferGuestStart(queue))diagnostics.guestArrivalRiskReordered=true;
     // GV-RECS-GUEST-002 (FARE_MAP_GUEST_ORDER=on, off by default): a guest sees one trip, labelled
     // Best Use, so the pool's Lowest Cost slot is checked last for guests, and after a failed
@@ -4752,6 +4768,16 @@ async function getFareMapGeneratedTourCore(query,options) {
               :queue.filter(t=>!picks.includes(t)&&tierOf(t)===ht&&realisticFit(t)).slice(0,3).sort((a,b)=>Number(b.budgetUse)-Number(a.budgetUse)||a.poolRank-b.poolRank)[0];
             if(fits(third)){picks.push(third);left-=sendsOf(third);diagnostics.firstRoundWeakMulti=weak;}
           }
+          // GV-REC-BREAKTHROUGH-010: trips that passed the same check earlier are the most dependable ones here, so they take
+          // the first round; the picks above fill what is left. Without a trip bank this list is empty.
+          // In the bank's own order (multi-country first): the queue is sorted by estimated prices, which these trips no longer need.
+          const checkedBefore=queue.filter(t=>t.fareMap?.opportunity?.checkedBefore===true).sort((a,b)=>a.poolRank-b.poolRank).slice(0,width);
+          // FARE_MAP_TRIP_BANK_ORDER=protect (new, not live tested): V55's trips through more than one country go before
+          // one-country banked trips. poolRank already has them in that order (opportunity-candidate-source.js).
+          const firstUp=bankSettings.protect&&checkedBefore.length?queue.filter(t=>banked(t)||t.fareMap?.protectedV55===true).sort((a,b)=>a.poolRank-b.poolRank).slice(0,width):checkedBefore;
+          if(firstUp.length){const usual=picks.filter(t=>!firstUp.includes(t));picks.length=0;left=session?session.remainingSends():Infinity;
+            for(const t of [...firstUp,...usual])if(picks.length<width&&fits(t)){picks.push(t);left-=sendsOf(t);}
+            if(!picks.length)picks.push(head);diagnostics.checkedBeforeFirstRound=picks.filter(banked).length;}
           // Member fill (initial): after the lead's own picks, a member page adds the most confident trips
           // projected to fit (then realistic fits), up to want + 2 in the first round, while their maximum
           // sends still fit.

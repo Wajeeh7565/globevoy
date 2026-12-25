@@ -57,7 +57,7 @@ function serialize({ origin, cities, groups, model, stats, inputs, now, freshnes
       let variantUntil = Infinity;
       for (const l of v.legs) { const until = l.observedAt + (l.daily ? f.dailyMaxAgeMs : f.monthlyMaxAgeMs); staleAt = Math.min(staleAt, until); variantUntil = Math.min(variantUntil, until); }
       lastValidAt = Math.max(lastValidAt, variantUntil);
-      variants.push([v.order, v.nights, v.legs.map(encodeLeg), Math.round(v.hotelUsd * 100) / 100]);
+      variants.push([v.order, v.nights, v.legs.map(encodeLeg), Math.round(v.hotelUsd * 100) / 100, ...(v.fits ? [v.fits, v.lands || null] : [])]); // last two: trip bank only
     }
     opportunities.push([g.key, g.id, g.size, g.itineraries, variants]);
   }
@@ -90,10 +90,10 @@ function deserialize(manifest, chunks, { now = Date.now() } = {}) {
   let droppedStale = 0, variants = 0;
   for (const [key, id, size, itineraries, list] of body.opportunities) {
     const vs = new Map();
-    for (const [order, nights, legs, hotelUsd] of list) {
+    for (const [order, nights, legs, hotelUsd, fits, lands] of list) {
       const L = legs.map(decodeLeg);
       if (L[0].day <= today || L.some(l => l.observedAt + (l.daily ? f.dailyMaxAgeMs : f.monthlyMaxAgeMs) < now)) { droppedStale++; continue; }
-      vs.set(legsKey(L), { order, nights, legs: L, hotelUsd, flightUsd: L.reduce((s, l) => s + l.priceUsd, 0), totalNights: nights.reduce((a, b) => a + b, 0) });
+      vs.set(legsKey(L), { order, nights, legs: L, hotelUsd, flightUsd: L.reduce((s, l) => s + l.priceUsd, 0), totalNights: nights.reduce((a, b) => a + b, 0), ...(fits ? { fits, lands } : {}) });
       variants++;
     }
     if (vs.size) groups.set(key, { key, id, size, itineraries, variants: vs });
@@ -185,10 +185,17 @@ function catalogueStore(backend, { prefix = 'opportunities' } = {}) {
   const chunkKey = (o, v, i) => k(o, v, `chunk-${String(i).padStart(4, '0')}.gz`);
   async function readPointer(origin) { const r = await backend.get(k(origin, 'CURRENT.json')); return r ? { pointer: JSON.parse(r.body.toString('utf8')), etag: r.etag } : null; }
   return {
-    async publish({ manifest, chunks }, { now = Date.now() } = {}) {
+    // verify (trip bank): read the new version back from storage and decode it before CURRENT may point to it.
+    async publish({ manifest, chunks }, { now = Date.now(), verify = false } = {}) {
       const o = manifest.origin, v = manifest.version;
       for (let i = 0; i < chunks.length; i++) await backend.put(chunkKey(o, v, i), chunks[i]);
       await backend.put(k(o, v, 'manifest.json'), Buffer.from(JSON.stringify(manifest)));
+      if (verify) {
+        const m = await backend.get(k(o, v, 'manifest.json')), back = [];
+        for (let i = 0; i < chunks.length; i++) back.push((await backend.get(chunkKey(o, v, i)))?.body || Buffer.alloc(0));
+        const read = m && deserialize(JSON.parse(m.body.toString('utf8')), back, { now });
+        if (!read || read.expired || read.groups.size !== manifest.counts.groups) return { published: false, reason: 'read-back-mismatch' };
+      }
       for (let attempt = 0; attempt < 3; attempt++) {
         const cur = await readPointer(o);
         if (cur && Date.parse(cur.pointer.builtAt) > Date.parse(manifest.builtAt)) return { published: false, reason: 'newer-version-current', current: cur.pointer.version };

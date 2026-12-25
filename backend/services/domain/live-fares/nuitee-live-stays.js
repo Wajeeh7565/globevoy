@@ -623,7 +623,8 @@ async function prefetchNuiteeStays(tour = {}, query = {}, options = {}) {
     const apiKey = await nuitee.getApiKey(env, options);
     if (internal.keyMode(apiKey) !== 'production') return 0;
     const currency = normalizeCurrency(query.currency || query.displayCurrency || 'CAD');
-    const arrivalAware = options.arrivalAwarePrefetch === true;
+    const landed = tour.fareMap?.opportunity?.landingDates; // GV-REC-BREAKTHROUGH-010: real landing days of a trip checked beforehand
+    const arrivalAware = options.arrivalAwarePrefetch === true || Array.isArray(landed);
     let started = 0;
     stops.slice(0, MAX_STOPS).forEach((stop, index) => {
       if (started >= (options.prefetchLimit ?? Infinity)) return;
@@ -634,7 +635,7 @@ async function prefetchNuiteeStays(tour = {}, query = {}, options = {}) {
       if (arrivalAware) {
         const offset = prefetchArrivalOffset(tour, stop, index);
         const legDep = tour?.legs?.[index]?.departureDate;
-        const shiftedCheckin = legDep ? addIsoDays(legDep, offset) : null;
+        const shiftedCheckin = landed?.[index] || (legDep ? addIsoDays(legDep, offset) : null);
         const checkout = stop.departureDate || tour.legs?.[index+1]?.departureDate;
         const nights = (Date.parse(checkout)-Date.parse(shiftedCheckin))/86400000;
         if (!shiftedCheckin || !Number.isInteger(nights) || nights<2) return;
