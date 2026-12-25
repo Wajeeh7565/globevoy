@@ -4,7 +4,7 @@ import fs from 'node:fs';
 const groups = {
   demo: [['node', '--test', 'tests/backend/full-site-demo.test.cjs']],
   'demo-browser': [['node', '--test', 'tests/frontend/full-site-demo-browser.test.cjs'], ['node', '--test', 'tests/frontend/leaflet-demo-browser.test.cjs']],
-  release: [...(process.env.GITHUB_ACTIONS === "true" ? [['node', 'ops/release/check-baseline.mjs']] : []), ['node','--test','tests/release/gv-prod-018/selection.test.cjs','tests/release/gv-prod-018/frontend019.test.cjs'], ['node', '--test', 'tests/release/docker-lambda-targets.test.mjs'], ['node', '--test', 'tests/release/production-only-frontend.test.mjs'], ['node', '--test', 'tests/release/production-config.test.mjs'], ['node', '--test', 'tests/release/account-build-config.test.cjs'], ['node', '--test', 'tests/release/package-backend.test.cjs'], ['node', '--test', 'tests/release/live-ancestry.test.mjs'], ['node', '--test', 'tests/release/auth-custom-domain.test.mjs']],
+  release: [...(process.env.GITHUB_ACTIONS === "true" ? [['node', 'ops/release/check-baseline.mjs']] : []), ['node','--test','tests/release/gv-prod-018/selection.test.cjs','tests/release/gv-prod-018/live-reuse.test.cjs','tests/release/gv-prod-018/check-log.test.cjs','tests/release/gv-prod-018/frontend019.test.cjs'], ['node', '--test', 'tests/release/docker-lambda-targets.test.mjs'], ['node', '--test', 'tests/release/production-only-frontend.test.mjs'], ['node', '--test', 'tests/release/production-config.test.mjs'], ['node', '--test', 'tests/release/account-build-config.test.cjs'], ['node', '--test', 'tests/release/package-backend.test.cjs'], ['node', '--test', 'tests/release/live-ancestry.test.mjs'], ['node', '--test', 'tests/release/auth-custom-domain.test.mjs']],
   repo: [
     ['node', '.github/scripts/validate-repo.mjs'],
     ['node', 'scripts/validate-organization.mjs']
@@ -14,6 +14,10 @@ const groups = {
   browser: [['node', '--test', 'tests/frontend/white-label-browser.test.cjs'], ['node', '--test', 'tests/frontend/consent-browser.test.cjs'], ['node', '--test', 'tests/frontend/classic-save-browser.test.cjs'], ['node', '--test', 'tests/frontend/account-lifecycle-browser.test.cjs'], ['node', '--test', 'tests/frontend/booking-cost-browser.test.cjs'], ['node', '--test', 'tests/frontend/journey-price-consistency-browser.test.cjs'], ['node', '--test', 'tests/frontend/shuffle-recovery-browser.test.cjs']],
 
   backend: [
+    ['node', '--test', 'tests/backend/trip-bank.test.cjs'],
+    ['node', '--test', 'tests/backend/trip-bank-production.test.cjs'],
+    ['node', '--test', 'tests/backend/trip-bank-search.test.cjs'],
+    ['node', '--test', 'tests/backend/trip-bank-costs.test.cjs'],
     ['node', '--test', 'tests/opportunities/opportunity-engine.test.cjs'],
     ['node', '--test', 'tests/opportunities/opportunity-integration.test.cjs'],
     ['node', '--test', 'tests/opportunities/opportunity-builder.test.cjs'],

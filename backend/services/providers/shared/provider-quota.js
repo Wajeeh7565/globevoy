@@ -299,7 +299,20 @@ function createProviderQuota(spec) {
     return result.ok ? accepted : result;
   }
 
-  return { reserve, config, billingWindow, _internal: { errorKind, readConfig: env => readConfig(spec, env), CONFLICT_RETRIES, QUEUE_WAIT_MS, RETRY_MIN_REMAINING_MS } };
+  // What was used in this billing period, read only: { start, end, limit, used, purposes: { name: { limit, used } } }.
+  // null when the guard is not configured or the counters cannot be read.
+  async function usage(options = {}) {
+    const cfg = config(options.env || process.env), now = (options.clock || Date.now)(), period = cfg && billingWindow(now, cfg.start, cfg.period);
+    if (!period) return null;
+    try {
+      const db = getStore(options), at = iso(period.start), names = Object.keys(cfg.purposeCaps);
+      const read = async sk => Number((await boundedSend(db, cmd('GetItemCommand', { TableName: cfg.table, Key: key(cfg.account, sk), ConsistentRead: true }), spec.label))?.Item?.used?.N) || 0;
+      const [used, ...each] = await Promise.all([read('billing#' + at), ...names.map(p => read(`purpose#${p}#` + at))]);
+      return { start: period.start, end: period.end, limit: cfg.billing, used, purposes: Object.fromEntries(names.map((p, i) => [p, { limit: cfg.purposeCaps[p], used: each[i] }])) };
+    } catch (_) { return null; }
+  }
+
+  return { reserve, usage, config, billingWindow, _internal: { errorKind, readConfig: env => readConfig(spec, env), CONFLICT_RETRIES, QUEUE_WAIT_MS, RETRY_MIN_REMAINING_MS } };
 }
 
 module.exports = { createProviderQuota, createSearchSpend, createSpendLedger, billingWindow,

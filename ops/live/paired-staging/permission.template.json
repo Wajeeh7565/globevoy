@@ -1,0 +1,13 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Sid": "Gv008ReadTwoSupplierKeysUntilExpiry",
+    "Effect": "Allow",
+    "Action": "secretsmanager:GetSecretValue",
+    "Resource": [
+      "arn:aws:secretsmanager:us-east-2:ACCOUNT:secret:globevoy/production/ignav-SUFFIX",
+      "arn:aws:secretsmanager:us-east-2:ACCOUNT:secret:globevoy/production/nuitee-SUFFIX"
+    ],
+    "Condition": { "DateLessThan": { "aws:CurrentTime": "SET-WHEN-APPLIED: start plus 3 hours" } }
+  }]
+}

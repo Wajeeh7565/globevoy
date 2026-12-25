@@ -105,8 +105,8 @@ function stateFor(sel, v, ctx) {
   if (ctx.guard) { const g = ctx.guard(arrivalAdjusted(tour, v), query); if (!g.accepted) { ctx.guardRejected.push(String((g.reasons || [])[0] || 'guard').replace(/:.*$/, '')); return null; } }
   const catalogueUsd = engine.variantCost(v, party, null, 'cached');
   tour.selectionSource = 'opportunity-catalogue';
-  tour.fareMap = { ...tour.fareMap, opportunity: { groupId: sel.group.id, tier: sel.tier, priceTiers: ctx.priceTiers, cachedEstimateNotBookable: true, variants: sel.group.variants.size } };
-  const st = { key, cities, edges, tour, cost: Math.max(Number(tour.estimatedTotalUsd) || 0, catalogueUsd), estimatedDate: 0, preferencePenalty: 0, detour: 1 };
+  tour.fareMap = { ...tour.fareMap, opportunity: { groupId: sel.group.id, tier: sel.tier, priceTiers: ctx.priceTiers, cachedEstimateNotBookable: true, variants: sel.group.variants.size, ...(v.passed ? { checkedBefore: true, ...(v.lands ? { landingDates: v.lands.map((n, i) => engine._internal.isoDay(v.legs[i].day + n)) } : {}) } : {}) } };
+  const st = { key, cities, edges, tour, cost: v.passed ? catalogueUsd : Math.max(Number(tour.estimatedTotalUsd) || 0, catalogueUsd), estimatedDate: 0, preferencePenalty: 0, detour: 1 };
   st.priority = verificationPriority(st, ctx.spendable);
   tour.fareMap.opportunity.verificationPriority = st.priority;
   return st;
@@ -213,4 +213,4 @@ function defaultLoader(env = process.env) {
   return defaultLoaderCache.load;
 }
 
-module.exports = { defaultLoader,  FLAG, enabled, search, history, groupIdOfRoute, tourRouteKey, failedRoutes, faresFor, cachedLoader };
+module.exports = { stateFor, defaultLoader,  FLAG, enabled, search, history, groupIdOfRoute, tourRouteKey, failedRoutes, faresFor, cachedLoader };

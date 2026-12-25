@@ -443,6 +443,13 @@ function occupancyForQuery(query = {}) {
   return { occupancies: rows, roomCount: rows.length, travellerCount };
 }
 
+// NUITEE_SEARCH_SECONDS (4-10; unset or invalid: 10, unchanged): how long Nuitée may search for a city's hotels. The check of
+// one selected hotel keeps 10. GV-REC-RELIABILITY-008: 30 live pairs, 6 s against 10 s, median reply 5.6 s against 9.4 s.
+function citySearchSeconds(env = process.env) {
+  const n = Number(env?.NUITEE_SEARCH_SECONDS);
+  return Number.isInteger(n) && n >= 4 && n <= 10 ? n : 10;
+}
+
 function searchBody(stop, query, stayWindow, countryCode, env = process.env) {
   const occupancy = occupancyForQuery(query);
   const guestNationality = validCountryCode(query.guestNationality || query.nationality || env.NUITEE_GUEST_NATIONALITY);
@@ -455,7 +462,7 @@ function searchBody(stop, query, stayWindow, countryCode, env = process.env) {
     checkin: stayWindow.checkin,
     checkout: stayWindow.checkout,
     ...(hotelId ? { hotelIds: [hotelId] } : { cityName: clean(stop.city), countryCode }),
-    timeout: 10,
+    timeout: hotelId ? 10 : citySearchSeconds(env),
     limit: 8,
     maxRatesPerHotel: 1,
     roomMapping: true,

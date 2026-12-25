@@ -1,0 +1,346 @@
+# GV-TRIP-BANK-PROD-002: the background checker of the 61-city trip bank. 
+# Creating this stack is an infrastructure change and needs the owner's approval (docs/releases/GV-TRIP-BANK-PROD-002.md).
+# As written it spends nothing: the schedule is DISABLED and the checker refuses until BuildApproved=true.
+#
+# What it creates
+#   - one small Lambda function (the website's own package, another entry point) with a role of its own. It never answers customers.
+#   - a schedule, six short runs a day
+#   - alarms. Checker: no finished run in a day; something needs attention (failing checks, no counter, month nearly used up).
+#     Website, once the bank is on: empty pages, bank stepped aside, supplier limits, flight requests a day, errors, slow answers
+#   - one monthly budget for AWS itself, when a number is given
+# What it does not need
+#   - no bucket, no table, no queue: the memory is a few rows a day in the fare-map table the website already uses
+#   - nothing new for the website's own role: it already reads and writes that table
+# The bank works without this stack too, from what customers' own searches find; the checker fills the gaps.
+AWSTemplateFormatVersion: '2010-09-09'
+Description: GlobeVoy trip bank - background checker, schedule disabled by default
+Parameters:
+  CodeBucket: { Type: String, Description: Bucket holding the reviewed backend package }
+  CodeKey: { Type: String, Description: The same package that runs on globevoy-recommendations }
+  FareMapTable: { Type: String, Default: globevoy-fare-map }
+  ControlTable: { Type: String, Description: Table of the spending guard (IGNAV_CONTROL_TABLE and NUITEE_CONTROL_TABLE of the website) }
+  CalendarBucketName: { Type: String, Description: Bucket of the fare calendar (read only) }
+  IgnavSecretArn: { Type: String, Description: Secret whose value is the Ignav key }
+  NuiteeSecretArn: { Type: String, Description: Secret the website already uses for hotel prices }
+  AlertEmail: { Type: String, Default: '', Description: Alarms are e-mailed here once the address is confirmed. Empty - alarms only show in CloudWatch }
+  WebsiteFunction: { Type: String, Default: globevoy-recommendations, Description: Only its log and its numbers are watched. Nothing of it is changed }
+  WebsiteDailyFlights: { Type: Number, Default: 450, Description: Alarm when the website sends more flight requests than this in a day (the guard itself stops at IgnavQuotaDaily) }
+  AwsBudgetUsd: { Type: Number, Default: 0, MinValue: 0, Description: Monthly AWS cost before credits that is still normal. 0 - no budget }
+  # The spending guard. Account, period start, daily and monthly numbers must be those of globevoy-recommendations: both functions share
+  # one ledger, which refuses every request when they differ. The purpose caps are this function's own and not part of that comparison.
+  IgnavQuotaAccount: { Type: String }
+  IgnavQuotaPeriodStart: { Type: String }
+  IgnavQuotaDaily: { Type: Number, Default: 670 }
+  IgnavQuotaBilling: { Type: Number, Default: 10000 }
+  IgnavQuotaWarnPercent: { Type: String, Default: '50,80,95' }
+  IgnavPurposeCaps: { Type: String, Default: 'calendar:1090,trip-bank:2400', Description: Most requests a month for the calendar and for this checker }
+  NuiteeQuotaAccount: { Type: String }
+  NuiteeQuotaPeriodStart: { Type: String }
+  NuiteeQuotaDaily: { Type: Number, Default: 600 }
+  NuiteeQuotaBilling: { Type: Number, Default: 6000 }
+  NuiteeQuotaWarnPercent: { Type: String, Default: '50,80,95' }
+  NuiteePurposeCaps: { Type: String, Default: 'trip-bank:1900' }
+  DailyFlights: { Type: Number, Default: 75, MinValue: 0, MaxValue: 400, Description: 'Most flight requests a day for the checker (75 a day is about US$4.60 a month)' }
+  DailyStays: { Type: Number, Default: 60, MinValue: 0, MaxValue: 600 }
+  BuildApproved: { Type: String, Default: 'false', AllowedValues: ['false', 'true'] }
+  ScheduleState: { Type: String, Default: DISABLED, AllowedValues: [DISABLED, ENABLED] }
+Conditions:
+  Scheduled: !Equals [!Ref ScheduleState, ENABLED]
+  HasEmail: !Not [!Equals [!Ref AlertEmail, '']]
+  HasBudget: !Not [!Equals [!Ref AwsBudgetUsd, 0]]
+Resources:
+  BuilderLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: /aws/lambda/globevoy-trip-bank-builder, RetentionInDays: 30 }
+  BuilderRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument: { Version: '2012-10-17', Statement: [{ Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: 'sts:AssumeRole' }] }
+      Policies:
+        - PolicyName: trip-bank-checker
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # Saved fares, dated fares, hotel price index, learned hotel levels, and the bank's own rows.
+              - { Sid: ReadPlanningPrices, Effect: Allow, Action: ['dynamodb:Query', 'dynamodb:GetItem'], Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${FareMapTable}', Condition: { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['F#*', 'D#*', 'PI#*', 'MEM#*', 'TBPASS#*', 'TBLEG#*', 'TBASK#*', 'TBCTRL'] } } }
+              - { Sid: WriteOwnRowsOnly, Effect: Allow, Action: ['dynamodb:PutItem', 'dynamodb:BatchWriteItem'], Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${FareMapTable}', Condition: { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['TBPASS#*', 'TBLEG#*', 'TBASK#*', 'TBCTRL'] } } }
+              - { Sid: CalendarRead, Effect: Allow, Action: 's3:GetObject', Resource: !Sub 'arn:${AWS::Partition}:s3:::${CalendarBucketName}/fare-calendar/*' }
+              # TransactWriteItems is authorised as its parts: a condition check on the stop row and updates of the counters.
+              - { Sid: SpendingGuard, Effect: Allow, Action: ['dynamodb:ConditionCheckItem', 'dynamodb:UpdateItem', 'dynamodb:GetItem'], Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ControlTable}', Condition: { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['IGNAV#*', 'IGNAVSTOP#*', 'NUITEE#*', 'NUITEESTOP#*'] } } }
+              - { Sid: HotelKey, Effect: Allow, Action: 'secretsmanager:GetSecretValue', Resource: !Ref NuiteeSecretArn }
+              - { Sid: Logs, Effect: Allow, Action: ['logs:CreateLogStream', 'logs:PutLogEvents'], Resource: !Sub '${BuilderLogs.Arn}' }
+  Builder:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: globevoy-trip-bank-builder # the settings file of the package is applied for this name
+      Description: Checks a few trips for the trip bank every four hours. Never answers customers.
+      Runtime: nodejs24.x
+      Handler: services/domain/trip-bank/build-job.handler
+      Code: { S3Bucket: !Ref CodeBucket, S3Key: !Ref CodeKey }
+      Role: !GetAtt BuilderRole.Arn
+      Timeout: 600
+      MemorySize: 1769
+      ReservedConcurrentExecutions: 1 # one run at a time (also ensured by the RUN row), and never more of the customers' capacity than that
+      LoggingConfig: { LogGroup: !Ref BuilderLogs, LogFormat: Text }
+      Environment:
+        Variables:
+          TRIP_BANK_BUILD: 'on'
+          TRIP_BANK_BUILD_APPROVED: !Ref BuildApproved
+          TRIP_BANK_DAILY_FLIGHTS: !Ref DailyFlights
+          TRIP_BANK_DAILY_STAYS: !Ref DailyStays
+          FARE_MAP_TABLE: !Ref FareMapTable
+          FARE_MAP_CITY_EXPANSION: 'on'
+          FARE_MAP_DYNAMIC_DESTINATIONS: 'on'
+          PRICE_INDEX_STORAGE: 'on'
+          PRICE_INDEX_PLANNING: 'on'
+          NUITEE_HOTEL_CLASS: 'on'
+          NUITEE_REQUIRE_FEE_EVIDENCE: 'on'
+          NUITEE_SECRET_ID: !Ref NuiteeSecretArn
+          IGNAV_CALENDAR_BUCKET: !Ref CalendarBucketName
+          IGNAV_CALENDAR_PREFIX: fare-calendar
+          IGNAV_API_KEY: !Sub '{{resolve:secretsmanager:${IgnavSecretArn}}}'
+          IGNAV_CONTROL_TABLE: !Ref ControlTable
+          IGNAV_QUOTA_ENABLED: 'on'
+          IGNAV_QUOTA_APPROVED: 'true'
+          IGNAV_QUOTA_ACCOUNT: !Ref IgnavQuotaAccount
+          IGNAV_QUOTA_PERIOD: monthly
+          IGNAV_QUOTA_PERIOD_START: !Ref IgnavQuotaPeriodStart
+          IGNAV_QUOTA_DAILY: !Ref IgnavQuotaDaily
+          IGNAV_QUOTA_BILLING: !Ref IgnavQuotaBilling
+          IGNAV_QUOTA_FARE_UNITS: '1'
+          IGNAV_QUOTA_LINK_UNITS: '1'
+          IGNAV_QUOTA_WARN_PERCENT: !Ref IgnavQuotaWarnPercent
+          IGNAV_QUOTA_PURPOSE_CAPS: !Ref IgnavPurposeCaps
+          NUITEE_CONTROL_TABLE: !Ref ControlTable
+          NUITEE_QUOTA_ENABLED: 'on'
+          NUITEE_QUOTA_APPROVED: 'true'
+          NUITEE_QUOTA_ACCOUNT: !Ref NuiteeQuotaAccount
+          NUITEE_QUOTA_PERIOD: monthly
+          NUITEE_QUOTA_PERIOD_START: !Ref NuiteeQuotaPeriodStart
+          NUITEE_QUOTA_DAILY: !Ref NuiteeQuotaDaily
+          NUITEE_QUOTA_BILLING: !Ref NuiteeQuotaBilling
+          NUITEE_QUOTA_POST_UNITS: '1'
+          NUITEE_QUOTA_WARN_PERCENT: !Ref NuiteeQuotaWarnPercent
+          NUITEE_QUOTA_PURPOSE_CAPS: !Ref NuiteePurposeCaps
+  # A failed run is not repeated by Lambda: what it found is already saved, and the next run goes on from there.
+  BuilderNoRetry:
+    Type: AWS::Lambda::EventInvokeConfig
+    Properties: { FunctionName: !Ref Builder, Qualifier: $LATEST, MaximumRetryAttempts: 0, MaximumEventAgeInSeconds: 3600 }
+  ScheduleRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument: { Version: '2012-10-17', Statement: [{ Effect: Allow, Principal: { Service: scheduler.amazonaws.com }, Action: 'sts:AssumeRole', Condition: { StringEquals: { 'aws:SourceAccount': !Ref AWS::AccountId } } }] }
+      Policies: [{ PolicyName: start-checker, PolicyDocument: { Version: '2012-10-17', Statement: [{ Effect: Allow, Action: 'lambda:InvokeFunction', Resource: !GetAtt Builder.Arn }] } }]
+  Schedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Description: Trip bank checker, every four hours
+      ScheduleExpression: cron(17 0/4 * * ? *)
+      ScheduleExpressionTimezone: UTC
+      FlexibleTimeWindow: { Mode: 'OFF' }
+      State: !Ref ScheduleState
+      Target: { Arn: !GetAtt Builder.Arn, RoleArn: !GetAtt ScheduleRole.Arn, Input: '{"globevoyJob":"trip-bank","everyHours":4}', RetryPolicy: { MaximumRetryAttempts: 0 } }
+  Alerts:
+    Type: AWS::SNS::Topic
+  AlertsEmail:
+    Type: AWS::SNS::Subscription
+    Condition: HasEmail
+    Properties: { TopicArn: !Ref Alerts, Protocol: email, Endpoint: !Ref AlertEmail }
+  AlertsPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref Alerts]
+      PolicyDocument: { Version: '2012-10-17', Statement: [{ Effect: Allow, Principal: { Service: [cloudwatch.amazonaws.com, budgets.amazonaws.com] }, Action: 'sns:Publish', Resource: !Ref Alerts, Condition: { StringEquals: { 'aws:SourceAccount': !Ref AWS::AccountId } } }] }
+  FinishedRuns:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref BuilderLogs
+      FilterPattern: '"gv-trip-bank-build" "done"'
+      MetricTransformations: [{ MetricNamespace: GlobeVoy/TripBank, MetricName: FinishedRuns, MetricValue: '1', DefaultValue: 0 }]
+  NeedsAttention:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref BuilderLogs
+      FilterPattern: '"gv-trip-bank-build" "attention"'
+      MetricTransformations: [{ MetricNamespace: GlobeVoy/TripBank, MetricName: NeedsAttention, MetricValue: '1', DefaultValue: 0 }]
+  NotRunningAlarm:
+    # E-mail only. Nothing breaks when the checker stops: its trips expire after 36 hours and V55 answers, as today.
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: globevoy-trip-bank-not-running
+      AlarmDescription: The trip bank's checker has not finished a run for a day. Customers get V55 when its trips are 36 hours old.
+      Namespace: GlobeVoy/TripBank
+      MetricName: FinishedRuns
+      Statistic: Sum
+      Period: 86400
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      ActionsEnabled: !If [Scheduled, true, false]
+      AlarmActions: [!Ref Alerts]
+  AttentionAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: globevoy-trip-bank-attention
+      AlarmDescription: The checker reported failing live checks, a missing spending counter, a supplier refusal or a month that is nearly used up. See ops/trip-bank/README.md.
+      Namespace: GlobeVoy/TripBank
+      MetricName: NeedsAttention
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alerts]
+  # The website. Its own log lines are counted; the function, its role and its settings are not touched.
+  SiteSearches:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${WebsiteFunction}
+      FilterPattern: '"\"event\":\"gv-trip-bank\""'
+      MetricTransformations: [{ MetricNamespace: GlobeVoy/TripBank, MetricName: Searches, MetricValue: '1' }]
+  SiteEmpty:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${WebsiteFunction}
+      FilterPattern: '"\"event\":\"gv-trip-bank\"" "\"trips\":0,"'
+      MetricTransformations: [{ MetricNamespace: GlobeVoy/TripBank, MetricName: EmptySearches, MetricValue: '1' }]
+  SiteAside:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${WebsiteFunction}
+      FilterPattern: '?"\"bank\":\"failing-checks\"" ?"\"bank\":\"storage-error\"" ?"\"bank\":\"slow-storage\"" ?"\"bank\":\"error\""'
+      MetricTransformations: [{ MetricNamespace: GlobeVoy/TripBank, MetricName: BankSteppedAside, MetricValue: '1' }]
+  SiteRefused:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${WebsiteFunction}
+      FilterPattern: '"\"event\":\"gv-trip-bank\"" -"\"quota\":0,"'
+      MetricTransformations: [{ MetricNamespace: GlobeVoy/TripBank, MetricName: SupplierRefusals, MetricValue: '1' }]
+  SiteFlights:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${WebsiteFunction}
+      FilterPattern: '"\"action\":\"fare-sent\""'
+      MetricTransformations: [{ MetricNamespace: GlobeVoy/TripBank, MetricName: WebsiteFlightRequests, MetricValue: '1' }]
+  SiteLimits:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${WebsiteFunction}
+      FilterPattern: '"quota-warning" "\"window\":\"billing\"" -"\"threshold\":50"'
+      MetricTransformations: [{ MetricNamespace: GlobeVoy/TripBank, MetricName: MonthlyLimitWarnings, MetricValue: '1' }]
+  EmptyPagesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: globevoy-trip-bank-empty-pages
+      AlarmDescription: More than one search in five showed no trip in the last six hours (five searches or more). Compare with the usual number; brake on if it began with the bank.
+      Metrics:
+        - { Id: share, Expression: 'IF(searches >= 5, 100 * FILL(empty, 0) / searches, 0)', Label: Searches without a trip in percent, ReturnData: true }
+        - { Id: searches, ReturnData: false, MetricStat: { Metric: { Namespace: GlobeVoy/TripBank, MetricName: Searches }, Period: 21600, Stat: Sum } }
+        - { Id: empty, ReturnData: false, MetricStat: { Metric: { Namespace: GlobeVoy/TripBank, MetricName: EmptySearches }, Period: 21600, Stat: Sum } }
+      EvaluationPeriods: 1
+      Threshold: 20
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alerts]
+  AsideAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: globevoy-trip-bank-stepped-aside
+      AlarmDescription: The bank stepped aside in five or more searches of an hour - failing live checks or slow storage. Customers get V55 meanwhile.
+      Namespace: GlobeVoy/TripBank
+      MetricName: BankSteppedAside
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alerts]
+  RefusalsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: globevoy-trip-bank-supplier-refusals
+      AlarmDescription: The spending guard refused live checks in three or more searches of an hour.
+      Namespace: GlobeVoy/TripBank
+      MetricName: SupplierRefusals
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alerts]
+  FlightsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: globevoy-trip-bank-flights-a-day
+      AlarmDescription: The website sent more flight requests in a day than expected. The guard still stops at its own limit.
+      Namespace: GlobeVoy/TripBank
+      MetricName: WebsiteFlightRequests
+      Statistic: Sum
+      Period: 86400
+      EvaluationPeriods: 1
+      Threshold: !Ref WebsiteDailyFlights
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alerts]
+  LimitsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: globevoy-trip-bank-monthly-limit
+      AlarmDescription: 80% or 95% of the flight or hotel requests of the month are used.
+      Namespace: GlobeVoy/TripBank
+      MetricName: MonthlyLimitWarnings
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alerts]
+  SiteErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: globevoy-trip-bank-website-errors
+      AlarmDescription: The website function failed three times or more in an hour.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref WebsiteFunction }]
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alerts]
+  SiteSlowAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: globevoy-trip-bank-website-slow
+      AlarmDescription: One request in ten of the last six hours took longer than 25 seconds.
+      Namespace: AWS/Lambda
+      MetricName: Duration
+      Dimensions: [{ Name: FunctionName, Value: !Ref WebsiteFunction }]
+      ExtendedStatistic: p90
+      Period: 21600
+      EvaluationPeriods: 1
+      Threshold: 25000
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alerts]
+  AwsBudget:
+    Type: AWS::Budgets::Budget
+    Condition: HasBudget
+    DependsOn: AlertsPolicy
+    Properties:
+      Budget:
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: !Ref AwsBudgetUsd, Unit: USD }
+        CostTypes: { IncludeCredit: false, IncludeRefund: false }
+      NotificationsWithSubscribers: [{ Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE }, Subscribers: [{ SubscriptionType: SNS, Address: !Ref Alerts }] }]
+Outputs:
+  AlertsTopic: { Value: !Ref Alerts }
+  BuilderName: { Value: !Ref Builder }

@@ -1,0 +1,339 @@
+test,pair,version,rank,trip,first_flight,from_bank,result,shown,seconds
+2,1,bank,1,boston-us > guadalajara-mx,2027-01-24,yes,ok,yes,6.8
+2,1,bank,2,porto-pt > lisbon-pt,2027-01-08,yes,ok,yes,10.2
+2,1,bank,3,atlanta-us > fort-lauderdale-us,2027-01-11,yes,fare-map-final-business-or-date-guard,no,3.4
+2,1,V55,2,chisinau-md > tbilisi-ge,2027-01-27,no,fare-map-confirmed-flights-exceed-protected-budget,no,3.4
+2,1,V55,2,halifax-ca,2027-01-15,no,ok,yes,10.1
+2,1,V55,3,yerevan-am > dusseldorf-de,2027-01-29,no,fare-map-confirmed-flights-exceed-protected-budget,no,3.4
+2,1,V55,6,boston-us,2027-01-15,no,ok,yes,10.8
+2,1,V55,14,aruba-aw,2027-01-17,no,fare-map-hotels-not-all-live,no,3.4
+2,2,bank,1,porto-pt > lisbon-pt,2027-02-05,yes,ok,yes,8.7
+2,2,bank,2,fort-lauderdale-us > boston-us,2027-02-23,yes,ok,yes,9.9
+2,2,bank,14,fort-lauderdale-us,2027-02-01,no,ok,yes,9.6
+2,2,V55,1,yerevan-am > warsaw-pl,2027-02-10,no,fare-map-confirmed-flights-exceed-protected-budget,no,3.3
+2,2,V55,13,fort-lauderdale-us,2027-02-01,no,ok,yes,13.4
+2,2,V55,2,san-jose-cr > medellin-co,2027-02-01,no,fare-map-live-hotels-exceed-protected-budget,no,9.2
+2,2,V55,3,guadalajara-mx,2027-02-01,no,stopped-live-check-time-limit,no,11.7
+2,3,bank,8,baltimore-us,2027-03-10,no,ok,yes,8.9
+2,3,bank,2,calgary-ca,2027-03-17,no,ok,yes,7.6
+2,3,bank,17,boston-us,2027-03-01,no,ok,yes,11.6
+2,3,V55,8,baltimore-us,2027-03-10,no,ok,yes,10.4
+2,3,V55,2,calgary-ca,2027-03-17,no,ok,yes,10.6
+2,3,V55,17,boston-us,2027-03-01,no,ok,yes,13.2
+2,4,bank,2,fort-lauderdale-us,2027-02-01,no,ok,yes,10.6
+2,4,bank,2,regina-ca,2027-02-07,no,ok,yes,7.0
+2,4,bank,1,mexico-city-mx,2027-02-01,no,fare-map-live-hotels-exceed-protected-budget,no,12.6
+2,4,V55,2,fort-lauderdale-us,2027-02-01,no,ok,yes,10.2
+2,4,V55,2,regina-ca,2027-02-07,no,ok,yes,7.9
+2,4,V55,1,mexico-city-mx,2027-02-01,no,fare-map-live-hotels-exceed-protected-budget,no,12.9
+2,5,bank,1,boston-us > guadalajara-mx,2027-01-24,yes,ok,yes,0.4
+2,5,bank,2,porto-pt > faro-pt,2027-01-22,yes,ok,yes,9.9
+2,5,bank,3,atlanta-us > fort-lauderdale-us,2027-01-11,yes,fare-map-final-business-or-date-guard,no,0.4
+2,5,V55,2,marrakech-ma > lisbon-pt,2027-01-22,no,fare-map-live-hotels-exceed-protected-budget,no,13.8
+2,5,V55,2,halifax-ca,2027-01-15,no,ok,yes,0.4
+2,5,V55,1,discovered-sof > frankfurt-de,2027-01-19,no,fare-map-confirmed-flights-exceed-protected-budget,no,3.3
+2,6,bank,1,cartagena-co > fort-lauderdale-us,2027-01-12,yes,ok,yes,9.6
+2,6,bank,2,belgrade-rs > lisbon-pt,2027-01-26,yes,ok,yes,9.8
+2,6,bank,3,boston-us > guadalajara-mx,2027-01-24,yes,ok,yes,0.3
+2,6,V55,1,marrakech-ma > lisbon-pt,2027-01-22,no,ok,yes,13.2
+2,6,V55,20,halifax-ca,2027-01-15,no,ok,yes,0.7
+2,6,V55,2,krakow-pl > frankfurt-de,2027-01-10,no,fare-map-live-hotels-exceed-protected-budget,no,13.0
+2,7,bank,1,paris-fr > madrid-es,2027-02-01,yes,fare-map-live-hotels-exceed-protected-budget,no,10.2
+2,7,bank,2,casablanca-ma > malaga-es,2027-02-01,yes,ok,yes,10.1
+2,7,bank,3,cabo-san-lucas-mx > mexico-city-mx,2027-02-01,yes,ok,yes,13.1
+2,7,V55,7,guadalajara-mx > discovered-swf,2027-02-01,no,fare-map-flights-not-all-live,no,4.8
+2,7,V55,2,guadalajara-mx,2027-02-01,no,ok,yes,0.4
+2,7,V55,2,yerevan-am > tbilisi-ge,2027-02-10,no,fare-map-confirmed-flights-exceed-protected-budget,no,3.2
+2,7,V55,5,san-jose-cr > medellin-co,2027-02-01,no,ok,yes,0.2
+2,7,V55,3,dublin-ie > lisbon-pt,2027-02-19,no,ok,yes,9.4
+2,8,bank,1,vilnius-lt > barcelona-es,2027-03-01,yes,fare-map-live-hotels-exceed-protected-budget,no,10.0
+2,8,bank,2,budapest-hu > lisbon-pt,2027-03-02,yes,ok,yes,10.6
+2,8,bank,3,thessaloniki-gr > vienna-at,2027-03-02,yes,ok,yes,6.4
+2,8,V55,1,frankfurt-de > warsaw-pl,2027-03-06,no,fare-map-final-business-or-date-guard,no,3.3
+2,8,V55,10,cancun-mx,2027-03-01,no,ok,yes,13.2
+2,8,V55,2,belgrade-rs > milan-it,2027-03-10,no,fare-map-final-business-or-date-guard,no,3.4
+2,8,V55,12,baltimore-us,2027-03-10,no,ok,yes,10.0
+2,8,V55,3,guadalajara-mx,2027-03-01,no,ok,yes,10.6
+2,9,bank,1,fort-lauderdale-us > boston-us,2027-01-11,yes,fare-map-live-hotels-exceed-protected-budget,no,10.0
+2,9,bank,1,halifax-ca,2027-01-15,no,ok,yes,7.6
+2,9,bank,8,boston-us,2027-01-15,no,ok,yes,8.1
+2,9,V55,1,fort-lauderdale-us,2027-01-04,no,ok,yes,13.0
+2,9,V55,1,halifax-ca,2027-01-15,no,ok,yes,7.3
+2,9,V55,7,boston-us,2027-01-15,no,ok,yes,10.8
+2,10,bank,1,budapest-hu > malaga-es,2027-02-06,yes,ok,yes,10.1
+2,10,bank,2,madrid-es > porto-pt,2027-02-17,yes,ok,yes,10.2
+2,10,bank,3,cabo-san-lucas-mx > mexico-city-mx,2027-02-01,yes,ok,yes,0.6
+2,10,V55,4,san-jose-cr > medellin-co,2027-02-01,no,ok,yes,0.5
+2,10,V55,2,guadalajara-mx,2027-02-01,no,ok,yes,0.5
+2,10,V55,6,guadalajara-mx > discovered-swf,2027-02-01,no,fare-map-flights-not-all-live,no,1.9
+2,10,V55,11,casablanca-ma > venice-it,2027-02-08,no,fare-map-final-business-or-date-guard,no,3.1
+2,10,V55,17,dublin-ie > lisbon-pt,2027-02-19,no,ok,yes,0.3
+2,11,bank,1,cartagena-co > lima-pe,2027-01-04,yes,ok,yes,8.1
+2,11,bank,2,boston-us > guadalajara-mx,2027-01-24,yes,ok,yes,0.5
+2,11,bank,3,toulouse-fr > marrakech-ma,2027-01-20,yes,ok,yes,10.0
+2,11,V55,2,marrakech-ma > lisbon-pt,2027-01-22,no,ok,yes,0.8
+2,11,V55,20,halifax-ca,2027-01-15,no,ok,yes,0.7
+2,11,V55,3,chisinau-md > tbilisi-ge,2027-01-27,no,fare-map-final-business-or-date-guard,no,0.5
+2,11,V55,2,boston-us,2027-01-15,no,ok,yes,0.3
+2,12,bank,1,madrid-es > porto-pt,2027-02-17,yes,ok,yes,0.8
+2,12,bank,2,casablanca-ma > malaga-es,2027-02-01,yes,ok,yes,0.7
+2,12,bank,3,fort-lauderdale-us > boston-us,2027-02-22,yes,ok,yes,6.4
+2,12,V55,4,marseille-fr > porto-pt,2027-02-10,no,ok,yes,12.9
+2,12,V55,3,guadalajara-mx,2027-02-01,no,ok,yes,0.4
+2,12,V55,3,san-jose-cr > medellin-co,2027-02-01,no,ok,yes,0.6
+2,13,bank,1,vilnius-lt > barcelona-es,2027-03-01,yes,ok,yes,0.6
+2,13,bank,2,thessaloniki-gr > vienna-at,2027-03-02,yes,ok,yes,0.6
+2,13,bank,3,budapest-hu > lisbon-pt,2027-03-02,yes,ok,yes,0.6
+2,13,V55,1,milan-it > warsaw-pl,2027-03-01,no,fare-map-final-business-or-date-guard,no,3.4
+2,13,V55,20,cancun-mx,2027-03-01,no,ok,yes,8.1
+2,13,V55,2,yerevan-am > vienna-at,2027-03-06,no,fare-map-live-hotels-exceed-protected-budget,no,13.1
+2,14,bank,1,warsaw-pl > malaga-es,2027-02-04,yes,ok,yes,10.0
+2,14,bank,2,madrid-es > porto-pt,2027-02-17,yes,ok,yes,0.6
+2,14,bank,3,cabo-san-lucas-mx > mexico-city-mx,2027-02-01,yes,ok,yes,0.7
+2,14,V55,6,marseille-fr > porto-pt,2027-02-10,no,ok,yes,0.7
+2,14,V55,3,guadalajara-mx,2027-02-01,no,ok,yes,0.7
+2,14,V55,3,san-jose-cr > medellin-co,2027-02-01,no,ok,yes,1.0
+2,15,bank,1,boston-us > guadalajara-mx,2027-01-24,yes,ok,yes,10.1
+2,15,bank,2,fort-lauderdale-us > boston-us,2027-01-11,yes,ok,yes,0.5
+2,15,bank,1,halifax-ca,2027-01-15,no,ok,yes,0.5
+2,15,V55,1,marrakech-ma > lisbon-pt,2027-01-22,no,fare-map-live-hotels-exceed-protected-budget,no,13.4
+2,15,V55,1,halifax-ca,2027-01-15,no,ok,yes,0.7
+2,15,V55,2,discovered-sof > frankfurt-de,2027-01-19,no,fare-map-confirmed-flights-exceed-protected-budget,no,3.5
+2,16,bank,1,vilnius-lt > barcelona-es,2027-03-01,yes,ok,yes,0.5
+2,16,bank,2,podgorica-me > copenhagen-dk,2027-03-06,yes,ok,yes,10.1
+2,16,bank,3,budapest-hu > lisbon-pt,2027-03-02,yes,ok,yes,0.5
+2,16,V55,1,copenhagen-dk > warsaw-pl,2027-03-01,no,ok,yes,13.1
+2,16,V55,20,cancun-mx,2027-03-01,no,ok,yes,0.7
+2,16,V55,2,vienna-at > tbilisi-ge,2027-03-10,no,ok,yes,13.1
+2,17,bank,1,cartagena-co > lima-pe,2027-01-04,yes,ok,yes,0.6
+2,17,bank,2,copenhagen-dk > berlin-de,2027-01-12,yes,ok,yes,10.3
+2,17,bank,3,catania-it > valencia-es,2027-01-29,yes,ok,yes,10.0
+2,17,V55,1,marrakech-ma > lisbon-pt,2027-01-22,no,ok,yes,0.7
+2,17,V55,20,halifax-ca,2027-01-15,no,ok,yes,0.6
+2,17,V55,3,chisinau-md > tbilisi-ge,2027-01-27,no,fare-map-final-business-or-date-guard,no,0.4
+2,17,V55,2,dusseldorf-de > milan-it,2027-01-07,no,ok,yes,14.2
+2,18,bank,1,madrid-es > tirana-al,2027-02-17,yes,ok,yes,7.2
+2,18,bank,2,istanbul-tr > gothenburg-se,2027-02-08,yes,ok,yes,10.4
+2,18,bank,3,warsaw-pl > malaga-es,2027-02-04,yes,ok,yes,0.3
+2,18,V55,2,paris-fr > stuttgart-de > yerevan-am,2027-02-10,no,fare-map-confirmed-flights-exceed-protected-budget,no,3.3
+2,18,V55,1,fort-lauderdale-us,2027-02-01,no,ok,yes,13.2
+2,18,V55,5,san-jose-cr > medellin-co,2027-02-01,no,ok,yes,0.6
+2,19,bank,1,budapest-hu > lisbon-pt,2027-03-02,yes,ok,yes,0.6
+2,19,bank,2,casablanca-ma > barcelona-es > riga-lv,2027-03-01,yes,ok,yes,10.0
+2,19,bank,3,sharm-el-sheikh-eg > chisinau-md,2027-03-03,yes,fare-map-confirmed-flights-exceed-protected-budget,no,3.5
+2,19,V55,4,yerevan-am > london-gb,2027-03-06,no,fare-map-final-business-or-date-guard,no,3.3
+2,19,V55,2,new-york-us,2027-03-12,no,ok,yes,13.2
+2,19,V55,18,paris-fr > copenhagen-dk,2027-03-17,no,ok,yes,13.7
+2,20,bank,1,mexico-city-mx > boston-us,2027-01-10,yes,ok,yes,9.1
+2,20,bank,2,copenhagen-dk > berlin-de,2027-01-12,yes,ok,yes,9.9
+2,20,bank,3,boston-us > guadalajara-mx,2027-01-24,yes,ok,yes,0.3
+2,20,V55,13,marrakech-ma > lisbon-pt,2027-01-22,no,ok,yes,0.5
+2,20,V55,20,mexico-city-mx,2027-01-10,no,ok,yes,13.0
+2,20,V55,2,lisbon-pt > dusseldorf-de > chisinau-md,2027-01-15,no,fare-map-confirmed-flights-exceed-protected-budget,no,3.3
+2,21,bank,1,toulouse-fr > marrakech-ma,2027-01-20,yes,ok,yes,0.4
+2,21,bank,2,cancun-mx > boston-us,2027-01-08,yes,ok,yes,8.1
+2,21,bank,3,cartagena-co > lima-pe,2027-01-02,yes,ok,yes,4.6
+2,21,V55,1,cairo-eg > marrakech-ma > lisbon-pt,2027-01-15,no,fare-map-live-hotels-exceed-protected-budget,no,9.7
+2,21,V55,1,fort-lauderdale-us,2027-01-04,no,ok,yes,10.5
+2,21,V55,3,marrakech-ma > lisbon-pt,2027-01-22,no,ok,yes,0.7
+2,22,bank,1,budapest-hu > malaga-es,2027-02-06,yes,ok,yes,0.6
+2,22,bank,2,paris-fr > madrid-es,2027-02-01,yes,ok,yes,0.6
+2,22,bank,3,barcelona-es > casablanca-ma,2027-02-17,yes,ok,yes,0.6
+2,22,V55,1,venice-it > berlin-de > vilnius-lt,2027-02-04,no,fare-map-final-business-or-date-guard,no,3.4
+2,22,V55,3,copenhagen-dk > astana-kz,2027-02-01,no,ok,yes,9.6
+2,22,V55,4,warsaw-pl > tirana-al > istanbul-tr,2027-02-04,no,fare-map-final-business-or-date-guard,no,3.4
+2,22,V55,20,sharjah-ae > rome-it,2027-02-02,no,ok,yes,13.5
+2,23,bank,1,casablanca-ma > barcelona-es > riga-lv,2027-03-01,yes,ok,yes,0.8
+2,23,bank,3,thessaloniki-gr > vienna-at,2027-03-02,yes,ok,yes,0.8
+2,23,bank,4,podgorica-me > copenhagen-dk,2027-03-06,yes,ok,yes,0.9
+2,23,V55,2,london-gb > krakow-pl > tbilisi-ge,2027-03-02,no,ok,yes,13.0
+2,23,V55,3,frankfurt-de > warsaw-pl,2027-03-06,no,fare-map-final-business-or-date-guard,no,0.5
+2,23,V55,4,copenhagen-dk > venice-it > vienna-at,2027-03-01,no,ok,yes,13.7
+2,23,V55,1,london-gb,2027-03-02,no,ok,yes,8.5
+2,24,bank,2,fort-lauderdale-us > boston-us,2027-02-22,yes,ok,yes,5.3
+2,24,bank,3,cabo-san-lucas-mx > mexico-city-mx,2027-02-01,yes,ok,yes,12.7
+2,24,bank,6,san-jose-cr > medellin-co,2027-02-01,no,ok,yes,7.5
+2,24,V55,3,san-jose-cr > medellin-co,2027-02-01,no,ok,yes,11.2
+2,24,V55,8,san-jose-cr > new-york-us,2027-02-01,no,ok,yes,13.0
+2,24,V55,10,casablanca-ma > barcelona-es,2027-02-08,no,fare-map-live-hotels-exceed-protected-budget,no,10.7
+2,24,V55,12,san-juan-pr > fort-lauderdale-us,2027-02-05,no,fare-map-live-hotels-exceed-protected-budget,no,9.1
+2,25,bank,1,algiers-dz > barcelona-es,2027-01-29,yes,ok,yes,0.5
+2,25,bank,2,cartagena-co > fort-lauderdale-us,2027-01-12,yes,ok,yes,0.6
+2,25,bank,4,belgrade-rs > lisbon-pt,2027-01-26,yes,ok,yes,0.5
+2,25,V55,1,cairo-eg > marrakech-ma > lisbon-pt,2027-01-15,no,ok,yes,0.9
+2,25,V55,2,paris-fr > bologna-it > stockholm-se,2027-01-11,no,ok,yes,12.8
+2,25,V55,5,marrakech-ma > lisbon-pt,2027-01-22,no,ok,yes,0.6
+3,101,bank+6s,1,boston-us > guadalajara-mx,2027-01-24,yes,ok,yes,7.9
+3,101,bank+6s,2,porto-pt > lisbon-pt,2027-01-08,yes,ok,yes,6.9
+3,101,bank+6s,3,atlanta-us > fort-lauderdale-us,2027-01-11,yes,fare-map-final-business-or-date-guard,no,0.4
+3,101,bank+6s,4,porto-pt > faro-pt,2027-01-22,yes,stopped-live-check-time-limit,no,7.1
+3,101,V55,2,belgrade-rs > lisbon-pt,2027-01-26,no,fare-map-live-hotels-exceed-protected-budget,no,10.9
+3,101,V55,3,halifax-ca,2027-01-15,no,ok,yes,0.7
+3,101,V55,4,chisinau-md > tbilisi-ge,2027-01-27,no,fare-map-confirmed-flights-exceed-protected-budget,no,0.4
+3,101,V55,8,boston-us,2027-01-15,no,ok,yes,0.5
+3,102,bank+6s,1,cancun-mx,2027-03-01,no,ok,yes,9.0
+3,102,bank+6s,11,baltimore-us,2027-03-10,no,ok,yes,6.0
+3,102,bank+6s,2,calgary-ca,2027-03-17,no,ok,yes,4.0
+3,102,V55,1,cancun-mx,2027-03-01,no,ok,yes,12.6
+3,102,V55,11,baltimore-us,2027-03-10,no,ok,yes,7.4
+3,102,V55,2,calgary-ca,2027-03-17,no,ok,yes,5.6
+3,103,bank+6s,1,baltimore-us,2027-03-10,no,fare-map-live-hotels-exceed-protected-budget,no,7.8
+3,103,bank+6s,1,winnipeg-ca,2027-03-18,no,ok,yes,7.6
+3,103,bank+6s,3,fort-lauderdale-us,2027-03-01,no,ok,yes,9.2
+3,103,V55,1,baltimore-us,2027-03-10,no,fare-map-live-hotels-exceed-protected-budget,no,8.9
+3,103,V55,1,winnipeg-ca,2027-03-18,no,ok,yes,9.5
+3,103,V55,3,fort-lauderdale-us,2027-03-01,no,ok,yes,9.9
+3,104,bank+6s,1,baltimore-us,2027-03-10,no,fare-map-live-hotels-exceed-protected-budget,no,0.5
+3,104,bank+6s,1,winnipeg-ca,2027-03-18,no,ok,yes,0.4
+3,104,bank+6s,3,fort-lauderdale-us,2027-03-01,no,ok,yes,0.5
+3,104,bank+6s,2,guadalajara-mx,2027-03-01,no,ok,yes,0.2
+3,104,V55,1,baltimore-us,2027-03-10,no,fare-map-live-hotels-exceed-protected-budget,no,0.5
+3,104,V55,1,winnipeg-ca,2027-03-18,no,ok,yes,0.4
+3,104,V55,3,fort-lauderdale-us,2027-03-01,no,ok,yes,0.5
+3,104,V55,2,guadalajara-mx,2027-03-01,no,ok,yes,0.1
+3,105,bank+6s,1,boston-us > guadalajara-mx,2027-01-24,yes,ok,yes,0.8
+3,105,bank+6s,2,porto-pt > lisbon-pt,2027-01-08,yes,ok,yes,0.7
+3,105,bank+6s,3,atlanta-us > fort-lauderdale-us,2027-01-11,yes,fare-map-final-business-or-date-guard,no,0.7
+3,105,bank+6s,5,marrakech-ma > lisbon-pt,2027-01-22,no,ok,yes,6.0
+3,105,V55,1,marrakech-ma > lisbon-pt,2027-01-22,no,ok,yes,9.3
+3,105,V55,2,halifax-ca,2027-01-15,no,ok,yes,0.6
+3,105,V55,2,krakow-pl > frankfurt-de,2027-01-10,no,fare-map-live-hotels-exceed-protected-budget,no,13.9
+3,106,bank+6s,1,fort-lauderdale-us > boston-us,2027-01-11,yes,ok,yes,6.5
+3,106,bank+6s,1,halifax-ca,2027-01-15,no,ok,yes,6.0
+3,106,bank+6s,10,boston-us,2027-01-15,no,ok,yes,6.2
+3,106,V55,1,fort-lauderdale-us,2027-01-04,no,ok,yes,8.3
+3,106,V55,1,halifax-ca,2027-01-15,no,ok,yes,10.6
+3,106,V55,9,boston-us,2027-01-15,no,ok,yes,10.4
+3,107,bank+6s,1,boston-us > guadalajara-mx,2027-01-24,yes,ok,yes,0.4
+3,107,bank+6s,2,atlanta-us > fort-lauderdale-us,2027-01-11,yes,fare-map-final-business-or-date-guard,no,0.3
+3,107,bank+6s,3,porto-pt > lisbon-pt,2027-01-08,yes,ok,yes,0.4
+3,107,bank+6s,5,marrakech-ma > lisbon-pt,2027-01-22,no,ok,yes,0.2
+3,107,V55,1,marrakech-ma > lisbon-pt,2027-01-22,no,ok,yes,0.7
+3,107,V55,20,halifax-ca,2027-01-15,no,ok,yes,0.7
+3,107,V55,2,krakow-pl > frankfurt-de,2027-01-10,no,fare-map-live-hotels-exceed-protected-budget,no,5.8
+3,107,V55,9,discovered-sof > frankfurt-de,2027-01-19,no,fare-map-live-hotels-exceed-protected-budget,no,5.8
+3,108,bank+6s,1,porto-pt > lisbon-pt,2027-02-05,yes,ok,yes,6.3
+3,108,bank+6s,2,fort-lauderdale-us > boston-us,2027-02-23,yes,fare-map-hotels-not-all-live,no,11.0
+3,108,bank+6s,3,guadalajara-mx,2027-02-01,no,ok,yes,6.1
+3,108,V55,6,guadalajara-mx > discovered-swf,2027-02-01,no,fare-map-flights-not-all-live,no,0.3
+3,108,V55,20,guadalajara-mx,2027-02-01,no,ok,yes,10.1
+3,108,V55,2,porto-pt > yerevan-am,2027-02-05,no,fare-map-live-hotels-exceed-protected-budget,no,10.0
+3,108,V55,2,fort-lauderdale-us,2027-02-01,no,ok,yes,13.0
+3,109,bank+6s,1,fort-lauderdale-us > boston-us,2027-02-23,yes,ok,yes,6.4
+3,109,bank+6s,2,porto-pt > lisbon-pt,2027-02-05,yes,ok,yes,0.5
+3,109,bank+6s,20,guadalajara-mx,2027-02-01,no,ok,yes,0.5
+3,109,V55,1,yerevan-am > tbilisi-ge,2027-02-10,no,fare-map-confirmed-flights-exceed-protected-budget,no,0.4
+3,109,V55,18,guadalajara-mx,2027-02-01,no,ok,yes,0.5
+3,109,V55,3,san-jose-cr > medellin-co,2027-02-01,no,ok,yes,0.5
+3,109,V55,4,chisinau-md > milan-it,2027-02-10,no,fare-map-live-hotels-exceed-protected-budget,no,8.8
+3,110,bank+6s,1,budapest-hu > lisbon-pt,2027-03-02,yes,ok,yes,7.4
+3,110,bank+6s,2,vilnius-lt > barcelona-es,2027-03-01,yes,fare-map-live-hotels-exceed-protected-budget,no,6.5
+3,110,bank+6s,3,thessaloniki-gr > vienna-at,2027-03-02,yes,ok,yes,6.1
+3,110,bank+6s,15,guadalajara-mx > cabo-san-lucas-mx,2027-03-01,no,ok,yes,4.5
+3,110,V55,12,guadalajara-mx > cabo-san-lucas-mx,2027-03-01,no,ok,yes,11.6
+3,110,V55,17,cancun-mx,2027-03-01,no,ok,yes,10.6
+3,110,V55,1,milan-it > frankfurt-de,2027-03-01,no,fare-map-final-business-or-date-guard,no,0.4
+3,110,V55,1,winnipeg-ca,2027-03-18,no,ok,yes,9.0
+3,111,bank+6s,1,madrid-es > tirana-al,2027-02-17,yes,fare-map-live-hotels-exceed-protected-budget,no,9.0
+3,111,bank+6s,2,prague-cz > malaga-es,2027-02-09,yes,ok,yes,5.9
+3,111,bank+6s,3,cabo-san-lucas-mx > mexico-city-mx,2027-02-01,yes,ok,yes,6.6
+3,111,bank+6s,1,paris-fr,2027-02-10,no,stopped-live-check-time-limit,no,6.0
+3,111,V55,9,punta-cana-do > fort-lauderdale-us,2027-02-01,no,ok,yes,13.6
+3,111,V55,4,guadalajara-mx,2027-02-01,no,ok,yes,0.8
+3,111,V55,3,san-jose-cr > medellin-co,2027-02-01,no,ok,yes,2.2
+3,112,bank+6s,1,belgrade-rs > lisbon-pt,2027-01-26,yes,fare-map-hotels-not-all-live,no,9.1
+3,112,bank+6s,2,cartagena-co > lima-pe,2027-01-04,yes,ok,yes,5.8
+3,112,bank+6s,3,boston-us > guadalajara-mx,2027-01-24,yes,ok,yes,3.3
+3,112,V55,2,marrakech-ma > lisbon-pt,2027-01-22,no,ok,yes,5.1
+3,112,V55,20,halifax-ca,2027-01-15,no,ok,yes,3.3
+3,112,V55,11,discovered-swf > guadalajara-mx,2027-01-22,no,stopped-live-check-time-limit,no,15.0
+3,113,bank+6s,1,belgrade-rs > lisbon-pt,2027-01-26,yes,ok,yes,8.0
+3,113,bank+6s,2,catania-it > valencia-es,2027-01-29,yes,ok,yes,6.3
+3,113,bank+6s,3,toulouse-fr > marrakech-ma,2027-01-20,yes,ok,yes,6.0
+3,113,V55,4,marrakech-ma > lisbon-pt,2027-01-22,no,ok,yes,0.7
+3,113,V55,20,halifax-ca,2027-01-15,no,ok,yes,0.7
+3,113,V55,3,chisinau-md > tbilisi-ge,2027-01-27,no,fare-map-final-business-or-date-guard,no,3.2
+3,113,V55,11,discovered-swf > guadalajara-mx,2027-01-22,no,fare-map-flights-not-all-live,no,3.1
+3,113,V55,7,medellin-co > austin-us,2027-01-15,no,stopped-live-check-time-limit,no,8.7
+3,114,bank+6s,1,budapest-hu > lisbon-pt,2027-03-02,yes,ok,yes,0.6
+3,114,bank+6s,2,vilnius-lt > barcelona-es,2027-03-01,yes,ok,yes,0.6
+3,114,bank+6s,3,thessaloniki-gr > vienna-at,2027-03-02,yes,ok,yes,0.6
+3,114,V55,14,guadalajara-mx > cabo-san-lucas-mx,2027-03-01,no,ok,yes,0.5
+3,114,V55,1,cancun-mx,2027-03-01,no,ok,yes,0.5
+3,114,V55,2,belgrade-rs > vienna-at,2027-03-10,no,fare-map-final-business-or-date-guard,no,0.4
+3,114,V55,5,podgorica-me > copenhagen-dk,2027-03-06,no,fare-map-live-hotels-exceed-protected-budget,no,7.3
+3,114,V55,19,rome-it,2027-03-17,no,stopped-live-check-time-limit,no,7.1
+3,115,bank+6s,1,toulouse-fr > marrakech-ma,2027-01-20,yes,ok,yes,0.4
+3,115,bank+6s,2,catania-it > valencia-es,2027-01-29,yes,ok,yes,0.4
+3,115,bank+6s,3,belgrade-rs > lisbon-pt,2027-01-26,yes,ok,yes,3.4
+3,115,V55,4,marrakech-ma > lisbon-pt,2027-01-22,no,ok,yes,3.5
+3,115,V55,20,halifax-ca,2027-01-15,no,ok,yes,0.6
+3,115,V55,3,chisinau-md > tbilisi-ge,2027-01-27,no,fare-map-final-business-or-date-guard,no,0.4
+3,115,V55,2,boston-us,2027-01-15,no,ok,yes,2.9
+3,116,bank+6s,1,vilnius-lt > barcelona-es,2027-03-01,yes,ok,yes,0.5
+3,116,bank+6s,2,budapest-hu > lisbon-pt,2027-03-02,yes,ok,yes,0.5
+3,116,bank+6s,3,thessaloniki-gr > vienna-at,2027-03-02,yes,ok,yes,0.5
+3,116,V55,4,paris-fr > copenhagen-dk,2027-03-17,no,ok,yes,10.7
+3,116,V55,20,cancun-mx,2027-03-01,no,ok,yes,4.2
+3,116,V55,3,guadalajara-mx > cabo-san-lucas-mx,2027-03-01,no,ok,yes,0.4
+3,117,bank+6s,1,prague-cz > malaga-es,2027-02-09,yes,ok,yes,6.3
+3,117,bank+6s,2,madrid-es > porto-pt,2027-02-17,yes,ok,yes,5.1
+3,117,bank+6s,3,cabo-san-lucas-mx > mexico-city-mx,2027-02-01,yes,ok,yes,3.7
+3,117,V55,1,yerevan-am > dublin-ie,2027-02-10,no,fare-map-live-hotels-exceed-protected-budget,no,0.6
+3,117,V55,4,guadalajara-mx,2027-02-01,no,ok,yes,3.6
+3,117,V55,3,san-jose-cr > medellin-co,2027-02-01,no,ok,yes,3.3
+3,117,V55,2,warsaw-pl > cairo-eg,2027-02-04,no,stopped-live-check-time-limit,no,11.4
+3,118,bank+6s,2,catania-it > valencia-es,2027-01-29,yes,ok,yes,1.0
+3,118,bank+6s,4,cartagena-co > lima-pe,2027-01-02,yes,ok,yes,6.2
+3,118,bank+6s,5,algiers-dz > barcelona-es,2027-01-29,yes,ok,yes,9.3
+3,118,V55,1,cairo-eg > marrakech-ma > lisbon-pt,2027-01-15,no,fare-map-live-hotels-exceed-protected-budget,no,12.1
+3,118,V55,2,paris-fr > bologna-it > baku-az,2027-01-11,no,fare-map-live-total-exceeds-protected-budget,no,3.1
+3,118,V55,8,hurghada-eg > london-gb,2027-01-21,no,fare-map-live-total-exceeds-protected-budget,no,3.4
+3,118,V55,5,marrakech-ma > lisbon-pt,2027-01-22,no,ok,yes,0.3
+3,119,bank+6s,1,boston-us > guadalajara-mx,2027-01-24,yes,ok,yes,7.2
+3,119,bank+6s,2,algiers-dz > barcelona-es,2027-01-29,yes,ok,yes,0.5
+3,119,bank+6s,3,toulouse-fr > marrakech-ma,2027-01-20,yes,ok,yes,0.7
+3,119,V55,2,milan-it > dusseldorf-de,2027-01-26,no,ok,yes,13.6
+3,119,V55,20,halifax-ca,2027-01-15,no,ok,yes,0.8
+3,119,V55,3,marrakech-ma > lisbon-pt,2027-01-22,no,ok,yes,1.1
+3,120,bank+6s,1,copenhagen-dk > berlin-de,2027-01-12,yes,ok,yes,0.7
+3,120,bank+6s,2,belgrade-rs > lisbon-pt,2027-01-26,yes,ok,yes,0.7
+3,120,bank+6s,3,catania-it > valencia-es,2027-01-29,yes,ok,yes,0.8
+3,120,V55,1,marrakech-ma > lisbon-pt,2027-01-22,no,ok,yes,0.9
+3,120,V55,20,halifax-ca,2027-01-15,no,ok,yes,0.7
+3,120,V55,3,discovered-sof > frankfurt-de,2027-01-19,no,ok,yes,3.5
+3,121,bank+6s,1,paris-fr > madrid-es,2027-02-01,yes,ok,yes,6.5
+3,121,bank+6s,2,prague-cz > malaga-es,2027-02-09,yes,ok,yes,0.3
+3,121,bank+6s,3,fort-lauderdale-us > boston-us,2027-02-22,yes,ok,yes,3.5
+3,121,V55,1,yerevan-am > dublin-ie,2027-02-10,no,fare-map-live-hotels-exceed-protected-budget,no,3.5
+3,121,V55,4,guadalajara-mx,2027-02-01,no,ok,yes,6.6
+3,121,V55,3,san-jose-cr > medellin-co,2027-02-01,no,ok,yes,0.6
+3,121,V55,2,warsaw-pl > cairo-eg,2027-02-04,no,ok,yes,0.8
+3,122,bank+6s,1,warsaw-pl > malaga-es,2027-02-04,yes,ok,yes,6.1
+3,122,bank+6s,2,prague-cz > madrid-es > casablanca-ma,2027-02-09,yes,ok,yes,9.3
+3,122,bank+6s,3,istanbul-tr > gothenburg-se,2027-02-08,yes,ok,yes,7.2
+3,122,V55,2,warsaw-pl > tirana-al > istanbul-tr,2027-02-04,no,fare-map-final-business-or-date-guard,no,3.4
+3,122,V55,3,warsaw-pl > tirana-al > vilnius-lt,2027-02-04,no,fare-map-final-business-or-date-guard,no,3.4
+3,122,V55,6,london-gb > vilnius-lt,2027-02-01,no,ok,yes,14.1
+3,122,V55,2,fort-lauderdale-us,2027-02-01,no,ok,yes,8.2
+3,122,V55,10,copenhagen-dk > astana-kz,2027-02-01,no,ok,yes,6.2
+3,123,bank+6s,2,fort-lauderdale-us > boston-us,2027-02-22,yes,ok,yes,5.9
+3,123,bank+6s,3,cabo-san-lucas-mx > mexico-city-mx,2027-02-01,yes,ok,yes,5.9
+3,123,bank+6s,6,san-jose-cr > medellin-co,2027-02-01,no,ok,yes,6.2
+3,123,V55,3,san-jose-cr > medellin-co,2027-02-01,no,ok,yes,10.0
+3,123,V55,5,budapest-hu > bari-it > barcelona-es,2027-02-06,no,ok,yes,12.7
+3,123,V55,8,san-jose-cr > new-york-us,2027-02-01,no,ok,yes,9.9
+3,124,bank+6s,1,warsaw-pl > malaga-es,2027-02-04,yes,ok,yes,0.5
+3,124,bank+6s,2,istanbul-tr > gothenburg-se,2027-02-08,yes,ok,yes,0.5
+3,124,bank+6s,3,madrid-es > dusseldorf-de,2027-02-10,yes,ok,yes,6.4
+3,124,V55,2,paris-fr > stuttgart-de > yerevan-am,2027-02-10,no,fare-map-confirmed-flights-exceed-protected-budget,no,0.4
+3,124,V55,3,warsaw-pl > tirana-al > belgrade-rs,2027-02-04,no,fare-map-final-business-or-date-guard,no,3.4
+3,124,V55,6,london-gb > vilnius-lt,2027-02-01,no,ok,yes,0.5
+3,124,V55,11,copenhagen-dk > astana-kz,2027-02-01,no,ok,yes,0.3
+3,125,bank+6s,2,cabo-san-lucas-mx > mexico-city-mx,2027-02-01,yes,ok,yes,0.4
+3,125,bank+6s,3,fort-lauderdale-us > boston-us,2027-02-22,yes,ok,yes,0.4
+3,125,bank+6s,6,san-jose-cr > medellin-co,2027-02-01,no,ok,yes,0.4
+3,125,V55,3,san-jose-cr > medellin-co,2027-02-01,no,ok,yes,0.8
+3,125,V55,6,fort-lauderdale-us > medellin-co,2027-02-01,no,fare-map-hotels-not-all-live,no,15.2
+3,125,V55,7,cancun-mx > guatemala-city-gt,2027-02-10,no,ok,yes,13.6
+3,125,V55,9,san-jose-cr > new-york-us,2027-02-01,no,ok,yes,1.0
