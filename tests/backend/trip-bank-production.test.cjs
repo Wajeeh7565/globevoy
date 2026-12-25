@@ -74,6 +74,11 @@ test('a supplier refusal, lost answers or an unexpected fault end the run, call 
   }
 });
 
+test('when the table does not answer, the checker asks nobody and calls for attention', async () => {
+  const s = setup(); s.table.fail(true); const r = await s.run(); assert.deepEqual([r.ok, r.state, r.why, r.attention], [false, 'stopped', 'error-ServiceUnavailable', ['error-ServiceUnavailable']]); assert.equal(s.asked.legs.length, 0); assert.equal(s.logs.length, 1);
+  s.table.fail(false); const put = s.table.dynamo.send; s.deps.dynamo = { send: c => c.input.Item ? Promise.reject(Object.assign(Error('x'), { name: 'ProvisionedThroughputExceededException' })) : put(c) }; const w = await s.run(); assert.equal(w.state, 'stopped'); assert.equal(s.asked.legs.length, 0, 'spending that cannot be written down is not started');
+});
+
 test('trips expire 36 hours after their flights were seen when the checker stops, and nothing is made younger', async () => {
   const s = setup(); await s.run(); s.at(NOW + 36 * HOUR - 60000); assert.ok((await s.load()).groups.size > 0); s.at(NOW + 36 * HOUR + 1000); assert.equal((await s.load()).groups.size, 0);
   const t = setup(); for (let h = 0; h <= 44; h += 4) { t.at(NOW + h * HOUR); await t.run(); const { groups } = await t.load(); for (const g of groups.values()) for (const v of g.variants.values()) assert.ok(v.until - (NOW + h * HOUR) > 0 && v.until <= Math.min(...v.legs.map(l => l.observedAt)) + 36 * HOUR); }

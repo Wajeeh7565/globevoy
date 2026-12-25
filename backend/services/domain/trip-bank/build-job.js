@@ -46,13 +46,15 @@ async function handler(event, context = {}, deps = {}) {
   if (!deps.checkLeg && (env.IGNAV_QUOTA_ENABLED !== 'on' || !flightGuard._internal.config(env)?.purposeCaps['trip-bank'])) return { ok: false, reason: 'no-flight-allowance' };
   if (!deps.checkStay && (env.NUITEE_QUOTA_ENABLED !== 'on' || !hotelGuard.config(env)?.purposeCaps['trip-bank'])) return { ok: false, reason: 'no-hotel-allowance' };
   const now = clock(), day = iso(now), origin = require('../opportunities/opportunity-world').resolveOrigin('Toronto (YYZ)'), home = origin.homeCode, me = randomUUID();
-  if ((await M.readOne('TBCTRL', 'BRAKE', options))?.v?.on === true) { log({ state: 'brake', day }); return { ok: true, state: 'brake' }; }
+  const failed = e => { const why = 'error-' + String(e?.name || 'unknown').slice(0, 40); log({ state: 'stopped', day, why, attention: [why] }); return { ok: false, state: 'stopped', day, why, attention: [why] }; };
+  let brake, before; try { [brake, before] = await Promise.all([M.readOne('TBCTRL', 'BRAKE', options), M.readOne('TBCTRL', 'RUN#' + home, options)]); } catch (e) { return failed(e); } // without its rows it asks nobody
+  if (brake?.v?.on === true) { log({ state: 'brake', day }); return { ok: true, state: 'brake' }; }
 
   // One run at a time. The row also keeps what was spent today; a run that was cut off left its count there.
-  const before = await M.readOne('TBCTRL', 'RUN#' + home, options), run = before?.v?.day === day ? { ...before.v } : { day, flights: 0, stays: 0, runs: 0, checked: 0, passed: 0 }; run.runs++;
+  const run = before?.v?.day === day ? { ...before.v } : { day, flights: 0, stays: 0, runs: 0, checked: 0, passed: 0 }; run.runs++;
   const save = until => M.send(options, 'PutItemCommand', { TableName: M.table(options), Item: { ...M.row('TBCTRL', 'RUN#' + home, run, clock()), owner: { S: me }, until: { N: String(until) } },
     ConditionExpression: 'attribute_not_exists(pk) OR #until < :now OR #owner = :own', ExpressionAttributeNames: { '#until': 'until', '#owner': 'owner' }, ExpressionAttributeValues: { ':now': { N: String(clock()) }, ':own': { S: me } } });
-  try { await save(now + LEASE_MS); } catch (e) { if (e.name === 'ConditionalCheckFailedException') return { ok: true, state: 'running', note: 'another run is working' }; throw e; }
+  try { await save(now + LEASE_MS); } catch (e) { if (e.name === 'ConditionalCheckFailedException') return { ok: true, state: 'running', note: 'another run is working' }; return failed(e); }
   // attention: what a person should look at; the alarm sends an e-mail when the line holds this word.
   const attention = new Set(), end = async (state, extra = {}) => { await save(0).catch(() => {}); if (state !== 'done') attention.add(extra.why || state);
     const out = { state, day, today: { flights: run.flights, stays: run.stays, runs: run.runs }, ...extra, ...(attention.size ? { attention: [...attention] } : {}) }; log(out); return { ok: state === 'done', ...out }; };

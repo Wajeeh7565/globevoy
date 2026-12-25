@@ -33,7 +33,7 @@ function createSite({ root, world: worldFile, snapshot, settings, cache, seed = 
     let text = memo.get(k);
     if (!text) {
       if (file && fs.existsSync(file)) text = zlib.gunzipSync(fs.readFileSync(file)).toString('utf8');
-      else { text = JSON.stringify(await real(q, { ...o, now: planNow })); if (file) { fs.mkdirSync(cache, { recursive: true }); const t = file + '.' + process.pid; fs.writeFileSync(t, zlib.gzipSync(text, { level: 4 })); fs.renameSync(t, file); } }
+      else { text = JSON.stringify(await real(q, { ...o, now: planNow })); if (file) { fs.mkdirSync(cache, { recursive: true }); const t = file + '.' + process.pid; fs.writeFileSync(t, zlib.gzipSync(text, { level: 4 })); try { fs.renameSync(t, file); } catch (_) { fs.rmSync(t, { force: true }); /* another run just wrote the same answer */ } } }
       memo.set(k, text); if (memo.size > 40) memo.delete(memo.keys().next().value);
     }
     return JSON.parse(text);
