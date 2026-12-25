@@ -50,10 +50,10 @@ function createSite({ root, world: worldFile, snapshot, settings, cache, seed = 
     const cards = [...new Map([result?.tour, ...(result?.tours || [])].filter(Boolean).map(t => [t.tourId, t])).values()], mine = sent.slice(from); logs.length = mark;
     return { result, out: { ms: clock.now() - t0, reason: result?.reason || result?.error || null, trips: cards.map(line), checks: (telemetry?.attempts || []).map(a => ({ c: a.cities, ok: a.shown === true || a.reason === 'ok', why: a.reason, plan: a.planned && [a.planned.flightsUsd, a.planned.hotelsUsd, a.planned.protectedUsd], live: a.live && [Math.round(a.live.confirmedFlightMinor / 100 * CAD) || null, a.live.allStaysQuoted ? a.live.hotelsUsd : null] })), flights: mine.filter(s => s.provider === 'flights').length, stays: mine.filter(s => s.provider === 'hotels').length, bank, ideas: (result?.supplement?.explore?.ideas || []).length } };
   }
-  // The customer's click on one Explore idea of that answer.
+  // The customer's click on one Explore idea of that answer. EXPLORE_SENDS: another request allowance for it, to compare.
   async function click(result, idea) {
     phase = 'explore'; const from = sent.length, t0 = clock.now(), mark = logs.length, r = await clock.until(selective.handle({ rawPath: '/api/explore-selection', headers: { origin: 'https://globevoy.com', 'content-type': 'application/json' }, requestContext: { http: { method: 'POST' } }, body: JSON.stringify({ token: result.supplement.explore.token, key: idea.key }) },
-      { getRemainingTimeInMillis: () => 88000 - (clock.now() - t0) }, {}, (a, b) => getGeneratedTour(a, { ...b, ...inject(), getRemainingTimeInMillis: () => 88000 - (clock.now() - t0) })));
+      { getRemainingTimeInMillis: () => 88000 - (clock.now() - t0) }, {}, (a, b) => getGeneratedTour(a, { ...b, ...inject(), ...(process.env.EXPLORE_SENDS ? { liveCheckMaxSends: Number(process.env.EXPLORE_SENDS) } : {}), getRemainingTimeInMillis: () => 88000 - (clock.now() - t0) })));
     const b = JSON.parse(r.body), note = logs.slice(mark).find(a => a[0] === 'GV_EXPLORE_021'), mine = sent.slice(from); logs.length = mark;
     return { ok: b.ok === true, why: b.ok ? null : b.reason, code: note ? JSON.parse(note[1]).code || null : null, total: b.tour?.displayBudget?.lineItems?.exactTotal ?? null, ms: clock.now() - t0, flights: mine.filter(s => s.provider === 'flights').length, stays: mine.filter(s => s.provider === 'hotels').length };
   }
