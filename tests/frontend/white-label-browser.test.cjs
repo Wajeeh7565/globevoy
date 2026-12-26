@@ -14,6 +14,7 @@ for (const mobile of [false, true]) test(mobile ? 'mobile journeys' : 'desktop j
   const browser = await chromium.launch({ headless: true, executablePath: process.env.GLOBEVOY_TEST_BROWSER_PATH, args: ['--disable-background-networking'] });
   try {
     const ctx = await browser.newContext({ viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }, isMobile: mobile, hasTouch: mobile, reducedMotion: 'reduce', serviceWorkers: 'block' });
+    await ctx.addInitScript(() => sessionStorage.setItem('globevoy.search.started.v1', '1')); // a visitor who searched from the homepage form
     await ctx.route('**/*', r => (new URL(r.request().url()).origin === site ? r.continue() : r.abort()));
     const page = await ctx.newPage(), errors = [];
     page.setDefaultTimeout(9000);
@@ -153,6 +154,7 @@ test('switched off, the pages show and link exactly what they do today', { timeo
   const browser = await chromium.launch({ headless: true, executablePath: process.env.GLOBEVOY_TEST_BROWSER_PATH, args: ['--disable-background-networking'] });
   try {
     const page = await browser.newPage(), asked = [];
+    await page.addInitScript(() => sessionStorage.setItem('globevoy.search.started.v1', '1')); // a visitor who searched from the homepage form
     page.on('request', r => asked.push(r.url()));
     await page.route('**/*', r => (new URL(r.request().url()).origin === site ? r.continue() : r.abort()));
     await page.goto(site + '/results.html?origin=Toronto%20%28YYZ%29&budget=6000&adults=3&currency=CAD');
@@ -176,6 +178,7 @@ test('release settings show flight and hotel searches on the booking page', { ti
   const browser = await chromium.launch({ headless: true, executablePath: process.env.GLOBEVOY_TEST_BROWSER_PATH, args: ['--disable-background-networking'] });
   try {
     const page = await browser.newPage();
+    await page.addInitScript(() => sessionStorage.setItem('globevoy.search.started.v1', '1')); // a visitor who searched from the homepage form
     await page.route('**/*', r => (new URL(r.request().url()).origin === site ? r.continue() : r.abort()));
     await page.goto(site + '/results.html?origin=Toronto%20%28YYZ%29&budget=6000&adults=3&currency=CAD');
     await page.locator('#results').waitFor();
@@ -199,6 +202,7 @@ for (const [name, party] of Object.entries(PARTIES)) test('failed checks for a '
   const browser = await chromium.launch({ headless: true, executablePath: process.env.GLOBEVOY_TEST_BROWSER_PATH, args: ['--disable-background-networking'] });
   try {
     const page = await browser.newPage({ viewport: { width: 360, height: 740 }, reducedMotion: 'reduce' });
+    await page.addInitScript(() => sessionStorage.setItem('globevoy.search.started.v1', '1')); // a visitor who searched from the homepage form
     page.setDefaultTimeout(9000);
     await page.route('**/*', r => (new URL(r.request().url()).origin === site ? r.continue() : r.abort()));
     await page.goto(site + '/results.html?origin=Toronto%20%28YYZ%29&budget=6000&adults=' + party.adults + '&currency=CAD');

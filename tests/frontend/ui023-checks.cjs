@@ -69,6 +69,7 @@ module.exports = ({fixture,localFile,issue,verify,SECRET,SITE,origin,tripDates})
         await t.test(String(width),async()=>{
           const height=({320:667,360:800,375:812,390:844,430:932,520:860,768:1024,1024:768,1440:900,1920:1080})[width];
           const ctx=await browser.newContext({viewport:{width,height},hasTouch:width<=768,isMobile:width<=768,serviceWorkers:'block'});
+          await ctx.addInitScript(() => sessionStorage.setItem('globevoy.search.started.v1', '1')); // a visitor who searched from the homepage form
           const data=payload(),errors=[],calls=[];
           let release,reason;
           await ctx.route('**/*',async r=>{

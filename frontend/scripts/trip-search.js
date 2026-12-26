@@ -33,6 +33,20 @@
     return 'results.html?' + p.toString();
   }
 
+  // GV-ONE-SEARCH-001: a results address is also opened by Google-Read-Aloud, link scanners and previews, each in a browser of its
+  // own, and every opening was a full paid search. So a search runs by itself only in the tab where the visitor started it
+  // (homepage form, or one tap on the results page). Kept for the tab only; holds nothing about the visitor or the search.
+  const STARTED_KEY = 'globevoy.search.started.v1';
+  let startedHere = false;
+  function startSearch() {
+    startedHere = true;
+    try { sessionStorage.setItem(STARTED_KEY, '1'); } catch (_) { /* storage blocked: this page only */ }
+  }
+  function searchStarted() {
+    if (startedHere) return true;
+    try { return sessionStorage.getItem(STARTED_KEY) === '1'; } catch (_) { return false; }
+  }
+
   function readSearch(query) {
     const q = query || new URLSearchParams(location.search);
     const month = q.get('month') || q.get('preferredMonth') || '';
@@ -482,8 +496,10 @@
         requestError?.code === 'timeout' ? 'timeout' : 'api_error');
     }
     if (pageHideEpoch !== startHideEpoch || memberId() !== owner) throw Error('interrupted');
-    if (refresh && payload?.noTrip && !payload.poolMode && !payload.tour && !payload.tours?.length) {
-      return complete({ at: Date.now(), trips: [], noTrip: payload.noTrip, poolRemaining: 0 }, 'empty');
+    // "Nothing fits" is a complete answer, also without poolMode: the server leaves the marker out when no route fits the
+    // budget at all. Asking again per option could only repeat it (GV-ONE-SEARCH-001).
+    if (payload?.noTrip && !payload.poolMode && !payload.tour && !payload.tours?.length) {
+      return complete({ at: Date.now(), trips: [], noTrip: payload.noTrip, failed: false, poolSize: 0, poolRemaining: 0 }, 'empty');
     }
     if (payload && (payload.poolMode || hasPortfolio(payload.tour) ||
         (Array.isArray(payload.tours) && payload.tours.some(hasPortfolio)))) {
@@ -685,7 +701,7 @@
   window.GlobevoyTripSearch = Object.freeze({
     pageSid: PAGE_SID,
     guestId: GUEST_ID, viewer, cacheKey,
-    ROLES, CURRENCIES, PACES, resultsUrl, readSearch, apiParams, isMember, signIn, isFullyLive, findTrips, rememberShuffleParent,
+    ROLES, CURRENCIES, PACES, resultsUrl, startSearch, searchStarted, readSearch, apiParams, isMember, signIn, isFullyLive, findTrips, rememberShuffleParent,
     tripDetailsUrl, tripTotal, saveInBrowser, savedTrip, hasPortfolio, portfolioOption, portfolioEntry, portfolioNotes,
     portfolioCosts, exactMoney, isPortfolioSnapshot, portfolioSnapshotId
   });
