@@ -33,7 +33,7 @@
     return 'results.html?' + p.toString();
   }
 
-  // GV-ONE-SEARCH-001: a results address is also opened by link scanners, crawlers and previews, each in a browser of its
+  // GV-ONE-SEARCH-001: a results address is also opened by Google-Read-Aloud, link scanners and previews, each in a browser of its
   // own, and every opening was a full paid search. So a search runs by itself only in the tab where the visitor started it
   // (homepage form, or one tap on the results page). Kept for the tab only; holds nothing about the visitor or the search.
   const STARTED_KEY = 'globevoy.search.started.v1';

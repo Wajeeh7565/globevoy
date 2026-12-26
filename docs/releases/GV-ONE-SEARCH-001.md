@@ -8,7 +8,9 @@ Status: prepared and tested, **not deployed**. Website files only. The backend, 
 
 **2. Any opening of a results address was a full paid search.** `results.js` starts the live search as soon as the page loads. The address holds the whole search, so when it is opened a second time by something else, that copy runs the page in a browser of its own, gets a new visitor ID and pays for the same trips again. Offline, one visit from the homepage form makes one page and one visitor ID; the same address in a second browser made a second full search.
 
-What opened the copies is not proven by the code. The records show separate storage, one visit per ID, no clicks and a browser clock that hardly moves while it waits, which fits an automatic page scanner.
+The copies are opened by **Google-Read-Aloud**, Google's text-to-speech service. The website access log shows it opening the same address from Google's network about a second after the visitor's phone, every time. Google's [description](https://developers.google.com/search/docs/crawling-indexing/read-aloud-user-agent) matches: a visitor's own page visit triggers it, it renders the page without the visitor's cookies, and robots.txt does not stop it.
+
+Google offers a tag, `<meta name="google" content="nopagereadaloud">`. It is not used here: Google still opens the page to read the tag, and the page could no longer be read aloud for people who need that. Waiting for a tap stops the cost for this service and for any other one.
 
 ## What changes
 

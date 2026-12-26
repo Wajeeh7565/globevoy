@@ -1,6 +1,6 @@
 'use strict';
 // GV-ONE-SEARCH-001 (offline, real pages in Chromium, API mocked): one visit is one paid search.
-//   - A results address opened outside the visitor's own tab (link scanner, crawler, preview) asks for nothing.
+//   - A results address opened outside the visitor's own tab (Google-Read-Aloud, link scanner, preview) asks for nothing.
 //   - The visitor's own search from the homepage starts by itself, once.
 //   - A search that finds nothing asks once.
 const test = require('node:test');
@@ -18,8 +18,8 @@ function localFile(url) {
   if (process.env.GLOBEVOY_TEST_FRONTEND_ROOT) return path.join(ROOT, name);
   return /^[^/]+\.html$/.test(name) ? path.join(ROOT, 'pages', name) : path.join(ROOT, name);
 }
-async function open(browser, { phone = false, init } = {}) {
-  const context = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 900 }, isMobile: phone, hasTouch: phone, reducedMotion: 'reduce', serviceWorkers: 'block' });
+async function open(browser, { phone = false, init, userAgent } = {}) {
+  const context = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 900 }, isMobile: phone, hasTouch: phone, reducedMotion: 'reduce', serviceWorkers: 'block', userAgent });
   const searches = [], paid = [], errors = [];
   if (init) await context.addInitScript(init);
   await context.route('**/*', async route => {
@@ -66,7 +66,7 @@ test('one visit is one search', { timeout: 120000 }, async t => {
       const visitor = await open(browser, { phone: true });
       try {
         await searchFromHome(visitor, true);
-        const copy = await open(browser, { phone: true });
+        const copy = await open(browser, { phone: true, userAgent: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Mobile Safari/537.36 (compatible; Google-Read-Aloud; +https://support.google.com/webmasters/answer/1061943)' });
         try {
           await copy.page.goto(visitor.page.url());
           await copy.page.locator('#state').waitFor({ state: 'visible' }); await settle(copy.page);
