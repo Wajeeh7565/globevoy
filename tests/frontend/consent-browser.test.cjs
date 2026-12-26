@@ -16,6 +16,7 @@ for (const [width, height] of SIZES) test(`cookie question at ${width}x${height}
   try {
     const phone = width < 800 || height < 500;
     const ctx = await browser.newContext({ viewport: { width, height }, isMobile: phone, hasTouch: phone, reducedMotion: 'reduce', serviceWorkers: 'block' });
+    await ctx.addInitScript(() => sessionStorage.setItem('globevoy.search.started.v1', '1')); // a visitor who searched from the homepage form
     const google = [];
     await ctx.route('**/*', async r => {
       const u = new URL(r.request().url());

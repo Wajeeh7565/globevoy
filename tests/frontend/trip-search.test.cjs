@@ -163,6 +163,44 @@ test('no-trip answers keep the suggested budget; total failure is reported as an
   assert.equal(down.calls.length, 1, 'a Toronto transport error does not fan out into new verifications');
 });
 
+// GV-ONE-SEARCH-001: the server's "nothing fits this budget" answer has no poolMode marker (generated-tour.js returns
+// before the pool step when no route fits at all). It is still the complete answer to a pool request.
+const NOTHING_FITS = { ok: true, tour: null, tours: [], reason: 'fare-map-no-route', noTrip: { title: 'Your budget is a little tight from New York', suggestedBudget: 4600, currency: 'CAD' } };
+
+test('a search that finds nothing asks the server once, not once per option', async () => {
+  const answers = { 'best-balance': NOTHING_FITS, 'lowest-cost': NOTHING_FITS, 'most-memorable': NOTHING_FITS };
+  for (const member of [false, true]) {
+    const t = load({ responses: answers, member });
+    const r = await t.S.findTrips({ ...SEARCH, origin: 'New York (JFK)', budget: 3500, adults: 5 }, { member });
+    assert.equal(t.calls.length, 1, 'one request');
+    assert.equal(t.calls[0].pool, '1');
+    assert.equal(r.trips.length, 0);
+    assert.equal(r.failed, false);
+    assert.equal(r.noTrip.suggestedBudget, 4600, 'the suggested budget is kept');
+    assert.deepEqual(t.outcomes.map(o => o.outcome), ['empty']);
+  }
+});
+
+test('an older server that answers one option at a time is still asked for the other two', async () => {
+  const t = load({ responses: okResponses() });
+  const r = await t.S.findTrips(SEARCH, { member: false });
+  assert.equal(t.calls.length, 3);
+  assert.equal(r.trips.length, 3);
+});
+
+test('a search counts as started by the visitor only in the tab where the visitor started it', () => {
+  const visitor = load({ responses: {} });
+  assert.equal(visitor.S.searchStarted(), false);
+  visitor.S.startSearch();
+  assert.equal(visitor.S.searchStarted(), true);
+  assert.equal(load({ responses: {}, shared: visitor.context }).S.searchStarted(), true, 'reload, other trips, search again');
+  assert.equal(load({ responses: {} }).S.searchStarted(), false, 'the same address opened in another browser');
+  const blocked = { getItem() { throw Error('blocked'); }, setItem() { throw Error('blocked'); }, removeItem() {} };
+  const strict = load({ responses: {}, shared: { sessionStorage: blocked } });
+  assert.doesNotThrow(() => strict.S.startSearch());
+  assert.equal(strict.S.searchStarted(), true, 'storage blocked: the tap still counts on this page');
+});
+
 test('dates stay open unless the traveller picks a month; old pinned links are unpinned', () => {
   const { S } = load({ responses: {} });
   const open = S.apiParams(SEARCH, 'best-balance', 1);

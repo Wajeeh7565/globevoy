@@ -96,7 +96,7 @@ async function site(tour, signedIn=true, {estimate=false, portfolioResponse=null
   });
   const page=await context.newPage();
   // The new results page (results.html) replaced multicity-visualizer.html in GV-WEB-2.
-  async function visualizer({ready=true}={}){const query=new URLSearchParams({origin:tour.origin.airportCode||tour.origin.code,budget:String(portfolioResponse?.tour?.portfolioOption?.enteredBudgetDisplay ?? tour.budget.total.amount),currency:portfolioResponse?.tour?.displayBudget.currency || tour.budget.total.currency,month:tour.itineraryDatePlan.scanStartMonth,adults:String(tour.passengerPricing?.travellers||1)});await page.goto(origin+'/results.html?'+query);if(!ready)return;await page.locator('#results:visible').waitFor();}
+  async function visualizer({ready=true}={}){const query=new URLSearchParams({origin:tour.origin.airportCode||tour.origin.code,budget:String(portfolioResponse?.tour?.portfolioOption?.enteredBudgetDisplay ?? tour.budget.total.amount),currency:portfolioResponse?.tour?.displayBudget.currency || tour.budget.total.currency,month:tour.itineraryDatePlan.scanStartMonth,adults:String(tour.passengerPricing?.travellers||1)});await page.addInitScript(()=>sessionStorage.setItem('globevoy.search.started.v1','1')); /* a visitor who searched from the homepage form */await page.goto(origin+'/results.html?'+query);if(!ready)return;await page.locator('#results:visible').waitFor();}
   return {context,page,rows,postBodies,statuses,missing,visualizer,livePosts,live:v=>{liveOptions=v},fail:v=>{failure=v},hold:p=>{gate=p}};
 }
 

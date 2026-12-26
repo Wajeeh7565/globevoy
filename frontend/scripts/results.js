@@ -851,6 +851,17 @@
         primaryText: 'New search', primaryHref: homeUrl() });
       return;
     }
+    if (!S.searchStarted()) {
+      // Opened outside the visitor's own search (shared link, new tab, link scanner): nothing is asked until someone taps.
+      showState('ready', { kicker: 'Ready when you are', title: 'See trips from ' + originName() + ' for ' + money(search.budget, search.currency),
+        copy: 'For ' + plural(search.adults, 'traveller', 'travellers') + '. We check live flight and hotel prices when you start the search.',
+        primaryText: 'Find my trips', primaryHref: location.href,
+        primaryClick: e => { e.preventDefault(); S.startSearch(); $('#state').hidden = true; document.body.classList.add('is-loading'); searchTrips(); } });
+      return;
+    }
+    await searchTrips();
+  }
+  async function searchTrips() {
     startLoading();
     let result;
     const params = new URLSearchParams(location.search);
