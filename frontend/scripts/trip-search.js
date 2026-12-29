@@ -292,10 +292,10 @@
 
   function isPortfolioSnapshot(id) { return typeof id === 'string' && id.startsWith(PORTFOLIO_SNAPSHOT_PREFIX); }
 
-  function portfolioSnapshotId(tour) {
+  function portfolioSnapshotId(tour, guest = GUEST_ID) {
     const option = portfolioOption(tour);
     const owner = option && (tour.publicGuestPortfolio === true
-      ? (!memberId() && 'guest:' + GUEST_ID) : memberId());
+      ? (!memberId() && 'guest:' + guest) : memberId());
     return owner ? PORTFOLIO_SNAPSHOT_PREFIX + option.role + '-' +
       (hash(JSON.stringify([owner, portfolioOfferKey(tour, option)])) >>> 0).toString(36) : null;
   }
@@ -640,12 +640,8 @@
       (tour.itineraryDatePlan?.canonicalDepartureDate || '') + '|' + search.budget)).toString(36);
     const clone = JSON.parse(JSON.stringify(tour));
     try { localStorage.setItem('globevoy.generated.snapshot.v1.' + id, JSON.stringify({ version: 'GV-WEB-2', savedAt: new Date().toISOString(), tour: clone })); } catch (_) { /* private mode */ }
-    try {
-      sessionStorage.setItem('globevoy.multi.selected.v1', JSON.stringify(clone));
-      if (portfolioId) sessionStorage.setItem('globevoy.multi.selected.portfolio-id.v1', id);
-      else sessionStorage.removeItem('globevoy.multi.selected.portfolio-id.v1');
-    } catch (_) { /* private mode */ }
-    try { window.name = 'globevoy.trip.handoff.v1:' + JSON.stringify({ id, tour: clone }); } catch (_) { /* too large */ }
+    window.GlobevoyTripHandoff?.remember(clone, id);
+    try { window.name = 'globevoy.trip.handoff.v1:' + JSON.stringify({ id, guest: GUEST_ID, tour: clone }); } catch (_) { /* too large */ }
     const p = new URLSearchParams();
     p.set('generated', 'true');
     p.set('saved', 'true');
@@ -686,17 +682,7 @@
   function savedTrip(query) {
     const q = query || new URLSearchParams(location.search);
     if (q.get('saved') !== 'true') return null;
-    const id = q.get('snapshot');
-    if (isPortfolioSnapshot(id)) return window.GlobevoyTripHandoff?.readTour(q) || null;
-    try {
-      const env = id ? JSON.parse(localStorage.getItem('globevoy.generated.snapshot.v1.' + id) || 'null') : null;
-      if (env?.tour?.cities?.length && !hasPortfolio(env.tour)) return env.tour;
-    } catch (_) { /* fall through */ }
-    try {
-      const tour = JSON.parse(sessionStorage.getItem('globevoy.multi.selected.v1') || 'null');
-      if (tour?.cities?.length && !hasPortfolio(tour)) return tour;
-    } catch (_) { /* none */ }
-    return null;
+    return window.GlobevoyTripHandoff?.readTour(q) || null;
   }
 
   function hash(s) {

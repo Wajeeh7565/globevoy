@@ -263,7 +263,10 @@
     $('#summary-note').textContent = [...S.portfolioNotes(portfolio), 'Confirm taxes and final prices with each partner. Nothing is held or booked.'].join(' ');
     $('#summary-origin').textContent = v.origin.name;
     $('#book').href = S.tripDetailsUrl(tour, search);
-    $('#book').onclick = () => feedback('book_click');
+    $('#book').onclick = () => {
+      $('#book').href = S.tripDetailsUrl(tour, search); // hand it over again: Back can return here after it was used
+      feedback('book_click');
+    };
     const save = $('#save-portfolio-option');
     save.hidden = !member || !portfolio || savedView;
     save.textContent = 'Save in this browser';

@@ -11,6 +11,7 @@
   const accountTrip = q.get('accountTrip');
   $('#gv-booking-back').href = accountTrip ? './react/account/' : './multi-city-trip.html?' + back.toString();
   if (accountTrip) $('#gv-booking-back').textContent = '← Back to your account';
+  window.GlobevoyTripHandoff?.carry($('#gv-booking-back'));
 
   const search = S?.readSearch ? S.readSearch(q) : null;
   if (search && search.budget) {

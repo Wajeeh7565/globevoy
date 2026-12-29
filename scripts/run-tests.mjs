@@ -217,6 +217,7 @@ const groups = {
     ['node', '--check', 'frontend/scripts/home.js']
   ]
 };
+groups.browser.push(['node', '--test', 'tests/frontend/trip-continuity-browser.test.cjs']);
 
 const defaultGroups = ['repo', 'backend', 'frontend', 'performance', 'syntax'];
 

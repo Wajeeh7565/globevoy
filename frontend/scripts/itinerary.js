@@ -333,6 +333,8 @@
     $('#new-search').href = homeUrl();
     $('#gv-mtd-adjust').href = homeUrl();
     $('#gv-mtd-booking').href = bookingUrl();
+    H.carry($('#gv-mtd-booking'));
+    H.carry($('#gv-mtd-back'));
   }
 
   function showError(message) {
