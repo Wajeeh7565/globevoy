@@ -191,6 +191,7 @@ async function submitSearch(e){
  button.disabled=false;
  if(!origin){note(`We couldn’t find “${$('#from').value.trim()}” as a starting city. Try a nearby city or airport.`);$('#from').focus();return}
  document.dispatchEvent(new Event("gv-search-ready"));
+ S.startSearch();
  location.href=S.resultsUrl({origin,budget,currency:$('#currency').value,adults:Number($('#travelers').value)||1,month:$('#dates').value,pace:$('#pace').value});
 }
 function useMyLocation(){

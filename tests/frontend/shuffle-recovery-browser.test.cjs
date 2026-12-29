@@ -49,6 +49,7 @@ function localFile(url) {
 }
 async function open(browser, { member = false, respond }) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce', serviceWorkers: 'block' });
+  await context.addInitScript(() => sessionStorage.setItem('globevoy.search.started.v1', '1')); // a visitor who searched from the homepage form
   const calls = [], outcomes = [], errors = [];
   await context.addInitScript(isMember => { if (isMember) sessionStorage.setItem('globevoy.auth.session.705b-r3', JSON.stringify({
     version: 'GV-ACCOUNT-705B-R3', accessToken: 'offline-fixture', expiresAt: Date.now() + 3600000, user: { sub: 'fixture-user' } })); }, member);
@@ -92,6 +93,22 @@ test('Shuffle recovery, Search Again and cache in the real results page', { time
         assert.deepEqual(JSON.parse(s.calls[1].failedRoutes), ['phuket-th']);
         assert.ok(s.calls[1].parentSid && s.calls[1].parentSid !== s.calls[1].sid, 'Shuffle links to the original search');
         assert.deepEqual(s.errors, []);
+      } finally { await s.context.close(); }
+    });
+    for (const member of [false, true]) await t.test((member ? 'signed in' : 'guest') + ': reload, back and forward show the same trips without a new search', async () => {
+      const ok = trip(PLACES.slice(0, 2), 'r'), s = await open(browser, { member, respond: () => ({ ok: true, poolMode: true, tour: ok, tours: [ok], poolSize: 1, poolRemaining: 0, poolShownRoutes: [routeOf(ok)] }) });
+      const shown = async what => { await s.page.locator('#results').waitFor({ state: 'visible' }); await s.page.waitForTimeout(1000); assert.match(await s.page.locator('#results').innerText(), /Mexico City/); assert.equal(s.calls.length, 1, what); };
+      try {
+        await s.page.goto(SITE + '/index.html'); await s.page.goto(RESULTS); await shown('first'); await s.page.reload(); await shown('reload');
+        await s.page.goBack(); await s.page.locator('#from').waitFor({ state: 'visible' }); await s.page.goForward(); await shown('back and forward'); assert.deepEqual(s.errors, []);
+      } finally { await s.context.close(); }
+    });
+    await t.test('storage with room for the mark but not for the trips: a reload starts no search by itself', async () => {
+      const ok = trip(PLACES.slice(0, 2), 'n'), s = await open(browser, { respond: () => ({ ok: true, poolMode: true, tour: ok, tours: [ok], poolSize: 1, poolRemaining: 0, poolShownRoutes: [routeOf(ok)] }) });
+      try {
+        await s.context.addInitScript(() => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (String(v).length > 500) throw new DOMException('full', 'QuotaExceededError'); return set.call(this, k, v); }; });
+        await s.page.goto(RESULTS); await s.page.locator('#results').waitFor({ state: 'visible' }); await s.page.reload(); await s.page.waitForTimeout(1500);
+        assert.equal(s.calls.length, 1, await s.page.locator('#state').innerText()); assert.deepEqual(s.errors, []);
       } finally { await s.context.close(); }
     });
     await t.test('a verified result is cached; an empty one is not, and Search again asks the backend again', async () => {

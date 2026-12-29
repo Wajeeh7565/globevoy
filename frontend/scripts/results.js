@@ -90,7 +90,13 @@
     const primary = $('#state-primary');
     primary.textContent = opts.primaryText;
     primary.href = opts.primaryHref;
-    if (opts.primaryClick) primary.addEventListener('click', opts.primaryClick, { once: true });
+    if (opts.primaryClick) {
+      // This one does something on the page instead of opening another: a button for screen readers, and Space presses it as Enter does.
+      const press = e => { if (e.key !== ' ') return; e.preventDefault(); if (!e.repeat) primary.click(); };
+      primary.setAttribute('role', 'button');
+      primary.addEventListener('keydown', press);
+      primary.addEventListener('click', e => { primary.removeAttribute('role'); primary.removeEventListener('keydown', press); opts.primaryClick(e); }, { once: true });
+    }
     $('#state-secondary').href = homeUrl();
     document.title = opts.title + ' | GlobeVoy';
     $('#main').focus();
@@ -851,6 +857,20 @@
         primaryText: 'New search', primaryHref: homeUrl() });
       return;
     }
+    if (!S.searchStarted()) {
+      // Opened outside the visitor's own search (shared link, new tab, link scanner): nothing is asked until someone taps.
+      showState('ready', { kicker: 'Ready when you are', title: 'See trips from ' + originName() + ' for ' + money(search.budget, search.currency),
+        copy: 'For ' + plural(search.adults, 'traveller', 'travellers') + '. We check live flight and hotel prices when you start the search.',
+        primaryText: 'Find my trips', primaryHref: location.href,
+        primaryClick: e => { e.preventDefault(); S.startSearch();
+          // A tap is a new search: do not look for the trips this page showed before Back, which storage could not keep.
+          try { const { gvBatch, ...rest } = history.state || {}; history.replaceState(rest, ''); } catch (_) {}
+          $('#state').hidden = true; document.body.classList.add('is-loading'); searchTrips(); } });
+      return;
+    }
+    await searchTrips();
+  }
+  async function searchTrips() {
     startLoading();
     let result;
     const params = new URLSearchParams(location.search);
