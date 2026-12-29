@@ -18,6 +18,7 @@ const groups = {
     ['node', '--test', 'tests/backend/trip-bank-production.test.cjs'],
     ['node', '--test', 'tests/backend/trip-bank-search.test.cjs'],
     ['node', '--test', 'tests/backend/trip-bank-costs.test.cjs'],
+    ['node', '--test', 'tests/backend/trip-bank-airports.test.cjs'],
     ['node', '--test', 'tests/opportunities/opportunity-engine.test.cjs'],
     ['node', '--test', 'tests/opportunities/opportunity-integration.test.cjs'],
     ['node', '--test', 'tests/opportunities/opportunity-builder.test.cjs'],
