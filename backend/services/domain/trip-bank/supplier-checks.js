@@ -4,6 +4,7 @@
 // the website would choose for a stay. One request per call, no retry. Returned: whole-party price, stops and times. No offer,
 // hotel name, link or identifier.
 const S = require('node:path').resolve(__dirname, '../..') + '/';
+const { airportFor } = require('./airports');
 const FARE = 'https://ignav.com/api/fares/one-way', RATES = 'https://api.liteapi.travel/v3.0/hotels/rates';
 const REFUSED = new Set([401, 402, 403, 429]);
 
@@ -14,10 +15,9 @@ function one(url, send) { // exactly one request, to exactly one address
 const refusal = s => { if (REFUSED.has(s)) throw Error('supplier refused: ' + s); };
 
 async function checkLeg({ from, to, date, adults }, { env, key, fetch: send = globalThis.fetch }) {
-  // City codes such as YTO or LON return no fares: ask for the main airport, as the live check does.
-  const main = c => require(S + 'domain/live-fares/ignav-live-fares').endpointCode({ code: c });
+  // City codes such as YTO or LON return no fares: ask for the airport the customer's own live check asks for (airports.js).
   const g = one(FARE, send), ignav = require(S + 'providers/flights/ignav/ignav'), usd = require(S + 'domain/pricing/budget-presentation').currencyToUsdRate;
-  const r = await ignav.searchOneWay({ origin: main(from), destination: main(to), departureDate: date, adults, children: 0, currency: 'CAD' }, { env: { ...env, ENABLE_IGNAV_FLIGHTS: 'true', IGNAV_API_KEY: key }, fetchFn: g.fetch, skipFareJoin: true, timeoutMs: 20000, quotaPurpose: 'trip-bank' });
+  const r = await ignav.searchOneWay({ origin: airportFor(from, env), destination: airportFor(to, env), departureDate: date, adults, children: 0, currency: 'CAD' }, { env: { ...env, ENABLE_IGNAV_FLIGHTS: 'true', IGNAV_API_KEY: key }, fetchFn: g.fetch, skipFareJoin: true, timeoutMs: 20000, quotaPurpose: 'trip-bank' });
   refusal(g.seen.status); if (!g.seen.sent) throw Error('closed: the request did not pass the gate');
   if (!r.ok) return { sent: g.seen.sent, retry: true, reason: String(r.reason || '').slice(0, 60) };
   const c = r.cheapest; if (!c) return { sent: g.seen.sent, none: true };
@@ -37,4 +37,4 @@ async function checkStay({ city, country, checkin, nights, adults }, { env, key,
   return o ? { sent: g.seen.sent, usd: Math.round(Number(o.effectiveAmount ?? o.amount) * usd('CAD') * 100) / 100 } : { sent: g.seen.sent, none: true };
 }
 
-module.exports = { checkLeg, checkStay, FARE, RATES };
+module.exports = { checkLeg, checkStay, airportFor, FARE, RATES };

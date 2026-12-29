@@ -33,6 +33,27 @@
     return 'results.html?' + p.toString();
   }
 
+  // GV-ONE-SEARCH-001: a results address is also opened by Google-Read-Aloud, link scanners and previews, each in a browser of its
+  // own, and every opening was a full paid search. So a search runs by itself only in the tab where the visitor started it
+  // (homepage form, or one tap on the results page). Kept for the tab only; holds nothing about the visitor or the search.
+  const STARTED_KEY = 'globevoy.search.started.v1';
+  let startedHere = false;
+  function startSearch() {
+    startedHere = true;
+    try { sessionStorage.setItem(STARTED_KEY, '1'); } catch (_) { /* storage blocked: this page only */ }
+  }
+  // Storage blocked or full, so the mark could not be kept: the visitor came from a GlobeVoy page by a link or the form. Not on a
+  // reload or going back, where the trips could not be kept either and every step would be a new paid search.
+  function cameFromHere() {
+    try { sessionStorage.setItem(STARTED_KEY + '.try', '1'); sessionStorage.removeItem(STARTED_KEY + '.try'); return false; } catch (_) { /* below */ }
+    try { return performance.getEntriesByType('navigation')[0].type === 'navigate' && new URL(document.referrer).origin === location.origin; } catch (_) { return false; }
+  }
+  function searchStarted() {
+    if (startedHere) return true;
+    try { if (sessionStorage.getItem(STARTED_KEY) === '1') return true; } catch (_) { /* storage blocked */ }
+    return cameFromHere();
+  }
+
   function readSearch(query) {
     const q = query || new URLSearchParams(location.search);
     const month = q.get('month') || q.get('preferredMonth') || '';
@@ -271,10 +292,10 @@
 
   function isPortfolioSnapshot(id) { return typeof id === 'string' && id.startsWith(PORTFOLIO_SNAPSHOT_PREFIX); }
 
-  function portfolioSnapshotId(tour) {
+  function portfolioSnapshotId(tour, guest = GUEST_ID) {
     const option = portfolioOption(tour);
     const owner = option && (tour.publicGuestPortfolio === true
-      ? (!memberId() && 'guest:' + GUEST_ID) : memberId());
+      ? (!memberId() && 'guest:' + guest) : memberId());
     return owner ? PORTFOLIO_SNAPSHOT_PREFIX + option.role + '-' +
       (hash(JSON.stringify([owner, portfolioOfferKey(tour, option)])) >>> 0).toString(36) : null;
   }
@@ -482,8 +503,10 @@
         requestError?.code === 'timeout' ? 'timeout' : 'api_error');
     }
     if (pageHideEpoch !== startHideEpoch || memberId() !== owner) throw Error('interrupted');
-    if (refresh && payload?.noTrip && !payload.poolMode && !payload.tour && !payload.tours?.length) {
-      return complete({ at: Date.now(), trips: [], noTrip: payload.noTrip, poolRemaining: 0 }, 'empty');
+    // "Nothing fits" is a complete answer, also without poolMode: the server leaves the marker out when no route fits the
+    // budget at all. Asking again per option could only repeat it (GV-ONE-SEARCH-001).
+    if (payload?.noTrip && !payload.poolMode && !payload.tour && !payload.tours?.length) {
+      return complete({ at: Date.now(), trips: [], noTrip: payload.noTrip, failed: false, poolSize: 0, poolRemaining: 0 }, 'empty');
     }
     if (payload && (payload.poolMode || hasPortfolio(payload.tour) ||
         (Array.isArray(payload.tours) && payload.tours.some(hasPortfolio)))) {
@@ -617,12 +640,8 @@
       (tour.itineraryDatePlan?.canonicalDepartureDate || '') + '|' + search.budget)).toString(36);
     const clone = JSON.parse(JSON.stringify(tour));
     try { localStorage.setItem('globevoy.generated.snapshot.v1.' + id, JSON.stringify({ version: 'GV-WEB-2', savedAt: new Date().toISOString(), tour: clone })); } catch (_) { /* private mode */ }
-    try {
-      sessionStorage.setItem('globevoy.multi.selected.v1', JSON.stringify(clone));
-      if (portfolioId) sessionStorage.setItem('globevoy.multi.selected.portfolio-id.v1', id);
-      else sessionStorage.removeItem('globevoy.multi.selected.portfolio-id.v1');
-    } catch (_) { /* private mode */ }
-    try { window.name = 'globevoy.trip.handoff.v1:' + JSON.stringify({ id, tour: clone }); } catch (_) { /* too large */ }
+    window.GlobevoyTripHandoff?.remember(clone, id);
+    try { window.name = 'globevoy.trip.handoff.v1:' + JSON.stringify({ id, guest: GUEST_ID, tour: clone }); } catch (_) { /* too large */ }
     const p = new URLSearchParams();
     p.set('generated', 'true');
     p.set('saved', 'true');
@@ -663,17 +682,7 @@
   function savedTrip(query) {
     const q = query || new URLSearchParams(location.search);
     if (q.get('saved') !== 'true') return null;
-    const id = q.get('snapshot');
-    if (isPortfolioSnapshot(id)) return window.GlobevoyTripHandoff?.readTour(q) || null;
-    try {
-      const env = id ? JSON.parse(localStorage.getItem('globevoy.generated.snapshot.v1.' + id) || 'null') : null;
-      if (env?.tour?.cities?.length && !hasPortfolio(env.tour)) return env.tour;
-    } catch (_) { /* fall through */ }
-    try {
-      const tour = JSON.parse(sessionStorage.getItem('globevoy.multi.selected.v1') || 'null');
-      if (tour?.cities?.length && !hasPortfolio(tour)) return tour;
-    } catch (_) { /* none */ }
-    return null;
+    return window.GlobevoyTripHandoff?.readTour(q) || null;
   }
 
   function hash(s) {
@@ -685,7 +694,7 @@
   window.GlobevoyTripSearch = Object.freeze({
     pageSid: PAGE_SID,
     guestId: GUEST_ID, viewer, cacheKey,
-    ROLES, CURRENCIES, PACES, resultsUrl, readSearch, apiParams, isMember, signIn, isFullyLive, findTrips, rememberShuffleParent,
+    ROLES, CURRENCIES, PACES, resultsUrl, startSearch, searchStarted, readSearch, apiParams, isMember, signIn, isFullyLive, findTrips, rememberShuffleParent,
     tripDetailsUrl, tripTotal, saveInBrowser, savedTrip, hasPortfolio, portfolioOption, portfolioEntry, portfolioNotes,
     portfolioCosts, exactMoney, isPortfolioSnapshot, portfolioSnapshotId
   });

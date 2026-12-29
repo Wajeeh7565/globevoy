@@ -11,13 +11,14 @@ const groups = {
   ],
 
   'handoff-candidate': [['node', '--test', 'tests/frontend/booking-handoff-browser.test.cjs']],
-  browser: [['node', '--test', 'tests/frontend/white-label-browser.test.cjs'], ['node', '--test', 'tests/frontend/consent-browser.test.cjs'], ['node', '--test', 'tests/frontend/classic-save-browser.test.cjs'], ['node', '--test', 'tests/frontend/account-lifecycle-browser.test.cjs'], ['node', '--test', 'tests/frontend/booking-cost-browser.test.cjs'], ['node', '--test', 'tests/frontend/journey-price-consistency-browser.test.cjs'], ['node', '--test', 'tests/frontend/shuffle-recovery-browser.test.cjs']],
+  browser: [['node', '--test', 'tests/frontend/white-label-browser.test.cjs'], ['node', '--test', 'tests/frontend/consent-browser.test.cjs'], ['node', '--test', 'tests/frontend/classic-save-browser.test.cjs'], ['node', '--test', 'tests/frontend/account-lifecycle-browser.test.cjs'], ['node', '--test', 'tests/frontend/booking-cost-browser.test.cjs'], ['node', '--test', 'tests/frontend/journey-price-consistency-browser.test.cjs'], ['node', '--test', 'tests/frontend/shuffle-recovery-browser.test.cjs'], ['node', '--test', 'tests/frontend/one-search-browser.test.cjs']],
 
   backend: [
     ['node', '--test', 'tests/backend/trip-bank.test.cjs'],
     ['node', '--test', 'tests/backend/trip-bank-production.test.cjs'],
     ['node', '--test', 'tests/backend/trip-bank-search.test.cjs'],
     ['node', '--test', 'tests/backend/trip-bank-costs.test.cjs'],
+    ['node', '--test', 'tests/backend/trip-bank-airports.test.cjs'],
     ['node', '--test', 'tests/opportunities/opportunity-engine.test.cjs'],
     ['node', '--test', 'tests/opportunities/opportunity-integration.test.cjs'],
     ['node', '--test', 'tests/opportunities/opportunity-builder.test.cjs'],
@@ -216,6 +217,7 @@ const groups = {
     ['node', '--check', 'frontend/scripts/home.js']
   ]
 };
+groups.browser.push(['node', '--test', 'tests/frontend/trip-continuity-browser.test.cjs']);
 
 const defaultGroups = ['repo', 'backend', 'frontend', 'performance', 'syntax'];
 

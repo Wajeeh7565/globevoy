@@ -83,6 +83,7 @@ function localFile(url) {
 async function visit(browser, data, { mobile, member }) {
   const context = await browser.newContext({ viewport: mobile ? {width:390,height:844} : {width:1440,height:900},
     isMobile: mobile, hasTouch: mobile, reducedMotion: 'reduce', serviceWorkers: 'block' });
+  await context.addInitScript(() => sessionStorage.setItem('globevoy.search.started.v1', '1')); // a visitor who searched from the homepage form
   const errors = [];
   const search = [];
   const pricing = [];
@@ -198,6 +199,7 @@ test('restored route layers, licensed media, slideshow and video work across iti
     for (const mobile of [false,true]) for (const size of [1,2,3]) await t.test((mobile?'mobile ':'desktop ')+size+' stops', async()=>{
       const context = await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1440,height:900},
         isMobile:mobile,hasTouch:mobile,reducedMotion:'no-preference',serviceWorkers:'block'});
+      await context.addInitScript(() => sessionStorage.setItem('globevoy.search.started.v1', '1')); // a visitor who searched from the homepage form
       const {tour}=fixture({size,currency:'CAD',adults:1,rooms:1,places});
       let search=0;
       const failures=[];
@@ -292,6 +294,7 @@ test('trip arrows sit at the middle of the cards and move the row', { timeout: 6
   try {
     for (const [width, height] of [[1024,768],[1366,768],[1783,879],[390,844]]) await t.test(String(width), async () => {
       const context = await browser.newContext({ viewport:{width,height}, reducedMotion:'reduce', serviceWorkers:'block' });
+      await context.addInitScript(() => sessionStorage.setItem('globevoy.search.started.v1', '1')); // a visitor who searched from the homepage form
       const { tour } = fixture({ size:3, currency:'USD', adults:1, rooms:1 });
       try {
         await context.route('**/*', async route => {

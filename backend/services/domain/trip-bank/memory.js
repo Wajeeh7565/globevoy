@@ -17,7 +17,7 @@
 // Never stored: who searched, an exact budget, or any hotel, room, rate, link or stay price (Nuitee does not permit a rate cache;
 // Ignav permits keeping fares). A remembered trip is only a better guess: it is checked live again before anyone sees it.
 const { createHash, randomUUID } = require('node:crypto');
-const store = require('../fare-map/fare-map-store'), engine = require('../opportunities/opportunity-engine');
+const store = require('../fare-map/fare-map-store'), engine = require('../opportunities/opportunity-engine'), { placeKey, cityTag } = require('./airports');
 
 const HOUR = 3600000, DAY = 24 * HOUR, HOLD_MS = 36 * HOUR, RELOAD_MS = 60000, WAIT_MS = 1000, FLUSH_MS = 300, KEEP_DAYS = 15, MAX_PAGES = 4;
 const CAD_USD = 0.735, SPEND = 0.9, MIN_USE = 0.6;
@@ -32,6 +32,9 @@ const stepsFor = totalUsd => STEPS.filter(s => totalUsd <= s * CAD_USD * SPEND &
 const row = (pk, sk, value, now) => ({ pk: { S: pk }, sk: { S: sk }, v: { S: JSON.stringify(value) }, at: { N: String(now) }, ttl: { N: String(Math.floor((now + KEEP_DAYS * DAY) / 1000)) } });
 const short = x => createHash('sha256').update(JSON.stringify(x)).digest('hex').slice(0, 24);
 
+// The corrected airports a trip's flights were asked at, '' for nearly every trip (airports.js).
+const tagOf = ids => ids.map(id => cityTag(id)).filter(Boolean).join('+');
+
 // ---- rows -----------------------------------------------------------------------------------------------------------
 // trip: { cities: [cityId], legs: [{ from, to, date, usd (whole party), stops, minutes, observedAt }], lands: [days after departure], adults, totalUsd, budgetUsd? }
 function passRow(home, trip, now) {
@@ -42,10 +45,10 @@ function passRow(home, trip, now) {
   const steps = stepsFor(totalUsd), own = Math.floor(budgetUsd / CAD_USD / 50) * 50; // the asked budget, rounded down to C$50, when it fits
   if (own >= STEPS[0] && !steps.includes(own) && totalUsd <= own * CAD_USD * SPEND) steps.push(own);
   if (!steps.length) return null;
-  const v = { c: cities, l: legs.map(l => [l.from, l.to, l.date, cents(l.usd), l.stops ?? null, l.minutes ?? null, l.observedAt]), d: lands, a: adults, f: steps.sort((a, b) => a - b) };
+  const tag = tagOf(cities), v = { c: cities, l: legs.map(l => [l.from, l.to, l.date, cents(l.usd), l.stops ?? null, l.minutes ?? null, l.observedAt]), d: lands, a: adults, f: steps.sort((a, b) => a - b), ...(tag ? { p: tag } : {}) };
   return row(`TBPASS#${home}#${iso(now)}`, short([v.c, v.l.map(l => l.slice(0, 3)), v.a]), v, now);
 }
-const legKey = (from, to, date, adults) => `${from}>${to}|${date}|${adults}`;
+const legKey = (from, to, date, adults) => `${placeKey(from)}>${placeKey(to)}|${date}|${adults}`;
 const legRow = ({ from, to, date, adults, usd, stops, minutes, lands, observedAt }, now) => row('TBLEG#' + iso(now), legKey(from, to, date, adults), [cents(usd || 0), stops ?? null, minutes ?? null, lands ?? 0, observedAt], now);
 
 async function write(items, options) {
@@ -60,7 +63,7 @@ async function write(items, options) {
 // A failed check that says something about the trip itself: the stays or the whole trip cost too much for this budget (then for every
 // smaller one too), or its flights and nights do not fit together (then for every budget). No answer in time says nothing.
 const ANY_BUDGET = 1e6, FAILED = Object.freeze({ 'fare-map-live-hotels-exceed-protected-budget': 'budget', 'fare-map-live-total-exceeds-protected-budget': 'budget', 'fare-map-final-business-or-date-guard': 'any', 'fare-map-live-arrival-or-stay-conflict': 'any' });
-const tripKey = (ids, dates, adults) => short([ids.map(x => String(x).toLowerCase()), dates, adults]);
+const tripKey = (ids, dates, adults) => short([ids.map(x => { const id = String(x).toLowerCase(), a = cityTag(id); return a ? `${id}:${a}` : id; }), dates, adults]);
 const failRow = (home, { cities, dates, adults, budgetCad }, now) => /^[A-Z]{3}$/.test(home || '') && cities?.length && dates?.length === cities.length + 1 && dates.every(d => /^\d{4}-\d{2}-\d{2}$/.test(d)) && budgetCad > 0
   ? row(`TBPASS#${home}#${iso(now)}`, 'x' + tripKey(cities, dates, adults), { x: Math.min(ANY_BUDGET, Math.ceil(budgetCad / 50) * 50) }, now) : null;
 
@@ -109,7 +112,7 @@ async function readOne(pk, sk, options) { const r = await send(options, 'GetItem
 function toGroups(rows, cities, now) {
   const byId = new Map([...cities.values()].map(c => [c.cityId, c])), groups = new Map();
   for (const x of rows) {
-    if (!x || !Array.isArray(x.c) || !Array.isArray(x.l) || !Array.isArray(x.f) || !(x.a >= 1)) continue;
+    if (!x || !Array.isArray(x.c) || !Array.isArray(x.l) || !Array.isArray(x.f) || !(x.a >= 1) || (x.p || '') !== tagOf(x.c)) continue; // p: checked at another airport than customers use
     const cs = x.c.map(id => byId.get(id)), legs = x.l.map(([from, to, date, usd, stops, minutes, observedAt]) => ({ from, to, day: dayNum(date), priceUsd: usd / x.a, stops, minutes, observedAt, daily: true }));
     if (!cs.length || cs.some(c => !c) || legs.length !== cs.length + 1 || !legs.every((l, i) => l.priceUsd > 0 && Number.isFinite(l.day) && now - l.observedAt < HOLD_MS && l.observedAt <= now + 300000 && (!i || l.day > legs[i - 1].day))) continue;
     const key = cs.map(c => c.cityId).sort().join('+'), k = legs.map(l => l.from + l.to + l.day).join(',') + '|' + x.a, nights = cs.map((_, i) => legs[i + 1].day - legs[i].day), until = Math.min(...legs.map(l => l.observedAt)) + HOLD_MS;
