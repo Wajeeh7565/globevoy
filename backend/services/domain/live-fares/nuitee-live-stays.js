@@ -197,7 +197,7 @@ function chooseOffer(payload = {}, currency, options = {}) {
         continue;
       }
       const withFees = priced(offer, currency, options.env);
-      if (withFees && options.requireRepairEvidence) withFees.starRating = hotel?.starRating ?? hotel?.stars ?? null;
+      if (withFees && (options.requireRepairEvidence || options.stars)) withFees.starRating = hotel?.starRating ?? hotel?.stars ?? null;
       if (!withFees) continue;
       if (options.requirePrivateRoom) {
         const reason = privateRoomRejection(offer, rh, hotel, Array.isArray(rt?.rates) ? rt.rates : [], options.occupancies);
@@ -320,7 +320,7 @@ async function priceStop(stop, index, tour, query, env, options, apiKey, currenc
   const feeRejections = feeEvidenceOn(env) ? {} : undefined;
   const offerOptions = { env, requireRepairEvidence: options.requireRepairEvidence,
     capturePortfolioEvidence: options.capturePortfolioEvidence ? body : null,
-    roomCount: body.occupancies.length, solo: travellers <= 1, requirePrivateRoom: options.requirePrivateRoom,
+    roomCount: body.occupancies.length, solo: travellers <= 1, requirePrivateRoom: options.requirePrivateRoom, stars: !!options.moreHotels,
     occupancies: body.occupancies, roomRejections, feeRejections,
     ...(verifyMarket ? { market: { stop, occupancies: body.occupancies } } : {}) };
   let pool = chooseOffer(result.payload || {}, currency, { ...offerOptions, all: true }) || [];
@@ -508,6 +508,7 @@ async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
         boardName: row.offer.boardName || null,
         refundableTag: row.offer.refundableTag,
         taxesAndFeesPresent: row.offer.taxesAndFeesPresent,
+        ...(options.moreHotels ? { rating: row.offer.rating ?? null, starRating: row.offer.starRating } : {}),
         ...(options.requireRepairEvidence ? {
           feesVerified: true,
           rating: row.offer.rating ?? null,

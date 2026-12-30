@@ -4137,7 +4137,8 @@ async function getFareMapGeneratedTourCore(query,options) {
       const spendableMinor=pilot?pilot.protectedMinor:Math.floor((rawQueryBudgetMinor||0)*9/10);
       if(options.selectedDiscovery&&session&&hotelRecovery.alternativesOn(env)&&overWithRealHotels(priced)&&verifiedStays(priced?.tour,candidateTour)){
         const moreHotels=session.stopReason()?null:hotelRecovery.otherHotels(priced.tour,{limitMinor:spendableMinor});
-        if(moreHotels)priced=await priceFinalTourWithNuitee({ok:true,tour,tours:[tour],diagnostics:{}},pricingQuery,{...pricingOptions,hotelChoice:'cheapest',moreHotels});
+        const other=moreHotels&&await priceFinalTourWithNuitee({ok:true,tour,tours:[tour],diagnostics:{}},pricingQuery,{...pricingOptions,hotelChoice:'cheapest',moreHotels});
+        if(other&&hotelRecovery.meets(other.tour,query))priced=other;
       }
       // GV-QUALITY-V55-R2 (FARE_MAP_ADAPTIVE_REPAIR=on, default off): when live flights pass and live hotels exceed
       // the protected budget by a small, 1-night-recoverable margin (e.g. Porto+Madrid C$2,322.80 vs C$2,250 = +3.2%),

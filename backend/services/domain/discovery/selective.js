@@ -210,7 +210,7 @@ function enrich(result,query,store,selection){
    shown.add(idea.key);ideas.push(idea);plans.push(candidate);
   }
   const until=now()+600000;
-  const allowed='origin budget currency adults travellers passengers children infants rooms tripLength dateMode flexible adaptiveDuration month preferredMonth departureDate returnDate interests nights totalNights travelPace mode region hotelStyle flightPreference routeRole pickRole recommendationContract recommendationScope routeRankingCandidateLimit diversityCandidateLimit threePickRequest diversityRequest diversitySlot diversityExcludedRoutes seenRoutes failedChecks failedRoutes pool poolShow'.split(' ');
+  const allowed='origin budget currency adults travellers passengers children infants rooms tripLength dateMode flexible adaptiveDuration month preferredMonth departureDate returnDate interests nights totalNights travelPace mode region hotelStyle flightPreference routeRole pickRole recommendationContract recommendationScope routeRankingCandidateLimit diversityCandidateLimit threePickRequest diversityRequest diversitySlot diversityExcludedRoutes seenRoutes failedChecks failedRoutes pool poolShow'.split(' ').concat(recovery.alternativesOn()?['hotelMinStars','hotelMinReviewScore']:[]);
   const fields=Object.fromEntries(allowed.filter(k=>typeof query[k]==='string').map(k=>[k,query[k]]));
   if(ideas.length)extras.explore={ideas,until,token:offerToken(fields,ideas,plans,until,checkLog.searchId(query))};
  }

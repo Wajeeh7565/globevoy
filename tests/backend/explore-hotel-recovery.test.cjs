@@ -15,9 +15,9 @@ const reply=(list,status=200)=>({status,text:async()=>JSON.stringify({data:list.
 // answers: city -> what each request for it gets, in order; the last one repeats.
 function supplier(answers){const sent=[];return {sent,count:c=>sent.filter(b=>b.cityName===c).length,fetch:async(url,init)=>{const b=JSON.parse(init.body);sent.push(b);const list=answers[b.cityName],x=list[Math.min(list.length,sent.filter(s=>s.cityName===b.cityName).length)-1],v=typeof x==='function'?x(b):x;if(v instanceof Error)throw v;return v;}};}
 const good=n=>reply([hotel('h'+n,8.2,n)]);
-async function price(answers,{retry=recovery.createRetry({pauseMs:0}),session=createVerificationSession({deadlineMs:5000,maxSends:20}),timeoutMs=500,...more}={}){
+async function price(answers,{retry=recovery.createRetry({pauseMs:0}),session=createVerificationSession({deadlineMs:5000,maxSends:20}),timeoutMs=500,query=QUERY,...more}={}){
  const s=supplier(answers),rateCache=new Map();let r;
- await session.verify(tour(),{verifyFlights:async()=>({}),verifyStays:async(t,f,verification)=>{r=await applyNuiteeLiveStays(tour(),QUERY,{env:ENV,getSecretValue:secret,fetch:s.fetch,rateCache,verification,timeoutMs,stayRetry:retry,...more});return {};}});session.close();
+ await session.verify(tour(),{verifyFlights:async()=>({}),verifyStays:async(t,f,verification)=>{r=await applyNuiteeLiveStays(tour(),query,{env:ENV,getSecretValue:secret,fetch:s.fetch,rateCache,verification,timeoutMs,stayRetry:retry,...more});return {};}});session.close();
  return {...s,...r,failures:recovery.failuresOf(r.summary.rows)};
 }
 
@@ -69,6 +69,17 @@ test('other hotels: a second page, well rated and at the wanted standard only, a
  const b=await price({Lisbon:page([hotel('lp0a',8,900)],[hotel('lp0b',9,950)]),Budapest:[good(400)]},{moreHotels:more});assert.equal(b.tour.stops[0].hotel.nuiteeHotelId,'lp0a');
  const c=await price({Lisbon:page([hotel('lp0a',8,900)],[]),Budapest:[good(400)]},{moreHotels:more});assert.equal(c.summary.appliedCount,2,'no other hotel: the first answer stays');assert.equal(c.count('Lisbon'),2);
  assert.equal(recovery.goodEnough({rating:8.5,starRating:3},{hotelMinStars:'4'}),false);assert.equal(recovery.goodEnough({rating:8.5,starRating:4},{hotelMinStars:'4',hotelMinReviewScore:'8'}),true);assert.equal(recovery.goodEnough({rating:null},{}),false);
+});
+test('other hotels: never a hostel in place of a hotel, also for one traveller',async()=>{
+ const one={content:{id:'lp0h',name:'Sunny Hostel',rating:9.1,starRating:1},rate:{...hotel('lp0h',9.1,300).rate}},solo=h=>{const c=structuredClone(h);c.rate.roomTypes[0].rates[0].adultCount=1;return c;};
+ const a=await price({Lisbon:[b=>reply(b.offset?[solo(one)]:[solo(hotel('lp0a',8,900))])],Budapest:[reply([solo(hotel('h4',8.2,400))])]},{moreHotels:{index:0},env:{...ENV,NUITEE_HOTEL_CLASS:'on'},query:{...QUERY,adults:'1'}});
+ assert.deepEqual([a.tour.stops[0].hotel.nuiteeHotelId,a.count('Lisbon')],['lp0a',2]);
+});
+test('other hotels: the stars of every stay are known, and a minimum the customer set holds for the whole trip',async()=>{
+ const starred=(h,starRating)=>({...h,content:{...h.content,starRating}}),query={...QUERY,hotelMinStars:'4',hotelMinReviewScore:'8'};
+ const ask=budapest=>price({Lisbon:[b=>reply(b.offset?[starred(hotel('lp0b',9,500),3),starred(hotel('lp0c',8.4,600),4)]:[starred(hotel('lp0a',8.1,900),4)])],Budapest:[reply([budapest])]},{moreHotels:{index:0},query});
+ const a=await ask(starred(hotel('h4',8.2,400),4)),b=await ask(starred(hotel('h4',8.2,400),3)),c=await ask(starred(hotel('h4',7.6,400),5));
+ assert.equal(a.tour.stops[0].hotel.nuiteeHotelId,'lp0c');assert.deepEqual([a,b,c].map(r=>recovery.meets(r.tour,query)),[true,false,false]);assert.equal(recovery.meets(b.tour,QUERY),true,'no minimum asked: nothing to check');
 });
 test('which stay to ask other hotels for: the dearest, and only when the trip is nearly affordable',()=>{
  const t=(total,...stays)=>({displayBudget:{lineItems:{exactTotal:total}},stops:stays.map(amount=>({hotel:{nuiteeLiveRate:{amount,payAtHotelAmount:0}}}))});

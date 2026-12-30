@@ -41,3 +41,9 @@ test('over budget without a complete live price is not remembered and shows no p
 test('switched off: the answers of today',async t=>{
  const o=await offer(t,'');assert.deepEqual((await o.click(over(verified()))).body,{ok:false,reason:'budget'});await o.click(over(verified()));assert.equal(o.checks(),2);assert.equal((await o.click(hotels(['timeout']))).body.reason,'hotel');
 });
+test('a minimum star or review score of the search also holds for its Explore cards',async t=>{
+ t.mock.method(serving,'enabled',()=>false);t.mock.method(serving,'servingPolicy',()=>({}));t.mock.method(console,'info',()=>{});t.after(()=>{delete process.env.EXPLORE_HOTEL_ALTERNATIVES;});
+ const asked=async setting=>{process.env.EXPLORE_HOTEL_ALTERNATIVES=setting;const search=await mod.run({...query,hotelMinStars:'4',hotelMinReviewScore:'8'},async(q,o)=>{o.discoverySnapshot([make('rome')]);return {tour:make('lisbon')}},{}),{token,ideas:[idea]}=search.supplement.explore;let got;
+  await mod.handle({rawPath:'/api/explore-selection',headers:{origin,'content-type':'application/json'},requestContext:{http:{method:'POST'}},body:JSON.stringify({token,key:idea.key})},{},{},async(q,o)=>{got=[q.hotelMinStars,q.hotelMinReviewScore];return mod.verifyOne([o.discoveryPlan],o.selectedDiscovery,async()=>hotels(['hotel']))});return got;};
+ assert.deepEqual(await asked('on'),['4','8']);assert.deepEqual(await asked(''),[undefined,undefined],'switched off: as today');
+});

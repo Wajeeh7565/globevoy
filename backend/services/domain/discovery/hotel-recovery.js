@@ -62,7 +62,12 @@ const band=v=>{const x=v.over/v.limit;return x<.05?'0-5%':x<.15?'5-15%':x<.35?'1
 
 // ---- other hotels for a trip that nearly fits -----------------------------------------------------------------------------
 const PAGE=20,GOOD=7,NEAR=.35;
-const goodEnough=(offer,query={})=>Number(offer?.rating)>=Math.max(GOOD,Number(query.hotelMinReviewScore)||0)&&(!Number(query.hotelMinStars)||Number(offer.starRating)>=Number(query.hotelMinStars));
+// The minimum a customer set for the search; nothing set: nothing to check. A star or score that is not known does not meet it.
+const wanted=(rating,stars,query={})=>(!Number(query.hotelMinReviewScore)||Number(rating)>=Number(query.hotelMinReviewScore))&&(!Number(query.hotelMinStars)||Number(stars)>=Number(query.hotelMinStars));
+// Another hotel: well rated, at the customer's minimum, and never a hostel.
+const goodEnough=(offer,query={})=>Number(offer?.rating)>=GOOD&&!offer.hostelClass&&wanted(offer.rating,offer.starRating,query);
+// Every stay of a trip that got another hotel. The other stays come from the "cheapest room" pass, which looks at no rating.
+const meets=(tour,query)=>(tour?.stops||[]).every(s=>wanted(s.hotel?.nuiteeLiveRate?.rating,s.hotel?.nuiteeLiveRate?.starRating,query));
 // The dearest stay, when the overrun is at most a third of it: a larger gap is not closed by another hotel of the same standard.
 function otherHotels(tour,{limitMinor}){
  const over=cents(tour?.displayBudget?.lineItems?.exactTotal)-limitMinor,costs=(tour?.stops||[]).map(s=>{const r=s.hotel?.nuiteeLiveRate;return r?cents(r.amount+(r.payAtHotelAmount||0)):0;}),top=Math.max(0,...costs);
@@ -78,4 +83,4 @@ function dearCities(ratios){
  const attr=require('../live-fares/hotel-price-memory')._internal.attr;
  return t=>(t?.stops||[]).some(s=>ratios.get(attr(s.cityId))?.ratio>=DEAR);
 }
-module.exports={on,marginOn,alternativesOn,GRACE_MS,errorFailure,replyFailure,failuresOf,reasonOf,createRetry,overBudget,band,PAGE,goodEnough,otherHotels,dearCities,LEVEL,SPREAD,TYPICAL};
+module.exports={on,marginOn,alternativesOn,GRACE_MS,errorFailure,replyFailure,failuresOf,reasonOf,createRetry,overBudget,band,PAGE,goodEnough,meets,otherHotels,dearCities,LEVEL,SPREAD,TYPICAL};
