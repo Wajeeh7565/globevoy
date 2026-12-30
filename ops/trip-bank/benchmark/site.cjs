@@ -55,7 +55,7 @@ function createSite({ root, world: worldFile, snapshot, settings, cache, seed = 
     phase = 'explore'; const from = sent.length, t0 = clock.now(), mark = logs.length, r = await clock.until(selective.handle({ rawPath: '/api/explore-selection', headers: { origin: 'https://globevoy.com', 'content-type': 'application/json' }, requestContext: { http: { method: 'POST' } }, body: JSON.stringify({ token: result.supplement.explore.token, key: idea.key }) },
       { getRemainingTimeInMillis: () => 88000 - (clock.now() - t0) }, {}, (a, b) => getGeneratedTour(a, { ...b, ...inject(), ...(process.env.EXPLORE_SENDS ? { liveCheckMaxSends: Number(process.env.EXPLORE_SENDS) } : {}), getRemainingTimeInMillis: () => 88000 - (clock.now() - t0) })));
     const b = JSON.parse(r.body), note = logs.slice(mark).find(a => a[0] === 'GV_EXPLORE_021'), mine = sent.slice(from); logs.length = mark;
-    return { ok: b.ok === true, why: b.ok ? null : b.reason, code: note ? JSON.parse(note[1]).code || null : null, total: b.tour?.displayBudget?.lineItems?.exactTotal ?? null, ms: clock.now() - t0, flights: mine.filter(s => s.provider === 'flights').length, stays: mine.filter(s => s.provider === 'hotels').length };
+    return { ok: b.ok === true, why: b.ok ? null : b.reason, code: note ? JSON.parse(note[1]).code || null : null, total: b.tour?.displayBudget?.lineItems?.exactTotal ?? null, ...(b.verified ? { over: b.verified.over / b.verified.limit } : {}), ms: clock.now() - t0, flights: mine.filter(s => s.provider === 'flights').length, stays: mine.filter(s => s.provider === 'hotels').length };
   }
   // One run of the background checker, through the website's own supplier adapters. saved: which fares it may plan with.
   let inputs = null, listed = null, only = null;

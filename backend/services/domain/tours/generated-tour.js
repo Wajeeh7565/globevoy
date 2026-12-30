@@ -3914,11 +3914,14 @@ async function getFareMapGeneratedTourCore(query,options) {
   const v2Team=result?.plannerV2Served===true;
   const v2DeadlineMs=(()=>{const n=Number((options.env||process.env).PLANNER_V2_LIVE_DEADLINE_MS);return v2Team&&n>=15000&&n<=25000?n:null;})();
   if(v2DeadlineMs)diagnostics.v2LiveDeadlineMs=v2DeadlineMs;
+  const hotelRecovery=require('../discovery/hotel-recovery'),stayRetry=options.selectedDiscovery&&!options.applyNuiteeLiveStays&&hotelRecovery.on(options.env||process.env)?hotelRecovery.createRetry():null;
   const session=metered?createVerificationSession({deadlineMs:Math.min(options.liveCheckDeadlineMs??v2DeadlineMs??sharedBudget?.deadlineMs??(pilot?DEFAULT_DEADLINE_MS:25000),
     Number.isFinite(availableMs)?Math.max(0,availableMs-700):Infinity),maxSends:v56MeteringGate.ok?v56MeteringGate.maxSends:(options.liveCheckMaxSends??sharedBudget?.sends),
     // GV-REC-V2-V52 (NUITEE_STAY_GRACE_MS, default 0): pending hotel quotes of a candidate whose flights passed may finish
     // after the deadline, within the search's remaining time; no new send starts during the grace.
-    graceMs:nuiteeReliabilityScoped(options.env||process.env,v2Team,options.nuiteeV1Cohort===true)?require('../live-fares/verification-session').staysGraceMs(options.env||process.env):0,hardLimitMs:Number.isFinite(availableMs)?Math.max(0,availableMs-700):Infinity}):null;
+    graceMs:stayRetry?hotelRecovery.GRACE_MS:nuiteeReliabilityScoped(options.env||process.env,v2Team,options.nuiteeV1Cohort===true)?require('../live-fares/verification-session').staysGraceMs(options.env||process.env):0,hardLimitMs:Number.isFinite(availableMs)?Math.max(0,availableMs-700):Infinity}):null;
+  // GV-EXPLORE-HOTELS-001: one retry policy per Explore check; null for every other search and while the setting is off.
+  if(stayRetry)options={...options,stayRetry};
   const sessionMeteredForV56=Boolean(session&&session.remainingSends()>0&&session.remainingSends()<=V56_MAX_COMBINED_SENDS);
   const v56PortfolioMode=(v56PortfolioRequested!=='off'&&v56MeteringGate.ok&&sessionMeteredForV56)?v56PortfolioRequested:'off';
   if(v56PortfolioRequested!=='off'&&v56PortfolioMode==='off'){
@@ -4128,8 +4131,15 @@ async function getFareMapGeneratedTourCore(query,options) {
           .map(row=>({stop:row.index, counts:row.roomRejections}));
         verification.attempt.stayRateFailures=(priced?.diagnostics?.nuiteeLiveStays?.rows||[])
           .filter(row=>row.rateFailure).map(row=>({stop:row.index,...row.rateFailure}));
+        if(stayRetry)verification.attempt.stayFailures=hotelRecovery.failuresOf(priced?.diagnostics?.nuiteeLiveStays?.rows);
       }
       if(overWithRealHotels(priced))priced=await priceFinalTourWithNuitee({ok:true,tour,tours:[tour],diagnostics:{}},pricingQuery,{...pricingOptions,hotelChoice:'cheapest'});
+      const spendableMinor=pilot?pilot.protectedMinor:Math.floor((rawQueryBudgetMinor||0)*9/10);
+      if(options.selectedDiscovery&&session&&hotelRecovery.alternativesOn(env)&&overWithRealHotels(priced)&&verifiedStays(priced?.tour,candidateTour)){
+        const moreHotels=session.stopReason()?null:hotelRecovery.otherHotels(priced.tour,{limitMinor:spendableMinor});
+        const other=moreHotels&&await priceFinalTourWithNuitee({ok:true,tour,tours:[tour],diagnostics:{}},pricingQuery,{...pricingOptions,hotelChoice:'cheapest',moreHotels});
+        if(other&&hotelRecovery.meets(other.tour,query))priced=other;
+      }
       // GV-QUALITY-V55-R2 (FARE_MAP_ADAPTIVE_REPAIR=on, default off): when live flights pass and live hotels exceed
       // the protected budget by a small, 1-night-recoverable margin (e.g. Porto+Madrid C$2,322.80 vs C$2,250 = +3.2%),
       // trim 1 night from the last stop ONLY when dates/duration are explicitly flexible (never alters fixed returnDate
@@ -4231,7 +4241,8 @@ async function getFareMapGeneratedTourCore(query,options) {
             flexVerifiedPool.push({tour:priced.tour,unpriced:tour,arrivalVerified:flights.arrivalVerified,source:candidateTour,verification,flexOnly:true});
           }
         }
-        return {stage:'final-budget',reason:'fare-map-live-hotels-exceed-protected-budget'};
+        const verified=stayRetry&&flights.arrivalVerified&&verifiedStays(priced?.tour,candidateTour)?hotelRecovery.overBudget(priced.tour,{currency:String(pricingQuery.currency||'CAD').toUpperCase(),limitMinor:spendableMinor}):null;
+        return {stage:'final-budget',reason:'fare-map-live-hotels-exceed-protected-budget',...(verified?{verified}:{})};
       }
       if(!verifiedStays(priced?.tour,candidateTour))return {reason:'fare-map-hotels-not-all-live',tour:priced?.tour||tour};
       if(options.publicV2){
@@ -4461,15 +4472,15 @@ async function getFareMapGeneratedTourCore(query,options) {
   // Trip bank: landing days are known, so stays can be asked together with the flights. Only for a search that holds banked trips.
   const compete=options.bankMemory?require('../trip-bank/compete'):null,banked=t=>!!compete?.banked(t);
   const bankOn=!!compete&&!options.applyNuiteeLiveStays&&((result.pool||[]).some(banked)||banked(options.discoveryPlan));
-  const hotelPrefetch=v2HotelPrefetch||earlyStays>0||bankOn;
+  const hotelPrefetch=v2HotelPrefetch||earlyStays>0||bankOn||!!stayRetry;
   // V53: with PLANNER_V2_HOTEL_PREFETCH=on, a V2 team search already prefetches every candidate's stays, so
   // NUITEE_EARLY_STAYS adds nothing there; recorded so a team experiment is not read as its effect.
   if(earlyStays>0&&v2HotelPrefetch)diagnostics.earlyStaysCoveredByV2Prefetch=true;
-  const arrivalAwarePrefetch=!!options.publicV2||
+  const arrivalAwarePrefetch=!!options.publicV2||!!stayRetry||
     (Boolean(options.plannerV2Team)&&(hardened||v55QualityOn||String(env.NUITEE_ARRIVAL_AWARE_PREFETCH||'').trim().toLowerCase()==='on'));
   const withPrefetch=fn=>hotelPrefetch?(t,verification)=>{
     const early=!v2HotelPrefetch;
-    const known=bankOn&&banked(t);
+    const known=!!stayRetry||(bankOn&&banked(t));
     if(!early||known||earlyStaysUsed<earlyStays){
       if(early&&!known){earlyStaysUsed++;reliabilityArm.earlyStaysUsed=earlyStaysUsed;}
       try{require('../live-fares/nuitee-live-stays').prefetchNuiteeStays(t,pricingQuery,{...options,rateCache,verification,requirePrivateRoom,requireRepairEvidence:hardened,arrivalAwarePrefetch,...(hardened?{prefetchLimit:2}:{})});
