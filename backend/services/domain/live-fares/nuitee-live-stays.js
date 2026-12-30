@@ -260,6 +260,7 @@ function stopRequest(stop, index, tour, query, env, currency) {
   return { stayWindow, countryCode, verifyMarket, body };
 }
 
+const recovery = require('../discovery/hotel-recovery'); // GV-EXPLORE-HOTELS-001: only used when options.stayRetry or moreHotels is given
 const RATE_CACHE_META = new WeakMap();
 const PORTFOLIO_QUOTES = new WeakMap();
 
@@ -277,7 +278,7 @@ async function priceStop(stop, index, tour, query, env, options, apiKey, currenc
   if (trace) { trace.quoteSource = 'local'; trace.stage = 'local'; }
   const req = stopRequest(stop, index, tour, query, env, currency);
   if (!req.body) return { index, applied: false, reason: req.reason };
-  const { stayWindow, countryCode, verifyMarket, body } = req;
+  const { stayWindow, countryCode, verifyMarket } = req, body = options.hotelOffset ? { ...req.body, offset: options.hotelOffset } : req.body;
   // rateCache (GV-HOTEL-UPGRADE-002): one search may price the same stay twice (first
   // without upgrades, then with its role's upgrade limit); the second pass reuses the reply.
   const cacheKey = options.rateCache ? JSON.stringify(body) : null;
@@ -296,6 +297,7 @@ async function priceStop(stop, index, tour, query, env, options, apiKey, currenc
   }
   if (cacheKey && !hit) {
     const meta = { quoteSource: 'coalesced', stage: 'verify' };
+    options.stayRetry?.sent(cacheKey);
     const p = nuitee.postJson(RATE_URL, body, apiKey, options)
       .then(reply => { meta.receivedAt = Date.now(); return reply; })
       .catch(e => { options.rateCache.delete(cacheKey); throw e; });
@@ -321,7 +323,8 @@ async function priceStop(stop, index, tour, query, env, options, apiKey, currenc
     roomCount: body.occupancies.length, solo: travellers <= 1, requirePrivateRoom: options.requirePrivateRoom,
     occupancies: body.occupancies, roomRejections, feeRejections,
     ...(verifyMarket ? { market: { stop, occupancies: body.occupancies } } : {}) };
-  const pool = chooseOffer(result.payload || {}, currency, { ...offerOptions, all: true }) || [];
+  let pool = chooseOffer(result.payload || {}, currency, { ...offerOptions, all: true }) || [];
+  if (options.hotelOffset) pool = pool.filter(o => recovery.goodEnough(o, query));
   if (!pool.length) {
     const reason = roomRejections && Object.keys(roomRejections).length ? 'no-confirmed-private-room' :
       feeRejections && Object.keys(feeRejections).length ? 'no-fee-confirmed-offer' :
@@ -427,21 +430,33 @@ async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
   const currency = normalizeCurrency(query.currency || query.displayCurrency || 'CAD');
   const usdRate = currencyToUsdRate(currency);
   const targets = stops.slice(0, MAX_STOPS).map((stop, index) => ({ stop, index })).filter(({ stop }) => Number(stop.nights || 0) > 0);
+  const keyFor = (stop, index) => { const { body } = stopRequest(stop, index, tour, query, env, currency); return body ? JSON.stringify(body) : null; };
   const rows = await Promise.all(targets.map(({ stop, index }) =>
     (async () => {
       const started = Date.now();
       const requestAccounting = { count: 0 };
       const quoteTrace = { quoteSource: 'local', stage: 'local' };
-      const row = await priceStop(stop, index, tour, query, env, { ...options, requestAccounting, quoteTrace, timeoutMs: options.timeoutMs || RATE_TIMEOUT_MS }, apiKey, currency)
+      const ask = more => priceStop(stop, index, tour, query, env, { ...options, ...more, requestAccounting, quoteTrace, timeoutMs: options.timeoutMs || RATE_TIMEOUT_MS }, apiKey, currency)
         .catch(error => {
           const known = ['verification-provider-budget','verification-deadline','rates-timeout','rates-insufficient-time'].includes(error?.code);
           // GV-V54 P2 + RC2: an unclassified failure reports its approved errorClass, errorStage, and explicit
           // quoteSource ('live' | 'prefetched' | 'coalesced' | 'local') + stage ('prefetch' | 'verify' | 'local')
           // so inherited prefetched/coalesced failures are cleanly distinguished from local failures.
           return { index, applied: false, reason: known ? error.code : 'rates-error',
-            quoteSource: quoteTrace.quoteSource, stage: quoteTrace.stage,
+            quoteSource: quoteTrace.quoteSource, stage: quoteTrace.stage, ...(options.stayRetry ? { why: recovery.errorFailure(error) } : {}),
             ...(known ? {} : { errorClass: errorClass(error), errorStage: requestAccounting.count ? 'after-own-provider-request' : 'no-own-provider-request' }) };
         });
+      let row = await ask();
+      if (options.stayRetry && !row.applied) {
+        const why = r => r.why || recovery.replyFailure(r.rateFailure?.category), key = keyFor(stop, index);
+        // A lost answer only, once. A reply that arrived but was a fault is dropped first, so that it is not read again.
+        if (await options.stayRetry.again(key, why(row), options.verification)) { options.rateCache?.delete(key); row = { ...await ask(), retried: true }; }
+        if (!row.applied) row.failure = why(row).kind;
+      }
+      if (row.applied && options.moreHotels?.index === index) {
+        const other = await ask({ hotelOffset: recovery.PAGE, hotelChoice: undefined });
+        if (other.applied && other.offer.effectiveAmount < row.offer.effectiveAmount) row = { ...other, otherHotels: true };
+      }
       return { ...row, providerRequests: requestAccounting.count, ms: Date.now() - started };
     })()));
 
@@ -555,6 +570,7 @@ async function applyNuiteeLiveStays(tour = {}, query = {}, options = {}) {
         ...(r.providerTimeoutS != null ? { providerTimeoutS: r.providerTimeoutS } : {}),
         ...(r.hotelsReturned != null ? { hotelsReturned: r.hotelsReturned, offersReturned: r.offersReturned, usableOffers: r.usableOffers ?? null } : {}),
         ...(r.rateFailure ? { rateFailure: r.rateFailure } : {}),
+        ...(r.failure ? { failure: r.failure } : {}), ...(r.retried ? { retried: true } : {}), ...(r.otherHotels ? { otherHotels: true } : {}),
         ...(r.roomRejections ? { roomRejections: r.roomRejections } : {}),
         ...(r.feeRejections && Object.keys(r.feeRejections).length ? { feeRejections: r.feeRejections } : {}) }))
     }
@@ -653,6 +669,7 @@ async function prefetchNuiteeStays(tour = {}, query = {}, options = {}) {
       const key = JSON.stringify(req.body);
       if (options.rateCache.has(key)) return;
       const meta = { quoteSource: 'prefetched', stage: 'prefetch' };
+      options.stayRetry?.sent(key);
       const pending = nuitee.postJson(RATE_URL, req.body, apiKey, { ...options, requestAccounting: { count: 0 }, timeoutMs: options.timeoutMs || RATE_TIMEOUT_MS })
         .then(reply => { meta.receivedAt = Date.now(); return reply; })
         .catch(error => { options.rateCache.delete(key); throw error; });

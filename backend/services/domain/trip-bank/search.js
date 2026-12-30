@@ -29,7 +29,7 @@ async function search(query, options, { env = process.env, v55Search, load = M.l
   const base = await v55Search(query, options); if (!reading) return base;
   try {
     const memory = await reading; if (memory.why) { trace.reason = memory.why; return base; }
-    const joined = C.join(base, query, options, memory, { own }); if (!joined) { trace.reason = 'no-budget'; return base; }
+    const joined = C.join(base, query, options, memory, { own, env }); if (!joined) { trace.reason = 'no-budget'; return base; }
     trace.banked = new Set([...(joined.pool || []), ...joined.explorePool].filter(C.banked).map(routeKey)); trace.reason = trace.banked.size ? 'used' : 'no-match'; return joined;
   } catch (_) { trace.reason = 'error'; return base; }
 }

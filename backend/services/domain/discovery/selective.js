@@ -145,9 +145,9 @@ function plan(t,currency,fx){
    interests:t.stops.flatMap(c=>Array.isArray(c.vibes)?c.vibes:[]).filter(s=>typeof s==='string').slice(0,10),
    estimate:Math.round(t.estimatedTotalUsd*fx)};
 }
-const failures=require('../opportunities/verification-failure-scope');
+const failures=require('../opportunities/verification-failure-scope'),recovery=require('./hotel-recovery');
 const liveEvidence=require('./live-evidence'),checkLog=require('./check-log');
-const checked=new WeakMap();
+const checked=new WeakMap(),overruns=new WeakMap();
 function canQuoteStays(live,query){
  const budget=require('../live-fares/verification-session').budgetMinor(query);
  return Number.isSafeInteger(budget)&&live?.currency===query.currency&&
@@ -155,6 +155,9 @@ function canQuoteStays(live,query){
    live.confirmedFlightMinor<Math.floor(budget*9/10);
 }
 function category(row){
+ // GV-EXPLORE-HOTELS-001: a hotel answer that was only lost is not "no room". Set only while EXPLORE_HOTEL_RECOVERY is on.
+ const lost=recovery.on()&&row.reason==='fare-map-hotels-not-all-live'&&recovery.reasonOf(row.verification?.attempt?.stayFailures);
+ if(lost)return lost;
  const code=failures.routeReason(row);
  if(/deadline|time-limit|timeout/.test(code))return 'timeout';
  if(/provider-budget|send-limit/.test(code))return 'capacity';
@@ -236,6 +239,7 @@ async function run(query,fn,options){
    if(Buffer.byteLength(JSON.stringify(r))+Buffer.byteLength(JSON.stringify(extra))<4500000)r.supplement=extra;
   }
  }catch{/* Never fail Recommended. */}
+ if(store.check?.row?.verified&&recovery.on()&&r&&typeof r==='object')overruns.set(r,store.check.row.verified);
  if(store.check&&r&&typeof r==='object')checked.set(r,checkLog.outcome(store.check.selected,store.check.row,query));
  return r;
 }
@@ -244,6 +248,14 @@ function once(token,key,start){
  const id=digest([token,key]);
  if(!checking.has(id))checking.set(id,Promise.resolve().then(start).finally(()=>checking.delete(id)));
  return checking.get(id);
+}
+// GV-EXPLORE-HOTELS-001: a trip that is over budget with every price verified. The same signed offer gets the same answer while that
+// evidence and the offer are valid. In this server copy's memory only, never for another search.
+const confirmed=new Map();
+function remember(id,until,body){
+ for(const [k,v] of confirmed)if(!(v.until>now()))confirmed.delete(k);
+ if(confirmed.size>=200)confirmed.delete(confirmed.keys().next().value);
+ confirmed.set(id,{until,body});
 }
 function header(event,n){return Object.entries(event.headers||{}).find(([k])=>k.toLowerCase()===n)?.[1]}
 async function handle(event,ctx,cors,generate){
@@ -269,6 +281,8 @@ async function handle(event,ctx,cors,generate){
   const query={...fields,__gvRequestOrigin687B:origin};
   const offeredPlan=selectedPlan(payload,req.key);
   details=checkLog.offered(payload,req.key,offeredPlan);
+  const offerId=recovery.on()&&digest([req.token,req.key]),before=offerId&&confirmed.get(offerId);
+  if(before?.until>now()){details={...details,reused:true};return reply(409,before.body)}
   const result=await once(req.token,req.key,()=>run(query,generate,{selectedDiscovery:req.key,discoveryPlan:offeredPlan,anonymousWeb:!header(event,'authorization'),
    getRemainingTimeInMillis:ctx.getRemainingTimeInMillis?.bind(ctx)}));
   if(result&&typeof result==='object')details={...details,...checked.get(result)};
@@ -276,6 +290,12 @@ async function handle(event,ctx,cors,generate){
   if(now()>=until)return reply(410,{ok:false,reason:'expired'});
   if(!result?.ok||!t){
    const reason=['changed','timeout','capacity','budget','schedule','flight','hotel','service','unconfirmed'].includes(result?.reason)?result.reason:'unconfirmed';
+   const over=reason==='budget'&&offerId&&result&&overruns.get(result);
+   if(over?.validUntil>now()){
+    // Never a trip and never booking evidence: "affordable" is false and the reply stays a refusal.
+    const body={ok:false,reason,verified:over};details={...details,verifiedOver:recovery.band(over)};
+    remember(offerId,Math.min(until,over.validUntil),body);return reply(409,body);
+   }
    return reply(reason==='timeout'?504:['capacity','service'].includes(reason)?503:409,{ok:false,reason});
   }
   if(shape(t)!==req.key)return reply(409,{ok:false,reason:'changed'});
