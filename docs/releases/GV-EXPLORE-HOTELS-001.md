@@ -83,6 +83,12 @@ It assumes that a repeated request takes as long as any other.
 **Requests and money.** About 0.4 more hotel requests per opened card, no more flight requests. For 500 opened cards a month that is about 200 hotel requests, 3.3% of
 GlobeVoy's own monthly limit of 6,000. Nuitee publishes no price per request; with the assumption of `ops/trip-bank/costs.cjs` it would be US$1.17. No AWS resource is added.
 
+### A whole simulated month
+
+The table above opens cards in a small, controlled set of searches. In whole months of 810 visitors with the first two settings on, the share of opened cards that work rises less: from 59.5% to
+63.0% (three sets of visitors, about 3,700 cards), from 63.9% to 66.6% when full hotels stay full, and from 65.6% to 67.5% with recorded real prices (one set, within the uncertainty). The usual wait
+falls by about 2 seconds in the first two and by 1.5 seconds in the last. Recommended trips, cities, empty pages and flight requests stay the same; hotel requests change by less than 1%.
+
 ## Limits of these numbers
 
 - A simulation shows that the code works and compares versions. It does not prove what customers will see.
