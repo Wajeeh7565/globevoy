@@ -28,6 +28,22 @@ default. With all of them off the website sends the same requests and gives the 
 - Only with at least 1.5 s left in the check and room in its request limit (20). Every request passes the same quota counters and brakes as before.
 - A check may last 6 s longer: 21 s where the limit is 15 s (Toronto, C$1,000 to C$4,000), 31 s where it is 25 s. The page waits 88 s.
 
+## What another hotel must keep
+
+Checked on 30 December 2026. Three gaps were found in the third setting and closed, each with a test that failed first.
+
+| What the customer chose | Kept by another hotel |
+|---|---|
+| City, dates, nights, number of travellers and rooms | Yes, it is the same question to the supplier |
+| Budget, currency, all fees known | Yes, the same checks as for the first hotel |
+| No hostel | Yes. **Gap closed:** one traveller alone could be moved from a hotel to a hostel |
+| Minimum stars and minimum review score | Yes. **Gaps closed:** the minimum did not reach the Explore check, and the other stays of the trip were not held to it |
+| Rating | At least 7, also when the customer set no minimum |
+
+The website offers no choice of stars or score today; the two fields exist in the interface only. **Not promised,** because no customer can choose it and the page
+shows the terms: the other hotel may be non-refundable or without breakfast where the first was not. The first search of a trip is unchanged. The signed Explore card
+does not carry a cabin, a wish for few stops or a number of destinations; this was so before.
+
 ## Over budget with verified prices
 
 The answer stays a refusal (`409`, `reason: "budget"`) without a trip and without booking evidence. It also carries `verified`: `affordable: false`,
@@ -83,8 +99,8 @@ GlobeVoy's own monthly limit of 6,000. Nuitee publishes no price per request; wi
 hotels. Tests: `tests/backend/explore-hotel-recovery.test.cjs`, `tests/backend/explore-hotel-recovery-search.test.cjs`,
 `tests/release/gv-prod-018/hotel-recovery.test.cjs`.
 
-**The 200-city work.** Commit `c9f9267` was not reachable from this repository, so compatibility with it is **not checked**. An older, different 200-city version applies to this
-branch without a conflict; that says nothing certain about the consolidated one. Its checker files are not touched here.
+**The 200-city work.** The consolidated 200-city version replaces the whole trip bank folder, so these settings do not reach it by themselves. A combined version
+is prepared on its own branch, `feature/trip-bank-200-explore-recovery`.
 
 ## If it goes live
 
